@@ -83,7 +83,9 @@ function HeroDigits(props: { value: string; width: number; theme: ResolvedTheme 
 
 function ActivityChart(props: { stats: SessionStatsInfo; width: number; wide: boolean; theme: ResolvedTheme }) {
   const { t } = useI18n()
-  const columns = () => Math.max(1, Math.floor((props.wide ? props.width / 2 : props.width) - 6))
+  const axisWidth = 4
+  const gutter = (value: number) => `${String(value).padStart(axisWidth)} │ `
+  const columns = () => Math.max(1, Math.floor((props.wide ? props.width / 2 : props.width) - 6 - axisWidth - 3))
   const bars = createMemo(() => dashboardActivityBars(props.stats, columns()))
   const peak = createMemo(() => Math.max(1, ...bars().map((bar) => bar.steps)))
   const total = createMemo(() => bars().reduce((sum, bar) => sum + bar.steps, 0))
@@ -110,7 +112,7 @@ function ActivityChart(props: { stats: SessionStatsInfo; width: number; wide: bo
     if (!first || !last) return t("No activity in this range.")
     const perBar = first.days
     return [
-      `${label(first.date)} – ${label(last.date)}`,
+      `${" ".repeat(axisWidth + 3)}${label(first.date)} – ${label(last.date)}`,
       t("peak {{peak}} steps", { peak: peak() }),
       t("avg {{avg}}", { avg: Math.round(total() / bars().length) }),
       ...(perBar > 1 ? [t("{{days}}d/bar", { days: perBar })] : []),
@@ -123,11 +125,13 @@ function ActivityChart(props: { stats: SessionStatsInfo; width: number; wide: bo
         when={bars().length > 0 && total() > 0}
         fallback={<text fg={props.theme.text.muted}>{t("No activity in this range.")}</text>}
       >
-        <text fg={props.theme.categorical[0][200]} wrapMode="none" selectable={false}>
-          {top()}
+        <text wrapMode="none" selectable={false}>
+          <span style={{ fg: props.theme.text.muted }}>{gutter(peak())}</span>
+          <span style={{ fg: props.theme.categorical[0][200] }}>{top()}</span>
         </text>
-        <text fg={props.theme.categorical[0][200]} wrapMode="none" selectable={false}>
-          {bottom()}
+        <text wrapMode="none" selectable={false}>
+          <span style={{ fg: props.theme.text.muted }}>{gutter(0)}</span>
+          <span style={{ fg: props.theme.categorical[0][200] }}>{bottom()}</span>
         </text>
         <text fg={props.theme.text.muted} wrapMode="none" selectable={false}>
           {footer()}
