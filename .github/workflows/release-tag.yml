@@ -138,6 +138,9 @@ jobs:
           fi
           bun run build
 
+      - name: Install NSIS
+        run: sudo apt-get update && sudo apt-get install -y nsis
+
       - name: Package release archives
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -157,6 +160,17 @@ jobs:
             else
               (cd "$dir/bin" && zip -X -q "$GITHUB_WORKSPACE/dist/release/opencode-${VERSION}-${target}.zip" opencode)
             fi
+          done
+          # Windows installers are built from the x64 and arm64 binaries; the baseline build is archive-only.
+          for target in x64 arm64; do
+            binary="$GITHUB_WORKSPACE/packages/cli/dist/cli-windows-${target}/bin/opencode.exe"
+            if [ ! -f "$binary" ]; then continue; fi
+            makensis \
+              /DAPPVERSION="$VERSION" \
+              /DTARGET="$target" \
+              /DBINARY="$binary" \
+              /DOUTFILE="$GITHUB_WORKSPACE/dist/release/opencode-${VERSION}-windows-${target}-setup.exe" \
+              packages/cli/script/windows-installer.nsi
           done
           (cd dist/release && sha256sum * > SHA256SUMS.txt)
           ls -lh dist/release

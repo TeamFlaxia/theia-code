@@ -137,7 +137,7 @@ git push origin v2.4.2-theia.1
 - `-` を含むタグは GitHub Release 上で prerelease として扱う。
 - タグのコミットが `main` の祖先であることを確認する（`main` 以外からのリリースを防ぐ）。
 - `verify` … lint、`typecheck:tsc`、生成物の差分確認、全ユニットテスト
-- `build` … 12ターゲット分の CLI バイナリをビルドし、Linux は `tar.gz`、macOS / Windows は `zip` にまとめる
+- `build` … 12ターゲット分の CLI バイナリをビルドし、Linux は `tar.gz`、macOS / Windows は `zip` にまとめる。Windows の x64 / arm64 はさらに NSIS 製の `opencode-<version>-windows-<target>-setup.exe` インストーラーを生成する
 - `publish` … `SHA256SUMS.txt` と一緒に GitHub Release を作成する。既存 Release にはアセットを上書きアップロードする
 - 手動で再実行する場合は `workflow_dispatch` に既存タグを指定する
 - `curl` インストール版（`~/.opencode/bin/opencode`）の更新確認とインストールは `TeamFlaxia/theia-code` の GitHub Releases を参照する。`latest` / `prod` チャネルは stable、それ以外は prerelease も対象にする
