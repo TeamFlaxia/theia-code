@@ -234,6 +234,10 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
   const { t } = useI18n()
   const [hoveredModel, setHoveredModel] = createSignal<string>()
   const wide = () => props.width >= 100
+  const compact = () => props.width < 140
+  const tokenWidth = () => 6
+  const costWidth = () => 7
+  const percentWidth = () => 4
   // Japanese labels are wider; stack the panels until each column has room for the full text.
   const panelDirection = () => ((wide() ? props.width / 2 : props.width) >= 66 ? "row" : "column")
   const modelShades = createMemo(() =>
@@ -241,9 +245,9 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
   )
   // In wide mode the MODELS card occupies roughly half the pane; keep room for the name and the numeric columns.
   const barWidth = () => {
-    const reserved = 8 + 10 + 5 + 4 + 16
+    const reserved = tokenWidth() + costWidth() + percentWidth() + 4 + 16
     const available = wide() ? Math.floor(props.width / 2) : props.width
-    return Math.max(4, Math.min(24, available - 8 - reserved))
+    return Math.max(4, Math.min(compact() ? 8 : 14, available - 8 - reserved))
   }
   const totals = createMemo(() => (props.stats ? dashboardTotals(props.stats) : undefined))
   const models = createMemo(() => (props.stats ? dashboardModelRows(props.stats).slice(0, 5) : []))
@@ -406,7 +410,7 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                     />
                     <text fg={props.theme.text.muted}>{t("TOKENS")}</text>
                   </box>
-                  <text fg={props.theme.text.base}>
+                  <text fg={props.theme.text.base} wrapMode="none" truncate>
                     {formatCost(totals()!.cost)} · {t("{{count}} sessions", { count: formatTokens(totals()!.sessions) })} ·{" "}
                     {t("{{count}} prompts", { count: formatTokens(totals()!.prompts) })} ·{" "}
                     {t("{{count}} steps", { count: formatTokens(totals()!.steps) })}
@@ -443,44 +447,59 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                           }
                           return (
                             <box flexDirection="column">
-                              <Show when={wide()}>
+                              <Show when={wide() && !compact()}>
                                 <text fg={props.theme.text.muted} wrapMode="none">
                                   {model.providerID}
                                 </text>
                               </Show>
-                              <box flexDirection="row" gap={1} alignItems="flex-start">
+                              <Show when={compact()}>
                                 <text
                                   fg={props.theme.text.base}
                                   wrapMode="none"
                                   truncate
-                                  flexGrow={1}
-                                  minWidth={0}
                                   onMouseOver={() => setHoveredModel(model.label)}
                                   onMouseOut={() => setHoveredModel(undefined)}
                                 >
-                                  {wide()
-                                    ? model.variant
-                                      ? `${model.modelID} (${model.variant})`
-                                      : model.modelID
-                                    : Locale.truncateMiddle(model.label, Math.max(14, Math.floor(props.width * 0.3)))}
+                                  {model.label}
                                 </text>
+                              </Show>
+                              <box flexDirection="row" gap={1} alignItems="flex-start">
+                                <Show when={!compact()}>
+                                  <text
+                                    fg={props.theme.text.base}
+                                    wrapMode="none"
+                                    truncate
+                                    flexGrow={1}
+                                    minWidth={0}
+                                    onMouseOver={() => setHoveredModel(model.label)}
+                                    onMouseOut={() => setHoveredModel(undefined)}
+                                  >
+                                    {wide()
+                                      ? Locale.truncateMiddle(
+                                          `${model.modelID}${model.variant ? ` (${model.variant})` : ""}`,
+                                          16,
+                                        )
+                                      : Locale.truncateMiddle(model.label, Math.max(14, Math.floor(props.width * 0.3)))}
+                                  </text>
+                                </Show>
                                 <Show when={props.showChart !== false}>
                                   <text
                                     fg={modelShades()[index() % modelShades().length]}
                                     wrapMode="none"
                                     selectable={false}
+                                    flexShrink={0}
                                   >
                                     {"█".repeat(filled()) + "░".repeat(barWidth() - filled())}
                                   </text>
                                 </Show>
-                                <text fg={props.theme.text.base} wrapMode="none">
-                                  {model.tokensLabel.padStart(8)}
+                                <text fg={props.theme.text.base} wrapMode="none" flexShrink={0}>
+                                  {model.tokensLabel.padStart(tokenWidth())}
                                 </text>
-                                <text fg={props.theme.text.base} wrapMode="none">
-                                  {model.costLabel.padStart(10)}
+                                <text fg={props.theme.text.base} wrapMode="none" flexShrink={0}>
+                                  {model.costLabel.padStart(costWidth())}
                                 </text>
-                                <text fg={props.theme.text.action.primary.base} wrapMode="none">
-                                  {formatPercent(model.tokens, totals()!.tokens).padStart(5)}
+                                <text fg={props.theme.text.action.primary.base} wrapMode="none" flexShrink={0}>
+                                  {formatPercent(model.tokens, totals()!.tokens).padStart(percentWidth())}
                                 </text>
                               </box>
                             </box>
@@ -493,7 +512,7 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                     when={hoveredModel()}
                     fallback={
                       <Show when={props.showChart !== false}>
-                        <text fg={props.theme.text.faint} wrapMode="none" selectable={false}>
+                        <text fg={props.theme.text.faint} wrapMode="none" truncate selectable={false}>
                           {`0 ${"─".repeat(Math.max(1, barWidth()))} 100% · ${t("{{count}} tokens", { count: formatTokens(totals()!.tokens) })}`}
                         </text>
                       </Show>
