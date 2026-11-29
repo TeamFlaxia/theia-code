@@ -124,8 +124,12 @@ export function PluginsDialog(props: { context: Plugin.Context; plugins: ReturnT
     entries().filter((entry) => showInternal() || !entry.internal || status(entry) === "failed"),
   )
   createEffect(() => {
-    if (visibleEntries().some((entry) => entry.key === focused())) return
-    const first = visibleEntries().find((entry) => entry.runtime === "tui") ?? visibleEntries()[0]
+    const entries = visibleEntries()
+    const current = entries.find((entry) => entry.key === focused())
+    // A synthetic default-package row is only a fallback focus; once a real
+    // TUI or server entry appears, move back to it.
+    if (current && current.runtime !== "package") return
+    const first = entries.find((entry) => entry.runtime === "tui") ?? entries.find((entry) => entry.runtime === "server") ?? entries[0]
     setFocused(first?.key)
   })
 
@@ -252,6 +256,7 @@ export function PluginsDialog(props: { context: Plugin.Context; plugins: ReturnT
           <DialogSelect
             title="Plugins"
             options={options()}
+            current={visibleEntries().find((entry) => entry.runtime !== "package")?.key}
             locked={locked()}
             preserveSelection={true}
             bindings={[
