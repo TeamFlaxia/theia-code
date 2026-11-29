@@ -137,3 +137,19 @@ export function dashboardCalendar(stats: SessionStatsInfo, maxWeeks: number) {
     maxWeeks,
   })
 }
+
+/** Daily activity bucketed to fit a fixed number of chart columns. */
+export function dashboardActivityBars(stats: SessionStatsInfo, columns: number) {
+  const days = dashboardCalendar(stats, Math.max(1, columns))
+    .weeks.flat()
+    .filter((day) => day.level >= 0)
+  const bucketSize = Math.max(1, Math.ceil(days.length / Math.max(1, columns)))
+  return Array.from({ length: Math.ceil(days.length / bucketSize) }, (_, index) => {
+    const bucket = days.slice(index * bucketSize, (index + 1) * bucketSize)
+    return {
+      date: bucket[0].date,
+      steps: bucket.reduce((sum, day) => sum + day.steps, 0),
+      days: bucket.length,
+    }
+  })
+}

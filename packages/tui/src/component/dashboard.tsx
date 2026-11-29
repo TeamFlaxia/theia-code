@@ -11,7 +11,7 @@ import { useLocation } from "../context/location"
 import { useTheme } from "../context/theme"
 import { useSessionTabs } from "../context/session-tabs"
 import {
-  dashboardCalendar,
+  dashboardActivityBars,
   dashboardModelRows,
   dashboardProjects,
   dashboardRanges,
@@ -80,44 +80,56 @@ function HeroDigits(props: { value: string; width: number; theme: ResolvedTheme 
   )
 }
 
-function ActivityCalendar(props: { stats: SessionStatsInfo; width: number; theme: ResolvedTheme }) {
-  const calendar = createMemo(() =>
-    dashboardCalendar(props.stats, Math.max(1, Math.min(52, Math.floor((props.width - 8) / 2)))),
-  )
-  const shades = createMemo(() => [
-    props.theme.text.muted,
-    ...[0.3, 0.5, 0.75, 1].map((alpha) =>
-      tint(props.theme.background.base, props.theme.categorical[0][200], alpha),
+function ActivityChart(props: { stats: SessionStatsInfo; width: number; wide: boolean; theme: ResolvedTheme }) {
+  const columns = () => Math.max(1, Math.floor((props.wide ? props.width / 2 : props.width) - 6))
+  const bars = createMemo(() => dashboardActivityBars(props.stats, columns()))
+  const peak = createMemo(() => Math.max(1, ...bars().map((bar) => bar.steps)))
+  const total = createMemo(() => bars().reduce((sum, bar) => sum + bar.steps, 0))
+  const levels = createMemo(() =>
+    bars().map((bar) =>
+      bar.steps === 0 ? 0 : Math.max(1, Math.min(4, Math.round((bar.steps / peak()) * 4))),
     ),
-  ])
+  )
+  const top = createMemo(() =>
+    levels()
+      .map((level) => (level >= 4 ? "█" : level === 3 ? "▄" : " "))
+      .join(""),
+  )
+  const bottom = createMemo(() =>
+    levels()
+      .map((level) => (level === 0 ? "▁" : level === 1 ? "▄" : "█"))
+      .join(""),
+  )
+  const formatter = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+  const label = (date: string) => formatter.format(new Date(`${date}T00:00:00Z`))
+  const footer = createMemo(() => {
+    const first = bars()[0]
+    const last = bars().at(-1)
+    if (!first || !last) return "No activity in this range."
+    const perBar = first.days
+    return [
+      `${label(first.date)} – ${label(last.date)}`,
+      `peak ${peak()} steps`,
+      `avg ${Math.round(total() / bars().length)}`,
+      ...(perBar > 1 ? [`${perBar}d/bar`] : []),
+    ].join(" · ")
+  })
 
   return (
     <box>
-      <text fg={props.theme.text.muted}>
-        {"    " +
-          calendar()
-            .months.map((month) => (month.label.length <= month.span * 2 ? month.label : "").padEnd(month.span * 2))
-            .join("")}
-      </text>
-      <For each={["M", "T", "W", "T", "F", "S", "S"]}>
-        {(day, index) => (
-          <box flexDirection="row" height={1}>
-            <text fg={props.theme.text.muted}>{day + "   "}</text>
-            <For each={calendar().weeks}>
-              {(week) => {
-                const level = () => week[index()].level
-                return (
-                  <text fg={shades()[Math.max(0, level())]} selectable={false}>
-                    {level() < 0 ? "  " : level() === 0 ? "· " : "■ "}
-                  </text>
-                )
-              }}
-            </For>
-          </box>
-        )}
-      </For>
-      <Show when={calendar().clipped}>
-        <text fg={props.theme.text.muted}>Earlier activity is clipped to the last {calendar().weeks.length} weeks</text>
+      <Show
+        when={bars().length > 0 && total() > 0}
+        fallback={<text fg={props.theme.text.muted}>No activity in this range.</text>}
+      >
+        <text fg={props.theme.categorical[0][200]} wrapMode="none" selectable={false}>
+          {top()}
+        </text>
+        <text fg={props.theme.categorical[0][200]} wrapMode="none" selectable={false}>
+          {bottom()}
+        </text>
+        <text fg={props.theme.text.muted} wrapMode="none" selectable={false}>
+          {footer()}
+        </text>
       </Show>
     </box>
   )
@@ -393,7 +405,7 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                   </text>
                 </Card>
                 <Card title="Activity" theme={props.theme}>
-                  <ActivityCalendar stats={stats} width={props.width} theme={props.theme} />
+                  <ActivityChart stats={stats} width={props.width} wide={wide()} theme={props.theme} />
                 </Card>
                 <Card title="Metrics" theme={props.theme}>
                   <box flexDirection="row" flexWrap="wrap" columnGap={2}>

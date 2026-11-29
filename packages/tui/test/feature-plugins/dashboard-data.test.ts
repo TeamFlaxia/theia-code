@@ -3,6 +3,7 @@ import type { Project } from "@opencode/schema/project"
 import { expect, test } from "bun:test"
 import {
   dashboardActivity,
+  dashboardActivityBars,
   dashboardCalendar,
   dashboardChartRows,
   dashboardModelRows,
@@ -184,6 +185,17 @@ test("calendar uses the stats range and clipped activity", () => {
   expect(calendar.weeks.length).toBe(4)
   expect(calendar.clipped).toBe(true)
   expect(dashboardCalendar(fixture({ activity: [] }), 52).weeks.length).toBeGreaterThan(0)
+})
+
+test("activity bars bucket daily steps to fit the available columns", () => {
+  const bars = dashboardActivityBars(fixture(), 5)
+  expect(bars.length).toBeGreaterThan(0)
+  expect(bars.length).toBeLessThanOrEqual(5)
+  expect(bars.every((bar) => bar.days > 0)).toBe(true)
+  expect(bars.reduce((sum, bar) => sum + bar.steps, 0)).toBe(4)
+
+  const empty = dashboardActivityBars(fixture({ activity: [] }), 5)
+  expect(empty.every((bar) => bar.steps === 0)).toBe(true)
 })
 
 type StatsInput = Parameters<OpenCodeClient["experimental"]["session"]["stats"]>[0]
