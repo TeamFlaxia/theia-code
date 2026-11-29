@@ -118,6 +118,7 @@ function migrateMode(theme: Theme, mode: Mode): ThemeDefinition {
     text: {
       base: text,
       muted: textMuted,
+      brand: mode === "dark" ? "#e8d7a3" : "#7a5c1e",
       action: {
         primary: {
           base: "$text.base",

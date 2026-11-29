@@ -50,6 +50,7 @@ function expandText(definition: TextDefinition | undefined): TextDefinition | un
     ...definition,
     muted: definition.muted ?? (definition.base ? "$text.base" : undefined),
     faint: definition.faint ?? (definition.muted || definition.base ? "$text.muted" : undefined),
+    brand: definition.brand ?? "#b89947",
     action: expandActions(definition.action, "text.action"),
     formfield: expandFormfield(definition.formfield, "text.formfield"),
     feedback: definition.feedback

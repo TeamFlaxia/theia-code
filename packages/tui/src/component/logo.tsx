@@ -58,7 +58,7 @@ export function Logo() {
       ) : dimensions().width < 70 ? (
         <>
           <For each={logo.left}>
-            {(line) => <box flexDirection="row">{renderLine(line, theme.text.muted, false)}</box>}
+            {(line) => <box flexDirection="row">{renderLine(line, theme.text.brand, false)}</box>}
           </For>
           <For each={logo.right}>
             {(line) => <box flexDirection="row">{renderLine(line, theme.text.base, true)}</box>}
@@ -68,7 +68,7 @@ export function Logo() {
         <For each={logo.left}>
           {(line, index) => (
             <box flexDirection="row" gap={logoGap}>
-              <box flexDirection="row">{renderLine(line, theme.text.muted, false)}</box>
+              <box flexDirection="row">{renderLine(line, theme.text.brand, false)}</box>
               <box flexDirection="row">{renderLine(logo.right[index()], theme.text.base, true)}</box>
             </box>
           )}

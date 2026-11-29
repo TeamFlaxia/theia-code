@@ -75,6 +75,7 @@ function migrateMode(theme: Theme, mode: Mode): ThemeDefinition {
       base: "$hue.neutral.100",
       muted: "$hue.neutral.200",
       faint: "$hue.neutral.300",
+      brand: mode === "dark" ? "#e8d7a3" : "#7a5c1e",
       action: {
         primary: {
           base: "$text.base",
