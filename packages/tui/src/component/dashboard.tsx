@@ -161,6 +161,7 @@ function SessionStatusPanel(props: {
   count: number
   subCount: number
   hint: string
+  grow: boolean
   theme: ResolvedTheme
   onClick?: () => void
 }) {
@@ -170,7 +171,7 @@ function SessionStatusPanel(props: {
     <box
       flexDirection="column"
       gap={1}
-      flexGrow={1}
+      flexGrow={props.grow ? 1 : 0}
       minWidth={0}
       paddingLeft={1}
       paddingRight={1}
@@ -233,6 +234,8 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
   const { t } = useI18n()
   const [hoveredModel, setHoveredModel] = createSignal<string>()
   const wide = () => props.width >= 100
+  // Japanese labels are wider; stack the panels until each column has room for the full text.
+  const panelDirection = () => ((wide() ? props.width / 2 : props.width) >= 66 ? "row" : "column")
   const modelShades = createMemo(() =>
     props.theme.categorical.map((scale) => tint(props.theme.background.base, scale[200], 0.9)),
   )
@@ -503,12 +506,13 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                     )}
                   </Show>
                 </Card>
-                <box flexDirection="row" gap={1}>
+                <box flexDirection={panelDirection()} gap={1}>
                   <SessionStatusPanel
                     title={t("Active sessions")}
                     count={props.activeSessions.length}
                     subCount={subagentCount(props.activeSessions)}
                     hint={t("running now ↗")}
+                    grow={panelDirection() === "row"}
                     theme={props.theme}
                     onClick={() => props.onOpenSessionList?.("active")}
                   />
@@ -517,6 +521,7 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                     count={props.idleSessions.length}
                     subCount={subagentCount(props.idleSessions)}
                     hint={t("open in tabs ↗")}
+                    grow={panelDirection() === "row"}
                     theme={props.theme}
                     onClick={() => props.onOpenSessionList?.("idle")}
                   />
@@ -525,6 +530,7 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                     count={props.closedSessions.length}
                     subCount={subagentCount(props.closedSessions)}
                     hint={t("not in tabs ↗")}
+                    grow={panelDirection() === "row"}
                     theme={props.theme}
                     onClick={() => props.onOpenSessionList?.("closed")}
                   />
