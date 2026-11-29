@@ -9,6 +9,7 @@ import { useClient } from "../context/client"
 import { useData } from "../context/data"
 import { useLocation } from "../context/location"
 import { useTheme } from "../context/theme"
+import { useI18n } from "../i18n"
 import { useSessionTabs } from "../context/session-tabs"
 import {
   dashboardActivityBars,
@@ -81,6 +82,7 @@ function HeroDigits(props: { value: string; width: number; theme: ResolvedTheme 
 }
 
 function ActivityChart(props: { stats: SessionStatsInfo; width: number; wide: boolean; theme: ResolvedTheme }) {
+  const { t } = useI18n()
   const columns = () => Math.max(1, Math.floor((props.wide ? props.width / 2 : props.width) - 6))
   const bars = createMemo(() => dashboardActivityBars(props.stats, columns()))
   const peak = createMemo(() => Math.max(1, ...bars().map((bar) => bar.steps)))
@@ -105,13 +107,13 @@ function ActivityChart(props: { stats: SessionStatsInfo; width: number; wide: bo
   const footer = createMemo(() => {
     const first = bars()[0]
     const last = bars().at(-1)
-    if (!first || !last) return "No activity in this range."
+    if (!first || !last) return t("No activity in this range.")
     const perBar = first.days
     return [
       `${label(first.date)} – ${label(last.date)}`,
-      `peak ${peak()} steps`,
-      `avg ${Math.round(total() / bars().length)}`,
-      ...(perBar > 1 ? [`${perBar}d/bar`] : []),
+      t("peak {{peak}} steps", { peak: peak() }),
+      t("avg {{avg}}", { avg: Math.round(total() / bars().length) }),
+      ...(perBar > 1 ? [t("{{days}}d/bar", { days: perBar })] : []),
     ].join(" · ")
   })
 
@@ -119,7 +121,7 @@ function ActivityChart(props: { stats: SessionStatsInfo; width: number; wide: bo
     <box>
       <Show
         when={bars().length > 0 && total() > 0}
-        fallback={<text fg={props.theme.text.muted}>No activity in this range.</text>}
+        fallback={<text fg={props.theme.text.muted}>{t("No activity in this range.")}</text>}
       >
         <text fg={props.theme.categorical[0][200]} wrapMode="none" selectable={false}>
           {top()}
@@ -162,6 +164,7 @@ function SessionStatusPanel(props: {
   theme: ResolvedTheme
   onClick?: () => void
 }) {
+  const { t } = useI18n()
   const [hovered, setHovered] = createSignal(false)
   return (
     <box
@@ -188,11 +191,11 @@ function SessionStatusPanel(props: {
           {String(props.count)}
         </text>
         <text fg={props.theme.text.muted} wrapMode="none">
-          sessions
+          {t("Sessions")}
         </text>
       </box>
       <text fg={props.theme.text.muted} wrapMode="none">
-        {`main ${props.count - props.subCount} · sub ${props.subCount}`}
+        {t("main {{main}} · sub {{sub}}", { main: props.count - props.subCount, sub: props.subCount })}
       </text>
       <text fg={props.theme.text.faint} wrapMode="none">
         {props.hint}
@@ -227,6 +230,7 @@ export type ProjectDashboardViewProps = {
 
 /** Presentational dashboard. All data arrives through props so the storybook renders the real UI. */
 export function ProjectDashboardView(props: ProjectDashboardViewProps) {
+  const { t } = useI18n()
   const [hoveredModel, setHoveredModel] = createSignal<string>()
   const wide = () => props.width >= 100
   const modelShades = createMemo(() =>
@@ -241,14 +245,14 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
   const totals = createMemo(() => (props.stats ? dashboardTotals(props.stats) : undefined))
   const models = createMemo(() => (props.stats ? dashboardModelRows(props.stats).slice(0, 5) : []))
   const projectName = (value: { canonical: string; name?: string }) => value.name ?? path.basename(value.canonical)
-  const folderName = () => (props.currentProject ? projectName(props.currentProject) : "This folder")
+  const folderName = () => (props.currentProject ? projectName(props.currentProject) : t("This folder"))
   // The header reserves room for the range chips and refresh hint, so the name is shortened to keep one line.
   const displayName = createMemo(() => {
     if (!props.project) return folderName()
     const found = props.projects?.find((item) => item.id === props.project)
     if (found) return projectName(found)
     if (props.currentProject?.id === props.project) return folderName()
-    return "Project"
+    return t("Project")
   })
   const shortName = createMemo(() => Locale.truncateMiddle(displayName(), Math.max(6, props.width - 52)))
   const selectFolder = () => {
@@ -259,19 +263,19 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
     const value = totals()
     if (!value) return []
     return [
-      { label: "subagents", value: formatTokens(value.subagents) },
-      { label: "prompts", value: formatTokens(value.prompts) },
-      { label: "steps", value: formatTokens(value.steps) },
-      { label: "active days", value: formatTokens(value.activeDays) },
-      { label: "streak", value: `${value.streak} days` },
-      { label: "tool calls", value: formatTokens(value.toolCalls) },
+      { label: t("Subagents"), value: formatTokens(value.subagents) },
+      { label: t("prompts"), value: formatTokens(value.prompts) },
+      { label: t("steps"), value: formatTokens(value.steps) },
+      { label: t("active days"), value: formatTokens(value.activeDays) },
+      { label: t("streak"), value: t("{{count}} days", { count: value.streak }) },
+      { label: t("tool calls"), value: formatTokens(value.toolCalls) },
     ]
   })
   const rangeLabels: Record<DashboardRange, string> = {
     "7d": "7d",
     "30d": "30d",
     "90d": "90d",
-    all: "All",
+    all: t("All"),
   }
   const subagentCount = (sessions: readonly SessionInfo[]) =>
     sessions.filter((session) => session.parentID !== undefined).length
@@ -317,7 +321,7 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
           onMouseUp={() => props.onProjectChange?.(undefined)}
         >
           <text fg={props.project ? props.theme.text.muted : props.theme.text.action.primary.selected} wrapMode="none">
-            {" All projects "}
+            {` ${t("All projects")} `}
           </text>
         </box>
         <text fg={props.theme.text.muted} wrapMode="none" onMouseUp={props.onOpenProjectPicker}>
@@ -352,7 +356,7 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
         )}
       </For>
       <text fg={props.theme.text.action.secondary.base} onMouseUp={props.onRefresh}>
-        {props.loading ? " refreshing…" : " r refresh "}
+        {props.loading ? ` ${t("refreshing…")}` : ` r ${t("refresh")} `}
       </text>
     </box>
   )
@@ -372,17 +376,17 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
       <Show when={props.error} fallback={<box flexGrow={1} minHeight={0} />}>
         {(error) => (
           <box flexGrow={1} minHeight={0} alignItems="center" justifyContent="center" flexDirection="column" gap={1}>
-            <text fg={props.theme.text.feedback.error.base}>Could not load project statistics.</text>
+            <text fg={props.theme.text.feedback.error.base}>{t("Could not load project statistics.")}</text>
             <text fg={props.theme.text.feedback.error.muted}>{String(error())}</text>
             <text fg={props.theme.text.action.primary.base} onMouseUp={props.onRefresh}>
-              retry
+              {t("retry")}
             </text>
           </box>
         )}
       </Show>
       <Show when={!props.error && props.loading}>
         <box flexGrow={1} minHeight={0} alignItems="center" justifyContent="center">
-          <text fg={props.theme.text.feedback.info.base}>Reading project activity…</text>
+          <text fg={props.theme.text.feedback.info.base}>{t("Reading project activity…")}</text>
         </box>
       </Show>
       <Show when={!props.error && !props.loading && props.stats && totals() ? props.stats : undefined} keyed>
@@ -390,24 +394,25 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
           <scrollbox flexGrow={1} minHeight={0}>
             <box flexDirection={wide() ? "row" : "column"} gap={2}>
               <box flexDirection="column" gap={1} flexGrow={1} minWidth={0}>
-                <Card title="Overview" theme={props.theme}>
+                <Card title={t("Overview")} theme={props.theme}>
                   <box flexDirection="column" alignItems={wide() ? "flex-start" : "center"}>
                     <HeroDigits
                       value={formatTokens(totals()!.tokens)}
                       width={wide() ? 44 : Math.max(12, props.width - 8)}
                       theme={props.theme}
                     />
-                    <text fg={props.theme.text.muted}>TOKENS</text>
+                    <text fg={props.theme.text.muted}>{t("TOKENS")}</text>
                   </box>
                   <text fg={props.theme.text.base}>
-                    {formatCost(totals()!.cost)} · {formatTokens(totals()!.sessions)} sessions ·{" "}
-                    {formatTokens(totals()!.prompts)} prompts · {formatTokens(totals()!.steps)} steps
+                    {formatCost(totals()!.cost)} · {t("{{count}} sessions", { count: formatTokens(totals()!.sessions) })} ·{" "}
+                    {t("{{count}} prompts", { count: formatTokens(totals()!.prompts) })} ·{" "}
+                    {t("{{count}} steps", { count: formatTokens(totals()!.steps) })}
                   </text>
                 </Card>
-                <Card title="Activity" theme={props.theme}>
+                <Card title={t("Activity")} theme={props.theme}>
                   <ActivityChart stats={stats} width={props.width} wide={wide()} theme={props.theme} />
                 </Card>
-                <Card title="Metrics" theme={props.theme}>
+                <Card title={t("Metrics")} theme={props.theme}>
                   <box flexDirection="row" flexWrap="wrap" columnGap={2}>
                     <For each={metrics()}>
                       {(metric) => (
@@ -420,10 +425,10 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                 </Card>
               </box>
               <box flexDirection="column" gap={1} flexGrow={1} minWidth={0}>
-                <Card title="Models" theme={props.theme}>
+                <Card title={t("Models")} theme={props.theme}>
                   <Show
                     when={models().length > 0}
-                    fallback={<text fg={props.theme.text.muted}>No model usage in this range.</text>}
+                    fallback={<text fg={props.theme.text.muted}>{t("No model usage in this range.")}</text>}
                   >
                     <box flexDirection="column" gap={1}>
                       <For each={models()}>
@@ -486,7 +491,7 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                     fallback={
                       <Show when={props.showChart !== false}>
                         <text fg={props.theme.text.faint} wrapMode="none" selectable={false}>
-                          {`0 ${"─".repeat(Math.max(1, barWidth()))} 100% · ${formatTokens(totals()!.tokens)} tokens`}
+                          {`0 ${"─".repeat(Math.max(1, barWidth()))} 100% · ${t("{{count}} tokens", { count: formatTokens(totals()!.tokens) })}`}
                         </text>
                       </Show>
                     }
@@ -500,33 +505,33 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                 </Card>
                 <box flexDirection="row" gap={1}>
                   <SessionStatusPanel
-                    title="Active sessions"
+                    title={t("Active sessions")}
                     count={props.activeSessions.length}
                     subCount={subagentCount(props.activeSessions)}
-                    hint="running now ↗"
+                    hint={t("running now ↗")}
                     theme={props.theme}
                     onClick={() => props.onOpenSessionList?.("active")}
                   />
                   <SessionStatusPanel
-                    title="Idle sessions"
+                    title={t("Idle sessions")}
                     count={props.idleSessions.length}
                     subCount={subagentCount(props.idleSessions)}
-                    hint="open in tabs ↗"
+                    hint={t("open in tabs ↗")}
                     theme={props.theme}
                     onClick={() => props.onOpenSessionList?.("idle")}
                   />
                   <SessionStatusPanel
-                    title="Closed sessions"
+                    title={t("Closed sessions")}
                     count={props.closedSessions.length}
                     subCount={subagentCount(props.closedSessions)}
-                    hint="not in tabs ↗"
+                    hint={t("not in tabs ↗")}
                     theme={props.theme}
                     onClick={() => props.onOpenSessionList?.("closed")}
                   />
                 </box>
                 <Show when={totals()!.tokens === 0 && props.sessions.length === 0}>
                   <text fg={props.theme.text.feedback.info.muted}>
-                    No activity in this range. Start a session or pick a longer range.
+                    {t("No activity in this range. Start a session or pick a longer range.")}
                   </text>
                 </Show>
               </box>
@@ -540,6 +545,7 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
 
 /** Container: loads projects, stats and recent sessions for the selected range and project. */
 export function ProjectDashboard(props: { onOpenSession?: (sessionID: string) => void; onClose?: () => void }) {
+  const { t } = useI18n()
   const client = useClient()
   const theme = useTheme()
   const dimensions = useTerminalDimensions()
@@ -603,9 +609,9 @@ export function ProjectDashboard(props: { onOpenSession?: (sessionID: string) =>
   const openSessionList = (kind: "active" | "idle" | "closed") => {
     setSessionListOpen(true)
     const titles = {
-      active: "Active sessions",
-      idle: "Idle sessions",
-      closed: "Closed sessions",
+      active: t("Active sessions"),
+      idle: t("Idle sessions"),
+      closed: t("Closed sessions"),
     }
     const groups = {
       active: activeSessions(),
@@ -618,11 +624,11 @@ export function ProjectDashboard(props: { onOpenSession?: (sessionID: string) =>
         <DialogSelect
           title={titles[kind]}
           options={list.map((session) => ({
-            title: session.title ?? "(untitled)",
+            title: session.title ?? t("(untitled)"),
             value: session.id,
             description: path.basename(session.location.directory),
             footer: formatCost(session.cost),
-            category: session.parentID === undefined ? "Main sessions" : "Subagents",
+            category: session.parentID === undefined ? t("Main sessions") : t("Subagents"),
           }))}
           onCancel={() => dialog.clear()}
           onSelect={(option) => {
@@ -631,7 +637,11 @@ export function ProjectDashboard(props: { onOpenSession?: (sessionID: string) =>
           }}
           emptyView={
             <text fg={theme.text.muted}>
-              {`No ${kind} sessions.`}
+              {kind === "active"
+                ? t("No active sessions.")
+                : kind === "idle"
+                  ? t("No idle sessions.")
+                  : t("No closed sessions.")}
             </text>
           }
         />

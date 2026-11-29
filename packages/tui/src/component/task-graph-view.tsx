@@ -425,7 +425,7 @@ export function TaskGraphView(props: {
           task.selectSession(option.value)
         }}
         onCancel={() => dialog.clear()}
-        emptyView={<text fg={theme.text.muted}>{t("No sessions available.")}</text>}
+        emptyView={<text fg={theme.text.muted}>{t("No sessions available")}</text>}
       />
     ))
   }
@@ -944,7 +944,7 @@ export function TaskGraphView(props: {
             { key: "↑/↓", label: t("select") },
             { key: "tab", label: t("pane") },
             { key: "space", label: t("actions") },
-            { key: "p", label: t("switch session") },
+            { key: "p", label: t("Switch session") },
             { key: "o", label: t("vcs") },
             { key: "r", label: t("refresh") },
             { key: "q", label: t("close") },

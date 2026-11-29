@@ -1332,6 +1332,53 @@ const ja: Record<string, string> = {
     "クリップボードへの書き込みに失敗しました。再試行するか、クラッシュを手動で報告してください。",
   "Copy the report and open a GitHub issue to help us fix this.":
     "レポートをコピーして GitHub Issue を開くと、修正の助けになります。",
+
+  // Project dashboard
+  "All projects": "すべてのプロジェクト",
+  "refreshing…": "更新中…",
+  "This folder": "このフォルダ",
+  Overview: "概要",
+  Activity: "アクティビティ",
+  Metrics: "メトリクス",
+  Models: "モデル",
+  "No activity in this range.": "この期間にアクティビティはありません。",
+  "peak {{peak}} steps": "ピーク {{peak}} ステップ",
+  "avg {{avg}}": "平均 {{avg}}",
+  "{{days}}d/bar": "{{days}}日/棒",
+  "main {{main}} · sub {{sub}}": "メイン {{main}} · サブ {{sub}}",
+  "Active sessions": "実行中のセッション",
+  "Idle sessions": "待機中のセッション",
+  "Closed sessions": "閉じたセッション",
+  "running now ↗": "実行中 ↗",
+  "open in tabs ↗": "タブで開いている ↗",
+  "not in tabs ↗": "タブで開いていない ↗",
+  "No active sessions.": "実行中のセッションはありません。",
+  "No idle sessions.": "待機中のセッションはありません。",
+  "No closed sessions.": "閉じたセッションはありません。",
+  "Main sessions": "メインセッション",
+  "(untitled)": "(無題)",
+  subagents: "サブエージェント",
+  prompts: "プロンプト",
+  steps: "ステップ",
+  "active days": "アクティブ日数",
+  streak: "連続日数",
+  "tool calls": "ツール呼び出し",
+  "{{count}} days": "{{count}}日",
+  "{{count}} sessions": "{{count}} セッション",
+  "{{count}} prompts": "{{count}} プロンプト",
+  "{{count}} steps": "{{count}} ステップ",
+  "{{count}} tokens": "{{count}} トークン",
+  "No model usage in this range.": "この期間にモデルの使用はありません。",
+  "No sessions yet in this project.": "このプロジェクトにはまだセッションがありません。",
+  "No activity in this range. Start a session or pick a longer range.":
+    "この期間にアクティビティはありません。セッションを開始するか、期間を長くしてください。",
+  "Could not load project statistics.": "プロジェクト統計を読み込めませんでした。",
+  "Reading project activity…": "プロジェクトのアクティビティを読み込み中…",
+
+  // Task graph session switcher
+  "Switch task graph session": "タスクグラフのセッションを切り替え",
+  "no session": "セッションなし",
+  "No sessions available.": "セッションがありません",
 }
 
 const Context = createContext<TuiI18n>({
