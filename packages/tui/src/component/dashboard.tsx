@@ -102,10 +102,17 @@ function ActivityChart(props: { stats: SessionStatsInfo; width: number; wide: bo
     ticks().map((_, index) => {
       const threshold = rows - index
       return levels()
-        .map((level, column) =>
-          level >= threshold ? "█" : index === rows - 1 && levels()[column] === 0 ? "▁" : " ",
-        )
-        .join("")
+        .map((level, column) => {
+          if (level >= threshold) return { text: "█", bar: true }
+          if (index === rows - 1 && level === 0) return { text: "▁", bar: true }
+          return { text: "·", bar: false }
+        })
+        .reduce<Array<{ text: string; bar: boolean }>>((segments, cell) => {
+          const last = segments.at(-1)
+          if (last && last.bar === cell.bar) last.text += cell.text
+          else segments.push({ text: cell.text, bar: cell.bar })
+          return segments
+        }, [])
     }),
   )
   const formatter = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
@@ -130,10 +137,20 @@ function ActivityChart(props: { stats: SessionStatsInfo; width: number; wide: bo
         fallback={<text fg={props.theme.text.muted}>{t("No activity in this range.")}</text>}
       >
         <For each={chartRows()}>
-          {(line, index) => (
+          {(segments, index) => (
             <text wrapMode="none" selectable={false}>
               <span style={{ fg: props.theme.text.muted }}>{gutter(ticks()[index()])}</span>
-              <span style={{ fg: props.theme.categorical[0][200] }}>{line}</span>
+              <For each={segments}>
+                {(segment) => (
+                  <span
+                    style={{
+                      fg: segment.bar ? props.theme.categorical[0][200] : props.theme.text.faint,
+                    }}
+                  >
+                    {segment.text}
+                  </span>
+                )}
+              </For>
             </text>
           )}
         </For>
