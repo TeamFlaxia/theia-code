@@ -63,6 +63,8 @@ type ViewProps = Omit<ProjectDashboardViewProps, "theme">
 function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
   return {
     sessions: [],
+    activeSessions: [],
+    idleSessions: [],
     range: "30d",
     width: 120,
     loading: false,
@@ -70,7 +72,7 @@ function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
     currentProject: folder,
     onRangeChange: () => {},
     onRefresh: () => {},
-    onOpenSession: () => {},
+    onOpenSessionList: () => {},
     ...overrides,
   }
 }

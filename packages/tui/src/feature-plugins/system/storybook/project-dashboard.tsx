@@ -274,6 +274,8 @@ function ProjectDashboardStory(props: { context: Plugin.Context }) {
         theme={theme}
         stats={stats()}
         sessions={sessions()}
+        activeSessions={sessions().slice(0, 2)}
+        idleSessions={sessions().slice(2)}
         range={range()}
         width={wide() ? 120 : 76}
         loading={mode() === "loading"}
@@ -289,7 +291,7 @@ function ProjectDashboardStory(props: { context: Plugin.Context }) {
           setMessage(`range ${value}`)
         }}
         onRefresh={() => setMessage("refreshed fixture data (no network)")}
-        onOpenSession={(sessionID) => setMessage(`opened ${sessionID}`)}
+        onOpenSessionList={(kind) => setMessage(`opened ${kind} sessions`)}
         onProjectChange={(value) => {
           setProject(value)
           setMessage(`project ${projectLabel(value)}`)
@@ -353,7 +355,6 @@ function ProjectDashboardStory(props: { context: Plugin.Context }) {
           { shortcut: "e", label: "empty" },
           { shortcut: "x", label: "error" },
           { shortcut: "w", label: "narrow/wide" },
-          { shortcut: "↑/↓/enter", label: "sessions" },
           { shortcut: "r", label: "refresh" },
           { shortcut: "shift+r", label: "reset" },
           { shortcut: "esc", label: "back" },

@@ -1,12 +1,12 @@
 import type { SessionInfo, SessionStatsInfo } from "@opencode/client"
 import type { Project } from "@opencode/schema/project"
-import { TokenUsage } from "@opencode/schema/token-usage"
 import type { ResolvedTheme } from "@opencode/theme/tui"
 import { TextAttributes } from "@opentui/core"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import path from "path"
 import { createMemo, createResource, createSignal, For, Show, type JSX } from "solid-js"
 import { useClient } from "../context/client"
+import { useData } from "../context/data"
 import { useLocation } from "../context/location"
 import { useTheme } from "../context/theme"
 import {
@@ -24,6 +24,7 @@ import {
   type DashboardRange,
 } from "../feature-plugins/system/dashboard-data"
 import { useDialog } from "../ui/dialog"
+import { DialogSelect } from "../ui/dialog-select"
 import { tint } from "../theme/color"
 import { Locale } from "../util/locale"
 import { DialogProject } from "./dialog-project"
@@ -140,73 +141,44 @@ function Card(props: { title: string; theme: ResolvedTheme; children: JSX.Elemen
   )
 }
 
-function formatUpdated(timestamp: number) {
-  const minutes = Math.floor(Math.max(0, Date.now() - timestamp) / 60_000)
-  if (minutes < 1) return "now"
-  if (minutes < 60) return `${minutes}m ago`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  const days = Math.floor(hours / 24)
-  if (days < 7) return `${days}d ago`
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(timestamp)
-}
-
-type ModelRow = ReturnType<typeof dashboardModelRows>[number]
-
-/** Horizontal bar chart of token share, kept compact enough for narrow panes. */
-function TokenUsageChart(props: {
-  models: readonly ModelRow[]
-  total: number
-  width: number
+function SessionStatusPanel(props: {
+  title: string
+  count: number
   theme: ResolvedTheme
+  onClick?: () => void
 }) {
-  const barWidth = () => {
-    const reserved = 16 + 10 + 6 + 4
-    return Math.max(4, Math.min(24, props.width - 8 - reserved))
-  }
-  const shades = createMemo(() =>
-    props.theme.categorical.map((scale) => tint(props.theme.background.base, scale[200], 0.9)),
-  )
-  const rows = createMemo(() =>
-    props.models.slice(0, 5).map((model, index) => {
-      const share = props.total > 0 ? model.tokens / props.total : 0
-      const filled = Math.min(barWidth(), Math.max(0, Math.round(share * barWidth())))
-      return {
-        model,
-        filled,
-        color: shades()[index % shades().length],
-      }
-    }),
-  )
-
+  const [hovered, setHovered] = createSignal(false)
   return (
-    <box flexDirection="column" gap={1}>
-      <Show
-        when={rows().length > 0 && props.total > 0}
-        fallback={<text fg={props.theme.text.muted}>No token usage in this range.</text>}
-      >
-        <For each={rows()}>
-          {(row) => (
-            <box flexDirection="row" gap={1}>
-              <text fg={props.theme.text.muted} wrapMode="none" truncate flexGrow={1} minWidth={0}>
-                {row.model.modelID}
-              </text>
-              <text fg={row.color} wrapMode="none" selectable={false}>
-                {"█".repeat(row.filled) + "░".repeat(barWidth() - row.filled)}
-              </text>
-              <text fg={props.theme.text.base} wrapMode="none">
-                {row.model.tokensLabel.padStart(8)}
-              </text>
-              <text fg={props.theme.text.action.primary.base} wrapMode="none">
-                {formatPercent(row.model.tokens, props.total).padStart(4)}
-              </text>
-            </box>
-          )}
-        </For>
-        <text fg={props.theme.text.faint}>
-          {`0 ${"─".repeat(Math.max(1, barWidth()))} 100% · ${formatTokens(props.total)} tokens`}
+    <box
+      flexDirection="column"
+      gap={1}
+      flexGrow={1}
+      minWidth={0}
+      paddingLeft={1}
+      paddingRight={1}
+      paddingTop={1}
+      paddingBottom={1}
+      backgroundColor={
+        hovered() ? props.theme.background.action.primary.focused : props.theme.background.raised.base
+      }
+      onMouseOver={() => setHovered(true)}
+      onMouseOut={() => setHovered(false)}
+      onMouseUp={props.onClick}
+    >
+      <text fg={props.theme.text.muted} attributes={TextAttributes.BOLD} wrapMode="none">
+        {props.title.toUpperCase()}
+      </text>
+      <box flexDirection="row" gap={1} alignItems="flex-end">
+        <text fg={props.theme.text.base} attributes={TextAttributes.BOLD} wrapMode="none">
+          {String(props.count)}
         </text>
-      </Show>
+        <text fg={props.theme.text.muted} wrapMode="none">
+          sessions
+        </text>
+      </box>
+      <text fg={props.theme.text.faint} wrapMode="none">
+        open list ↗
+      </text>
     </box>
   )
 }
@@ -215,6 +187,8 @@ export type ProjectDashboardViewProps = {
   theme: ResolvedTheme
   stats?: SessionStatsInfo
   sessions: readonly SessionInfo[]
+  activeSessions: readonly SessionInfo[]
+  idleSessions: readonly SessionInfo[]
   range: DashboardRange
   width: number
   loading: boolean
@@ -226,7 +200,7 @@ export type ProjectDashboardViewProps = {
   showChart?: boolean
   onRangeChange: (range: DashboardRange) => void
   onRefresh: () => void
-  onOpenSession: (sessionID: string) => void
+  onOpenSessionList?: (kind: "active" | "idle") => void
   onProjectChange?: (project: Project.ID | undefined) => void
   onOpenProjectPicker?: () => void
   onClose?: () => void
@@ -234,8 +208,17 @@ export type ProjectDashboardViewProps = {
 
 /** Presentational dashboard. All data arrives through props so the storybook renders the real UI. */
 export function ProjectDashboardView(props: ProjectDashboardViewProps) {
-  const [selected, setSelected] = createSignal(0)
+  const [hoveredModel, setHoveredModel] = createSignal<string>()
   const wide = () => props.width >= 100
+  const modelShades = createMemo(() =>
+    props.theme.categorical.map((scale) => tint(props.theme.background.base, scale[200], 0.9)),
+  )
+  // In wide mode the MODELS card occupies roughly half the pane; keep room for the name and the numeric columns.
+  const barWidth = () => {
+    const reserved = 8 + 10 + 5 + 4 + 16
+    const available = wide() ? Math.floor(props.width / 2) : props.width
+    return Math.max(4, Math.min(24, available - 8 - reserved))
+  }
   const totals = createMemo(() => (props.stats ? dashboardTotals(props.stats) : undefined))
   const models = createMemo(() => (props.stats ? dashboardModelRows(props.stats).slice(0, 5) : []))
   const projectName = (value: { canonical: string; name?: string }) => value.name ?? path.basename(value.canonical)
@@ -271,11 +254,6 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
     "90d": "90d",
     all: "All",
   }
-  const openSelected = () => {
-    const session = props.sessions[selected()]
-    if (session) props.onOpenSession(session.id)
-  }
-
   useKeyboard((event) => {
     if (props.pickerOpen) return
     if (event.ctrl || event.meta || event.option || event.super || event.hyper || event.shift) return
@@ -305,21 +283,6 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
       handled()
       props.onRefresh()
       return
-    }
-    if (props.sessions.length === 0) return
-    if (event.name === "up") {
-      handled()
-      setSelected((index) => (index + props.sessions.length - 1) % props.sessions.length)
-      return
-    }
-    if (event.name === "down") {
-      handled()
-      setSelected((index) => (index + 1) % props.sessions.length)
-      return
-    }
-    if (event.name === "return") {
-      handled()
-      openSelected()
     }
   })
 
@@ -443,90 +406,91 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                   >
                     <box flexDirection="column" gap={1}>
                       <For each={models()}>
-                        {(model) => (
-                          <box flexDirection="column">
-                            <Show when={wide()}>
-                              <text fg={props.theme.text.muted} wrapMode="none">
-                                {model.providerID}
-                              </text>
-                            </Show>
-                            <box flexDirection="row" gap={1} alignItems="flex-start">
-                              <text fg={props.theme.text.base} wrapMode="none" truncate flexGrow={1} minWidth={0}>
-                                {wide()
-                                  ? model.variant
-                                    ? `${model.modelID} (${model.variant})`
-                                    : model.modelID
-                                  : Locale.truncateMiddle(
-                                      `${model.providerID}/${model.modelID}${model.variant ? ` (${model.variant})` : ""}`,
-                                      Math.max(14, Math.floor(props.width * 0.3)),
-                                    )}
-                              </text>
-                              <text fg={props.theme.text.base} wrapMode="none">
-                                {model.tokensLabel.padStart(8)}
-                              </text>
-                              <text fg={props.theme.text.base} wrapMode="none">
-                                {model.costLabel.padStart(10)}
-                              </text>
-                              <text fg={props.theme.text.action.primary.base} wrapMode="none">
-                                {formatPercent(model.tokens, totals()!.tokens).padStart(5)}
-                              </text>
+                        {(model, index) => {
+                          const filled = () => {
+                            const width = barWidth()
+                            const share = totals()!.tokens > 0 ? model.tokens / totals()!.tokens : 0
+                            return Math.min(width, Math.max(0, Math.round(share * width)))
+                          }
+                          return (
+                            <box flexDirection="column">
+                              <Show when={wide()}>
+                                <text fg={props.theme.text.muted} wrapMode="none">
+                                  {model.providerID}
+                                </text>
+                              </Show>
+                              <box flexDirection="row" gap={1} alignItems="flex-start">
+                                <text
+                                  fg={props.theme.text.base}
+                                  wrapMode="none"
+                                  truncate
+                                  flexGrow={1}
+                                  minWidth={0}
+                                  onMouseOver={() => setHoveredModel(model.label)}
+                                  onMouseOut={() => setHoveredModel(undefined)}
+                                >
+                                  {wide()
+                                    ? model.variant
+                                      ? `${model.modelID} (${model.variant})`
+                                      : model.modelID
+                                    : Locale.truncateMiddle(model.label, Math.max(14, Math.floor(props.width * 0.3)))}
+                                </text>
+                                <Show when={props.showChart !== false}>
+                                  <text
+                                    fg={modelShades()[index() % modelShades().length]}
+                                    wrapMode="none"
+                                    selectable={false}
+                                  >
+                                    {"█".repeat(filled()) + "░".repeat(barWidth() - filled())}
+                                  </text>
+                                </Show>
+                                <text fg={props.theme.text.base} wrapMode="none">
+                                  {model.tokensLabel.padStart(8)}
+                                </text>
+                                <text fg={props.theme.text.base} wrapMode="none">
+                                  {model.costLabel.padStart(10)}
+                                </text>
+                                <text fg={props.theme.text.action.primary.base} wrapMode="none">
+                                  {formatPercent(model.tokens, totals()!.tokens).padStart(5)}
+                                </text>
+                              </box>
                             </box>
-                          </box>
-                        )}
+                          )
+                        }}
                       </For>
                     </box>
                   </Show>
-                </Card>
-                <Show when={props.showChart !== false}>
-                  <Card title="Token usage" theme={props.theme}>
-                    <TokenUsageChart
-                      models={models()}
-                      total={totals()!.tokens}
-                      width={wide() ? Math.floor(props.width / 2) : props.width}
-                      theme={props.theme}
-                    />
-                  </Card>
-                </Show>
-                <Card title="Recent sessions" theme={props.theme}>
                   <Show
-                    when={props.sessions.length > 0}
-                    fallback={<text fg={props.theme.text.muted}>No sessions yet in this project.</text>}
+                    when={hoveredModel()}
+                    fallback={
+                      <Show when={props.showChart !== false}>
+                        <text fg={props.theme.text.faint} wrapMode="none" selectable={false}>
+                          {`0 ${"─".repeat(Math.max(1, barWidth()))} 100% · ${formatTokens(totals()!.tokens)} tokens`}
+                        </text>
+                      </Show>
+                    }
                   >
-                    <For each={props.sessions.slice(0, 8)}>
-                      {(session, index) => (
-                        <box
-                          flexDirection="row"
-                          gap={1}
-                          backgroundColor={
-                            selected() === index()
-                              ? props.theme.background.action.primary.focused
-                              : props.theme.background.raised.high
-                          }
-                          onMouseUp={() => {
-                            setSelected(index())
-                            props.onOpenSession(session.id)
-                          }}
-                        >
-                          <text fg={props.theme.text.action.primary.base} wrapMode="none">
-                            {selected() === index() ? "›" : " "}
-                          </text>
-                          <text fg={props.theme.text.base} wrapMode="none" truncate flexGrow={1} minWidth={0}>
-                            {session.title ?? "(untitled)"}
-                          </text>
-                          <text fg={props.theme.text.muted} wrapMode="none">
-                            {path.basename(session.location.directory)}
-                          </text>
-                          <text fg={props.theme.text.muted} wrapMode="none">
-                            {formatCost(session.cost)} · {formatTokens(TokenUsage.total(session.tokens))}
-                          </text>
-                          <text fg={props.theme.text.muted} wrapMode="none">
-                            {formatUpdated(session.time.updated)}
-                          </text>
-                        </box>
-                      )}
-                    </For>
+                    {(name) => (
+                      <text fg={props.theme.text.muted} wrapMode="none" selectable={false}>
+                        {`↳ ${name()}`}
+                      </text>
+                    )}
                   </Show>
                 </Card>
+                <box flexDirection="row" gap={1}>
+                  <SessionStatusPanel
+                    title="Active sessions"
+                    count={props.activeSessions.length}
+                    theme={props.theme}
+                    onClick={() => props.onOpenSessionList?.("active")}
+                  />
+                  <SessionStatusPanel
+                    title="Idle sessions"
+                    count={props.idleSessions.length}
+                    theme={props.theme}
+                    onClick={() => props.onOpenSessionList?.("idle")}
+                  />
+                </box>
                 <Show when={totals()!.tokens === 0 && props.sessions.length === 0}>
                   <text fg={props.theme.text.feedback.info.muted}>
                     No activity in this range. Start a session or pick a longer range.
@@ -548,9 +512,11 @@ export function ProjectDashboard(props: { onOpenSession?: (sessionID: string) =>
   const dimensions = useTerminalDimensions()
   const location = useLocation()
   const dialog = useDialog()
+  const data = useData()
   const [range, setRange] = createSignal<DashboardRange>(defaultDashboardRange)
   const [project, setProject] = createSignal<Project.ID | undefined>(undefined)
   const [pickerOpen, setPickerOpen] = createSignal(false)
+  const [sessionListOpen, setSessionListOpen] = createSignal(false)
   const [refresh, setRefresh] = createSignal(0)
   const [projects] = createResource(() => dashboardProjects(client.api))
   const [stats, { refetch: refetchStats }] = createResource(
@@ -559,8 +525,13 @@ export function ProjectDashboard(props: { onOpenSession?: (sessionID: string) =>
   )
   const [sessions, { refetch: refetchSessions }] = createResource(
     () => ({ project: project(), refresh: refresh() }),
-    ({ project }) => loadRecentSessions(client.api, 8, project),
+    ({ project }) => loadRecentSessions(client.api, 100, project),
   )
+  const isRunning = (session: SessionInfo) =>
+    data.session.status(session.id) === "running" ||
+    (session.time.busy !== undefined && (session.time.idle === undefined || session.time.busy > session.time.idle))
+  const activeSessions = createMemo(() => (sessions() ?? []).filter(isRunning))
+  const idleSessions = createMemo(() => (sessions() ?? []).filter((session) => !isRunning(session)))
   const refreshAll = () => {
     setRefresh((value) => value + 1)
     void refetchStats()
@@ -588,12 +559,43 @@ export function ProjectDashboard(props: { onOpenSession?: (sessionID: string) =>
       />
     ))
   }
+  const openSessionList = (kind: "active" | "idle") => {
+    setSessionListOpen(true)
+    const list = kind === "active" ? activeSessions() : idleSessions()
+    dialog.replace(
+      () => (
+        <DialogSelect
+          title={kind === "active" ? "Active sessions" : "Idle sessions"}
+          options={list.map((session) => ({
+            title: session.title ?? "(untitled)",
+            value: session.id,
+            description: path.basename(session.location.directory),
+            footer: formatCost(session.cost),
+          }))}
+          onCancel={() => dialog.clear()}
+          onSelect={(option) => {
+            dialog.clear()
+            props.onOpenSession?.(option.value)
+          }}
+          emptyView={
+            <text fg={theme.text.muted}>
+              {kind === "active" ? "No active sessions." : "No idle sessions."}
+            </text>
+          }
+        />
+      ),
+      () => setSessionListOpen(false),
+      { size: "large" },
+    )
+  }
 
   return (
     <ProjectDashboardView
       theme={theme}
       stats={stats()}
       sessions={sessions() ?? []}
+      activeSessions={activeSessions()}
+      idleSessions={idleSessions()}
       range={range()}
       width={dimensions().width}
       loading={stats.loading || sessions.loading || projects.loading}
@@ -601,12 +603,12 @@ export function ProjectDashboard(props: { onOpenSession?: (sessionID: string) =>
       projects={projects() ?? []}
       project={project()}
       currentProject={folderProject()}
-      pickerOpen={pickerOpen()}
+      pickerOpen={pickerOpen() || sessionListOpen()}
       onProjectChange={setProject}
       onOpenProjectPicker={openProjectPicker}
       onRangeChange={setRange}
       onRefresh={refreshAll}
-      onOpenSession={(sessionID) => props.onOpenSession?.(sessionID)}
+      onOpenSessionList={openSessionList}
       onClose={props.onClose}
     />
   )
