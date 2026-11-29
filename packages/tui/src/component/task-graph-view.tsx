@@ -702,17 +702,23 @@ export function TaskGraphView(props: {
           </text>
           <box
             flexShrink={0}
+            border={["left", "right"]}
+            borderColor={theme.background.action.primary.focused}
             backgroundColor={
               switchHovered()
                 ? theme.background.action.primary.focused
-                : theme.background.action.primary.selected
+                : theme.background.action.primary.hovered
             }
             onMouseOver={() => setSwitchHovered(true)}
             onMouseOut={() => setSwitchHovered(false)}
             onMouseUp={switchSession}
           >
-            <text fg={theme.text.action.primary.base} attributes={TextAttributes.BOLD} selectable={false}>
-              {` ⇆ ${Locale.truncateMiddle(currentSessionLabel(), 20)} ▾ `}
+            <text
+              fg={switchHovered() ? theme.text.action.primary.focused : theme.text.action.primary.base}
+              attributes={TextAttributes.BOLD}
+              selectable={false}
+            >
+              {` ⇆ ${Locale.truncateMiddle(currentSessionLabel(), 18)} ▾ [p] `}
             </text>
           </box>
           <text fg={theme.text.muted} wrapMode="none" truncate selectable={false}>
