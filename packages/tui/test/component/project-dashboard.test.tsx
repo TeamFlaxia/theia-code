@@ -65,6 +65,7 @@ function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
     sessions: [],
     activeSessions: [],
     idleSessions: [],
+    closedSessions: [],
     range: "30d",
     width: 120,
     loading: false,

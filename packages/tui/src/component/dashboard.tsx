@@ -9,6 +9,7 @@ import { useClient } from "../context/client"
 import { useData } from "../context/data"
 import { useLocation } from "../context/location"
 import { useTheme } from "../context/theme"
+import { useSessionTabs } from "../context/session-tabs"
 import {
   dashboardCalendar,
   dashboardModelRows,
@@ -144,6 +145,7 @@ function Card(props: { title: string; theme: ResolvedTheme; children: JSX.Elemen
 function SessionStatusPanel(props: {
   title: string
   count: number
+  hint: string
   theme: ResolvedTheme
   onClick?: () => void
 }) {
@@ -177,7 +179,7 @@ function SessionStatusPanel(props: {
         </text>
       </box>
       <text fg={props.theme.text.faint} wrapMode="none">
-        open list ↗
+        {props.hint}
       </text>
     </box>
   )
@@ -189,6 +191,7 @@ export type ProjectDashboardViewProps = {
   sessions: readonly SessionInfo[]
   activeSessions: readonly SessionInfo[]
   idleSessions: readonly SessionInfo[]
+  closedSessions: readonly SessionInfo[]
   range: DashboardRange
   width: number
   loading: boolean
@@ -200,7 +203,7 @@ export type ProjectDashboardViewProps = {
   showChart?: boolean
   onRangeChange: (range: DashboardRange) => void
   onRefresh: () => void
-  onOpenSessionList?: (kind: "active" | "idle") => void
+  onOpenSessionList?: (kind: "active" | "idle" | "closed") => void
   onProjectChange?: (project: Project.ID | undefined) => void
   onOpenProjectPicker?: () => void
   onClose?: () => void
@@ -481,14 +484,23 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                   <SessionStatusPanel
                     title="Active sessions"
                     count={props.activeSessions.length}
+                    hint="running now ↗"
                     theme={props.theme}
                     onClick={() => props.onOpenSessionList?.("active")}
                   />
                   <SessionStatusPanel
                     title="Idle sessions"
                     count={props.idleSessions.length}
+                    hint="open in tabs ↗"
                     theme={props.theme}
                     onClick={() => props.onOpenSessionList?.("idle")}
+                  />
+                  <SessionStatusPanel
+                    title="Closed sessions"
+                    count={props.closedSessions.length}
+                    hint="not in tabs ↗"
+                    theme={props.theme}
+                    onClick={() => props.onOpenSessionList?.("closed")}
                   />
                 </box>
                 <Show when={totals()!.tokens === 0 && props.sessions.length === 0}>
@@ -513,6 +525,7 @@ export function ProjectDashboard(props: { onOpenSession?: (sessionID: string) =>
   const location = useLocation()
   const dialog = useDialog()
   const data = useData()
+  const sessionTabs = useSessionTabs()
   const [range, setRange] = createSignal<DashboardRange>(defaultDashboardRange)
   const [project, setProject] = createSignal<Project.ID | undefined>(undefined)
   const [pickerOpen, setPickerOpen] = createSignal(false)
@@ -527,11 +540,18 @@ export function ProjectDashboard(props: { onOpenSession?: (sessionID: string) =>
     () => ({ project: project(), refresh: refresh() }),
     ({ project }) => loadRecentSessions(client.api, 100, project),
   )
+  const openTabSessionIDs = createMemo(
+    () => new Set(sessionTabs.enabled() ? sessionTabs.tabs().map((tab) => tab.sessionID) : []),
+  )
   const isRunning = (session: SessionInfo) =>
     data.session.status(session.id) === "running" ||
     (session.time.busy !== undefined && (session.time.idle === undefined || session.time.busy > session.time.idle))
+  const isInTab = (session: SessionInfo) => openTabSessionIDs().has(data.session.root(session.id))
   const activeSessions = createMemo(() => (sessions() ?? []).filter(isRunning))
-  const idleSessions = createMemo(() => (sessions() ?? []).filter((session) => !isRunning(session)))
+  const idleSessions = createMemo(() => (sessions() ?? []).filter((session) => !isRunning(session) && isInTab(session)))
+  const closedSessions = createMemo(() =>
+    (sessions() ?? []).filter((session) => !isRunning(session) && !isInTab(session)),
+  )
   const refreshAll = () => {
     setRefresh((value) => value + 1)
     void refetchStats()
@@ -559,13 +579,23 @@ export function ProjectDashboard(props: { onOpenSession?: (sessionID: string) =>
       />
     ))
   }
-  const openSessionList = (kind: "active" | "idle") => {
+  const openSessionList = (kind: "active" | "idle" | "closed") => {
     setSessionListOpen(true)
-    const list = kind === "active" ? activeSessions() : idleSessions()
+    const titles = {
+      active: "Active sessions",
+      idle: "Idle sessions",
+      closed: "Closed sessions",
+    }
+    const groups = {
+      active: activeSessions(),
+      idle: idleSessions(),
+      closed: closedSessions(),
+    }
+    const list = groups[kind]
     dialog.replace(
       () => (
         <DialogSelect
-          title={kind === "active" ? "Active sessions" : "Idle sessions"}
+          title={titles[kind]}
           options={list.map((session) => ({
             title: session.title ?? "(untitled)",
             value: session.id,
@@ -579,7 +609,7 @@ export function ProjectDashboard(props: { onOpenSession?: (sessionID: string) =>
           }}
           emptyView={
             <text fg={theme.text.muted}>
-              {kind === "active" ? "No active sessions." : "No idle sessions."}
+              {`No ${kind} sessions.`}
             </text>
           }
         />
@@ -596,6 +626,7 @@ export function ProjectDashboard(props: { onOpenSession?: (sessionID: string) =>
       sessions={sessions() ?? []}
       activeSessions={activeSessions()}
       idleSessions={idleSessions()}
+      closedSessions={closedSessions()}
       range={range()}
       width={dimensions().width}
       loading={stats.loading || sessions.loading || projects.loading}

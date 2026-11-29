@@ -274,8 +274,9 @@ function ProjectDashboardStory(props: { context: Plugin.Context }) {
         theme={theme}
         stats={stats()}
         sessions={sessions()}
-        activeSessions={sessions().slice(0, 2)}
-        idleSessions={sessions().slice(2)}
+        activeSessions={sessions().slice(0, 1)}
+        idleSessions={sessions().slice(1, 3)}
+        closedSessions={sessions().slice(3)}
         range={range()}
         width={wide() ? 120 : 76}
         loading={mode() === "loading"}
