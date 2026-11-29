@@ -25,6 +25,7 @@ export type TaskGraphController = {
   readonly enabled: () => boolean
   readonly visible: () => boolean
   readonly sessionID: () => string | undefined
+  readonly sessionLabel?: () => string | undefined
   readonly selectSession: (sessionID: string) => void
   readonly clearSession: () => void
   readonly switchableSessions?: () => Array<{
@@ -62,6 +63,11 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
       return sessionTabs.current()
     })
     const sessionID = createMemo(() => selectedSession() ?? derivedSessionID())
+    const sessionLabel = () => {
+      const id = sessionID()
+      if (!id) return undefined
+      return data.session.get(id)?.title ?? id
+    }
     // Following a navigation restores the graph to the tab the user moved to.
     createEffect(on(derivedSessionID, () => setSelectedSession(undefined)))
     const openTabSessionIDs = createMemo(
@@ -249,6 +255,7 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
       enabled,
       visible,
       sessionID,
+      sessionLabel,
       selectSession: (id: string) => setSelectedSession(id),
       clearSession: () => setSelectedSession(undefined),
       switchableSessions,

@@ -57,6 +57,7 @@ export function TaskGraphView(props: {
   const toast = useToast()
   const dimensions = useTerminalDimensions()
   const route = useRoute()
+  const [switchHovered, setSwitchHovered] = createSignal(false)
   const [focus, setFocus] = createSignal<TaskGraphPanel>("graph")
   const [selection, setSelection] = createSignal<Record<TaskGraphPanel, number>>({ graph: 0, execution: 0 })
   const [ancestry, setAncestry] = createSignal<Record<string, boolean>>({})
@@ -407,6 +408,7 @@ export function TaskGraphView(props: {
     ))
   }
 
+  const currentSessionLabel = () => task.sessionLabel?.() ?? task.sessionID() ?? t("no session")
   const switchSession = () => {
     dialog.replace(() => (
       <DialogSelect
@@ -698,9 +700,21 @@ export function TaskGraphView(props: {
           <text fg={theme.text.base} selectable={false}>
             <b>{t("Task graph")}</b>
           </text>
-          <text fg={theme.text.action.primary.base} selectable={false} onMouseUp={switchSession}>
-            {` ⇆ ${t("Session")} `}
-          </text>
+          <box
+            flexShrink={0}
+            backgroundColor={
+              switchHovered()
+                ? theme.background.action.primary.focused
+                : theme.background.action.primary.selected
+            }
+            onMouseOver={() => setSwitchHovered(true)}
+            onMouseOut={() => setSwitchHovered(false)}
+            onMouseUp={switchSession}
+          >
+            <text fg={theme.text.action.primary.base} attributes={TextAttributes.BOLD} selectable={false}>
+              {` ⇆ ${Locale.truncateMiddle(currentSessionLabel(), 20)} ▾ `}
+            </text>
+          </box>
           <text fg={theme.text.muted} wrapMode="none" truncate selectable={false}>
             {model().goal ? `◎ ${model().goal!.objective}` : t("no goal")}
           </text>
@@ -924,7 +938,7 @@ export function TaskGraphView(props: {
             { key: "↑/↓", label: t("select") },
             { key: "tab", label: t("pane") },
             { key: "space", label: t("actions") },
-            { key: "p", label: t("Session") },
+            { key: "p", label: t("switch session") },
             { key: "o", label: t("vcs") },
             { key: "r", label: t("refresh") },
             { key: "q", label: t("close") },
