@@ -1,6 +1,6 @@
 ; NSIS installer for the Theia Code CLI.
 ; Invoked from .github/workflows/release-tag.yml after the Windows binaries are built:
-;   makensis /DAPPVERSION=<version> /DTARGET=<target> /DBINARY=<path> /DOUTFILE=<path> \
+;   makensis -DAPPVERSION=<version> -DTARGET=<target> -DBINARY=<path> -DOUTFILE=<path> \
 ;     packages/cli/script/windows-installer.nsi
 
 !ifndef APPVERSION

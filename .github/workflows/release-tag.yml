@@ -166,10 +166,10 @@ jobs:
             binary="$GITHUB_WORKSPACE/packages/cli/dist/cli-windows-${target}/bin/opencode.exe"
             if [ ! -f "$binary" ]; then continue; fi
             makensis \
-              /DAPPVERSION="$VERSION" \
-              /DTARGET="$target" \
-              /DBINARY="$binary" \
-              /DOUTFILE="$GITHUB_WORKSPACE/dist/release/opencode-${VERSION}-windows-${target}-setup.exe" \
+              -DAPPVERSION="$VERSION" \
+              -DTARGET="$target" \
+              -DBINARY="$binary" \
+              -DOUTFILE="$GITHUB_WORKSPACE/dist/release/opencode-${VERSION}-windows-${target}-setup.exe" \
               packages/cli/script/windows-installer.nsi
           done
           (cd dist/release && sha256sum * > SHA256SUMS.txt)
