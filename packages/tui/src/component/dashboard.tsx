@@ -84,6 +84,7 @@ function HeroDigits(props: { value: string; width: number; theme: ResolvedTheme 
 function ActivityChart(props: { stats: SessionStatsInfo; width: number; wide: boolean; theme: ResolvedTheme }) {
   const { t } = useI18n()
   const axisWidth = 4
+  const rows = 6
   const gutter = (value: number) => `${String(value).padStart(axisWidth)} │ `
   const columns = () => Math.max(1, Math.floor((props.wide ? props.width / 2 : props.width) - 6 - axisWidth - 3))
   const bars = createMemo(() => dashboardActivityBars(props.stats, columns()))
@@ -91,18 +92,21 @@ function ActivityChart(props: { stats: SessionStatsInfo; width: number; wide: bo
   const total = createMemo(() => bars().reduce((sum, bar) => sum + bar.steps, 0))
   const levels = createMemo(() =>
     bars().map((bar) =>
-      bar.steps === 0 ? 0 : Math.max(1, Math.min(4, Math.round((bar.steps / peak()) * 4))),
+      bar.steps === 0 ? 0 : Math.max(1, Math.min(rows, Math.ceil((bar.steps / peak()) * rows))),
     ),
   )
-  const top = createMemo(() =>
-    levels()
-      .map((level) => (level >= 4 ? "█" : level === 3 ? "▄" : " "))
-      .join(""),
+  const ticks = createMemo(() =>
+    Array.from({ length: rows }, (_, index) => Math.round((peak() * (rows - 1 - index)) / (rows - 1))),
   )
-  const bottom = createMemo(() =>
-    levels()
-      .map((level) => (level === 0 ? "▁" : level === 1 ? "▄" : "█"))
-      .join(""),
+  const chartRows = createMemo(() =>
+    ticks().map((_, index) => {
+      const threshold = rows - index
+      return levels()
+        .map((level, column) =>
+          level >= threshold ? "█" : index === rows - 1 && levels()[column] === 0 ? "▁" : " ",
+        )
+        .join("")
+    }),
   )
   const formatter = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
   const label = (date: string) => formatter.format(new Date(`${date}T00:00:00Z`))
@@ -125,14 +129,14 @@ function ActivityChart(props: { stats: SessionStatsInfo; width: number; wide: bo
         when={bars().length > 0 && total() > 0}
         fallback={<text fg={props.theme.text.muted}>{t("No activity in this range.")}</text>}
       >
-        <text wrapMode="none" selectable={false}>
-          <span style={{ fg: props.theme.text.muted }}>{gutter(peak())}</span>
-          <span style={{ fg: props.theme.categorical[0][200] }}>{top()}</span>
-        </text>
-        <text wrapMode="none" selectable={false}>
-          <span style={{ fg: props.theme.text.muted }}>{gutter(0)}</span>
-          <span style={{ fg: props.theme.categorical[0][200] }}>{bottom()}</span>
-        </text>
+        <For each={chartRows()}>
+          {(line, index) => (
+            <text wrapMode="none" selectable={false}>
+              <span style={{ fg: props.theme.text.muted }}>{gutter(ticks()[index()])}</span>
+              <span style={{ fg: props.theme.categorical[0][200] }}>{line}</span>
+            </text>
+          )}
+        </For>
         <text fg={props.theme.text.muted} wrapMode="none" selectable={false}>
           {footer()}
         </text>
