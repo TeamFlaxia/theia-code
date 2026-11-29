@@ -46,7 +46,6 @@ export async function createAppFixture(
     experimental: {
       "vcs-dock": false,
       "task-graph": false,
-      "file-manager": false,
       "client-mcp": false,
       "new-designs": false,
       ...provided?.experimental,

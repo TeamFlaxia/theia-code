@@ -336,7 +336,6 @@ export function resolve(
     experimental: {
       "vcs-dock": true,
       "task-graph": true,
-      "file-manager": true,
       "client-mcp": true,
       "new-designs": true,
       "project-dashboard": true,

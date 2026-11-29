@@ -22,7 +22,6 @@ export function createTuiResolvedConfig(input: ResolvedInput = {}) {
       experimental: {
         "vcs-dock": false,
         "task-graph": false,
-        "file-manager": false,
         "client-mcp": false,
         "new-designs": false,
         ...input.experimental,

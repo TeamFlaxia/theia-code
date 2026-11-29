@@ -29,7 +29,6 @@ opencode v2（上流ブランチ `upstream`）を出発点に、開発体験を�
 - [upstream-sync.md](upstream-sync.md) — 上流ミラー同期ヘルパーと `v<base>-theia.N` タグ
 - [vcs-dock.md](vcs-dock.md) — バージョン管理ドックと内蔵 VCS ビュー
 - [task-graph.md](task-graph.md) — Task graph と `/divide`
-- [file-manager.md](file-manager.md) — ファイルマネージャーとプレビュー
 - [model-router.md](model-router.md) — 既定のモデルルーティングプラグイン、無効化、ライセンス
 
 ## 現在の機能
@@ -39,7 +38,6 @@ opencode v2（上流ブランチ `upstream`）を出発点に、開発体験を�
 | UI             | TUI が唯一のクライアント。タブ、ワークスペース、テーマ、音声、統計を備える。表示言語は日本語が既定で、英語へ切り替えられる。デスクトップ / Web UI は削除済み                                                                  | `packages/tui/`, `packages/tui/src/i18n/index.tsx`                                                                                                                |
 | バージョン管理 | タブバー横の VCS ドックと内蔵ビュー。jj / Git / Mercurial の状態、diff、ブックマーク / ブランチ、jj の describe / split、Git の stage / commit / fetch / pull / push を扱う。`lazyjj` / `jjui` / `lazygit` は任意の外部ツール | `packages/tui/src/component/vcs-*.tsx`, `packages/tui/src/context/vcs.tsx`, `packages/core/src/vcs/`                                                              |
 | タスク         | Task graph と `/divide`。タスク、依存関係、実行状況をライブ表示し、jj のブックマーク / チェンジを紐付けられる                                                                                                                 | `packages/tui/src/component/task-graph-*.tsx`, `packages/tui/src/context/task-graph.tsx`, `packages/core/src/plugin/goal.ts`, `packages/schema/src/task-graph.ts` |
-| ファイル       | 読み取り専用のファイルマネージャーとプレビュー。`<leader>f` または `/files` で開く                                                                                                                                            | `packages/tui/src/component/file-manager-*.tsx`, `packages/tui/src/context/file-manager.tsx`, `packages/protocol/src/groups/fs.ts`                                |
 | モデル         | `opencode-model-router@latest` を既定で読み込み、fast / medium / heavy にタスクを振り分ける。npm から取得し、24 時間ごとのプラグイン更新確認で自動更新する。`"-opencode-model-router"` で無効化                               | `packages/cli/src/server-process.ts`, `packages/core/src/config.ts`, `docs/model-router.md`                                                                       |
 | セッション     | セッション、サブエージェント、バックグラウンド実行、compaction、revert、transfer                                                                                                                                              | `packages/core/src/session/`                                                                                                                                      |
 | 実行制御       | 実行キュー、再開、最大ステップ、リトライ、モデルフォールバック                                                                                                                                                                | `packages/core/src/session/runner/`, `run-coordinator.ts`                                                                                                         |
@@ -56,7 +54,6 @@ TUI では次の experimental 機能を既定で有効にしている。
 
 - `vcs-dock` … バージョン管理ドック
 - `task-graph` … Task graph と `/divide`
-- `file-manager` … ファイルマネージャー
 - `client-mcp` … エージェントが TUI 内にターミナルを開く TUI ツール
 - `new-designs` … 刷新された TUI デザインのプレビュー
 

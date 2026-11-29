@@ -86,11 +86,8 @@ import { VcsDock, VCS_DOCK_MIN_TERMINAL_WIDTH, VCS_DOCK_WIDTH } from "./componen
 import { TaskGraphDock } from "./component/task-graph-dock"
 import { TaskGraphView } from "./component/task-graph-view"
 import { VcsView } from "./component/vcs-view"
-import { FileManagerDock } from "./component/file-manager-dock"
-import { FileManagerView } from "./component/file-manager-view"
 import { VcsProvider, useVcs } from "./context/vcs"
 import { TaskGraphProvider, useTaskGraph } from "./context/task-graph"
-import { FileManagerProvider, useFileManager } from "./context/file-manager"
 import {
   clampSessionTabsWidth,
   sessionTabsFitVertically,
@@ -201,8 +198,6 @@ const appBindingCommands = [
   "vcs.refresh",
   "taskgraph.open",
   "taskgraph.refresh",
-  "filemanager.open",
-  "filemanager.refresh",
   "dashboard.open",
   "app.debug",
   "app.console",
@@ -452,7 +447,6 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                                             <LocalProvider>
                                                               <PromptStashProvider>
                                                                 <VcsProvider>
-                                                                  <FileManagerProvider>
                                                                     <DialogProvider>
                                                                       <FrecencyProvider>
                                                                         <PromptHistoryProvider>
@@ -479,7 +473,6 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                                                         </PromptHistoryProvider>
                                                                       </FrecencyProvider>
                                                                     </DialogProvider>
-                                                                  </FileManagerProvider>
                                                                 </VcsProvider>
                                                               </PromptStashProvider>
                                                             </LocalProvider>
@@ -539,36 +532,25 @@ function App() {
   const sessionTabs = useSessionTabs()
   const vcs = useVcs()
   const taskGraph = useTaskGraph()
-  const fileManager = useFileManager()
   // Full-pane views are transient: switching session tabs returns to that tab's conversation.
   const [vcsOpen, setVcsOpen] = createSignal(false)
   const [taskGraphOpen, setTaskGraphOpen] = createSignal(false)
-  const [filesOpen, setFilesOpen] = createSignal(false)
   const [dashboardOpen, setDashboardOpen] = createSignal(false)
   // The full-pane views share one content area, so opening one closes the others even
   // when the click comes from the dock of the view that is already open.
   const openTaskGraph = () => {
     setVcsOpen(false)
-    setFilesOpen(false)
     setDashboardOpen(false)
     setTaskGraphOpen(true)
   }
   const openVcs = () => {
     setTaskGraphOpen(false)
-    setFilesOpen(false)
     setDashboardOpen(false)
     setVcsOpen(true)
-  }
-  const openFiles = () => {
-    setVcsOpen(false)
-    setTaskGraphOpen(false)
-    setDashboardOpen(false)
-    setFilesOpen(true)
   }
   const openDashboard = () => {
     setVcsOpen(false)
     setTaskGraphOpen(false)
-    setFilesOpen(false)
     setDashboardOpen(true)
   }
   const vcsKey = () => {
@@ -582,7 +564,6 @@ function App() {
     lastVcsKey = key
     setVcsOpen(false)
     setTaskGraphOpen(false)
-    setFilesOpen(false)
     setDashboardOpen(false)
   })
   const panels = usePanel()
@@ -728,13 +709,10 @@ function App() {
   const taskGraphDockEnabled = () => config.data.experimental?.["task-graph"] === true
   const taskGraphDockVisible = () =>
     taskGraphDockEnabled() && tabsAvailable() && taskGraph.visible() && !fullscreenPanel()
-  const fileManagerDockEnabled = () => config.data.experimental?.["file-manager"] === true
-  const fileManagerDockVisible = () =>
-    fileManagerDockEnabled() && tabsAvailable() && fileManager.visible() && !fullscreenPanel()
   const dashboardDockEnabled = () => config.data.experimental?.["project-dashboard"] === true
   const dashboardDockVisible = () => dashboardDockEnabled() && tabsAvailable() && !fullscreenPanel()
   const dockVisible = () =>
-    taskGraphDockVisible() || fileManagerDockVisible() || vcsDockVisible() || dashboardDockVisible()
+    taskGraphDockVisible() || vcsDockVisible() || dashboardDockVisible()
   // The VCS dock anchors the right column. Other docks join it only when it is visible,
   // so enabling them alone keeps the existing single-row below layout.
   const dockRight = () =>
@@ -1362,21 +1340,6 @@ function App() {
         run: () => void taskGraph.refresh(),
       },
       {
-        name: "filemanager.open",
-        title: "Open file manager",
-        category: "Files",
-        slash: { name: "files" },
-        enabled: fileManagerDockEnabled,
-        run: openFiles,
-      },
-      {
-        name: "filemanager.refresh",
-        title: "Refresh file manager",
-        category: "Files",
-        enabled: fileManagerDockEnabled,
-        run: () => void fileManager.refresh(),
-      },
-      {
         name: "dashboard.open",
         title: "Open project dashboard",
         category: "Dashboard",
@@ -1647,11 +1610,10 @@ function App() {
             onActivate={() => {
               setVcsOpen(false)
               setTaskGraphOpen(false)
-              setFilesOpen(false)
               setDashboardOpen(false)
             }}
             footer={
-              dashboardDockVisible() || taskGraphDockVisible() || fileManagerDockVisible() || vcsDockVisible() ? (
+              dashboardDockVisible() || taskGraphDockVisible() || vcsDockVisible() ? (
                 <box flexDirection="column">
                   <Show when={dashboardDockVisible()}>
                     <DashboardDock orientation="vertical" width={tabsWidth()} onOpen={openDashboard} />
@@ -1662,9 +1624,6 @@ function App() {
                       width={tabsWidth()}
                       onOpen={openTaskGraph}
                     />
-                  </Show>
-                  <Show when={fileManagerDockVisible()}>
-                    <FileManagerDock orientation="vertical" width={tabsWidth()} onOpen={openFiles} />
                   </Show>
                   <Show when={vcsDockVisible()}>
                     <VcsDock orientation="vertical" width={tabsWidth()} onOpen={openVcs} />
@@ -1687,7 +1646,6 @@ function App() {
                           onActivate={() => {
                             setVcsOpen(false)
                             setTaskGraphOpen(false)
-                            setFilesOpen(false)
                             setDashboardOpen(false)
                           }}
                         />
@@ -1698,9 +1656,6 @@ function App() {
                             </Show>
                             <Show when={taskGraphDockVisible()}>
                               <TaskGraphDock orientation="below" onOpen={openTaskGraph} />
-                            </Show>
-                            <Show when={fileManagerDockVisible()}>
-                              <FileManagerDock orientation="below" onOpen={openFiles} />
                             </Show>
                             <Show when={vcsDockVisible()}>
                               <VcsDock orientation="below" onOpen={openVcs} />
@@ -1717,7 +1672,6 @@ function App() {
                           onActivate={() => {
                             setVcsOpen(false)
                             setTaskGraphOpen(false)
-                            setFilesOpen(false)
                             setDashboardOpen(false)
                           }}
                         />
@@ -1733,9 +1687,6 @@ function App() {
                             onOpen={openTaskGraph}
                           />
                         </Show>
-                        <Show when={fileManagerDockVisible()}>
-                          <FileManagerDock orientation="right" width={VCS_DOCK_WIDTH} onOpen={openFiles} />
-                        </Show>
                         <VcsDock orientation="right" width={VCS_DOCK_WIDTH} onOpen={openVcs} />
                       </box>
                     </box>
@@ -1744,9 +1695,6 @@ function App() {
                 <Show
                   when={dashboardOpen() && dashboardDockEnabled()}
                   fallback={
-                    <Show
-                      when={filesOpen() && fileManagerDockEnabled()}
-                      fallback={
                         <Show
                           when={vcsOpen() && vcsDockEnabled()}
                           fallback={
@@ -1787,10 +1735,6 @@ function App() {
                         >
                           <VcsView onClose={() => setVcsOpen(false)} />
                         </Show>
-                      }
-                    >
-                      <FileManagerView onClose={() => setFilesOpen(false)} />
-                    </Show>
                   }
                 >
                   <DashboardView onClose={() => setDashboardOpen(false)} />

@@ -166,9 +166,9 @@ git push origin v2.4.2-theia.1
 
 ## 機能トグル
 
-TUI は `vcs-dock`、`task-graph`、`file-manager`、`client-mcp`、`new-designs` を既定で有効にする。**Settings → Features**（日本語表示では **設定 → 機能**）または Experiments ダイアログから個別に切り替えられる。core の設定スキーマにある `experimental.task-graph` などは既定で無効なので、TUI 以外のクライアントやテスト fixture では明示的に有効化する。
+TUI は `vcs-dock`、`task-graph`、`client-mcp`、`new-designs` を既定で有効にする。**Settings → Features**（日本語表示では **設定 → 機能**）または Experiments ダイアログから個別に切り替えられる。core の設定スキーマにある `experimental.task-graph` などは既定で無効なので、TUI 以外のクライアントやテスト fixture では明示的に有効化する。
 
-各機能の詳細は [vcs-dock.md](vcs-dock.md)、[task-graph.md](task-graph.md)、[file-manager.md](file-manager.md) を参照。
+各機能の詳細は [vcs-dock.md](vcs-dock.md)、[task-graph.md](task-graph.md) を参照。
 
 ## 日本語化
 

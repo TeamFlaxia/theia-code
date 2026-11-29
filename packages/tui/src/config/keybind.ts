@@ -92,8 +92,6 @@ export const Definitions = {
   "vcs.refresh": keybind("none", "Refresh version control status"),
   "taskgraph.open": keybind("<leader>j", "Open task graph"),
   "taskgraph.refresh": keybind("none", "Refresh task graph"),
-  "filemanager.open": keybind("<leader>f", "Open file manager"),
-  "filemanager.refresh": keybind("none", "Refresh file manager"),
   "dashboard.open": keybind("<leader>d", "Open project dashboard"),
 
   "prompt.editor": keybind("<leader>e", "Open external editor"),

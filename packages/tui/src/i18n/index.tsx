@@ -43,7 +43,6 @@ const ja: Record<string, string> = {
   Features: "機能",
   "Version control dock": "バージョン管理ドック",
   "Task graph": "タスクグラフ",
-  "File manager": "ファイルマネージャー",
   "TUI tools": "TUI ツール",
   "New designs": "新しいデザイン",
   "Color theme used across the interface": "インターフェース全体で使用するカラーテーマ",
@@ -1225,13 +1224,7 @@ const ja: Record<string, string> = {
   "◎ goal": "◎ ゴール",
   "◎ {{status}}": "◎ {{status}}",
 
-  // File manager
-  "Select a file to preview": "プレビューするファイルを選択してください",
-  " · truncated": " · 省略",
   directory: "ディレクトリ",
-  "Path copied": "パスをコピーしました",
-  "Could not read this directory": "このディレクトリを読み込めませんでした",
-  "Empty directory": "空のディレクトリ",
   "copy path": "パスをコピー",
   open: "開く",
   preview: "プレビュー",
@@ -1240,14 +1233,7 @@ const ja: Record<string, string> = {
   actions: "操作",
   vcs: "VCS",
   "loading…": "読み込み中…",
-  "{{count}} entries": "{{count}} 件",
   Preview: "プレビュー",
-  "Directory selected · enter to open": "ディレクトリを選択 · enter で開く",
-  Files: "ファイル",
-  "Directory · {{count}}": "ディレクトリ · {{count}}",
-  parent: "親",
-  "Binary file": "バイナリファイル",
-  root: "ルート",
 
   // Dialogs
   "No skills available": "利用可能なスキルはありません",

@@ -25,7 +25,6 @@ test("exposes theia-code features as settings toggles", () => {
   expect(features.map((setting) => setting.path.join("."))).toEqual([
     "experimental.vcs-dock",
     "experimental.task-graph",
-    "experimental.file-manager",
     "experimental.project-dashboard",
     "experimental.client-mcp",
     "experimental.new-designs",
@@ -157,7 +156,6 @@ test("uses the current maintainer configuration as defaults", () => {
   expect(config.experimental).toMatchObject({
     "vcs-dock": true,
     "task-graph": true,
-    "file-manager": true,
     "client-mcp": true,
     "new-designs": true,
   })
