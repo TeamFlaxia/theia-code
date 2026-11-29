@@ -407,6 +407,27 @@ export function TaskGraphView(props: {
     ))
   }
 
+  const switchSession = () => {
+    dialog.replace(() => (
+      <DialogSelect
+        title={t("Switch task graph session")}
+        options={(task.switchableSessions?.() ?? []).map((session) => ({
+          title: session.title ?? "(untitled)",
+          value: session.id,
+          description: session.directory,
+          category: session.running ? t("Active sessions") : t("Idle sessions"),
+        }))}
+        current={task.sessionID()}
+        onSelect={(option) => {
+          dialog.clear()
+          task.selectSession(option.value)
+        }}
+        onCancel={() => dialog.clear()}
+        emptyView={<text fg={theme.text.muted}>{t("No sessions available.")}</text>}
+      />
+    ))
+  }
+
   useKeyboard((event) => {
     if (event.ctrl || event.meta || event.option || event.super || event.hyper || event.shift) return
     const key = event.name
@@ -416,7 +437,13 @@ export function TaskGraphView(props: {
     }
     if (key === "escape" || key === "q") {
       handled()
+      task.clearSession()
       props.onClose()
+      return
+    }
+    if (key === "p") {
+      handled()
+      switchSession()
       return
     }
     if (key === "tab" || key === "left" || key === "right") {
@@ -671,6 +698,9 @@ export function TaskGraphView(props: {
           <text fg={theme.text.base} selectable={false}>
             <b>{t("Task graph")}</b>
           </text>
+          <text fg={theme.text.action.primary.base} selectable={false} onMouseUp={switchSession}>
+            {` ⇆ ${t("Session")} `}
+          </text>
           <text fg={theme.text.muted} wrapMode="none" truncate selectable={false}>
             {model().goal ? `◎ ${model().goal!.objective}` : t("no goal")}
           </text>
@@ -894,6 +924,7 @@ export function TaskGraphView(props: {
             { key: "↑/↓", label: t("select") },
             { key: "tab", label: t("pane") },
             { key: "space", label: t("actions") },
+            { key: "p", label: t("Session") },
             { key: "o", label: t("vcs") },
             { key: "r", label: t("refresh") },
             { key: "q", label: t("close") },

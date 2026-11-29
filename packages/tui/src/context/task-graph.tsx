@@ -25,6 +25,14 @@ export type TaskGraphController = {
   readonly enabled: () => boolean
   readonly visible: () => boolean
   readonly sessionID: () => string | undefined
+  readonly selectSession: (sessionID: string) => void
+  readonly clearSession: () => void
+  readonly switchableSessions?: () => Array<{
+    id: string
+    title?: string
+    directory: string
+    running: boolean
+  }>
   readonly goal: () => Goal.State | undefined
   readonly graph: () => TaskGraphModel
   readonly links: () => Readonly<Record<string, TaskLink.Link>>
@@ -48,10 +56,27 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
     const [links, setLinks] = createSignal<Record<string, TaskLink.Link>>({})
     const [vcsLinks, setVcsLinks] = createSignal<Record<string, VcsLinkInfo>>({})
     const enabled = () => config.data.experimental?.["task-graph"] === true
-    const sessionID = createMemo(() => {
+    const [selectedSession, setSelectedSession] = createSignal<string>()
+    const derivedSessionID = createMemo(() => {
       if (route.data.type === "session") return route.data.sessionID
       return sessionTabs.current()
     })
+    const sessionID = createMemo(() => selectedSession() ?? derivedSessionID())
+    // Following a navigation restores the graph to the tab the user moved to.
+    createEffect(on(derivedSessionID, () => setSelectedSession(undefined)))
+    const openTabSessionIDs = createMemo(
+      () => new Set(sessionTabs.enabled() ? sessionTabs.tabs().map((tab) => tab.sessionID) : []),
+    )
+    const isRunningSession = (session: { id: string; time: { busy?: number; idle?: number } }) =>
+      data.session.status(session.id) === "running" ||
+      (session.time.busy !== undefined && (session.time.idle === undefined || session.time.busy > session.time.idle))
+    const switchableSessions = () =>
+      data.session.list().flatMap((session) => {
+        if (session.parentID !== undefined) return []
+        const running = isRunningSession(session)
+        if (!running && !openTabSessionIDs().has(data.session.root(session.id))) return []
+        return [{ id: session.id, title: session.title, directory: session.location.directory, running }]
+      })
 
     // A change that arrives while a fetch is in flight is newer than its reply, so each change or fetch takes a turn.
     let turn = 0
@@ -224,6 +249,9 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
       enabled,
       visible,
       sessionID,
+      selectSession: (id: string) => setSelectedSession(id),
+      clearSession: () => setSelectedSession(undefined),
+      switchableSessions,
       goal,
       graph,
       links,
