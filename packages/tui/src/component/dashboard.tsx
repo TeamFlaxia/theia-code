@@ -145,6 +145,7 @@ function Card(props: { title: string; theme: ResolvedTheme; children: JSX.Elemen
 function SessionStatusPanel(props: {
   title: string
   count: number
+  subCount: number
   hint: string
   theme: ResolvedTheme
   onClick?: () => void
@@ -178,6 +179,9 @@ function SessionStatusPanel(props: {
           sessions
         </text>
       </box>
+      <text fg={props.theme.text.muted} wrapMode="none">
+        {`main ${props.count - props.subCount} · sub ${props.subCount}`}
+      </text>
       <text fg={props.theme.text.faint} wrapMode="none">
         {props.hint}
       </text>
@@ -257,6 +261,8 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
     "90d": "90d",
     all: "All",
   }
+  const subagentCount = (sessions: readonly SessionInfo[]) =>
+    sessions.filter((session) => session.parentID !== undefined).length
   useKeyboard((event) => {
     if (props.pickerOpen) return
     if (event.ctrl || event.meta || event.option || event.super || event.hyper || event.shift) return
@@ -484,6 +490,7 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                   <SessionStatusPanel
                     title="Active sessions"
                     count={props.activeSessions.length}
+                    subCount={subagentCount(props.activeSessions)}
                     hint="running now ↗"
                     theme={props.theme}
                     onClick={() => props.onOpenSessionList?.("active")}
@@ -491,6 +498,7 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                   <SessionStatusPanel
                     title="Idle sessions"
                     count={props.idleSessions.length}
+                    subCount={subagentCount(props.idleSessions)}
                     hint="open in tabs ↗"
                     theme={props.theme}
                     onClick={() => props.onOpenSessionList?.("idle")}
@@ -498,6 +506,7 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                   <SessionStatusPanel
                     title="Closed sessions"
                     count={props.closedSessions.length}
+                    subCount={subagentCount(props.closedSessions)}
                     hint="not in tabs ↗"
                     theme={props.theme}
                     onClick={() => props.onOpenSessionList?.("closed")}
@@ -601,6 +610,7 @@ export function ProjectDashboard(props: { onOpenSession?: (sessionID: string) =>
             value: session.id,
             description: path.basename(session.location.directory),
             footer: formatCost(session.cost),
+            category: session.parentID === undefined ? "Main sessions" : "Subagents",
           }))}
           onCancel={() => dialog.clear()}
           onSelect={(option) => {
