@@ -441,6 +441,35 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                     {t("{{count}} steps", { count: formatTokens(totals()!.steps) })}
                   </text>
                 </Card>
+                <box flexDirection={panelDirection()} gap={1}>
+                  <SessionStatusPanel
+                    title={t("Active sessions")}
+                    count={props.activeSessions.length}
+                    subCount={subagentCount(props.activeSessions)}
+                    hint={t("running now ↗")}
+                    grow={panelDirection() === "row"}
+                    theme={props.theme}
+                    onClick={() => props.onOpenSessionList?.("active")}
+                  />
+                  <SessionStatusPanel
+                    title={t("Idle sessions")}
+                    count={props.idleSessions.length}
+                    subCount={subagentCount(props.idleSessions)}
+                    hint={t("open in tabs ↗")}
+                    grow={panelDirection() === "row"}
+                    theme={props.theme}
+                    onClick={() => props.onOpenSessionList?.("idle")}
+                  />
+                  <SessionStatusPanel
+                    title={t("Closed sessions")}
+                    count={props.closedSessions.length}
+                    subCount={subagentCount(props.closedSessions)}
+                    hint={t("not in tabs ↗")}
+                    grow={panelDirection() === "row"}
+                    theme={props.theme}
+                    onClick={() => props.onOpenSessionList?.("closed")}
+                  />
+                </box>
                 <Card title={t("Activity")} theme={props.theme}>
                   <ActivityChart stats={stats} width={props.width} wide={wide()} theme={props.theme} />
                 </Card>
@@ -550,35 +579,6 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                     )}
                   </Show>
                 </Card>
-                <box flexDirection={panelDirection()} gap={1}>
-                  <SessionStatusPanel
-                    title={t("Active sessions")}
-                    count={props.activeSessions.length}
-                    subCount={subagentCount(props.activeSessions)}
-                    hint={t("running now ↗")}
-                    grow={panelDirection() === "row"}
-                    theme={props.theme}
-                    onClick={() => props.onOpenSessionList?.("active")}
-                  />
-                  <SessionStatusPanel
-                    title={t("Idle sessions")}
-                    count={props.idleSessions.length}
-                    subCount={subagentCount(props.idleSessions)}
-                    hint={t("open in tabs ↗")}
-                    grow={panelDirection() === "row"}
-                    theme={props.theme}
-                    onClick={() => props.onOpenSessionList?.("idle")}
-                  />
-                  <SessionStatusPanel
-                    title={t("Closed sessions")}
-                    count={props.closedSessions.length}
-                    subCount={subagentCount(props.closedSessions)}
-                    hint={t("not in tabs ↗")}
-                    grow={panelDirection() === "row"}
-                    theme={props.theme}
-                    onClick={() => props.onOpenSessionList?.("closed")}
-                  />
-                </box>
                 <Show when={totals()!.tokens === 0 && props.sessions.length === 0}>
                   <text fg={props.theme.text.feedback.info.muted}>
                     {t("No activity in this range. Start a session or pick a longer range.")}
