@@ -38,10 +38,6 @@
     "@opencode/tui#typecheck:tsc": {
       "dependsOn": ["transit", "@opencode/core#typecheck:tsc"]
     },
-    "test:components": {
-      "outputs": [],
-      "cache": false
-    },
     "build": {
       "dependsOn": ["transit"],
       "outputs": ["dist/**"]
@@ -56,10 +52,6 @@
     "test": {
       "dependsOn": ["transit"],
       "outputs": []
-    },
-    "@opencode/desktop#test": {
-      "outputs": [],
-      "cache": false
     },
     "@opencode/sdk#verify:package": {
       "outputs": []

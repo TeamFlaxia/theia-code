@@ -137,7 +137,7 @@ jobs:
         timeout-minutes: 35
         env:
           GITHUB_ACTIONS: "false"
-        run: bun turbo test --concurrency=2
+        run: bun turbo test --concurrency=2 -- --parallel=2 --no-isolate
 
   build:
     name: build (${{ matrix.target }})
