@@ -71,8 +71,10 @@ runs:
       run: bun install --frozen-lockfile ${{ inputs.install-flags }}
       shell: bash
 
+    # actions/cache scopes saves from pull_request to that PR's ref, so later pushes to the same
+    # PR reuse the package cache without other PRs overwriting it.
     - name: Save Bun dependencies
-      if: runner.os != 'Windows' && steps.bun-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
+      if: runner.os != 'Windows' && steps.bun-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request_target'
       uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ steps.cache.outputs.dir }}
