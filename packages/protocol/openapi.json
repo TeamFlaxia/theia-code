@@ -19911,6 +19911,9 @@
               "browser_stream_tunnel": {
                 "type": "boolean"
               },
+              "task-graph": {
+                "type": "boolean"
+              },
               "video_generate": {
                 "anyOf": [
                   {
