@@ -70,8 +70,26 @@ const targets =
 if (!targets.length) throw new Error(`Unknown build target: ${requestedTarget}`)
 
 // Bun 1.4.4 skips native packages for the other libc by default, but the musl targets need them.
-if (!skipInstall)
-  await $`bun install --os="*" --cpu="*" --libc="*" @opentui/core@${pkg.dependencies["@opentui/core"]} @opencode/pty@${pkg.dependencies["@opencode/pty"]}`
+// The full build still needs every combination; a target-selected build installs only its natives.
+if (!skipInstall) {
+  const core = `@opentui/core@${pkg.dependencies["@opentui/core"]}`
+  const pty = `@opencode/pty@${pkg.dependencies["@opencode/pty"]}`
+  if (targets.length === allTargets.length) {
+    await $`bun install --os="*" --cpu="*" --libc="*" ${core} ${pty}`
+  } else {
+    // A selected target needs one platform/libc combination; libc is irrelevant off Linux.
+    const combos = new Map<string, { os: string; cpu: string; libc: string }>()
+    for (const item of targets) {
+      const os = item.os
+      const cpu = item.arch
+      const libc = item.os === "linux" ? (item.abi ?? "glibc") : "glibc"
+      combos.set(`${os}-${cpu}-${libc}`, { os, cpu, libc })
+    }
+    for (const { os, cpu, libc } of combos.values()) {
+      await $`bun install --os=${os} --cpu=${cpu} --libc=${libc} ${core} ${pty}`
+    }
+  }
+}
 const pluginRuntimeEntries = discoverPluginRuntimeSpecifiers()
 const pluginRuntimeModulesSource = [
   "export const resolveHostPackageRoots = () => []",
@@ -227,10 +245,10 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
     path.join(outdir, name, "package.json"),
     JSON.stringify(
       {
-        name: `@opencode/${name}`,
+        name: name.replace(/^cli-/, "theiacode-"),
         version: Script.version,
         license: "MIT",
-        repository: { type: "git", url: "git+https://github.com/anomalyco/opencode.git" },
+        repository: { type: "git", url: "git+https://github.com/TeamFlaxia/theia-code.git" },
         os: [item.os],
         cpu: [item.arch],
       },

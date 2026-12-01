@@ -17,21 +17,21 @@ await mkdir(archiveDir, { recursive: true })
 
 await packDistribution({
   root,
-  name: pkg.name,
+  name: "theiacode",
   command: "opencode",
   legacyCommand: "opencode2",
   brandCommand: "theiacode",
   binary: "opencode",
-  packagePrefix: "@opencode/cli-",
+  packagePrefix: "theiacode-",
   archive: (target) => target.startsWith("linux-"),
 })
 if (existsSync(path.join(root, "node"))) {
   await packDistribution({
     root: path.join(root, "node"),
-    name: "@opencode/cli-node",
+    name: "theiacode-node",
     command: "opencode2-node",
     binary: "opencode2-node",
-    packagePrefix: "@opencode/cli-node-",
+    packagePrefix: "theiacode-node-",
     archive: () => true,
   })
 }
@@ -46,14 +46,15 @@ async function packDistribution(input: {
   packagePrefix: string
   archive: (target: string) => boolean
 }) {
-  const binaries: Record<string, string> = {}
+  const binaries: Record<string, { version: string; dir: string }> = {}
   for (const filepath of new Bun.Glob("*/package.json").scanSync({ cwd: input.root })) {
     const item = await Bun.file(`${input.root}/${filepath}`).json()
     if (!item.name.startsWith(input.packagePrefix)) continue
-    binaries[item.name] = item.version
+    // Dist directories keep the cli-* name; only the published npm package name is renamed.
+    binaries[item.name] = { version: item.version, dir: path.dirname(filepath) }
   }
   console.log(input.name, "binaries", binaries)
-  const versions = new Set(Object.values(binaries))
+  const versions = new Set(Object.values(binaries).map((binary) => binary.version))
   if (versions.size > 1) throw new Error(`Binary package versions do not match for ${input.name}`)
   const version = versions.values().next().value
   if (!version) throw new Error(`No binary packages found for ${input.name}`)
@@ -84,29 +85,25 @@ async function packDistribution(input: {
         scripts: { postinstall: "node ./postinstall.mjs" },
         version,
         license: pkg.license,
-        repository: { type: "git", url: "git+https://github.com/anomalyco/opencode.git" },
+        repository: { type: "git", url: "git+https://github.com/TeamFlaxia/theia-code.git" },
         os: ["darwin", "linux", "win32"],
         cpu: ["arm64", "x64"],
-        optionalDependencies: binaries,
+        optionalDependencies: Object.fromEntries(
+          Object.entries(binaries).map(([name, binary]) => [name, binary.version]),
+        ),
       },
       null,
       2,
     ),
   )
 
-  await Promise.all(Object.keys(binaries).map((name) => pack(`${input.root}/${name.replace("@opencode/", "")}`)))
+  await Promise.all(Object.values(binaries).map((binary) => pack(path.join(input.root, binary.dir))))
   await pack(`${input.root}/${input.name}`)
   await Promise.all(
-    Object.keys(binaries)
-      .map((name) => name.slice(input.packagePrefix.length))
-      .filter(input.archive)
-      .map((target) =>
-        archive(
-          path.join(input.root, `${input.packagePrefix.replace("@opencode/", "")}${target}`, "bin"),
-          target,
-          input.binary,
-        ),
-      ),
+    Object.entries(binaries)
+      .map(([name, binary]) => ({ target: name.slice(input.packagePrefix.length), dir: binary.dir }))
+      .filter((item) => input.archive(item.target))
+      .map((item) => archive(path.join(input.root, item.dir, "bin"), item.target, input.binary)),
   )
 }
 

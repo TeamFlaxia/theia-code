@@ -65,8 +65,8 @@ jobs:
             echo "channel=latest" >> "$GITHUB_OUTPUT"
           fi
 
-  verify:
-    name: verify
+  verify-static:
+    name: verify-static
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -79,14 +79,17 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
-      - name: Ensure ripgrep
-        run: command -v rg >/dev/null || (sudo apt-get update && sudo apt-get install -y ripgrep)
+      - name: Restore turbo cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .turbo
+          key: ${{ runner.os }}-turbo-${{ hashFiles('bun.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-turbo-${{ hashFiles('bun.lock') }}-
+            ${{ runner.os }}-turbo-
 
       - name: Lint
         run: bun run lint
-
-      - name: Typecheck
-        run: bun run typecheck:tsc
 
       - name: Check generated client
         working-directory: packages/client
@@ -95,6 +98,35 @@ jobs:
       - name: Check generated OpenAPI document
         working-directory: packages/protocol
         run: bun run check:generated
+
+      - name: Typecheck
+        run: bun run typecheck:tsc
+
+  verify-test:
+    name: verify-test
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Restore turbo cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .turbo
+          key: ${{ runner.os }}-turbo-${{ hashFiles('bun.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-turbo-${{ hashFiles('bun.lock') }}-
+            ${{ runner.os }}-turbo-
+
+      - name: Ensure ripgrep
+        run: command -v rg >/dev/null || (sudo apt-get update && sudo apt-get install -y ripgrep)
 
       - name: Configure git identity
         run: |
@@ -108,10 +140,26 @@ jobs:
         run: bun turbo test --concurrency=2
 
   build:
-    name: build
-    needs: [prepare, verify]
+    name: build (${{ matrix.target }})
+    needs: [prepare, verify-static, verify-test]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - linux-arm64
+          - linux-x64
+          - linux-x64-baseline
+          - linux-arm64-musl
+          - linux-x64-musl
+          - linux-x64-baseline-musl
+          - darwin-arm64
+          - darwin-x64
+          - darwin-x64-baseline
+          - windows-arm64
+          - windows-x64
+          - windows-x64-baseline
     steps:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -125,11 +173,15 @@ jobs:
         continue-on-error: true
         run: bun packages/core/script/update-models-snapshot.ts .cache/models-catalog/api.json
 
+      - name: Install workspace dependencies
+        run: bun install
+
       - name: Build CLI binaries
         working-directory: packages/cli
         env:
           OPENCODE_VERSION: ${{ needs.prepare.outputs.version }}
           OPENCODE_CHANNEL: ${{ needs.prepare.outputs.channel }}
+          OPENCODE_TARGET: ${{ matrix.target }}
           BUN_COMPILE_RELEASE: bun-v1.4.4
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -137,6 +189,57 @@ jobs:
             export OPENCODE_MODELS_SNAPSHOT="$GITHUB_WORKSPACE/.cache/models-catalog/api.json"
           fi
           bun run build
+
+      # The wildcard in the target-name segment keeps the cli-<target>/ prefix in the artifact so
+      # all legs can be merged back into packages/cli/dist by the package job.
+      - name: Upload CLI binaries
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cli-${{ matrix.target }}
+          path: packages/cli/dist/cli-*/
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    name: package
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Install workspace dependencies
+        run: bun install
+
+      # Per-target artifacts keep their cli-<target>/ prefix and merge into packages/cli/dist,
+      # recreating the layout the existing pack and archive scripts expect.
+      - name: Download CLI binaries
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: cli-*
+          path: packages/cli/dist
+          merge-multiple: true
+
+      - name: Pack npm tarballs
+        working-directory: packages/cli
+        env:
+          OPENCODE_VERSION: ${{ needs.prepare.outputs.version }}
+          OPENCODE_CHANNEL: ${{ needs.prepare.outputs.channel }}
+        run: bun run pack
+
+      - name: Upload npm packages
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: npm-packages
+          path: dist/npm
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Install NSIS
         run: sudo apt-get update && sudo apt-get install -y nsis
@@ -185,7 +288,7 @@ jobs:
 
   publish:
     name: publish
-    needs: [prepare, build]
+    needs: [prepare, package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -220,3 +323,39 @@ jobs:
           else
             gh release create "$TAG" dist/release/* "${args[@]}"
           fi
+
+  publish-npm:
+    name: publish-npm
+    needs: [prepare, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org/
+
+      - name: Download npm packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: npm-packages
+          path: dist/npm
+
+      # NPM_TOKEN must be an npm "Automation" access token added as a repository secret.
+      # Platform packages publish first so the main launcher's optionalDependencies already exist.
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          CHANNEL: ${{ needs.prepare.outputs.channel }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          main="theiacode-${VERSION}.tgz"
+          for pkg in dist/npm/*.tgz; do
+            if [ "$(basename "$pkg")" = "$main" ]; then continue; fi
+            npm publish "$pkg" --tag "$CHANNEL"
+          done
+          npm publish "dist/npm/$main" --tag "$CHANNEL"

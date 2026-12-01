@@ -135,10 +135,10 @@ for (const target of targets) {
     path.join(outdir, name, "package.json"),
     `${JSON.stringify(
       {
-        name: `@opencode/${name}`,
+        name: name.replace(/^cli-/, "theiacode-"),
         version: Script.version,
         license: pkg.license,
-        repository: { type: "git", url: "git+https://github.com/anomalyco/opencode.git" },
+        repository: { type: "git", url: "git+https://github.com/TeamFlaxia/theia-code.git" },
         os: [target.platform],
         cpu: [target.arch],
       },
