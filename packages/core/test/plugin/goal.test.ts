@@ -36,7 +36,7 @@ const it = testEffect(
       Global.node.replace(tempGlobalLayer),
       offlineModels,
       Watcher.node.replace(Watcher.configured({ enabled: false })),
-      Config.node.replace(Config.testLayer([configEntry()])),
+      Config.node.replace(Config.testLayer([configEntry(), unrelatedEntry()])),
       LayerNodePlatform.llmClient.replace(llmLayer),
       SessionRunnerModel.node.replace(
         Layer.succeed(SessionRunnerModel.Service, {
@@ -102,6 +102,23 @@ describe("goal plugin", () => {
       )
       // Continuations run inside the same execution, so the Session went idle once.
       expect(messages.filter((message) => message.type === "idle")).toMatchObject([{ outcome: "succeeded" }])
+    }),
+  )
+
+  it.live("accepts /divide when a higher-priority config sets experimental for another key", () =>
+    Effect.gen(function* () {
+      const session = yield* project()
+      const sessions = yield* Session.Service
+      const verdicts = reviewer('{"verdict":"done","reason":"The instruction is implemented."}')
+      yield* serve(verdicts.respond)
+
+      yield* sessions.command({ sessionID: session.id, command: "divide", text: "Add a parser and tests" })
+      yield* sessions.wait(session.id)
+
+      expect(yield* goal(session.id)).toMatchObject({
+        objective: "Add a parser and tests",
+        status: "complete",
+      })
     }),
   )
 
@@ -680,5 +697,13 @@ function configEntry(): Entry {
   return new Document({
     type: "document",
     info: new Info({ experimental: new ConfigExperimental.Info({ "task-graph": true }) }),
+  })
+}
+
+// Ranks above configEntry and sets `experimental` for an unrelated key, as a project config without task-graph does.
+function unrelatedEntry(): Entry {
+  return new Document({
+    type: "document",
+    info: new Info({ experimental: new ConfigExperimental.Info({ subagent_depth: 2 }) }),
   })
 }

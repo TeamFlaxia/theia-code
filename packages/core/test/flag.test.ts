@@ -137,12 +137,25 @@ describe("Flag.resolve", () => {
     ])
   })
 
-  test("reads experimental from the highest-priority document that sets it, as before", () => {
+  test("reads each flag from the highest-priority document that sets it, so another experimental key cannot shadow it", () => {
     const flags = Flag.resolve({
-      entries: [document({ full_codemode: true }), document({ subagent_depth: 2 }), document()],
+      entries: [
+        document({ full_codemode: true, machines: false }),
+        document({ subagent_depth: 2 }),
+        document(),
+      ],
       channel: "latest",
     })
-    expect([flags.full_codemode.enabled, flags.full_codemode.source]).toEqual([false, "default"])
+    expect([flags.full_codemode.enabled, flags.full_codemode.source]).toEqual([true, "config"])
+    expect([flags.machines.enabled, flags.machines.source]).toEqual([false, "config"])
+  })
+
+  test("a higher-priority document that sets the same flag wins", () => {
+    const flags = Flag.resolve({
+      entries: [document({ full_codemode: true }), document({ full_codemode: false })],
+      channel: "latest",
+    })
+    expect([flags.full_codemode.enabled, flags.full_codemode.source]).toEqual([false, "config"])
   })
 
   test("OPENCODE_FLAGS=all turns every flag on, and a -key in the same list still wins", () => {

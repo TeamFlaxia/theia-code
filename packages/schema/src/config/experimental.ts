@@ -25,10 +25,6 @@ export class Info extends Schema.Class<Info>("ConfigExperimental.Info")({
           : `${description} Defaults to on in local and dev builds and off in releases.`,
     }),
   ),
-  // The flag also takes settings; an object turns it on.
-  "task-graph": Schema.Boolean.pipe(optional).annotate({
-    description: "Enable the experimental taskwrite tool and Task graph view. Defaults to false.",
-  }),
   video_generate: Schema.Union([
     Schema.Boolean,
     Schema.Struct({

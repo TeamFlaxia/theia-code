@@ -1,7 +1,6 @@
 export * as GoalPlugin from "./goal.js"
 
 import { isContextOverflowFailure, Message } from "@opencode/ai/effect"
-import { Config } from "../config.js"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionIdleBackground } from "@opencode/plugin/effect/session"
 import { Goal } from "@opencode/schema/goal"
@@ -9,6 +8,7 @@ import { Session } from "@opencode/schema/session"
 import { TaskGraph } from "@opencode/schema/task-graph"
 import { isExactRootFallback } from "@opencode/util/session-title-fallback"
 import { Cause, Clock, DateTime, Duration, Effect, FiberMap, Option, Schema, Stream } from "effect"
+import { Flag } from "../flag.js"
 import { KV } from "../kv.js"
 import CONTINUATION from "./goal/continuation.txt"
 import DIVIDE from "./goal/divide.txt"
@@ -44,11 +44,7 @@ const USAGE = "Usage: /goal <objective> | pause | resume | clear"
 export const Plugin = define({
   id: "opencode.goal",
   effect: Effect.fn(function* (ctx) {
-    const config = yield* Config.Service
-    const taskGraphEnabled = () =>
-      config
-        .entries()
-        .pipe(Effect.map((entries) => Config.latest(entries, "experimental")?.["task-graph"] === true))
+    const flags = yield* Flag.Service
     const read = Effect.fn("GoalPlugin.read")(function* (sessionID: string) {
       return Option.getOrUndefined(decodeState(yield* ctx.storage.get(PREFIX + sessionID)))
     })
@@ -207,7 +203,7 @@ export const Plugin = define({
         updatedAt: yield* Clock.currentTimeMillis,
       }
       if (!(yield* replace(sessionID, latest, next))) return
-      const taskGraph = yield* taskGraphEnabled()
+      const taskGraph = yield* flags.enabled("task-graph")
       const tasks = taskGraph ? TaskGraph.latest(yield* ctx.session.context({ sessionID })) : []
       // No description: timelines hide the continuation, and the pinned goal shows that the loop is still running.
       yield* ctx.session.synthetic({
@@ -394,7 +390,7 @@ export const Plugin = define({
                 updatedAt: yield* Clock.currentTimeMillis,
               }
               yield* write(input.sessionID, resumed)
-              const taskGraph = yield* taskGraphEnabled()
+              const taskGraph = yield* flags.enabled("task-graph")
               const tasks = taskGraph
                 ? TaskGraph.latest(yield* ctx.session.context({ sessionID: input.sessionID }))
                 : []
@@ -434,7 +430,7 @@ export const Plugin = define({
               yield* ctx.session.update({ sessionID: input.sessionID, title: truncate(text, 60) })
             const kickoff = render(KICKOFF, {
               objective: escape(text),
-              taskGraph: (yield* taskGraphEnabled()) ? TASK_GRAPH_KICKOFF : "",
+              taskGraph: (yield* flags.enabled("task-graph")) ? TASK_GRAPH_KICKOFF : "",
             })
             const metadata = { source: "goal", goalID: created.id }
             const attached = [input.prompt.files, input.prompt.agents, input.prompt.skills].some(
@@ -469,7 +465,7 @@ export const Plugin = define({
             if (text === "") return yield* Effect.fail(new Error("Usage: /divide <instruction>"))
             if (control === "pause" || control === "resume" || control === "clear")
               return yield* Effect.fail(new Error("Use /goal pause|resume|clear to control the active goal."))
-            if (!(yield* taskGraphEnabled()))
+            if (!(yield* flags.enabled("task-graph")))
               return yield* Effect.fail(
                 new Error("The task graph experiment is disabled. Enable experimental.task-graph to use /divide."),
               )

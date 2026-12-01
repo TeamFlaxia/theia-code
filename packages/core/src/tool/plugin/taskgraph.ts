@@ -6,6 +6,7 @@ import { TaskGraph } from "@opencode/schema/task-graph"
 import { Effect } from "effect"
 import { Config } from "../../config.js"
 import { ConfigEntryObserver } from "../../config/plugin/entry-observer.js"
+import { Flag } from "../../flag.js"
 import { Permission } from "../../permission.js"
 import DESCRIPTION from "../taskwrite.txt"
 
@@ -15,10 +16,11 @@ export const Plugin = {
   id: "opencode.tool.taskwrite",
   effect: Effect.fn("TaskWriteTool.Plugin")(function* (ctx: Context) {
     const config = yield* Config.Service
+    const flag = yield* Flag.Service
     const permission = yield* Permission.Service
     // Internal plugins are not re-run on config changes, so reload the tool transform instead.
-    const loaded = yield* ConfigEntryObserver.observe(config, ctx.event, ctx.tool.reload())
-    const enabled = () => Config.latest(loaded.entries, "experimental")?.["task-graph"] === true
+    yield* ConfigEntryObserver.observe(config, ctx.event, ctx.tool.reload())
+    const enabled = () => flag.current()["task-graph"].enabled
 
     yield* ctx.tool
       .transform((editor) => {

@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test"
-import { Effect, Layer, Stream } from "effect"
+import { Effect, Stream } from "effect"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { Config } from "@opencode/core/config"
+import { Flag } from "@opencode/core/flag"
 import { Session } from "@opencode/core/session"
 import { Tool } from "@opencode/core/tool"
 import { TaskWriteTool } from "@opencode/core/tool/plugin/taskgraph"
@@ -23,7 +23,7 @@ const it = testEffect(AppNodeBuilder.build(Tool.node, toolNodeReplacements()))
 const setup = (experimental: ConfigExperimental.Info | undefined) =>
   Effect.gen(function* () {
     yield* registerToolPlugin(TaskWriteTool.Plugin, { event: { subscribe: () => Stream.never } }).pipe(
-      Effect.provide(Layer.mock(Config.Service)({ entries: () => Effect.succeed([document(experimental)]) })),
+      Effect.provide(Flag.testLayer([document(experimental)])),
       Effect.provide(permissionLayer({ assert: () => Effect.void })),
     )
     return yield* Tool.Service
