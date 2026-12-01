@@ -10,7 +10,15 @@ import { features, type Feature } from "./features"
 // In-flight features anyone can opt into. Each entry is temporary: an
 // experiment either graduates (delete the entry, make the behavior
 // unconditional) or dies (delete the entry and the branch it gated).
-export const experiments: Feature[] = features
+export const experiments: Feature[] = [
+  ...features,
+  {
+    id: "session-find",
+    title: "Find in session",
+    description: "Search the open session's messages with /find or <leader>f",
+    keywords: ["find", "search", "session"],
+  },
+]
 
 export function DialogExperiments() {
   const config = useConfig()
