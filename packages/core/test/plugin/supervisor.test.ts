@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import { rm } from "node:fs/promises"
-import { Clock, Deferred, Duration, Effect, Layer, LayerMap, Stream } from "effect"
+import { Clock, Deferred, Duration, Effect, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import type { LanguageModelV3 } from "@ai-sdk/provider"
 import { define } from "@opencode/plugin/effect/plugin"
@@ -27,6 +27,7 @@ import { offlineModels } from "../fixture/models"
 import { tmpdirScoped } from "../fixture/tmpdir"
 import { advance, drain } from "../lib/clock"
 import { testEffect } from "../lib/effect"
+import { makeLocationServiceMap } from "../fixture/location-service-map"
 
 const id = Plugin.ID.make("account-prompts")
 
@@ -66,7 +67,7 @@ const packages = {
 const instances = Layer.effect(
   LocationServiceMap.Service,
   Effect.gen(function* () {
-    const map = yield* LayerMap.make(
+    const map = yield* makeLocationServiceMap(
       (ref: Location.Ref) =>
         Instance.layer(ref, { discovery: false, plugins: [greeter("instance-greet")], replacements: bindings }),
       { idleTimeToLive: Duration.infinity },

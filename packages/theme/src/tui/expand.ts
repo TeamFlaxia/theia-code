@@ -51,6 +51,8 @@ function expandText(definition: TextDefinition | undefined): TextDefinition | un
     muted: definition.muted ?? (definition.base ? "$text.base" : undefined),
     faint: definition.faint ?? (definition.muted || definition.base ? "$text.muted" : undefined),
     brand: definition.brand ?? "#b89947",
+    // Selected text reads like the focused row of a list unless the theme picks its own colors.
+    selection: definition.selection ?? (definition.base ? "$text.action.primary.$focused" : undefined),
     action: expandActions(definition.action, "text.action"),
     formfield: expandFormfield(definition.formfield, "text.formfield"),
     feedback: definition.feedback
@@ -73,6 +75,7 @@ function expandBackground(definition: BackgroundDefinition | undefined): Backgro
   if (!definition) return
   return {
     ...definition,
+    selection: definition.selection ?? (definition.base ? "$background.action.primary.$focused" : undefined),
     action: expandActions(definition.action, "background.action"),
     formfield: expandFormfield(definition.formfield, "background.formfield"),
   }

@@ -33,7 +33,7 @@ worker, so file-level state leaks surface there.
 ## Know the budget
 
 - Bun's default per-test timeout is 5000ms. Check the package's `test` script:
-  - 30s: ai, cli, desktop, http-recorder, latex, merman, simulation, theme and tui pass `--timeout 30000`; core's `script/test.ts` passes `--timeout=30000`.
+  - 30s: ai, cli, http-recorder, latex, merman, simulation, theme and tui pass `--timeout 30000`; core's `script/test.ts` passes `--timeout=30000`.
   - 5s: client, httpapi-codegen and sdk pass `--timeout 5000`; codemode, function, plugin, plugin-browser, script, server, ui and util use the default.
 - Size Windows risk by counting spawns, not by local wall time.
   - npm.test.ts "installs a Git package from an npm ::path: subdirectory at a branch" takes 0.4s locally and hit 5000ms on Windows CI. Each Npm.add Git case makes about 75 git process events: 3 `clone --recurse-submodules`, which run the git-submodule shell script.
@@ -120,19 +120,17 @@ To avoid adding more:
 
 ## Keep files independent without `--isolate`
 
-- Except app, each suite runs all its files in one process with one module registry (core: 262 files), so state leaks between files.
+- Each suite runs all its files in one process with one module registry (core: 262 files), so state leaks between files.
 - Do not use `mock.module`; it leaks across files.
-  - It is why app's scripts pass `--isolate`: app unit went from 2.4s to 9.9s locally, and unit plus browser from 5.3s to 12-20s on CI.
   - `packages/cli/test/mini-config.test.ts:25` and `packages/core/test/plugin/provider-gitlab.test.ts:74` already leak in non-isolated suites; do not copy them.
   - In Effect packages, provide the dependency through a test layer. In ui, drive the real module and entry point, and inject only through a parameter the product already has.
 - Never add `--isolate` or bare `--parallel` (which implies `--isolate`) to a test script: ai went from 7.6s to 26.3s with `--parallel=2`.
   - `--parallel=N --no-isolate` keeps the shared registry and measured 0.47-0.68x serial wall time at about the same CPU in core. It also exposed load-sensitive tests (browser-idle and integration's `eventually`, both since fixed).
-  - The fork's PR job passes `--parallel=2 --no-isolate` on its 4-vCPU Linux runner; the upstream Windows job still runs serial. A maintainer decision to change the runner belongs in the workflow, not in one flaky test.
--
+  - Adopting it is a runner decision for maintainers once CI passes on both OSes, not a fix for one slow test.
 
 ## Turbo test tasks
 
-- `bun turbo test` runs every workspace package that has a `test` script, through the generic `test` task in `turbo.json` (`"dependsOn": ["transit"], "outputs": []`). A package with test files but no `test` script never runs in CI: give a new suite a script, and check with `bun turbo test --dry=json`. Add an `@opencode/<pkg>#test` entry only to override the generic task (desktop disables caching). Suites CI skipped rotted: client, util, sdk, http-recorder and merman needed fixes before CI could run them.
+- `bun turbo test` runs every workspace package that has a `test` script, through the generic `test` task in `turbo.json` (`"dependsOn": ["transit"], "outputs": []`). A package with test files but no `test` script never runs in CI: give a new suite a script, and check with `bun turbo test --dry=json`. Add an `@opencode/<pkg>#test` entry only to override the generic task. Suites CI skipped rotted: client, util, sdk, http-recorder and merman needed fixes before CI could run them.
 - `transit` runs nothing and depends on `^transit`, so a test hash covers the package's whole workspace closure. The global dependencies add root `package.json` (whose `packageManager` pins Bun), `bunfig.toml`, `patches/**`, `.npmrc`, `.github/actions/setup-bun/**` and `pr-check.yml`.
 - Tests do not wait for builds: workspace packages export their sources (`"./*": "./src/*.ts"` in `packages/core/package.json`), so a test must not read a dependency's `dist`. The build job's "Build workspace libraries" step checks the library builds on Linux.
 - A package that compiles `src` with tsc keeps colocated tests out of the build (`"exclude": ["src/**/*.test.ts"]` in `packages/util/tsconfig.build.json`). Otherwise `bun test` also runs the compiled copies, as Windows CI did with `packages/util/dist/retry.test.js`.
@@ -148,7 +146,7 @@ To avoid adding more:
 
 ## Before you push
 
-Run from the package directory with the flags from its `test` script (app needs `--conditions` and `--preload`). In core use `bun run script/test.ts <file> …`, which forwards flags, isolates HOME and applies the 30s timeout.
+Run from the package directory with the flags from its `test` script. In core use `bun run script/test.ts <file> …`, which forwards flags, isolates HOME and applies the 30s timeout.
 
 - [ ] `bun test <file> --rerun-each 10` passes every time. Add `--randomize` for order dependence; reproduce a failure with `--seed=<n>`.
 - [ ] Per-test durations: `--reporter=junit --reporter-outfile=<abs path>` (works through `script/test.ts`). Any test over about 1s does real work you can name.
