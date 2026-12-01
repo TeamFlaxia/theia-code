@@ -15,6 +15,7 @@ import { testEffect } from "../../core/test/lib/effect"
 const it = testEffect(NodeServices.layer)
 
 declare const OPENCODE_CLI_NAME: string | undefined
+declare const OPENCODE_CHANNEL: string | undefined
 
 // Release downloads are served by the fetch fixture below; the update flow verifies their checksum.
 const releaseBinary = new TextEncoder().encode("release-binary")
@@ -55,6 +56,7 @@ function fixture(
     home: string,
   ) => Effect.Effect<string, PlatformError.PlatformError, FileSystem.FileSystem>,
   checksums = releaseChecksums,
+  distTags: Record<string, string> = { latest: "2.3.4", beta: "2.3.4-beta.1" },
 ) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -92,6 +94,7 @@ function fixture(
                   { tag_name: "v2.3.3", draft: false, prerelease: false },
                 ])
               const parsed = new URL(url)
+              if (parsed.hostname === "registry.npmjs.org") return Response.json(distTags)
               if (parsed.hostname === "github.com" && parsed.pathname.includes("/releases/download/")) {
                 const segments = parsed.pathname.split("/")
                 const version = (segments.at(-2) ?? "").replace(/^v/, "")
@@ -202,23 +205,23 @@ const installs = [
       "install",
       "--global",
       ...prefixArgs,
-      "--allow-scripts=@opencode/cli",
+      "--allow-scripts=theiacode",
       "--force",
-      "@opencode/cli@2.3.4-beta.1",
+      "theiacode@2.3.4-beta.1",
     ],
   },
   {
     method: "pnpm",
-    command: () => ["pnpm", "add", "--global", "--allow-build=@opencode/cli", "@opencode/cli@2.3.4-beta.1"],
+    command: () => ["pnpm", "add", "--global", "--allow-build=theiacode", "theiacode@2.3.4-beta.1"],
   },
-  { method: "yarn", command: () => ["yarn", "global", "add", "@opencode/cli@2.3.4-beta.1"] },
-  { method: "vp", command: () => ["vp", "update", "-g", "@opencode/cli@2.3.4-beta.1"] },
+  { method: "yarn", command: () => ["yarn", "global", "add", "theiacode@2.3.4-beta.1"] },
+  { method: "vp", command: () => ["vp", "update", "-g", "theiacode@2.3.4-beta.1"] },
 ] as const
 
 installs.forEach(({ method, command }) => {
   it.live(`${method} installs the explicit V2 package version without a leading v`, () =>
     Effect.gen(function* () {
-      const test = yield* fixture()
+      const test = yield* fixture(undefined, "theiacode")
       yield* test.updater.upgrade(method, "v2.3.4-beta.1")
       expect(test.commands).toEqual([command(test.prefixArgs)])
     }),
@@ -226,12 +229,12 @@ installs.forEach(({ method, command }) => {
 })
 
 // Installs a 2.2.7 package at <root>/<directory>, optionally with an npm in <root>/bin.
-const installed = (directory: string[], npm = false) =>
+const installed = (directory: string[], npm = false, name = "@opencode/cli") =>
   fixture(
     () => ({}),
-    "@opencode/cli",
+    name,
     false,
-    "@opencode/cli",
+    name,
     undefined,
     (root) =>
       Effect.gen(function* () {
@@ -240,7 +243,7 @@ const installed = (directory: string[], npm = false) =>
         yield* fs.makeDirectory(pkg, { recursive: true })
         yield* fs.writeFileString(
           path.join(pkg, "package.json"),
-          JSON.stringify({ name: "@opencode/cli", version: "2.2.7", bin: { opencode: "bin/opencode" } }),
+          JSON.stringify({ name, version: "2.2.7", bin: { opencode: "bin/opencode" } }),
         )
         if (npm) {
           yield* fs.makeDirectory(path.join(root, "bin"), { recursive: true })
@@ -290,7 +293,7 @@ unix("npm only derives a prefix when the running package is that prefix's global
 
 it.live("npm upgrades fail when the running copy keeps its old version", () =>
   Effect.gen(function* () {
-    const test = yield* installed(npmGlobal)
+    const test = yield* installed(npmGlobal, false, "theiacode")
     const error = yield* test.updater.upgrade("npm", "2.3.4").pipe(Effect.flip)
     expect(test.commands).toHaveLength(1)
     expect(error).toBeInstanceOf(Updater.UpgradeError)
@@ -305,19 +308,19 @@ const managers = [
     name: "Volta",
     label: "~/.volta",
     directory: [".volta", "tools", "image", "packages", "@opencode", "cli", ...npmGlobal],
-    command: "volta install @opencode/cli",
+    command: "volta install theiacode",
   },
   {
     name: "Volta",
     label: "custom VOLTA_HOME",
     directory: ["volta-home", "tools", "image", "packages", "@opencode", "cli", ...npmGlobal],
-    command: "volta install @opencode/cli",
+    command: "volta install theiacode",
   },
   {
     name: "mise",
     label: "mise npm backend",
     directory: ["mise", "installs", "npm-opencode-cli", "2.2.7", ...npmGlobal],
-    command: "mise use -g npm:@opencode/cli",
+    command: "mise use -g npm:theiacode",
   },
 ] as const
 
@@ -333,11 +336,10 @@ managers.forEach((manager) => {
       expect(pinned?.command).toBe(`${manager.command}@2.2.6`)
       const applied = yield* test.updater.apply("2.3.4").pipe(Effect.flip)
       expect(applied.message).toBe(`Theia Code is managed by ${manager.name}. Update it with ${manager.command}@2.3.4`)
-      // An explicit --method keeps its existing command, and the version check reports the untouched copy.
-      const explicit = yield* test.updater.upgrade("npm", "2.3.4").pipe(Effect.flip)
-      expect(explicit.message).toContain("is still version 2.2.7")
+      // An explicit --method keeps its command and targets the published theiacode package.
+      yield* test.updater.upgrade("npm", "2.3.4")
       expect(test.commands).toEqual([
-        ["npm", "install", "--global", "--allow-scripts=@opencode/cli", "--force", "@opencode/cli@2.3.4"],
+        ["npm", "install", "--global", "--allow-scripts=theiacode", "--force", "theiacode@2.3.4"],
       ])
     }),
   )
@@ -360,7 +362,7 @@ it.live("vp force-installs a renamed V2 package that replaces the existing binar
   Effect.gen(function* () {
     const test = yield* fixture(() => ({}), "@opencode/cli", false, "@opencode/cli-node")
     yield* test.updater.upgrade("vp", "v2.3.4-beta.1")
-    expect(test.commands).toEqual([["vp", "install", "-g", "--force", "@opencode/cli-node@2.3.4-beta.1"]])
+    expect(test.commands).toEqual([["vp", "install", "-g", "--force", "theiacode@2.3.4-beta.1"]])
   }),
 )
 
@@ -386,7 +388,7 @@ it.live("vp removes the package from its managed global store", () =>
       const cache = test.commands[0]?.[5]
       expect(cache).toStartWith(path.join(test.global.cache, "update-"))
       expect(test.commands).toEqual([
-        ["bun", "install", "--global", "--trust", "--cache-dir", cache, "@opencode/cli@2.3.4-beta.1"],
+        ["bun", "install", "--global", "--trust", "--cache-dir", cache, "theiacode@2.3.4-beta.1"],
       ])
       expect(yield* test.fs.readDirectory(test.global.cache)).toEqual([])
       expect(result._tag).toBe(exitCode === 0 ? "None" : "Some")
@@ -565,7 +567,7 @@ it.live("Homebrew Core installs check and upgrade the Core formula", () =>
     expect(yield* test.updater.latest("npm")).toBe("2.3.4")
     expect(test.requests).toEqual([
       "https://formulae.brew.sh/api/formula/opencode.json",
-      "https://opencode.ai/update/api/local/cli/npm?current=local",
+      "https://registry.npmjs.org/-/package/theiacode/dist-tags",
     ])
   }),
 )
@@ -584,6 +586,76 @@ it.live("Homebrew Core installs check and upgrade the Core formula", () =>
     }),
   )
 })
+
+;(["npm", "pnpm", "bun", "yarn", "vp"] as const).forEach((method) => {
+  it.live(`${method} installs read theiacode dist-tags from the npm registry`, () =>
+    Effect.gen(function* () {
+      const test = yield* fixture()
+      expect(yield* test.updater.latest(method)).toBe("2.3.4")
+      expect(test.requests).toEqual(["https://registry.npmjs.org/-/package/theiacode/dist-tags"])
+    }),
+  )
+})
+
+it.live("an absent dist-tag reports the missing release instead of a version", () =>
+  Effect.gen(function* () {
+    const test = yield* fixture(
+      () => ({}),
+      "@opencode/cli",
+      false,
+      "@opencode/cli",
+      undefined,
+      undefined,
+      releaseChecksums,
+      {},
+    )
+    const error = yield* test.updater.latest("npm").pipe(Effect.flip)
+    expect(error.message).toBe("The npm registry has no latest dist-tag for theiacode.")
+  }),
+)
+
+;["theiacode", "theiacode-node"].forEach((name) => {
+  it.live(`npm-global ${name} installs with the generated bin map are detected as npm`, () =>
+    Effect.gen(function* () {
+      const test = yield* fixture(
+        (command) => ({ stdout: Buffer.from(command.command === "npm" ? `${name}@2.3.4` : "") }),
+        name,
+        false,
+        name,
+        undefined,
+        (root) =>
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem
+            const directory = path.join(root, "lib", "node_modules", name)
+            yield* fs.makeDirectory(path.join(directory, "bin"), { recursive: true })
+            const executable = path.join(directory, "bin", "opencode.exe")
+            yield* fs.writeFileString(executable, "binary")
+            yield* fs.writeFileString(
+              path.join(directory, "package.json"),
+              JSON.stringify({
+                name,
+                bin: { opencode: "./bin/opencode.exe", opencode2: "./bin/opencode.exe", theiacode: "./bin/opencode.exe" },
+              }),
+            )
+            return executable
+          }),
+      )
+      expect(yield* test.updater.method()).toBe("npm")
+      expect(test.commands[0]).toEqual(["npm", "list", "-g", "--depth=0", ...test.prefixArgs, name])
+    }),
+  )
+})
+
+it.live("an unrecognized package keeps the undetectable installation error", () =>
+  Effect.gen(function* () {
+    const test = yield* fixture(() => ({}), "not-theiacode")
+    expect(yield* test.updater.method()).toBeUndefined()
+    const error = yield* test.updater.apply("2.3.4").pipe(Effect.flip)
+    expect(error.message).toBe(
+      "Could not detect the installation method. Update with your package manager or download the latest release.",
+    )
+  }),
+)
 
 it.live("curl installs check theia-code GitHub releases", () =>
   Effect.gen(function* () {
@@ -846,7 +918,8 @@ if (typeof OPENCODE_CLI_NAME === "string" && OPENCODE_CLI_NAME === "opencode2-no
       )
       expect(yield* test.updater.method()).toBe("npm")
       yield* test.updater.upgrade("npm", "v2.3.4")
-      yield* test.updater.upgrade("pnpm", "v2.3.4")
+      const migration = yield* test.updater.upgrade("pnpm", "v2.3.4").pipe(Effect.flip)
+      expect(migration.message).toBe("Reinstall theiacode@2.3.4 with pnpm to migrate from @opencode/cli-node.")
       yield* test.updater.upgrade("vp", "v2.3.4")
       expect(test.commands).toEqual([
         ["npm", "list", "-g", "--depth=0", ...test.prefixArgs, "@opencode/cli-node"],
@@ -859,12 +932,46 @@ if (typeof OPENCODE_CLI_NAME === "string" && OPENCODE_CLI_NAME === "opencode2-no
           "install",
           "--global",
           ...test.prefixArgs,
-          "--allow-scripts=@opencode/cli-node",
-          "@opencode/cli-node@2.3.4",
+          "--allow-scripts=theiacode",
+          "--force",
+          "theiacode@2.3.4",
         ],
-        ["pnpm", "add", "--global", "--allow-build=@opencode/cli-node", "@opencode/cli-node@2.3.4"],
-        ["vp", "update", "-g", "@opencode/cli-node@2.3.4"],
+        ["vp", "install", "-g", "--force", "theiacode@2.3.4"],
       ])
+    }),
+  )
+}
+
+test("beta channel honors the compile-time channel", async () => {
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "test",
+      import.meta.path,
+      "--define",
+      'OPENCODE_CHANNEL="beta"',
+      "--test-name-pattern",
+      "^Beta channel reads the beta dist-tag$",
+    ],
+    {
+      cwd: path.join(import.meta.dir, ".."),
+      stdout: "ignore",
+      stderr: "pipe",
+      // Bun 1.4 can reuse cached modules compiled with different --define values.
+      env: { ...process.env, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
+    },
+  )
+  const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
+  expect(code, stderr).toBe(0)
+  expect(stderr).toContain("1 pass")
+})
+
+if (typeof OPENCODE_CHANNEL === "string" && OPENCODE_CHANNEL === "beta") {
+  it.live("Beta channel reads the beta dist-tag", () =>
+    Effect.gen(function* () {
+      const test = yield* fixture()
+      expect(yield* test.updater.latest("npm")).toBe("2.3.4-beta.1")
+      expect(test.requests).toEqual(["https://registry.npmjs.org/-/package/theiacode/dist-tags"])
     }),
   )
 }
