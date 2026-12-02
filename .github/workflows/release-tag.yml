@@ -354,10 +354,11 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           # npm rate-limits (E429) bursts of large publishes, so retry each package a few times.
+          # Scoped packages default to restricted access, which requires a paid npm plan, so publish them public.
           publish() {
             local attempt
             for attempt in 1 2 3; do
-              if npm publish "$1" --tag "$CHANNEL"; then
+              if npm publish "$1" --tag "$CHANNEL" --access public; then
                 return 0
               fi
               if [ "$attempt" -lt 3 ]; then
