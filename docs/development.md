@@ -147,7 +147,7 @@ git push origin v2.4.2-theia.1
 - 現在の系列は `v2.4.2-theia.N`。上流ベースが変わったため `N` は 1 から始まる
 - npm / pnpm / bun / yarn / vp / brew / winget 経由の更新は上流の更新サービスを参照する
 
-現時点のリリース対象は CLI のみ。`release-tag.yml` はアーカイブとインストーラーをビルドするほか、npm ターボール（`@theiacode/cli` とプラットフォーム別パッケージ）も publish する。
+現時点のリリース対象は CLI と、CLI が使うワークスペースライブラリ。`release-tag.yml` はアーカイブとインストーラーをビルドするほか、npm ターボール（`@theiacode/cli`、プラットフォーム別パッケージ、および `@theiacode/core` とその依存クロージャのライブラリパッケージ）も publish する。
 
 ## 機能を追加する場所
 

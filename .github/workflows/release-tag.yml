@@ -233,6 +233,16 @@ jobs:
           OPENCODE_CHANNEL: ${{ needs.prepare.outputs.channel }}
         run: bun run pack
 
+      - name: Pack library npm tarballs
+        run: |
+          set -euo pipefail
+          for pkg in schema util protocol client codemode theme ai plugin-browser plugin core; do
+            (cd "packages/$pkg" && bun run pack)
+          done
+        env:
+          OPENCODE_VERSION: ${{ needs.prepare.outputs.version }}
+          OPENCODE_CHANNEL: ${{ needs.prepare.outputs.channel }}
+
       - name: Upload npm packages
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -355,8 +365,14 @@ jobs:
           shopt -s nullglob
           # npm rate-limits (E429) bursts of large publishes, so retry each package a few times.
           # Scoped packages default to restricted access, which requires a paid npm plan, so publish them public.
+          # Re-running a tag release must not fail on packages that already published, so skip an exact version.
           publish() {
-            local attempt
+            local attempt name version
+            read -r name version < <(tar -xOzf "$1" package/package.json | node -e 'const manifest = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(manifest.name + " " + manifest.version)')
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "$name@$version is already published, skipping"
+              return 0
+            fi
             for attempt in 1 2 3; do
               if npm publish "$1" --tag "$CHANNEL" --access public; then
                 return 0

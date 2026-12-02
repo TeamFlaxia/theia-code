@@ -5,7 +5,7 @@ opencode v2（上流ブランチ `upstream`）を出発点に、開発体験を�
 ## 開発方針
 
 - 上流（`anomalyco/opencode`）の `dev` ブランチを継続的に取り込み、差分を小さく保つ。同期は `bun run sync:upstream`（[upstream-sync.md](upstream-sync.md)）を使い、ミラーを直接書き換えない。
-- まずはブランディングと設定だけを分け、パッケージスコープ（`@opencode/*`）は当面変更しない。スコープ改名は上流マージを壊すため、機能が固まってから別途判断する。
+- まずはブランディングと設定だけを分け、ワークスペースのパッケージスコープ（`@opencode/*`）は当面変更しない。スコープ改名は上流マージを壊すため、npm へ公開するターボールのマニフェストだけ `@theiacode/*` に改名する。
 - 新しい振る舞い・エンドポイントは既存ルールに従って **experimental** から始める。
   - 設定は `experimental.*`
   - HTTP は `/api/experimental/...`、OpenAPI 識別子は `experimental.<group>.<method>`、SDK は `client.experimental.<group>.<method>`
