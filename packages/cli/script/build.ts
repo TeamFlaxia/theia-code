@@ -245,7 +245,7 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
     path.join(outdir, name, "package.json"),
     JSON.stringify(
       {
-        name: name.replace(/^cli-/, "theiacode-"),
+        name: name.replace(/^cli-/, "@theiacode/cli-"),
         version: Script.version,
         license: "MIT",
         repository: { type: "git", url: "git+https://github.com/TeamFlaxia/theia-code.git" },

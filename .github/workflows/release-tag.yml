@@ -353,9 +353,23 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          main="theiacode-${VERSION}.tgz"
+          # npm rate-limits (E429) bursts of large publishes, so retry each package a few times.
+          publish() {
+            local attempt
+            for attempt in 1 2 3; do
+              if npm publish "$1" --tag "$CHANNEL"; then
+                return 0
+              fi
+              if [ "$attempt" -lt 3 ]; then
+                sleep $((attempt * 60))
+              fi
+            done
+            return 1
+          }
+          main="theiacode-cli-${VERSION}.tgz"
           for pkg in dist/npm/*.tgz; do
             if [ "$(basename "$pkg")" = "$main" ]; then continue; fi
-            npm publish "$pkg" --tag "$CHANNEL"
+            publish "$pkg"
+            sleep 20
           done
-          npm publish "dist/npm/$main" --tag "$CHANNEL"
+          publish "dist/npm/$main"

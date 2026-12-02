@@ -17,21 +17,21 @@ await mkdir(archiveDir, { recursive: true })
 
 await packDistribution({
   root,
-  name: "theiacode",
+  name: "@theiacode/cli",
   command: "opencode",
   legacyCommand: "opencode2",
   brandCommand: "theiacode",
   binary: "opencode",
-  packagePrefix: "theiacode-",
+  packagePrefix: "@theiacode/cli-",
   archive: (target) => target.startsWith("linux-"),
 })
 if (existsSync(path.join(root, "node"))) {
   await packDistribution({
     root: path.join(root, "node"),
-    name: "theiacode-node",
+    name: "@theiacode/cli-node",
     command: "opencode2-node",
     binary: "opencode2-node",
-    packagePrefix: "theiacode-node-",
+    packagePrefix: "@theiacode/cli-node-",
     archive: () => true,
   })
 }

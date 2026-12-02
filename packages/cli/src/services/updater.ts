@@ -157,7 +157,7 @@ const make = Effect.gen(function* () {
       .readFileString(path.join(directory, "package.json"))
       .pipe(Effect.flatMap((text) => Effect.try(() => JSON.parse(text))))
     // Source invocations run inside Bun or Node, which may themselves be npm packages.
-    if (!/^(?:@opencode(?:-ai)?\/cli(?:-node)?|theiacode(?:-node)?)$/.test(manifest.name)) return
+    if (!/^(?:@opencode(?:-ai)?\/cli(?:-node)?|@theiacode\/cli(?:-node)?|theiacode(?:-node)?)$/.test(manifest.name)) return
     if (Object.values(manifest.bin ?? {}).some((bin) => path.resolve(directory, bin) === executable))
       return manifest.name
   }).pipe(Effect.orElseSucceed(() => undefined))
@@ -349,12 +349,12 @@ const make = Effect.gen(function* () {
       if (!selected?.tag_name) return { package: "opencode", version: OPENCODE_VERSION }
       return { package: "opencode", version: selected.tag_name.replace(/^v/, "") }
     }
-    // npm-family installs are published as `theiacode`; its registry dist-tags are the release source.
+    // npm-family installs are published as `@theiacode/cli`; its registry dist-tags are the release source.
     if (method !== "brew") {
       const tag = channel === "beta" ? "beta" : "latest"
       const response = yield* Effect.tryPromise({
         try: (signal) =>
-          fetch("https://registry.npmjs.org/-/package/theiacode/dist-tags", {
+          fetch("https://registry.npmjs.org/-/package/%40theiacode%2Fcli/dist-tags", {
             signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
           }),
         catch: (cause) =>
@@ -392,11 +392,11 @@ const make = Effect.gen(function* () {
         return yield* Effect.fail(
           new UpgradeError({
             title: "Could not read the Theia Code update information",
-            detail: `The npm registry has no ${tag} dist-tag for theiacode.`,
+            detail: `The npm registry has no ${tag} dist-tag for @theiacode/cli.`,
             retry: "Try again in a few minutes.",
           }),
         )
-      return { package: "theiacode", version }
+      return { package: "@theiacode/cli", version }
     }
     // Homebrew Core builds its formula on its own schedule, so the tap release does not describe it.
     const response = yield* Effect.tryPromise({
@@ -729,7 +729,7 @@ const make = Effect.gen(function* () {
             ? "opencode"
             : method === "brew"
               ? (yield* release("brew")).package
-              : "theiacode"
+              : "@theiacode/cli"
     const target = `${packageName}@${version}`
     if (installedPackage && packageName !== installedPackage && (method === "pnpm" || method === "yarn")) {
       return yield* Effect.fail(new Error(`Reinstall ${target} with ${method} to migrate from ${installedPackage}.`))

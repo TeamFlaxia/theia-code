@@ -136,7 +136,7 @@ for (const target of targets) {
     path.join(outdir, name, "package.json"),
     `${JSON.stringify(
       {
-        name: name.replace(/^cli-/, "theiacode-"),
+        name: name.replace(/^cli-/, "@theiacode/cli-"),
         version: Script.version,
         license: pkg.license,
         repository: { type: "git", url: "git+https://github.com/TeamFlaxia/theia-code.git" },
