@@ -143,6 +143,8 @@ function stored(projectID: Project.ID) {
 }
 
 describe("Worktree", () => {
+  const jjEnabled = Bun.which("jj") !== undefined
+
   projectIt.live("tracks canonical and linked worktrees when a project resolves", () =>
     Effect.gen(function* () {
       const root = yield* tmpdirScoped()
@@ -227,6 +229,60 @@ describe("Worktree", () => {
       expect(yield* Effect.promise(() => Bun.file(target).exists())).toBe(false)
     }),
   )
+
+  // jj is optional in development environments; skip these where it is not installed.
+  const jjWorkspaceCreated = Effect.gen(function* () {
+    const input = yield* setup()
+    const worktree = yield* fixtureWorktree()
+    const parent = abs(`${input.root.path}-jj-workspace`)
+    yield* Effect.addFinalizer(() => Effect.promise(() => fs.rm(parent, { recursive: true, force: true })))
+    yield* Effect.promise(() => $`jj git init --colocate`.cwd(input.sourceDirectory).quiet())
+
+    const created = yield* worktree.create({ directory: parent, name: "task" })
+
+    expect(created.directory).toBe(abs(path.join(parent, "task")))
+    expect(yield* stored(input.projectID)).toContainEqual({ directory: created.directory, strategy: "jj" })
+    const listed = yield* Effect.promise(() => $`jj workspace list`.cwd(input.sourceDirectory).text())
+    expect(listed.split("\n")).toContainEqual(expect.stringMatching(/^task: /))
+    expect(yield* Effect.promise(() => $`jj status`.cwd(created.directory).quiet().text())).toContain(
+      "The working copy has no changes.",
+    )
+
+    yield* Effect.promise(() => Bun.write(path.join(created.directory, "dirty.txt"), "dirty"))
+    const error = yield* worktree.remove({ directory: created.directory, force: false }).pipe(Effect.flip)
+    expect(error).toBeInstanceOf(Worktree.OperationError)
+    expect(yield* Effect.promise(() => Bun.file(path.join(created.directory, "dirty.txt")).exists())).toBe(true)
+    expect(yield* stored(input.projectID)).toContainEqual({ directory: created.directory, strategy: "jj" })
+
+    yield* worktree.remove({ directory: created.directory, force: true })
+
+    expect(yield* stored(input.projectID)).toEqual([{ directory: input.sourceDirectory, strategy: null }])
+    expect(yield* Effect.promise(() => Bun.file(created.directory).exists())).toBe(false)
+    const remaining = yield* Effect.promise(() => $`jj workspace list`.cwd(input.sourceDirectory).text())
+    expect(remaining.split("\n").some((line) => line.startsWith("task: "))).toBe(false)
+  })
+  const jjWorkspaceDiscovered = Effect.gen(function* () {
+    const input = yield* setup()
+    const worktree = yield* fixtureWorktree()
+    const target = abs(`${input.root.path}-jj-external`)
+    yield* Effect.addFinalizer(() => Effect.promise(() => fs.rm(target, { recursive: true, force: true })))
+    yield* Effect.promise(() => $`jj git init --colocate`.cwd(input.sourceDirectory).quiet())
+    yield* Effect.promise(() => $`jj workspace add --name external ${target}`.cwd(input.sourceDirectory).quiet())
+
+    yield* worktree.refresh()
+
+    const discovered = abs(yield* Effect.promise(() => fs.realpath(target)))
+    expect(yield* stored(input.projectID)).toContainEqual({ directory: discovered, strategy: "jj" })
+  })
+  const jjCreateName = "creates and forgets a jj workspace in a colocated repository"
+  const jjDiscoverName = "refresh discovers a jj workspace added outside the service"
+  if (jjEnabled) {
+    it.live(jjCreateName, () => jjWorkspaceCreated, 15_000)
+    it.live(jjDiscoverName, () => jjWorkspaceDiscovered, 15_000)
+  } else {
+    it.live.skip(jjCreateName, () => jjWorkspaceCreated, 15_000)
+    it.live.skip(jjDiscoverName, () => jjWorkspaceDiscovered, 15_000)
+  }
 
   it.live("defaults to the TUI worktree directory and suffixes duplicate names", () =>
     Effect.gen(function* () {
@@ -860,14 +916,14 @@ describe("Worktree", () => {
       yield* config.setEntries(documents)
       const git = yield* WorktreeGit.make
       yield* worktrees.transform((editor) => editor.add({ ...git, id: Worktree.StrategyID.make("custom") }))
-      yield* ConfigObservers.worktree.effect(
-        host({ event: { subscribe: () => bus.subscribe().pipe(Stream.filter(EventManifest.isServer)) } }),
-      ).pipe(
-        Effect.provideService(WorktreeStrategies.Service, {
-          ...strategies,
-          reload: () => worktrees.reload().pipe(Effect.tap(() => Queue.offer(reloaded, undefined))),
-        }),
-      )
+      yield* ConfigObservers.worktree
+        .effect(host({ event: { subscribe: () => bus.subscribe().pipe(Stream.filter(EventManifest.isServer)) } }))
+        .pipe(
+          Effect.provideService(WorktreeStrategies.Service, {
+            ...strategies,
+            reload: () => worktrees.reload().pipe(Effect.tap(() => Queue.offer(reloaded, undefined))),
+          }),
+        )
       const first = yield* worktrees.create({ name: "one" })
       expect(first.directory).toBe(abs(path.join(input.root.path, "copies/one")))
       expect(yield* stored(input.projectID)).toContainEqual({ directory: first.directory, strategy: "custom" })
@@ -908,10 +964,12 @@ describe("Worktree", () => {
             info: new Info({ worktree: { directory } }),
           }),
         ])
-        yield* ConfigObservers.worktree.effect(host()).pipe(
-          Effect.provideService(Location.Service, { directory: nested, project }),
-          Effect.provideService(Global.Service, { ...global, home }),
-        )
+        yield* ConfigObservers.worktree
+          .effect(host())
+          .pipe(
+            Effect.provideService(Location.Service, { directory: nested, project }),
+            Effect.provideService(Global.Service, { ...global, home }),
+          )
 
         const created = yield* worktrees.create({ name: "task" })
 

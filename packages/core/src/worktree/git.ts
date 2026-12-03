@@ -7,12 +7,14 @@ import { Git } from "../git.js"
 import { canonical, DirectoryUnavailableError } from "./directory.js"
 import type { Strategy } from "./strategies.js"
 
+export const id = Worktree.StrategyID.make("git")
+
 export const make = Effect.gen(function* () {
   const fs = yield* FSUtil.Service
   const git = yield* Git.Service
 
   return {
-    id: Worktree.StrategyID.make("git"),
+    id,
     create: Effect.fn("Worktree.Git.create")(function* (input) {
       const repository = yield* git.repo.discover(input.sourceDirectory)
       if (!repository) return yield* new DirectoryUnavailableError({ directory: input.sourceDirectory })

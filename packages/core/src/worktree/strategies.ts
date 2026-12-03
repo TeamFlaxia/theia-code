@@ -10,7 +10,9 @@ import { Git } from "../git.js"
 import { Location } from "../location.js"
 import { State } from "../state.js"
 import { WorktreeGit } from "./git.js"
+import { WorktreeJJ } from "./jj.js"
 import { FSUtil } from "@opencode/util/fs-util"
+import { AppProcess } from "@opencode/util/process"
 
 export interface Strategy {
   readonly id: Worktree.StrategyID
@@ -39,17 +41,38 @@ export interface Interface extends State.Transformable<Editor> {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/WorktreeStrategies") {}
 
+/**
+ * A colocated jj repository must not receive Git worktrees, so its built-in Git selection resolves to the jj
+ * strategy. Explicit third-party selections stay in place.
+ */
+export const select = Effect.fnUntraced(function* (
+  fs: FSUtil.Interface,
+  input: {
+    readonly directory: AbsolutePath
+    readonly selected: Worktree.StrategyID
+    readonly strategies: ReadonlyMap<Worktree.StrategyID, Strategy>
+  },
+) {
+  if (input.selected !== WorktreeGit.id) return input.selected
+  if (!input.strategies.has(WorktreeJJ.id)) return input.selected
+  return (yield* WorktreeJJ.detect(fs, input.directory)) ? WorktreeJJ.id : input.selected
+})
+
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const location = yield* Location.Service
     const global = yield* Global.Service
     const git = yield* WorktreeGit.make
+    const jj = yield* WorktreeJJ.make
     const state = State.create({
       name: "worktree",
       initial: () => ({
         directory: AbsolutePath.make(path.join(global.data, "worktree", location.project.id.slice(0, 6))),
-        strategies: new Map<Worktree.StrategyID, Strategy>([[git.id, git]]),
+        strategies: new Map<Worktree.StrategyID, Strategy>([
+          [git.id, git],
+          [jj.id, jj],
+        ]),
         selected: git.id,
       }),
       editor: (value): Editor => ({
@@ -70,5 +93,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Location.node, Global.node, Git.node, FSUtil.node],
+  deps: [Location.node, Global.node, Git.node, FSUtil.node, AppProcess.node],
 })
