@@ -2,13 +2,14 @@ export * as FileMutation from "./file-mutation.js"
 
 import { isUtf8 } from "node:buffer"
 import { makeGlobalNode, makeLocationNode } from "@opencode/util/effect/app-node"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Option, Schema } from "effect"
 import { KeyedMutex } from "./effect/keyed-mutex.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Bom } from "@opencode/util/bom"
 import { Environment } from "./environment/index.js"
 import type { Files } from "./environment/index.js"
 import { FileAccess } from "./file-access.js"
+import { Bus } from "./bus.js"
 import { AbsolutePath } from "./schema.js"
 
 export type Target = Pick<FileAccess.Target, "absolute" | "resource" | "environment">
@@ -16,11 +17,19 @@ export type Target = Pick<FileAccess.Target, "absolute" | "resource" | "environm
 export interface WriteInput {
   readonly target: Target
   readonly content: string | Uint8Array
+  /**
+   * Originating tool-call identity when the caller knows it. Advisory
+   * publication deduplicates on this plus the absolute path, so retrying one
+   * call for the same file does not publish twice.
+   */
+  readonly callID?: string
 }
 
 export interface TextWriteInput {
   readonly target: Target
   readonly content: string
+  /** Originating tool-call identity; see `WriteInput.callID`. */
+  readonly callID?: string
 }
 
 export interface WriteResult {
@@ -33,6 +42,25 @@ export interface WriteResult {
 export interface TextWriteResult extends WriteResult {
   readonly bom: boolean
 }
+
+export type MutationOperation = "write" | "append"
+
+/**
+ * Advisory, in-process event published after a mutation settles. It is not
+ * durable: consumers such as watcher invalidation or LSP diagnostics may
+ * subscribe live but must not depend on history or replay.
+ */
+export const Mutated = Bus.ephemeral({
+  type: "file.mutated",
+  schema: {
+    path: Schema.String,
+    operation: Schema.Literals(["write", "append"]),
+    callID: Schema.optional(Schema.String),
+  },
+})
+
+/** Process-local cap for advisory deduplication; retries after restart may publish again. */
+const mutationEventLimit = 1024
 
 export interface Interface {
   /**
@@ -138,20 +166,44 @@ const layer = Layer.effect(
       existed,
     })
 
-    const put = (input: WriteInput, store: "write" | "append") =>
+    // Advisory publication is best-effort and runs after the target lock is
+    // released, so a subscriber may reuse the service without deadlocking.
+    const published = new Set<string>()
+    const publishMutated = (input: {
+      readonly callID?: string
+      readonly operation: MutationOperation
+      readonly target: Target
+    }) =>
+      Effect.gen(function* () {
+        const key = input.callID ? `${input.callID}\u0000${input.target.absolute}` : undefined
+        if (key) {
+          if (published.has(key)) return
+          published.add(key)
+          if (published.size > mutationEventLimit) published.delete(published.values().next().value!)
+        }
+        const bus = Option.getOrUndefined(yield* Effect.serviceOption(Bus.Service))
+        if (!bus) return
+        yield* bus.publish(Mutated, {
+          path: input.target.absolute,
+          operation: input.operation,
+          ...(input.callID ? { callID: input.callID } : {}),
+        }).pipe(Effect.catchCause((cause) => Effect.logWarning("FileMutation advisory event failed", cause)))
+      })
+
+    const put = (input: WriteInput, operation: MutationOperation) =>
       withTargetLock(input.target)(
         Effect.gen(function* () {
           const existed = yield* input.target.environment.files.stat(input.target.absolute).pipe(
             Effect.as(true),
             Effect.catchTag("Environment.NotFound", () => Effect.succeed(false)),
           )
-          yield* input.target.environment.files[store](
+          yield* input.target.environment.files[operation](
             input.target.absolute,
             typeof input.content === "string" ? new TextEncoder().encode(input.content) : input.content,
           )
           return writeResult(input.target, existed)
         }),
-      )
+      ).pipe(Effect.tap(() => publishMutated({ callID: input.callID, operation, target: input.target })))
 
     const write = Effect.fn("FileMutation.write")((input: WriteInput) => put(input, "write"))
 
@@ -174,7 +226,7 @@ const layer = Layer.effect(
           )
           return { ...writeResult(input.target, current !== undefined), bom }
         }),
-      ),
+      ).pipe(Effect.tap(() => publishMutated({ callID: input.callID, operation: "write", target: input.target }))),
     )
 
     return Service.of({ withLock, write, append, writeTextPreservingBom })
@@ -184,9 +236,10 @@ const layer = Layer.effect(
 export const node = makeLocationNode({ service: Service, layer, deps: [FileAccess.node, transactionLocksNode] })
 
 /**
- * Deferred until the corresponding integrations exist.
+ * Deferred until the corresponding integrations exist. File-edit advisories
+ * already publish as the non-durable `file.mutated` event above.
  */
-// TODO: Publish watcher/file-edit events after watcher integration exists.
+// TODO: Publish watcher events after watcher integration exists.
 // TODO: Add snapshots / undo after snapshot design exists.
 // TODO: Notify LSP and collect diagnostics after LSP runtime exists.
 // TODO: Design multi-file transactions / rollback if patch needs atomic edits.
