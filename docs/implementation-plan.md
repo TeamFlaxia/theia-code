@@ -143,3 +143,4 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 
 - P0 の 4 指標を `docs/metrics/` に時系列で残し、各フェーズの受け入れ判定に使う。出荷物には計測コードを含めない(dev スクリプトのみ)。
 - #4 は fixture ベースの復元テスト(ignored 保護・pre-restore capture・差分限定)を必須ゲートにする。`workspace.ts` の janitor / snapshot rotation は独立 PR として P2 直後に後追いする。
+- **2026-12-03 計測結果**(`packages/core` で `bun run metrics`、164 セッション時点): grep 151 コール中 15 空振り(9.9%)、glob 28 中 3(10.7%)、**合計空振り率 10.1%**。撤退条件「grep 空振り率 < 15% → 着手しない」に該当するため、**P6(#1 import-graph slice)は現時点で着手しない**。テスト実行は 15 セッションで 93 回(#3 のベースライン)。復旧率は上限値(パス一致未検証)。再測定はいつでも `bun run metrics` で行える。
