@@ -19,7 +19,7 @@
 
 | 順 | 項目 | 規模 | 前提 | 判断理由 |
 |---|---|---|---|---|
-| P0 | `session.stats` read-model + 計測ハーネス | S | なし | 全投資判断のデータ源。#2 の土台。durable event 追加ゼロ |
+| P0 | `session.stats`(実装済み)+ 計測ハーネス | S | なし | 上流実装済み。残るのは計測ハーネスのみで、着手は #1/#3 の判断時 |
 | P1 | #4 Phase 1: checkpoint create/list/diff(restore なし) | S–M | なし(P0 と並行可) | `snapshot.ts` 再利用。projector 接触ゼロ |
 | P2 | #4 Phase 2: user-only restore(明示パス + 復元前 auto-capture) | S–M | P1 | 復元の危険域を user 限定 + パス限定で閉じる |
 | P3 | #2 予算強制(step 境界 check + ask/deny) | M | P0 のみ | P1 と並行レーン。他項目と依存なし |
@@ -47,6 +47,8 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 ## 3. フェーズ分解
 
 ### P0 — `session.stats` + 計測(全レーンの前提)
+
+> **2026-12-03 修正**: `experimental.session.stats` は上流に実装済みであることを確認した(スキーマ `@opencode/schema/session-stats`、read-model `@opencode/core/session/stats`、ハンドラ `server/src/handlers/session.ts`)。トークン・コスト・ツール別内訳を含む。したがって残るのは計測ハーネス(dev 専用)のみで、必須ではなく #1/#3 の着手判断時に前倒しで行う。
 
 - 置き場所: `packages/protocol/src/session-stats.ts`(スキーマ)、`packages/server/src/handler/session-stats.ts`、read-model は `packages/core/src/session/stats.ts`。既存の message/tool 由来 durable event を畳むだけ。**新規 durable event を作らない**。
 - 公開: `GET /api/experimental/session/stats`(identifier `experimental.session.stats`)、flag `session_stats`。`bun run generate` を実行する。
@@ -102,7 +104,6 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 
 | key | 種別 | 卒業条件 |
 |---|---|---|
-| `session_stats` | 通常 | route 安定 + 1 release 観察 |
 | `checkpoint` | 通常 | P2 の fixture 全通過 |
 | `budget_guard` | 通常 | 誤発火 0 件/2 週 |
 | `test_loop` | optInOnly | 偽陰性 0 を replay で確認 |
