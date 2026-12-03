@@ -467,6 +467,15 @@ export type PermissionRule = { action: string; resource: string; effect: Permiss
 
 export type PluginInfo = { id?: PluginID; source: PluginSource; features: PluginFeatures; state: PluginState }
 
+export type SessionSearchSessionSummary = {
+  sessionID: SessionID
+  title: string
+  directory: string
+  created: string
+  updated: string
+  parentID?: SessionID
+}
+
 export type AutomationTarget = { session: SessionID; subagent?: never } | { subagent: AgentID; session?: never }
 
 export type SessionForkBoundary =
@@ -509,6 +518,8 @@ export type SessionMessageCompactionRunning = {
   reason: "auto" | "manual"
   summary: string
 }
+
+export type SessionSearchMatch = { messageID?: SessionMessageID; type: string; time: string; snippet: string }
 
 export type UsageLimitsBudgetModel = { providerID: ProviderID; modelID: string; name: string; spent?: MoneyUSD }
 
@@ -1263,6 +1274,16 @@ export type ModelVariant = {
 export type PermissionRuleset = Array<PermissionRule>
 
 export type AutomationActionPrompt = { type: "prompt"; prompt: string; to: AutomationTarget }
+
+export type SessionSearchSearchResult = {
+  sessionID: SessionID
+  title: string
+  directory: string
+  created: string
+  updated: string
+  parentID?: SessionID
+  matches: Array<SessionSearchMatch>
+}
 
 export type UsageLimitsBudget = {
   id: string
@@ -2859,6 +2880,9 @@ export type ConfigEntry =
           "task-graph"?: boolean
           checkpoint?: boolean
           budget_guard?: boolean
+          test_loop?: boolean
+          tui_history_search?: boolean
+          prompt_spotlight?: boolean
           video_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
           part_rows?: boolean
           image_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
@@ -2884,6 +2908,12 @@ export type ConfigEntry =
   | { type: "directory"; path: AbsolutePath }
 
 export type AutomationAction = AutomationActionPrompt | AutomationActionCode | AutomationActionShell
+
+export type SessionSearchSearchOutput = {
+  next?: number | "Infinity" | "-Infinity" | "NaN" | null
+  results?: Array<SessionSearchSearchResult>
+  sessions?: Array<SessionSearchSessionSummary>
+}
 
 export type UsageLimitsInfo = {
   workspace: { id: string; name?: string; usageURL: string }
@@ -4175,6 +4205,10 @@ export type ExperimentalSessionStatsInput = {
 }
 
 export type ExperimentalSessionStatsOutput = { data: SessionStatsInfo }["data"]
+
+export type ExperimentalSessionSearchInput = { readonly query: string; readonly limit?: number | undefined }
+
+export type ExperimentalSessionSearchOutput = { data: SessionSearchSearchOutput }["data"]
 
 export type ExperimentalSessionImportInput = {
   readonly info: {

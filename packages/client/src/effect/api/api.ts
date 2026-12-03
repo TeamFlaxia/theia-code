@@ -555,6 +555,40 @@ export type ExperimentalSessionStatsOperation<E = never> = (
   input?: ExperimentalSessionStatsInput,
 ) => Effect.Effect<ExperimentalSessionStatsOutput, E>
 
+export type ExperimentalSessionSearchInput = { readonly query: string; readonly limit?: number | undefined }
+export type ExperimentalSessionSearchOutput = {
+  readonly next?: number | null | undefined
+  readonly results?:
+    | ReadonlyArray<{
+        readonly sessionID: Session.ID
+        readonly title: string
+        readonly directory: string
+        readonly created: string
+        readonly updated: string
+        readonly parentID?: Session.ID | undefined
+        readonly matches: ReadonlyArray<{
+          readonly messageID?: SessionMessage.ID | undefined
+          readonly type: string
+          readonly time: string
+          readonly snippet: string
+        }>
+      }>
+    | undefined
+  readonly sessions?:
+    | ReadonlyArray<{
+        readonly sessionID: Session.ID
+        readonly title: string
+        readonly directory: string
+        readonly created: string
+        readonly updated: string
+        readonly parentID?: Session.ID | undefined
+      }>
+    | undefined
+}
+export type ExperimentalSessionSearchOperation<E = never> = (
+  input: ExperimentalSessionSearchInput,
+) => Effect.Effect<ExperimentalSessionSearchOutput, E>
+
 export type ExperimentalSessionImportInput = {
   readonly info: Session.Info
   readonly messages: ReadonlyArray<SessionMessage.Info>
@@ -1445,6 +1479,7 @@ export type ExperimentalSessionLogOperation<E = never> = (
 
 export interface ExperimentalSessionApi<E = never> {
   readonly stats: ExperimentalSessionStatsOperation<E>
+  readonly search: ExperimentalSessionSearchOperation<E>
   readonly import: ExperimentalSessionImportOperation<E>
   readonly export: ExperimentalSessionExportOperation<E>
   readonly skill: ExperimentalSessionSkillOperation<E>

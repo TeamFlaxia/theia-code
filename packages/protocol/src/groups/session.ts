@@ -3,6 +3,7 @@ import { SessionInbox } from "@opencode/schema/session-inbox"
 import { PromptInput } from "@opencode/schema/prompt-input"
 import { Session } from "@opencode/schema/session"
 import { SessionStats } from "@opencode/schema/session-stats"
+import { SessionSearch } from "@opencode/schema/session-search"
 import { TokenUsage } from "@opencode/schema/token-usage"
 import { Money } from "@opencode/schema/money"
 import { InstructionEntry } from "@opencode/schema/instruction-entry"
@@ -187,6 +188,27 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           identifier: "experimental.session.stats",
           summary: "Get session statistics",
           description: "Aggregate local session activity, usage, and tool reliability for a time range.",
+        }),
+      ),
+    )
+    .add(
+      HttpApiEndpoint.get("session.search", "/api/experimental/session/search", {
+        query: Schema.Struct({
+          query: Schema.String.annotateKey({
+            description: "Full-text query matched against session titles and message text.",
+          }),
+          limit: Schema.NumberFromString.pipe(Schema.optional).annotateKey({
+            description: "Maximum number of sessions to return. Defaults to 20 and is capped at 100.",
+          }),
+        }),
+        success: Schema.Struct({ data: SessionSearch.SearchOutput }),
+        error: ServiceUnavailableError,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.session.search",
+          summary: "Search sessions",
+          description:
+            "Experimental: may change without compatibility guarantees. Search session titles and message history through the local full-text index.",
         }),
       ),
     )

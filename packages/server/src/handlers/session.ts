@@ -1,5 +1,6 @@
 import { Instance } from "@opencode/core/instance/service"
 import { Session } from "@opencode/core/session"
+import { SessionSearch } from "@opencode/core/session/search"
 import { SessionStats } from "@opencode/core/session/stats"
 import { SessionTitle } from "@opencode/core/session/title"
 import { SessionTransfer } from "@opencode/core/session/transfer"
@@ -40,6 +41,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
     const transfer = yield* SessionTransfer.Service
     const instructions = yield* InstructionEntry.Service
     const instances = yield* Instance.Service
+    const search = yield* SessionSearch.Service
     const requireSession = (sessionID: Session.ID) =>
       session.get(sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
     const requireOwnedForm = Effect.fnUntraced(function* (sessionID: Form.Info["sessionID"], formID: Form.ID) {
@@ -95,6 +97,22 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             }).pipe(
               Effect.mapError(() => new InvalidRequestError({ message: "Stats range must end after it starts" })),
             ),
+          }
+        }),
+      )
+      .handle(
+        "session.search",
+        Effect.fn(function* (ctx) {
+          return {
+            data: yield* search
+              .search({ query: ctx.query.query, limit: ctx.query.limit })
+              .pipe(
+                Effect.catchTag(
+                  "SessionSearch.IndexUnavailableError",
+                  (error) =>
+                    new ServiceUnavailableError({ message: error.reason, service: "session-search" }),
+                ),
+              ),
           }
         }),
       )
