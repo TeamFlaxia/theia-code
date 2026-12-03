@@ -94,6 +94,16 @@ export interface Interface {
    * re-arms `onIdleScheduled` for the next pending deadline, and returns the IDs suspended in this pass.
    */
   readonly suspendIdle: () => Effect.Effect<ReadonlyArray<ID>>
+  /**
+   * Boot reconciliation: drops idle deadlines for workspaces whose row or binding is gone and
+   * re-arms the external idle scheduler around the surviving deadlines. Returns the cleaned IDs.
+   */
+  readonly janitor: () => Effect.Effect<ReadonlyArray<ID>>
+  /**
+   * Safety-snapshot rotation: snapshots then suspends every idle connection older than the
+   * configured interval, leaving the workspace dormant until its next wake. Returns the rotated IDs.
+   */
+  readonly rotateSnapshots: () => Effect.Effect<ReadonlyArray<ID>>
   /** Makes the workspace absent; reports whether this call destroyed an existing workspace. */
   readonly destroy: (
     workspaceID: ID,
@@ -119,6 +129,12 @@ export interface Options {
   readonly onIdleScheduled?: (atMs: number) => Effect.Effect<void, unknown>
   /** Called when no idle-suspend deadlines remain so any previously armed external timer can be cleared (e.g. `storage.deleteAlarm`). */
   readonly onIdleCleared?: () => Effect.Effect<void, unknown>
+  /**
+   * Safety-snapshot rotation interval, or `null` to disable it. Defaults to ~23 hours so a running
+   * sandbox is snapshotted and suspended before a provider's 24-hour backstop terminates it.
+   * Rotation only targets connections older than the interval and never runs against active work.
+   */
+  readonly rotateInterval?: Duration.Input | null
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Workspace") {}
@@ -126,6 +142,8 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Wo
 interface Connection {
   readonly driver: WorkspaceDriver.Interface
   readonly environment: EnvironmentDriver.Driver
+  /** Epoch millis when this connection opened; rotation is relative to this, never to activity. */
+  readonly openedAt: number
   readonly lastActivity: Ref.Ref<number>
   readonly active: Ref.Ref<number>
   readonly scope: Scope.Closeable
@@ -164,6 +182,9 @@ const layer = (options: Options) =>
       // Destroy cancels the racing provision body by settling the deferred.
       const attempts = new Map<ID, Deferred.Deferred<Info, ReadinessError>>()
       const locks = KeyedMutex.makeUnsafe<ID>()
+      // Cold wakes already past their cache check. Janitor and rotation passes skip these IDs so a
+      // wake is never snapshotted mid-provision; interruption-safe cleanup lives in `connect`.
+      const wakers = new Map<ID, number>()
       // Lock order: locks(workspaceID) -> idleAlarmSemaphore -> db semaphore.
       const idleAlarmSemaphore = Semaphore.makeUnsafe(1)
       const fork = yield* FiberSet.makeRuntime<never, void, never>()
@@ -202,6 +223,20 @@ const layer = (options: Options) =>
           if (!connection) return Effect.void
           connections.delete(workspaceID)
           return closeScope(connection.scope)
+        })
+
+      // Incremented before a wake waits for the workspace lock and decremented on exit, including
+      // interruption. Rotation and the janitor read the count to skip a workspace being woken.
+      const beginWake = (workspaceID: ID) =>
+        Effect.sync(() => {
+          wakers.set(workspaceID, (wakers.get(workspaceID) ?? 0) + 1)
+        })
+
+      const endWake = (workspaceID: ID) =>
+        Effect.sync(() => {
+          const remaining = (wakers.get(workspaceID) ?? 1) - 1
+          if (remaining === 0) wakers.delete(workspaceID)
+          else wakers.set(workspaceID, remaining)
         })
 
       const info = (row: typeof WorkspaceTable.$inferSelect, binding: WorkspaceDriver.Binding) =>
@@ -314,6 +349,7 @@ const layer = (options: Options) =>
         const connection: Connection = {
           driver,
           environment,
+          openedAt: now,
           lastActivity: yield* Ref.make(now),
           active: yield* Ref.make(0),
           scope,
@@ -407,8 +443,115 @@ const layer = (options: Options) =>
         return results.filter((id): id is ID => id !== undefined)
       })
 
+      // Boot reconciliation runs before any caller can wake a workspace: a crash may have committed a
+      // row delete or re-attach while leaving its idle deadline behind, and a stale deadline would
+      // make an external alarm suspend an ID that no longer has a provider resource.
+      const janitor = Effect.fn("Workspace.janitor")(function* () {
+        const pending = yield* listPendingIdle()
+        const cleaned = yield* Effect.forEach(
+          pending,
+          (entry) =>
+            locks
+              .withLock(entry.id)(
+                Effect.gen(function* () {
+                  if (wakers.has(entry.id)) return undefined
+                  const row = yield* find(entry.id)
+                  if (row?.binding) return undefined
+                  yield* kv.remove(idleKey(entry.id))
+                  return entry.id
+                }),
+              )
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Cause.hasInterruptsOnly(cause)
+                    ? Effect.interrupt
+                    : Effect.logError("workspace janitor failed", cause).pipe(Effect.as(undefined)),
+                ),
+              ),
+          { concurrency: "unbounded" },
+        )
+        const removed = cleaned.filter((id): id is ID => id !== undefined)
+        if (removed.length > 0) yield* scheduleNextIdle(true)
+        return removed
+      })
+
+      // A provider sandbox can outlive its connection (and its process) until a fixed backstop kills
+      // it. Snapshotting before that deadline keeps the newest filesystem state durable: `suspendForIdle`
+      // is the snapshot operation, and the next wake restores from the saved binding. ~23h stays under
+      // the common 24h backstop, and only connections older than the interval rotate so a short-lived
+      // sandbox is never snapshot needlessly.
+      const rotationInterval = options.rotateInterval ?? Duration.hours(23)
+      const rotateSnapshots = Effect.fn("Workspace.rotateSnapshots")(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const minAge = Duration.toMillis(rotationInterval)
+        const candidates = Array.from(connections.entries())
+        const results = yield* Effect.forEach(
+          candidates,
+          ([workspaceID, connection]) =>
+            locks
+              .withLock(workspaceID)(
+                Effect.gen(function* () {
+                  if (connections.get(workspaceID) !== connection) return undefined
+                  // A wake pin or active operation means the connection is in use; rotate on a later pass.
+                  if (wakers.has(workspaceID)) return undefined
+                  if ((yield* Ref.get(connection.active)) > 0) return undefined
+                  if (now - connection.openedAt < minAge) return undefined
+
+                  const row = yield* find(workspaceID)
+                  if (!row || !row.binding) {
+                    yield* dropConnection(workspaceID)
+                    yield* kv.remove(idleKey(workspaceID))
+                    return workspaceID
+                  }
+
+                  yield* connection.driver.suspendForIdle({
+                    workspaceID,
+                    binding: row.binding,
+                    saveBinding: (binding) => saveBinding(workspaceID, binding),
+                  })
+                  yield* dropConnection(workspaceID)
+                  yield* touch(workspaceID, now)
+                  yield* kv.remove(idleKey(workspaceID))
+                  return workspaceID
+                }),
+              )
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Cause.hasInterruptsOnly(cause)
+                    ? Effect.interrupt
+                    : Effect.logError("workspace snapshot rotation failed", cause).pipe(
+                        // Evict a broken handle so the next wake restores instead of reusing it, then let
+                        // the idle pass retry the snapshot after its normal backoff.
+                        Effect.andThen(dropConnection(workspaceID)),
+                        Effect.andThen(
+                          Effect.flatMap(Clock.currentTimeMillis, (failedAt) =>
+                            kv.set(idleKey(workspaceID), failedAt + idleThreshold),
+                          ),
+                        ),
+                        Effect.as(undefined),
+                      ),
+                ),
+              ),
+          { concurrency: "unbounded" },
+        )
+        const rotated = results.filter((id): id is ID => id !== undefined)
+        if (rotated.length > 0) yield* scheduleNextIdle(true)
+        return rotated
+      })
+
       // Re-arm any persisted idle deadlines at startup in case a prior schedule call failed or the isolate restarted.
       yield* scheduleNextIdle()
+
+      // Both passes are daemons: startup never waits on them. The janitor is one shot; rotation repeats
+      // on the controllable clock so tests can advance the interval instead of sleeping.
+      yield* janitor().pipe(Effect.forkScoped)
+      if (options.rotateInterval !== null) {
+        yield* rotateSnapshots().pipe(
+          Effect.asVoid,
+          Effect.repeat(Schedule.spaced(rotationInterval)),
+          Effect.forkScoped,
+        )
+      }
 
       if (options.pollInterval !== null) {
         yield* suspendIdle().pipe(
@@ -530,22 +673,33 @@ const layer = (options: Options) =>
                   return connections.get(workspaceID)?.environment.options?.home ?? Effect.undefined
                 })
           const acquire = Effect.acquireRelease(
-            Effect.gen(function* () {
-              while (true) {
-                const connection = yield* locks.withLock(workspaceID)(
-                  Effect.gen(function* () {
-                    const connection = yield* open(workspaceID)
-                    if (!connection) return undefined
-                    yield* Ref.set(connection.lastActivity, yield* Clock.currentTimeMillis)
-                    yield* Ref.update(connection.active, (active) => active + 1)
-                    return connection
-                  }),
-                )
-                if (connection) return connection
-                // Provision takes the same lock. Release it first, then recheck in case destroy/create raced again.
-                yield* provision(workspaceID)
-              }
-            }),
+            beginWake(workspaceID).pipe(
+              Effect.andThen(
+                Effect.gen(function* () {
+                  while (true) {
+                    // The open+pin step is uninterruptible: interrupting after the active count is
+                    // incremented would leak an activity slot. Waiting for the lock and provisioning
+                    // stay interruptible, so a wake parked behind a janitor or rotation can be cancelled.
+                    const connection = yield* locks.withLock(workspaceID)(
+                      Effect.uninterruptible(
+                        Effect.gen(function* () {
+                          const connection = yield* open(workspaceID)
+                          if (!connection) return undefined
+                          yield* Ref.set(connection.lastActivity, yield* Clock.currentTimeMillis)
+                          yield* Ref.update(connection.active, (active) => active + 1)
+                          return connection
+                        }),
+                      ),
+                    )
+                    if (connection) return connection
+                    // Provision takes the same lock. Release it first, then re-pin in case destroy,
+                    // re-attach, or a janitor pass changed the binding while this wake waited.
+                    yield* provision(workspaceID)
+                  }
+                }).pipe(Effect.interruptible),
+              ),
+              Effect.ensuring(endWake(workspaceID)),
+            ),
             (connection) =>
               locks.withLock(workspaceID)(
                 Effect.gen(function* () {
@@ -576,6 +730,8 @@ const layer = (options: Options) =>
         }),
         connected: (workspaceID) => Effect.sync(() => connections.has(workspaceID)),
         suspendIdle,
+        janitor,
+        rotateSnapshots,
         destroy: Effect.fn("Workspace.destroy")(function* (workspaceID) {
           // Settling the shared attempt cancels its racing provision body and fails
           // waiters with NotFound before teardown commits. Accepted tradeoffs: if the
@@ -626,11 +782,12 @@ export const connectorNode = makeGlobalNode({
   deps: [node],
 })
 
-// TODO(workspace-plan): add the boot janitor and ~23h safety snapshot rotation in a later PR.
-// TODO(workspace-plan): make cold wake interruptible with a re-pin loop against janitor races.
-// TODO(workspace-plan): consider extracting a keyed shared-attempt helper (join/cancel, drop-on-settle) beside
-// KeyedMutex at end-of-series consolidation; filesystem/search.ts and session/run-coordinator.ts hand-roll the same
-// shape. Audited stdlib alternatives (rc.111): RcMap fails twice (refcount release cancels in-flight work when the
-// last waiter leaves, and one finalizer path cannot express idle-suspend vs destroy); Cache interrupts the shared
-// lookup when the last consumer leaves and cannot fail waiters with NotFound on invalidation; Semaphore is
-// single-key. Revisit if Effect adds a keyed join/cancel primitive.
+// Janitor and ~23h safety-snapshot rotation are implemented above (`janitor`, `rotateSnapshots`)
+// and start as non-blocking daemons with the rest of the layer.
+// TODO(workspace-plan): keyed shared-attempt helper (join/cancel, drop-on-settle) was considered but not
+// extracted; the shape remains local so this PR stays inside workspace.ts. See KeyedMutex notes below:
+// filesystem/search.ts and session/run-coordinator.ts hand-roll the same shape. Audited stdlib alternatives
+// (rc.111): RcMap fails twice (refcount release cancels in-flight work when the last waiter leaves, and one
+// finalizer path cannot express idle-suspend vs destroy); Cache interrupts the shared lookup when the last
+// consumer leaves and cannot fail waiters with NotFound on invalidation; Semaphore is single-key. Revisit if
+// Effect adds a keyed join/cancel primitive.
