@@ -3,9 +3,10 @@ export * as SubagentTool from "./subagent.js"
 import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
-import { Effect, Predicate, Schema } from "effect"
+import { Effect, Option, Predicate, Schema } from "effect"
 import { Agent } from "../../agent.js"
 import { Config } from "../../config.js"
+import { Flag } from "../../flag.js"
 import { Job } from "../../job.js"
 import { Model } from "../../model.js"
 import { Permission } from "../../permission.js"
@@ -13,14 +14,27 @@ import { Session } from "../../session.js"
 import { SessionSchema } from "../../session/schema.js"
 import { SubagentDepth } from "../../session/subagent-depth.js"
 import { SubagentJob } from "../../session/subagent-job.js"
+import { WorkspaceSpawn } from "../../session/workspace-spawn.js"
 
 export const name = "subagent"
 
-const backgroundResult = (sessionID: SessionSchema.ID) => ({
+const backgroundResult = (sessionID: SessionSchema.ID, workspace?: WorkspaceSpawn.Info) => ({
   sessionID,
   status: "running" as const,
+  ...(workspace === undefined
+    ? {}
+    : {
+        workspace: {
+          name: workspace.name,
+          directory: workspace.directory,
+          sessionID: workspace.pin.sessionID,
+        },
+      }),
   output: [
     `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it goes idle, and again after each later round of work.`,
+    ...(workspace === undefined
+      ? []
+      : [`It runs in worktree "${workspace.name}" at ${workspace.directory}, pinned to this session.`]),
     "DO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.",
     "Work on non-overlapping tasks, or briefly tell the user what you launched and end your response.",
     "To send it follow-ups or change its instructions while it runs, call subagent again with this sessionID.",
@@ -41,11 +55,32 @@ export const Input = Schema.Struct({
   sessionID: Schema.optionalKey(SessionSchema.ID).annotate({
     description: "Send a follow-up to an existing subagent, running or finished. Omit to start a new one.",
   }),
+  workspace: Schema.optionalKey(
+    Schema.Struct({
+      name: Schema.optionalKey(Schema.String).annotate({
+        description: "Name for the child's worktree. Defaults to a generated slug.",
+      }),
+    }),
+  ).annotate({
+    description:
+      "Run a new child in its own worktree instead of the parent's directory. Requires the `agent_workspaces` flag and a local Git project. Only valid when starting a new subagent.",
+  }),
+  cleanup: Schema.optionalKey(Schema.Literals(["keep", "remove-on-success"])).annotate({
+    description:
+      'What to do with the worktree when the child finishes. Defaults to "keep". "remove-on-success" is reserved: worktrees are currently always kept.',
+  }),
 })
 
 export const Output = Schema.Struct({
   sessionID: SessionSchema.ID,
   status: Schema.Literal("running"),
+  workspace: Schema.optionalKey(
+    Schema.Struct({
+      name: Schema.String,
+      directory: Schema.String,
+      sessionID: SessionSchema.ID,
+    }),
+  ),
   output: Schema.String,
 })
 export const description = [
@@ -54,6 +89,7 @@ export const description = [
   "Keep working on non-overlapping tasks, or briefly tell the user what you launched and end your response. Do not sleep, poll, or proactively check on the child's progress.",
   "New child sessions start with fresh context, so include all relevant context and instructions when you don't pass a sessionID.",
   "Pass the returned sessionID to continue that specific child conversation. A follow-up to a running child joins its current run.",
+  "Set `workspace` to run a new child in its own worktree when the `agent_workspaces` flag is enabled.",
 ].join("\n")
 
 export const Plugin = {
@@ -79,6 +115,11 @@ export const Plugin = {
           output: Output,
           execute: (input, context) =>
             Effect.gen(function* () {
+              const flags = Option.getOrUndefined(yield* Effect.serviceOption(Flag.Service))
+              yield* WorkspaceSpawn.guard({
+                ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
+                enabled: flags === undefined ? false : yield* flags.enabled("agent_workspaces"),
+              }).pipe(Effect.mapError((error) => new ToolFailure({ message: error.message, error })))
               const parent = yield* sessions
                 .get(context.sessionID)
                 .pipe(
@@ -123,6 +164,10 @@ export const Plugin = {
                 return yield* new ToolFailure({
                   message: `Session ${existing.id} is not a child of the current session`,
                 })
+              if (existing !== undefined && input.workspace !== undefined)
+                return yield* new ToolFailure({
+                  message: `Session ${existing.id} already exists; request a workspace only when starting a new subagent.`,
+                })
               const override = input.model === undefined ? undefined : yield* resolveModel(input.model)
               // Continuing with a different agent switches the child, mirroring create semantics
               // where an explicit model wins over the agent's configured model, which wins over the inherited one.
@@ -155,6 +200,19 @@ export const Plugin = {
                     ),
                   ))
 
+              const workspace =
+                input.workspace === undefined
+                  ? undefined
+                  : yield* WorkspaceSpawn.attach(
+                      {
+                        sessionID: child.id,
+                        projectID: ctx.location.project.id,
+                        source: ctx.location.directory,
+                        ...(input.workspace.name === undefined ? {} : { name: input.workspace.name }),
+                      },
+                      sessions,
+                    ).pipe(Effect.mapError((error) => new ToolFailure({ message: error.message, error })))
+
               // A child that is not draining yet must be admitted without waking: the job's resume
               // owns the start, so the period cannot run before its boundary is registered.
               const running =
@@ -185,12 +243,16 @@ export const Plugin = {
                 description: input.description,
               }
               yield* subagents.start(recovery)
-              return backgroundResult(child.id)
+              return backgroundResult(child.id, workspace)
             }).pipe(
               Effect.map((output) => ({
                 output,
                 content: output.output,
-                metadata: { sessionID: output.sessionID, status: output.status },
+                metadata: {
+                  sessionID: output.sessionID,
+                  status: output.status,
+                  ...(output.workspace === undefined ? {} : { workspace: output.workspace }),
+                },
               })),
             ),
         }),
