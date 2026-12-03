@@ -45,11 +45,15 @@ export const registry = {
     "Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.",
   test_loop:
     "Run the repository's affected tests with the runaffectedtests tool, creating a checkpoint when they fail. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=test_loop or experimental.test_loop: true.",
+  tui_history_search:
+    "Add a session history search dialog to the TUI, backed by the SQLite full-text index through the experimental.session.search route.",
+  prompt_spotlight:
+    "Mark content fetched from the web (webfetch and websearch results) as untrusted in model messages, wrapped in clear delimiters, so instructions inside fetched pages are not mistaken for the user's own.",
 } as const satisfies Record<string, string>
 export type Key = keyof typeof registry
 
 /** Flags the server reports to clients at `GET /api/experimental/flag`, so they can adapt their UI. */
-export const ui: readonly Key[] = ["full_codemode"]
+export const ui: readonly Key[] = ["full_codemode", "tui_history_search"]
 
 export const optInOnly: ReadonlySet<Key> = new Set(["todo", "test_loop"])
 
