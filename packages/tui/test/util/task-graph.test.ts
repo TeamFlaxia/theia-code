@@ -308,3 +308,45 @@ test("marks an explicitly linked but missing change as broken", () => {
   const graph = buildTaskGraph({ messages, running: true })
   expect(graph.tasks[0]!.vcs).toMatchObject({ ref: "missing", broken: true, current: false })
 })
+
+function subagentTool(
+  id: string,
+  metadata: {
+    sessionID: string
+    status: "running"
+    workspace?: { name: string; directory: string; sessionID: string }
+  },
+): SessionMessageAssistantTool {
+  return {
+    type: "tool",
+    id,
+    name: "subagent",
+    time: { created: 1, completed: 2 },
+    state: {
+      status: "completed",
+      input: { agent: "explore", description: "Check auth" },
+      content: [{ type: "text", text: "ok" }],
+      metadata,
+    },
+  }
+}
+
+test("shows a workspace subagent's worktree name and leaves plain subagents unchanged", () => {
+  const workspace = buildTaskGraph({
+    messages: [
+      assistant("msg_1", [
+        subagentTool("tool-workspace", {
+          sessionID: "ses_child",
+          status: "running",
+          workspace: { name: "auth-review", directory: "/tmp/auth-review", sessionID: "ses_worktree" },
+        }),
+      ]),
+    ],
+  })
+  expect(workspace.execution.find((node) => node.id === "tool:tool-workspace")?.workspace).toBe("auth-review")
+
+  const plain = buildTaskGraph({
+    messages: [assistant("msg_1", [subagentTool("tool-plain", { sessionID: "ses_child", status: "running" })])],
+  })
+  expect(plain.execution.find((node) => node.id === "tool:tool-plain")?.workspace).toBeUndefined()
+})

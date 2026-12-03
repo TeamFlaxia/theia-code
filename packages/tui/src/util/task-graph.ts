@@ -34,6 +34,8 @@ export type TaskNode = {
   completed?: number
   tokens?: number
   cost?: number
+  // Worktree name for a subagent that runs in its own workspace; undefined when it shares the parent's directory.
+  workspace?: string
   vcs?: VcsLinkInfo & { ref: string; current: boolean; broken?: boolean }
 }
 
@@ -336,6 +338,7 @@ function buildExecution(
         layer: 1,
         messageID: message.id,
         detail: toolDetail(part.name, part.state),
+        workspace: workspaceName(part.state.status === "streaming" ? undefined : part.state.metadata),
         started: part.time.created,
         completed: part.time.completed,
       })
@@ -354,6 +357,14 @@ function buildExecution(
     })
   }
   return nodes.slice(-120)
+}
+
+function workspaceName(metadata: unknown) {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return
+  const workspace = (metadata as Record<string, unknown>).workspace
+  if (!workspace || typeof workspace !== "object" || Array.isArray(workspace)) return
+  const name = (workspace as Record<string, unknown>).name
+  return typeof name === "string" && name.length > 0 ? name : undefined
 }
 
 function toolDetail(name: string, state: SessionMessageAssistantTool["state"]) {

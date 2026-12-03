@@ -3,6 +3,7 @@ import { TextAttributes, type BoxRenderable, type RGBA, type ScrollBoxRenderable
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { useClipboard } from "../context/clipboard"
+import { ExecutionWorkspace } from "./exec"
 import { TaskLink } from "@opencode/schema/task-link"
 import { useRoute } from "../context/route"
 import { useTaskGraph, type TaskGraphController } from "../context/task-graph"
@@ -544,11 +545,14 @@ export function TaskGraphView(props: {
     panel === "graph" ? 1 + Math.min(6, node.layer) * 2 : 1
   const vcsWidth = (panel: TaskGraphPanel, node: TaskNode) =>
     panel === "graph" && node.kind === "task" && node.vcs && sidebarWidth() >= 54 ? 12 : 0
+  const workspaceWidth = (panel: TaskGraphPanel, node: TaskNode) =>
+    panel === "execution" && node.workspace ? Math.min(14, node.workspace.length + 2) : 0
   const rowWidths = (panel: TaskGraphPanel, node: TaskNode) => {
     const available = Math.max(12, sidebarWidth() - rowIndent(panel, node))
     const detail = Math.min(panel === "graph" ? 28 : 36, Math.floor(available * 0.4))
     const vcs = vcsWidth(panel, node)
-    return { title: Math.max(6, available - 4 - 1 - 9 - detail - vcs), detail, vcs }
+    const workspace = workspaceWidth(panel, node)
+    return { title: Math.max(6, available - 4 - 1 - 9 - detail - vcs - workspace), detail, vcs, workspace }
   }
   const nodeRow = (panel: TaskGraphPanel, node: () => TaskNode, index: number) => {
     const current = () => node()
@@ -591,6 +595,9 @@ export function TaskGraphView(props: {
         >
           {Locale.truncateWidth(current().title, widths().title)}
         </text>
+        <Show when={widths().workspace > 0}>
+          <ExecutionWorkspace name={current().workspace} width={widths().workspace} />
+        </Show>
         <box flexGrow={1} minWidth={0} />
         <Show when={dependencies() && widths().detail > 0}>
           <text
