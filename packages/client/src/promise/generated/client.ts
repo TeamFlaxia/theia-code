@@ -373,6 +373,8 @@ import type {
   ExperimentalCheckpointListOutput,
   ExperimentalCheckpointDiffInput,
   ExperimentalCheckpointDiffOutput,
+  ExperimentalCheckpointRestoreInput,
+  ExperimentalCheckpointRestoreOutput,
   ExperimentalFlagGetInput,
   ExperimentalFlagGetOutput,
   ConfigGetInput,
@@ -2189,6 +2191,19 @@ export function make(options: ClientOptions) {
               path: `/api/experimental/checkpoint/diff`,
               query: { location: input["location"] },
               body: { from: input["from"], to: input["to"], paths: input["paths"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        restore: (input: ExperimentalCheckpointRestoreInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalCheckpointRestoreOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/checkpoint/restore`,
+              query: { location: input["location"] },
+              body: { id: input["id"], paths: input["paths"] },
               successStatus: 200,
               declaredStatuses: [400, 401, 404, 503],
               empty: false,

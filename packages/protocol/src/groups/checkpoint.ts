@@ -59,6 +59,23 @@ export const CheckpointGroup = HttpApiGroup.make("server.checkpoint")
         }),
       ),
   )
+  .add(
+    HttpApiEndpoint.post("checkpoint.restore", `${root}/restore`, {
+      query: LocationQuery,
+      payload: Checkpoint.RestoreInput,
+      success: Location.response(Checkpoint.RestoreOutput),
+      error: ServiceUnavailableError,
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.checkpoint.restore",
+          summary: "Restore checkpoint paths",
+          description:
+            "Experimental: may change without compatibility guarantees. Capture the current state, then restore explicitly selected paths from a checkpoint; selected paths absent from the checkpoint are removed and unselected paths are untouched.",
+        }),
+      ),
+  )
   .annotateMerge(
     OpenApi.annotations({
       title: "checkpoint",

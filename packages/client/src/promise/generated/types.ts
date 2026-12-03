@@ -2517,6 +2517,8 @@ export type PushDevice = {
   time: { created: number; updated: number }
 }
 
+export type CheckpointRestoreOutput = { preRestore: CheckpointInfo; paths: Array<RelativePath> }
+
 export type SessionInboxMove = {
   id: SessionMessageID
   sessionID: SessionID
@@ -5381,6 +5383,14 @@ export type ExperimentalCheckpointDiffInput = {
 }
 
 export type ExperimentalCheckpointDiffOutput = { location: LocationPublicRef; data: Array<FileDiffInfo> }
+
+export type ExperimentalCheckpointRestoreInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id: string
+  readonly paths: ReadonlyArray<string>
+}
+
+export type ExperimentalCheckpointRestoreOutput = { location: LocationPublicRef; data: CheckpointRestoreOutput }
 
 export type ExperimentalFlagGetInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 

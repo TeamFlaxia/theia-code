@@ -27,6 +27,13 @@ export const CheckpointHandler = HttpApiBuilder.group(Api, "server.checkpoint", 
         const checkpoint = yield* Checkpoint.Service
         return yield* response(checkpoint.diff(ctx.payload).pipe(Effect.mapError(failure)))
       }),
+    )
+    .handle(
+      "checkpoint.restore",
+      Effect.fn("server.checkpoint.restore")(function* (ctx) {
+        const checkpoint = yield* Checkpoint.Service
+        return yield* response(checkpoint.restore(ctx.payload).pipe(Effect.mapError(failure)))
+      }),
     ),
 )
 

@@ -37,3 +37,16 @@ export const DiffInput = Schema.Struct({
   to: ID,
   paths: Schema.Array(RelativePath).pipe(optional),
 }).annotate({ identifier: "Checkpoint.DiffInput" })
+
+export interface RestoreInput extends Schema.Schema.Type<typeof RestoreInput> {}
+export const RestoreInput = Schema.Struct({
+  id: ID,
+  paths: Schema.Array(RelativePath),
+}).annotate({ identifier: "Checkpoint.RestoreInput" })
+
+export interface RestoreOutput extends Schema.Schema.Type<typeof RestoreOutput> {}
+export const RestoreOutput = Schema.Struct({
+  /** Checkpoint captured immediately before restoring, so the restore itself can be undone. */
+  preRestore: Info,
+  paths: Schema.Array(RelativePath),
+}).annotate({ identifier: "Checkpoint.RestoreOutput" })

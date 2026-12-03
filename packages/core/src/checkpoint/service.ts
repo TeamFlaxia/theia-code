@@ -10,7 +10,7 @@ import { Snapshot } from "../snapshot.js"
 import { CheckpointTable } from "./sql.js"
 
 export class Error extends Schema.TaggedError<Error>()("Checkpoint.Error", {
-  operation: Schema.Literals(["create", "list", "get", "diff"]),
+  operation: Schema.Literals(["create", "list", "get", "diff", "restore"]),
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {}
@@ -20,6 +20,7 @@ export interface Interface {
   readonly list: () => Effect.Effect<readonly Checkpoint.Info[], Error>
   readonly get: (id: Checkpoint.ID) => Effect.Effect<Checkpoint.Info, Error>
   readonly diff: (input: Checkpoint.DiffInput) => Effect.Effect<readonly FileDiff.Info[], Error>
+  readonly restore: (input: Checkpoint.RestoreInput) => Effect.Effect<Checkpoint.RestoreOutput, Error>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Checkpoint") {}
@@ -109,7 +110,47 @@ const layer = Layer.effect(
         )
     })
 
-    return Service.of({ create, list, get, diff })
+    const restore = Effect.fn("Checkpoint.restore")(function* (input: Checkpoint.RestoreInput) {
+      yield* enabled("restore")
+      // An empty selection would capture a redundant pre-restore checkpoint and change nothing, so reject it instead of treating it as a silent no-op.
+      if (input.paths.length === 0)
+        return yield* new Error({ operation: "restore", message: "Select at least one path to restore" })
+      const target = yield* get(input.id)
+      const tree = target.startTree
+      if (!tree) return yield* new Error({ operation: "restore", message: "Checkpoint has no captured tree" })
+
+      // Capture the current state before mutating anything so the restore can be undone by restoring the pre-restore checkpoint.
+      const startTree = yield* snapshot.capture()
+      if (!startTree)
+        return yield* new Error({
+          operation: "restore",
+          message: "Snapshots are unavailable; cannot capture the pre-restore state",
+        })
+      const row = yield* db
+        .insert(CheckpointTable)
+        .values({
+          id: Checkpoint.ID.create(),
+          project_id: location.project.id,
+          directory: location.directory,
+          name: `pre-restore of ${target.name}`,
+          session_id: target.sessionID,
+          start_tree: startTree,
+        })
+        .returning()
+        .get()
+        .pipe(Effect.orDie)
+
+      yield* snapshot
+        .restore({ files: new Map(input.paths.map((file) => [file, tree] as const)) })
+        .pipe(
+          Effect.mapError(
+            (cause) => new Error({ operation: "restore", message: cause.message, cause }),
+          ),
+        )
+      return { preRestore: info(row), paths: input.paths }
+    })
+
+    return Service.of({ create, list, get, diff, restore })
   }).pipe(Effect.withSpan("Checkpoint.boot")),
 )
 

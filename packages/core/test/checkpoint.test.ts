@@ -10,7 +10,7 @@ import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
 import { upsertProject } from "@opencode/core/project/sql"
 import { Snapshot } from "@opencode/core/snapshot"
-import { AbsolutePath } from "@opencode/core/schema"
+import { AbsolutePath, RelativePath } from "@opencode/core/schema"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { initGit } from "./fixture/git"
@@ -99,6 +99,173 @@ describe("Checkpoint", () => {
     ),
   )
 
+  it.live("restores explicitly selected paths from a checkpoint", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const project = path.join(tmp.path, "project")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(project)
+          await fs.writeFile(path.join(project, "tracked.txt"), "one\n")
+          await initGit(project)
+        })
+        const layer = yield* checkpointLayer(tmp.path, project, true)
+
+        yield* Effect.gen(function* () {
+          const checkpoint = yield* Checkpoint.Service
+          const location = yield* Location.Service
+          const database = yield* Database.Service
+          yield* upsertProject(database.db, {
+            id: location.project.id,
+            canonical: AbsolutePath.make(project),
+          })
+
+          const base = yield* checkpoint.create({ name: "base" })
+          yield* Effect.promise(() => fs.writeFile(path.join(project, "tracked.txt"), "two\n"))
+
+          const empty = yield* checkpoint.restore({ id: base.id, paths: [] }).pipe(Effect.flip)
+          expect(empty.message).toBe("Select at least one path to restore")
+
+          const restored = yield* checkpoint.restore({
+            id: base.id,
+            paths: [RelativePath.make("tracked.txt")],
+          })
+          expect(restored.paths).toEqual([RelativePath.make("tracked.txt")])
+          expect(restored.preRestore.name).toBe("pre-restore of base")
+          expect(restored.preRestore.startTree).toBeDefined()
+          expect(yield* Effect.promise(() => fs.readFile(path.join(project, "tracked.txt"), "utf8"))).toBe(
+            "one\n",
+          )
+          expect((yield* checkpoint.list()).map((item) => item.id)).toContain(restored.preRestore.id)
+        }).pipe(Effect.provide(layer))
+      }),
+    ),
+  )
+
+  it.live("leaves unselected and ignored files untouched", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const project = path.join(tmp.path, "project")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(project)
+          await fs.writeFile(path.join(project, "tracked.txt"), "one\n")
+          await fs.writeFile(path.join(project, "other.txt"), "alpha\n")
+          await fs.writeFile(path.join(project, ".gitignore"), "ignored.txt\n")
+          await initGit(project)
+        })
+        const layer = yield* checkpointLayer(tmp.path, project, true)
+
+        yield* Effect.gen(function* () {
+          const checkpoint = yield* Checkpoint.Service
+          const location = yield* Location.Service
+          const database = yield* Database.Service
+          yield* upsertProject(database.db, {
+            id: location.project.id,
+            canonical: AbsolutePath.make(project),
+          })
+
+          const base = yield* checkpoint.create({ name: "base" })
+          yield* Effect.promise(async () => {
+            await fs.writeFile(path.join(project, "tracked.txt"), "two\n")
+            await fs.writeFile(path.join(project, "other.txt"), "beta\n")
+            await fs.writeFile(path.join(project, "ignored.txt"), "ignore-me\n")
+          })
+
+          yield* checkpoint.restore({ id: base.id, paths: [RelativePath.make("tracked.txt")] })
+
+          expect(yield* Effect.promise(() => fs.readFile(path.join(project, "tracked.txt"), "utf8"))).toBe(
+            "one\n",
+          )
+          expect(yield* Effect.promise(() => fs.readFile(path.join(project, "other.txt"), "utf8"))).toBe(
+            "beta\n",
+          )
+          expect(yield* Effect.promise(() => fs.readFile(path.join(project, "ignored.txt"), "utf8"))).toBe(
+            "ignore-me\n",
+          )
+        }).pipe(Effect.provide(layer))
+      }),
+    ),
+  )
+
+  it.live("removes selected paths that are absent from the checkpoint tree", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const project = path.join(tmp.path, "project")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(project)
+          await fs.writeFile(path.join(project, "tracked.txt"), "one\n")
+          await initGit(project)
+        })
+        const layer = yield* checkpointLayer(tmp.path, project, true)
+
+        yield* Effect.gen(function* () {
+          const checkpoint = yield* Checkpoint.Service
+          const location = yield* Location.Service
+          const database = yield* Database.Service
+          yield* upsertProject(database.db, {
+            id: location.project.id,
+            canonical: AbsolutePath.make(project),
+          })
+
+          const base = yield* checkpoint.create({ name: "base" })
+          yield* Effect.promise(() => fs.writeFile(path.join(project, "new.txt"), "new\n"))
+
+          yield* checkpoint.restore({ id: base.id, paths: [RelativePath.make("new.txt")] })
+
+          const exists = yield* Effect.promise(() =>
+            fs.access(path.join(project, "new.txt")).then(
+              () => true,
+              () => false,
+            ),
+          )
+          expect(exists).toBe(false)
+        }).pipe(Effect.provide(layer))
+      }),
+    ),
+  )
+
+  it.live("captures the pre-restore state so the restore can be undone", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const project = path.join(tmp.path, "project")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(project)
+          await fs.writeFile(path.join(project, "tracked.txt"), "one\n")
+          await initGit(project)
+        })
+        const layer = yield* checkpointLayer(tmp.path, project, true)
+
+        yield* Effect.gen(function* () {
+          const checkpoint = yield* Checkpoint.Service
+          const location = yield* Location.Service
+          const database = yield* Database.Service
+          yield* upsertProject(database.db, {
+            id: location.project.id,
+            canonical: AbsolutePath.make(project),
+          })
+
+          const base = yield* checkpoint.create({ name: "base" })
+          yield* Effect.promise(() => fs.writeFile(path.join(project, "tracked.txt"), "two\n"))
+
+          const restored = yield* checkpoint.restore({
+            id: base.id,
+            paths: [RelativePath.make("tracked.txt")],
+          })
+          expect((yield* checkpoint.list()).map((item) => item.id)).toContain(restored.preRestore.id)
+
+          // The auto-capture holds the pre-restore content, so restoring it undoes the first restore.
+          const undone = yield* checkpoint.restore({
+            id: restored.preRestore.id,
+            paths: [RelativePath.make("tracked.txt")],
+          })
+          expect(undone.preRestore.name).toBe("pre-restore of pre-restore of base")
+          expect(yield* Effect.promise(() => fs.readFile(path.join(project, "tracked.txt"), "utf8"))).toBe(
+            "two\n",
+          )
+        }).pipe(Effect.provide(layer))
+      }),
+    ),
+  )
+
   it.live("fails cleanly when the checkpoint flag is disabled", () =>
     withTempDir((tmp) =>
       Effect.gen(function* () {
@@ -115,6 +282,12 @@ describe("Checkpoint", () => {
           const error = yield* checkpoint.create({ name: "blocked" }).pipe(Effect.flip)
           expect(error.operation).toBe("create")
           expect(error.message).toBe("Checkpoints are disabled")
+
+          const restore = yield* checkpoint
+            .restore({ id: Checkpoint.ID.create(), paths: [RelativePath.make("tracked.txt")] })
+            .pipe(Effect.flip)
+          expect(restore.operation).toBe("restore")
+          expect(restore.message).toBe("Checkpoints are disabled")
         }).pipe(Effect.provide(layer))
       }),
     ),

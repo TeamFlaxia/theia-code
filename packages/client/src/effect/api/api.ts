@@ -3138,10 +3138,24 @@ export type ExperimentalCheckpointDiffOperation<E = never> = (
   input: ExperimentalCheckpointDiffInput,
 ) => Effect.Effect<ExperimentalCheckpointDiffOutput, E>
 
+export type ExperimentalCheckpointRestoreInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id: Checkpoint.ID
+  readonly paths: ReadonlyArray<RelativePath>
+}
+export type ExperimentalCheckpointRestoreOutput = {
+  readonly location: Location.PublicRef
+  readonly data: Checkpoint.RestoreOutput
+}
+export type ExperimentalCheckpointRestoreOperation<E = never> = (
+  input: ExperimentalCheckpointRestoreInput,
+) => Effect.Effect<ExperimentalCheckpointRestoreOutput, E>
+
 export interface ExperimentalCheckpointApi<E = never> {
   readonly create: ExperimentalCheckpointCreateOperation<E>
   readonly list: ExperimentalCheckpointListOperation<E>
   readonly diff: ExperimentalCheckpointDiffOperation<E>
+  readonly restore: ExperimentalCheckpointRestoreOperation<E>
 }
 
 export type ExperimentalFlagGetInput = { readonly location?: { readonly directory?: string | undefined } | undefined }

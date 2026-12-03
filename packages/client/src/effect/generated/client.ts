@@ -369,6 +369,8 @@ import type {
   ExperimentalCheckpointListOutput,
   ExperimentalCheckpointDiffInput,
   ExperimentalCheckpointDiffOutput,
+  ExperimentalCheckpointRestoreInput,
+  ExperimentalCheckpointRestoreOutput,
   ExperimentalFlagGetInput,
   ExperimentalFlagGetOutput,
   ConfigGetInput,
@@ -2295,10 +2297,20 @@ const EndpointExperimentalCheckpointDiff =
       }).pipe(Effect.mapError(mapClientError)),
     )
 
+const EndpointExperimentalCheckpointRestore =
+  (raw: RawClient["server.checkpoint"]) => (input: ExperimentalCheckpointRestoreInput) =>
+    preserveEffect<ExperimentalCheckpointRestoreOutput>()(
+      raw["checkpoint.restore"]({
+        query: { location: input["location"] },
+        payload: { id: input["id"], paths: input["paths"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
 const adaptGroupExperimentalCheckpoint = (raw: RawClient["server.checkpoint"]) => ({
   create: EndpointExperimentalCheckpointCreate(raw),
   list: EndpointExperimentalCheckpointList(raw),
   diff: EndpointExperimentalCheckpointDiff(raw),
+  restore: EndpointExperimentalCheckpointRestore(raw),
 })
 
 const EndpointExperimentalFlagGet = (raw: RawClient["server.flag"]) => (input?: ExperimentalFlagGetInput) =>
