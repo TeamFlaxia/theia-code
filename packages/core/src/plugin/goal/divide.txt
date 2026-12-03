@@ -17,6 +17,7 @@ Design the graph so that as much work as possible can run at the same time:
 Then execute the graph in dependency order, parallelizing everything the dependencies allow:
 
 - When several tasks have all dependencies `done`, start them together in one step. Mark all of them `active` in the same `taskwrite` call, then dispatch one `subagent` call per independent task in the same message so they run concurrently in the background.
+- When the `agent_workspaces` flag is enabled, give each independent task its own worktree by passing `workspace: { taskID }` to its subagent call so the worktree is named after the task's bookmark.
 - Use subagents proactively for self-contained implementation, investigation, or test work. Give each subagent the full context it needs: the relevant files, the expected result, and the verification command. Do not set `model` unless the user asked for one.
 - Keep work in the parent when it touches the same files as another running task, is tiny, or needs the parent's full context. Never run two subagents that edit the same files at the same time; serialize those tasks instead.
 - While subagents work, continue with non-overlapping ready tasks. Do not poll or duplicate a subagent's work; you are notified when it finishes.

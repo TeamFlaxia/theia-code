@@ -15,6 +15,16 @@ export class Session extends Schema.Class<Session>("Config.Budget.Session")({
   }),
 }) {}
 
+export class Fanout extends Schema.Class<Fanout>("Config.Budget.Fanout")({
+  max_children: NonNegativeInt.pipe(optional).annotate({
+    description: "Maximum number of workspace child sessions one session may spawn. (default: 3)",
+  }),
+  max_tree_tokens: NonNegativeInt.pipe(optional).annotate({
+    description: "Total token budget shared by one session's workspace children. (default: unlimited)",
+  }),
+}) {}
+
 export class Info extends Schema.Class<Info>("Config.Budget")({
   session: Session.pipe(optional),
+  fanout: Fanout.pipe(optional),
 }) {}

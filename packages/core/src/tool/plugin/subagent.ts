@@ -3,6 +3,7 @@ export * as SubagentTool from "./subagent.js"
 import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
+import { TaskGraph } from "@opencode/schema/task-graph"
 import { Effect, Option, Predicate, Schema } from "effect"
 import { Agent } from "../../agent.js"
 import { Config } from "../../config.js"
@@ -58,12 +59,19 @@ export const Input = Schema.Struct({
   workspace: Schema.optionalKey(
     Schema.Struct({
       name: Schema.optionalKey(Schema.String).annotate({
-        description: "Name for the child's worktree. Defaults to a generated slug.",
+        description: "Explicit name for the child's worktree. Used only when neither `bookmark` nor `taskID` is given.",
+      }),
+      taskID: Schema.optionalKey(Schema.String).annotate({
+        description:
+          "Task ID from the current session's task graph. Names the worktree after the task's bookmark, or its title when the task has none.",
+      }),
+      bookmark: Schema.optionalKey(Schema.String).annotate({
+        description: "Bookmark to name the child's worktree after, sanitized into a directory name.",
       }),
     }),
   ).annotate({
     description:
-      "Run a new child in its own worktree instead of the parent's directory. Requires the `agent_workspaces` flag and a local Git project. Only valid when starting a new subagent.",
+      "Run a new child in its own worktree instead of the parent's directory. Requires the `agent_workspaces` flag and a local Git project. Name the worktree with `bookmark`, the `taskID` of a task in the current graph, or an explicit `name`. Only valid when starting a new subagent.",
   }),
   cleanup: Schema.optionalKey(Schema.Literals(["keep", "remove-on-success"])).annotate({
     description:
@@ -200,6 +208,21 @@ export const Plugin = {
                     ),
                   ))
 
+              const tasks =
+                input.workspace?.taskID === undefined
+                  ? undefined
+                  : TaskGraph.latest(
+                      yield* sessions.context(context.sessionID).pipe(
+                        Effect.mapError(
+                          (error) =>
+                            new ToolFailure({
+                              message: `Parent session not found: ${context.sessionID}`,
+                              error,
+                            }),
+                        ),
+                      ),
+                    )
+
               const workspace =
                 input.workspace === undefined
                   ? undefined
@@ -209,6 +232,9 @@ export const Plugin = {
                         projectID: ctx.location.project.id,
                         source: ctx.location.directory,
                         ...(input.workspace.name === undefined ? {} : { name: input.workspace.name }),
+                        ...(input.workspace.taskID === undefined ? {} : { taskID: input.workspace.taskID }),
+                        ...(input.workspace.bookmark === undefined ? {} : { bookmark: input.workspace.bookmark }),
+                        ...(tasks === undefined ? {} : { tasks }),
                       },
                       sessions,
                     ).pipe(Effect.mapError((error) => new ToolFailure({ message: error.message, error })))
