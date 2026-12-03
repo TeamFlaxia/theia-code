@@ -18,6 +18,7 @@
   "scripts": {
     "db": "bun drizzle-kit",
     "migration": "bun run script/migration.ts",
+    "metrics": "bun run script/metrics.ts",
     "fix-node-pty": "bun run script/fix-node-pty.ts",
     "build": "bun run script/build.ts",
     "pack": "bun run script/pack.ts",
