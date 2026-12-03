@@ -8,7 +8,7 @@
 >
 > - **完了**: P0(計測ハーネス。stats は上流実装済み)、P1–P2(チェックポイント create/list/diff/restore)、P3(予算ガード)、P4(test loop v0)、P5(FileMutation advisory イベント)、#6a(TUI 履歴検索)、#6b(prompt spotlight)、P8 前提の session→worktree pin、P8 C2-min(jj worktree 戦略 + workspace subagent + TUI worktree 列)。
 > - **取消**: P6/P7(#1 コードインテリジェンス層と #3 v1)。計測(grep/glob 空振り率 **10.1%**、閾値 15% 未満)により価値が実証されず、見送りを決定した。再検討は `bun run metrics` で空振り率が 15% を超えたときのみ。
-> - **残作業**: P8 の続き(C2-auto: taskwrite の bookmark から worktree 割当 → C3: 同時数上限と tree 予算 → 統合レビュー)。`workspace.ts` の janitor / snapshot rotation 後追い。各フラグの卒業。
+> - **残作業**: 各 experimental フラグの卒業(1 release 観察など)と live 検証のみ。実装すべき機能段階は 2026-12-04 時点で全て完了(C2-auto・C3・統合レビュー・workspace janitor/rotation を含む)。
 
 ## 1. 総合判断
 
@@ -33,7 +33,7 @@
 | P5 | FileMutation イベント層の最小版(advisory `file.mutated` + 冪等キー) | M | P0 計測後 | ✅ 完了 | `file-mutation.ts` の TODO の file-edit 分を消化 |
 | P6 | #1 TS import-graph slice(affected tests のみ) | L | P5 + 計測ゲート | ❌ 取消 | 計測(空振り率 10.1% < 15%)でゲート不通。意思決定により見送り |
 | P7 | #3 v1(graph で file→test 写像を細粒度化) | S–M | P6 | ❌ 取消 | P6 に依存していたため取り消し。#3 は v0 で完成形 |
-| P8 | #5 マルチエージェント編成 | L+ | pin、P2 | ◐ C2-min 完了 | pin 実装済み。jj 戦略 + workspace subagent + TUI 列が landed。残り C2-auto / C3 / 統合レビュー |
+| P8 | #5 マルチエージェント編成 | L+ | pin、P2 | ✅ 完了 | pin → C2-min → C2-auto → C3 → 統合レビュー、および janitor/rotation 後追いまで全段階実装済み |
 | 随時 | #6a TUI 履歴検索 / #6b prompt spotlight | S / M | なし | ✅ 完了 | 両方とも実装済み |
 
 依存グラフ:
@@ -97,11 +97,14 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 - 公開: `GET /api/experimental/codeintel/affected` + model tool `codeintel.affected_tests`(flag `codeintel_graph`、**optInOnly**)。
 - **symbol index / impact analysis は P6 の計測結果が出るまで着手しない。**
 
-### P8 — #5 マルチエージェント編成 — **C2-min 完了**
+### P8 — #5 マルチエージェント編成 — **完了**
 
 - session→worktree pin: ✅ 新規 `session_workspace` テーブル + `SessionWorkspace` サービス。`Worktree.adopt` の projectID 再割当には**触れていない**。
-- C2-min: ✅ jj worktree 戦略(既存 strategy seam、`.jj` リポジトリで自動選択)+ `subagent` の `workspace` 入力(create → pin → 移動の原子化、失敗時完全ロールバック、遅延 serviceOption 解決)+ TUI execution 行の worktree 列。flag `agent_workspaces`(**optInOnly**)。
-- 残り: C2-auto(taskwrite の bookmark/change を持つ独立タスクへ worktree を割当)→ C3(同時数上限・tree 予算)→ 統合レビュー(読み取り専用レビューア + `jj diff`/checkpoint 添付、マージは user 専用)。
+- C2-min: ✅ jj worktree 戦略 + `subagent` の `workspace` 入力(create → pin → 移動の原子化、失敗時完全ロールバック、遅延 serviceOption 解決)+ TUI execution 行の worktree 列。flag `agent_workspaces`(**optInOnly**)。
+- C2-auto: ✅ `workspace` 入力が `taskID`/`bookmark` を受け付け、worktree 名をタスクの bookmark(またはタイトルのスラッグ)から導出。`/divide` 指導文に workspace 委托の一行を追加。
+- C3: ✅ `experimental.budget.fanout.{max_children(既定3), max_tree_tokens}` を `budget_guard` フラグで spawn 時に強制(pin 済み子のみを集計、超過は SpawnError で拒否)。
+- 統合レビュー: ✅ `reviewworkspaces` ツール(flag `integration_review`、**optInOnly**)。子 worktree 群の変更要約(jj/git 対応、50ファイル上限)+ 複数 worktree で触られたファイルを競合候補として提示。**マージは user 専用**。
+- 見送り: レビューアの専用セッション化(ツール版で当面十分。指摘が人手マージで覆る率 > 50% なら逆に diff 要約へ縮小する条件は計測後に判断)。
 
 ### #6a / #6b — 小改善
 
@@ -119,6 +122,7 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 | `tui_history_search` | 通常 | 即卒業可 |
 | `prompt_spotlight` | 通常 | offline 評価 + 1 release |
 | `agent_workspaces` | optInOnly | C2-min の live 検証 + C3 着手判断 |
+| `integration_review` | optInOnly | live 検証。指摘が人手マージで覆る率 > 50% → diff 要約へ縮小 |
 
 (`codeintel_graph` は P6 取消に伴い未登録のまま廃案。)
 

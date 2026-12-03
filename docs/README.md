@@ -50,7 +50,8 @@ opencode v2（上流ブランチ `upstream`）を出発点に、開発体験を�
 | テストループ     | runaffectedtests ツールが影響テストを実行し、失敗時にチェックポイントを作成。test_loop は opt-in                                                                                                                              | `packages/core/src/tool/plugin/test-run-affected.ts`                                                                                                              |
 | 履歴検索         | TUI の /history でセッションの全文検索（sqlite_fts 索引経由）。tui_history_search フラグ                                                                                                                                        | `packages/tui/src/ui/dialog-session-search.tsx`, `packages/protocol/src/groups/session.ts`                                                                       |
 | プロンプト保護   | webfetch / websearch の結果を untrusted としてマーキング（モデルメッセージ構築時のみ合成）。prompt_spotlight フラグ                                                                                                            | `packages/core/src/prompt/spotlight.ts`                                                                                                                           |
-| workspace サブエージェント | subagent を独立 worktree で実行（jj リポジトリは jj workspace、git は git worktree）し、pin でセッションを紐付け。agent_workspaces は opt-in                                               | `packages/core/src/session/workspace-spawn.ts`, `packages/core/src/worktree/jj.ts`, `packages/core/src/session-workspace/`                                         |
+| workspace サブエージェント | subagent を独立 worktree で実行（jj リポジトリは jj workspace、git は git worktree）し、pin でセッションを紐付け。agent_workspaces は opt-in                                               | `packages/core/src/session/workspace-spawn.ts`, `packages/core/src/worktree/jj.ts`, `packages/core/src/session-workspace/`                     |
+| 統合レビュー     | reviewworkspaces ツールが子 worktree 群の変更を要約し、複数 worktree で触られたファイルを競合候補として提示（マージは user 専用）。integration_review は opt-in                                      | `packages/core/src/tool/plugin/integration-review.ts`                                                                             |
 | 更新           | `theiacode upgrade` は curl インストール版でフォークの GitHub Releases、npm / pnpm / bun / yarn / vp 管理版は npm レジストリの `@theiacode/cli` dist-tags（channel 別 latest / beta）を参照する。brew / winget は上流の更新サービスを使う | `packages/cli/src/services/updater.ts`, `updater-release.ts`                                                                                                      |
 | 拡張           | サーバープラグイン / TUI プラグイン、MCP                                                                                                                                                                                      | `packages/plugin/`, `packages/core/src/mcp/`                                                                                                                      |
 
@@ -69,13 +70,9 @@ TUI の組み込み既定値は、日本語、ダークテーマ、縦タブ、�
 
 ## 今後の候補
 
-以下は今後の候補です。実装したものは「現在の機能」へ移してここから外します。
+実装したものは「現在の機能」へ移してここから外します。
 
-2026-12-03 時点: 元の候補 #2〜#6 は実装済み（上の表へ移動）。「#1 コードインテリジェンス層」は計測（grep/glob 空振り率 10.1%、閾値 15% 未満）により見送り。残る候補:
-
-| #   | 提案                                                                                                                                                           | 柱       | 規模   |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------ |
-| 1   | マルチエージェント編成の残り段階（C2-auto: taskwrite の bookmark からの worktree 割当、C3: 同時数上限と tree 予算、統合レビュー）                              | 並列化   | M–L    |
+2026-12-04 時点: 元の候補 #2〜#6 は全て実装済み（上の表へ移動。マルチエージェント編成は C2-min → C2-auto → C3 → 統合レビューまで完了）。「#1 コードインテリジェンス層」は計測（grep/glob 空振り率 10.1%、閾値 15% 未満）により見送り。**残る候補なし** — 新たな提案はここに追加する。
 
 実装の進め方・フェーズ分割・撤退条件は [implementation-plan.md](implementation-plan.md) にまとめている。
 
