@@ -363,6 +363,12 @@ import type {
   WebsearchQueryOutput,
   ExperimentalUsageLimitsInput,
   ExperimentalUsageLimitsOutput,
+  ExperimentalCheckpointCreateInput,
+  ExperimentalCheckpointCreateOutput,
+  ExperimentalCheckpointListInput,
+  ExperimentalCheckpointListOutput,
+  ExperimentalCheckpointDiffInput,
+  ExperimentalCheckpointDiffOutput,
   ExperimentalFlagGetInput,
   ExperimentalFlagGetOutput,
   ConfigGetInput,
@@ -2265,6 +2271,36 @@ const adaptGroupExperimentalUsage = (raw: RawClient["server.usage"]) => ({
   limits: EndpointExperimentalUsageLimits(raw),
 })
 
+const EndpointExperimentalCheckpointCreate =
+  (raw: RawClient["server.checkpoint"]) => (input: ExperimentalCheckpointCreateInput) =>
+    preserveEffect<ExperimentalCheckpointCreateOutput>()(
+      raw["checkpoint.create"]({
+        query: { location: input["location"] },
+        payload: { name: input["name"], sessionID: input["sessionID"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalCheckpointList =
+  (raw: RawClient["server.checkpoint"]) => (input?: ExperimentalCheckpointListInput) =>
+    preserveEffect<ExperimentalCheckpointListOutput>()(
+      raw["checkpoint.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalCheckpointDiff =
+  (raw: RawClient["server.checkpoint"]) => (input: ExperimentalCheckpointDiffInput) =>
+    preserveEffect<ExperimentalCheckpointDiffOutput>()(
+      raw["checkpoint.diff"]({
+        query: { location: input["location"] },
+        payload: { from: input["from"], to: input["to"], paths: input["paths"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const adaptGroupExperimentalCheckpoint = (raw: RawClient["server.checkpoint"]) => ({
+  create: EndpointExperimentalCheckpointCreate(raw),
+  list: EndpointExperimentalCheckpointList(raw),
+  diff: EndpointExperimentalCheckpointDiff(raw),
+})
+
 const EndpointExperimentalFlagGet = (raw: RawClient["server.flag"]) => (input?: ExperimentalFlagGetInput) =>
   preserveEffect<ExperimentalFlagGetOutput>()(
     raw["experimental.flag.get"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
@@ -2311,6 +2347,7 @@ const adaptClient = (raw: RawClient) => {
       file: adaptGroupExperimentalFile(raw["server.fs"]),
       migration: adaptGroupExperimentalMigration(raw["server.migration"]),
       usage: adaptGroupExperimentalUsage(raw["server.usage"]),
+      checkpoint: adaptGroupExperimentalCheckpoint(raw["server.checkpoint"]),
       flag: adaptGroupExperimentalFlag(raw["server.flag"]),
       config: adaptGroupExperimentalConfig(raw["server.config"]),
     },

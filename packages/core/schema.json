@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "ac9f2868-e371-4a58-be76-42ce00b06cb5",
-  "prevIds": ["ea7fb45e-fef3-40b6-8e09-42b781c5bf23"],
+  "id": "fad8e678-0f50-4059-9137-3667a06320fa",
+  "prevIds": ["ac9f2868-e371-4a58-be76-42ce00b06cb5"],
   "ddl": [
     {
       "name": "account_state",
@@ -22,6 +22,10 @@
     },
     {
       "name": "blob_v2",
+      "entityType": "tables"
+    },
+    {
+      "name": "checkpoint",
       "entityType": "tables"
     },
     {
@@ -627,6 +631,86 @@
       "name": "time_updated",
       "entityType": "columns",
       "table": "blob_v2"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "id",
+      "entityType": "columns",
+      "table": "checkpoint"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "project_id",
+      "entityType": "columns",
+      "table": "checkpoint"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "directory",
+      "entityType": "columns",
+      "table": "checkpoint"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "name",
+      "entityType": "columns",
+      "table": "checkpoint"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "checkpoint"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "start_tree",
+      "entityType": "columns",
+      "table": "checkpoint"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "end_tree",
+      "entityType": "columns",
+      "table": "checkpoint"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "time_created",
+      "entityType": "columns",
+      "table": "checkpoint"
     },
     {
       "type": "text",
@@ -2220,6 +2304,17 @@
       "table": "account_state"
     },
     {
+      "columns": ["project_id"],
+      "tableTo": "project",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_checkpoint_project_id_project_id_fk",
+      "entityType": "fks",
+      "table": "checkpoint"
+    },
+    {
       "columns": ["aggregate_id"],
       "tableTo": "event_sequence",
       "columnsTo": ["aggregate_id"],
@@ -2437,6 +2532,13 @@
       "nameExplicit": false,
       "name": "blob_v2_pk",
       "table": "blob_v2",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["id"],
+      "nameExplicit": false,
+      "name": "checkpoint_pk",
+      "table": "checkpoint",
       "entityType": "pks"
     },
     {

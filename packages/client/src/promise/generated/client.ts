@@ -367,6 +367,12 @@ import type {
   WebsearchQueryOutput,
   ExperimentalUsageLimitsInput,
   ExperimentalUsageLimitsOutput,
+  ExperimentalCheckpointCreateInput,
+  ExperimentalCheckpointCreateOutput,
+  ExperimentalCheckpointListInput,
+  ExperimentalCheckpointListOutput,
+  ExperimentalCheckpointDiffInput,
+  ExperimentalCheckpointDiffOutput,
   ExperimentalFlagGetInput,
   ExperimentalFlagGetOutput,
   ConfigGetInput,
@@ -2143,6 +2149,46 @@ export function make(options: ClientOptions) {
               method: "GET",
               path: `/api/experimental/usage/limits`,
               query: { location: input?.["location"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+      },
+      checkpoint: {
+        create: (input: ExperimentalCheckpointCreateInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalCheckpointCreateOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/checkpoint/create`,
+              query: { location: input["location"] },
+              body: { name: input["name"], sessionID: input["sessionID"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        list: (input?: ExperimentalCheckpointListInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalCheckpointListOutput>(
+            {
+              method: "GET",
+              path: `/api/experimental/checkpoint/list`,
+              query: { location: input?.["location"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        diff: (input: ExperimentalCheckpointDiffInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalCheckpointDiffOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/checkpoint/diff`,
+              query: { location: input["location"] },
+              body: { from: input["from"], to: input["to"], paths: input["paths"] },
               successStatus: 200,
               declaredStatuses: [400, 401, 404, 503],
               empty: false,

@@ -422,6 +422,8 @@ export type WebSearchResult = { url: string; title?: string; content?: string; t
 
 export type UsageLimitsMeter = { percent: number; limited: boolean; resetsAt: number }
 
+export type CheckpointID = string
+
 export type McpProtocol = "legacy" | "auto" | "2026-07-28"
 
 export type ConfigCompactionPercent = string
@@ -1141,6 +1143,15 @@ export type VcsInfo = { provider?: string; branch: VcsBranch }
 export type WebSearchProvider = { id: WebSearchID; name: string }
 
 export type UsageLimitsGo = { rolling: UsageLimitsMeter; weekly: UsageLimitsMeter; monthly: UsageLimitsMeter }
+
+export type CheckpointInfo = {
+  id: CheckpointID
+  name: string
+  sessionID?: SessionID
+  startTree?: SnapshotID
+  endTree?: SnapshotID
+  createdAt: number
+}
 
 export type ConfigModelCapabilities = {
   tools?: boolean
@@ -2844,10 +2855,13 @@ export type ConfigEntry =
           google_ai_plan?: boolean
           browser_stream_tunnel?: boolean
           "task-graph"?: boolean
+          checkpoint?: boolean
+          budget_guard?: boolean
           video_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
           part_rows?: boolean
           image_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
           subagent_depth?: number
+          budget?: { session?: { tokens?: number; cost_microcents?: number; on_exceed?: "ask" | "deny" } }
           location_idle_timeout?: string | false
           policies?: Array<{
             action:
@@ -5344,6 +5358,29 @@ export type ExperimentalUsageLimitsInput = {
 }
 
 export type ExperimentalUsageLimitsOutput = { location: LocationPublicRef; data: UsageLimitsInfo | null }
+
+export type ExperimentalCheckpointCreateInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly name: string
+  readonly sessionID?: string | undefined
+}
+
+export type ExperimentalCheckpointCreateOutput = { location: LocationPublicRef; data: CheckpointInfo }
+
+export type ExperimentalCheckpointListInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+
+export type ExperimentalCheckpointListOutput = { location: LocationPublicRef; data: Array<CheckpointInfo> }
+
+export type ExperimentalCheckpointDiffInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly from: string
+  readonly to: string
+  readonly paths?: ReadonlyArray<string> | undefined
+}
+
+export type ExperimentalCheckpointDiffOutput = { location: LocationPublicRef; data: Array<FileDiffInfo> }
 
 export type ExperimentalFlagGetInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 

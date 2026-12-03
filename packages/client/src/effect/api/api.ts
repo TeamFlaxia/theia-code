@@ -47,6 +47,7 @@ import type { Worktree } from "@opencode/schema/worktree"
 import type { Vcs } from "@opencode/schema/vcs"
 import type { WebSearch } from "@opencode/schema/websearch"
 import type { UsageLimits } from "@opencode/schema/usage-limits"
+import type { Checkpoint } from "@opencode/schema/checkpoint"
 import type { Config } from "@opencode/schema/config"
 
 export type ServerInfoOutput = {
@@ -3099,6 +3100,50 @@ export interface ExperimentalUsageApi<E = never> {
   readonly limits: ExperimentalUsageLimitsOperation<E>
 }
 
+export type ExperimentalCheckpointCreateInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly name: string
+  readonly sessionID?: Session.ID | undefined
+}
+export type ExperimentalCheckpointCreateOutput = {
+  readonly location: Location.PublicRef
+  readonly data: Checkpoint.Info
+}
+export type ExperimentalCheckpointCreateOperation<E = never> = (
+  input: ExperimentalCheckpointCreateInput,
+) => Effect.Effect<ExperimentalCheckpointCreateOutput, E>
+
+export type ExperimentalCheckpointListInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+export type ExperimentalCheckpointListOutput = {
+  readonly location: Location.PublicRef
+  readonly data: ReadonlyArray<Checkpoint.Info>
+}
+export type ExperimentalCheckpointListOperation<E = never> = (
+  input?: ExperimentalCheckpointListInput,
+) => Effect.Effect<ExperimentalCheckpointListOutput, E>
+
+export type ExperimentalCheckpointDiffInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly from: Checkpoint.ID
+  readonly to: Checkpoint.ID
+  readonly paths?: ReadonlyArray<RelativePath> | undefined
+}
+export type ExperimentalCheckpointDiffOutput = {
+  readonly location: Location.PublicRef
+  readonly data: ReadonlyArray<FileDiff.Info>
+}
+export type ExperimentalCheckpointDiffOperation<E = never> = (
+  input: ExperimentalCheckpointDiffInput,
+) => Effect.Effect<ExperimentalCheckpointDiffOutput, E>
+
+export interface ExperimentalCheckpointApi<E = never> {
+  readonly create: ExperimentalCheckpointCreateOperation<E>
+  readonly list: ExperimentalCheckpointListOperation<E>
+  readonly diff: ExperimentalCheckpointDiffOperation<E>
+}
+
 export type ExperimentalFlagGetInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 export type ExperimentalFlagGetOutput = {
   readonly location: Location.PublicRef
@@ -3387,6 +3432,7 @@ export interface AppApi<E = never> {
     readonly file: ExperimentalFileApi<E>
     readonly migration: ExperimentalMigrationApi<E>
     readonly usage: ExperimentalUsageApi<E>
+    readonly checkpoint: ExperimentalCheckpointApi<E>
     readonly flag: ExperimentalFlagApi<E>
     readonly config: ExperimentalConfigApi<E>
   }

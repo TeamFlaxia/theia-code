@@ -50,6 +50,7 @@ import { SessionContext } from "./session/context.js"
 import { Skill } from "./skill.js"
 import { SkillInstructions } from "./skill/instructions.js"
 import { Snapshot } from "./snapshot.js"
+import { Checkpoint } from "./checkpoint.js"
 import { InstructionDiscovery } from "./instruction-discovery.js"
 import { InstructionBuiltIns } from "./instructions/builtins.js"
 import { SessionInstructions } from "./session/instructions.js"
@@ -115,6 +116,7 @@ const nodes = [
   SessionTitle.node,
   SessionContext.node,
   Snapshot.node,
+  Checkpoint.node,
   SessionRunnerLLM.node,
   Vcs.node,
   // Start repository watches only after boot-critical filesystem and Git work.
