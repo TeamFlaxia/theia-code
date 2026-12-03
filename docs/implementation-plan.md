@@ -4,6 +4,12 @@
 
 計画は 2026-12 時点の実態調査(`snapshot.ts` / `session/revert.ts` / `permission/` / `usage-limits.ts` / task-graph / worktree API / `file-mutation.ts` の TODO 群)に基づく。調査の出所がサブエージェント報告である項目(usage-limits の読み取り専用性、revert の単一境界、worktree API の現況)は、着手時に再確認すること。
 
+> ## 2026-12-03 実行状況
+>
+> - **完了**: P0(計測ハーネス。stats は上流実装済み)、P1–P2(チェックポイント create/list/diff/restore)、P3(予算ガード)、P4(test loop v0)、P5(FileMutation advisory イベント)、#6a(TUI 履歴検索)、#6b(prompt spotlight)、P8 前提の session→worktree pin、P8 C2-min(jj worktree 戦略 + workspace subagent + TUI worktree 列)。
+> - **取消**: P6/P7(#1 コードインテリジェンス層と #3 v1)。計測(grep/glob 空振り率 **10.1%**、閾値 15% 未満)により価値が実証されず、見送りを決定した。再検討は `bun run metrics` で空振り率が 15% を超えたときのみ。
+> - **残作業**: P8 の続き(C2-auto: taskwrite の bookmark から worktree 割当 → C3: 同時数上限と tree 予算 → 統合レビュー)。`workspace.ts` の janitor / snapshot rotation 後追い。各フラグの卒業。
+
 ## 1. 総合判断
 
 順序は「**計測 → 復元 → 強制 → 選択 → 索引 → 編成**」。最初に作る共有基盤は 2 つだけ: `session.stats` の read-model(既存の durable event を畳むだけ、projector 非接触)と、`snapshot.ts` を薄く包む checkpoint registry(tree 参照を保持する index)。
@@ -17,18 +23,18 @@
 
 ## 2. 推奨順序
 
-| 順 | 項目 | 規模 | 前提 | 判断理由 |
-|---|---|---|---|---|
-| P0 | `session.stats`(実装済み)+ 計測ハーネス | S | なし | 上流実装済み。残るのは計測ハーネスのみで、着手は #1/#3 の判断時 |
-| P1 | #4 Phase 1: checkpoint create/list/diff(restore なし) | S–M | なし(P0 と並行可) | `snapshot.ts` 再利用。projector 接触ゼロ |
-| P2 | #4 Phase 2: user-only restore(明示パス + 復元前 auto-capture) | S–M | P1 | 復元の危険域を user 限定 + パス限定で閉じる |
-| P3 | #2 予算強制(step 境界 check + ask/deny) | M | P0 のみ | P1 と並行レーン。他項目と依存なし |
-| P4 | #3 test loop v0(turbo `--affected` 利用、失敗時 checkpoint 自動作成) | M | P1/P2 | #1 不要で着地可能 |
-| P5 | FileMutation イベント層の最小版(advisory `file.mutated` + 冪等キー) | M | P0 計測後 | #1 の増分無効化・#4 Phase 3 の前提 |
-| P6 | #1 TS import-graph slice(affected tests のみ) | L | P5 + 計測ゲート | ゲート通過時のみ着手。symbol index は未着手 |
-| P7 | #3 v1(graph で file→test 写像を細粒度化) | S–M | P6 | v0 の上位互換 |
-| P8 | #5 C2→C3(マルチエージェント) | L+ | session→worktree pin(新規)、P2 | pin が無い限り C1 も始めない |
-| 随時 | #6a TUI 履歴検索 / #6b prompt spotlight | S / M | なし / P4 以降 | 6a は独立 quick win、6b はホットスポット隔離フェーズ |
+| 順 | 項目 | 規模 | 前提 | 状態 | 判断理由 |
+|---|---|---|---|---|---|
+| P0 | `session.stats`(実装済み)+ 計測ハーネス | S | なし | ✅ 完了 | 上流実装済み。計測ハーネスも `bun run metrics` として実装済み |
+| P1 | #4 Phase 1: checkpoint create/list/diff(restore なし) | S–M | なし | ✅ 完了 | `snapshot.ts` 再利用。projector 接触ゼロ |
+| P2 | #4 Phase 2: user-only restore(明示パス + 復元前 auto-capture) | S–M | P1 | ✅ 完了 | 復元の危険域を user 限定 + パス限定で閉じた |
+| P3 | #2 予算強制(step 境界 check + ask/deny) | M | P0 のみ | ✅ 完了 | 並行レーンとして実装 |
+| P4 | #3 test loop v0(影響テスト実行、失敗時 checkpoint 自動作成) | M | P1/P2 | ✅ 完了 | #1 不要で着地 |
+| P5 | FileMutation イベント層の最小版(advisory `file.mutated` + 冪等キー) | M | P0 計測後 | ✅ 完了 | `file-mutation.ts` の TODO の file-edit 分を消化 |
+| P6 | #1 TS import-graph slice(affected tests のみ) | L | P5 + 計測ゲート | ❌ 取消 | 計測(空振り率 10.1% < 15%)でゲート不通。意思決定により見送り |
+| P7 | #3 v1(graph で file→test 写像を細粒度化) | S–M | P6 | ❌ 取消 | P6 に依存していたため取り消し。#3 は v0 で完成形 |
+| P8 | #5 マルチエージェント編成 | L+ | pin、P2 | ◐ C2-min 完了 | pin 実装済み。jj 戦略 + workspace subagent + TUI 列が landed。残り C2-auto / C3 / 統合レビュー |
+| 随時 | #6a TUI 履歴検索 / #6b prompt spotlight | S / M | なし | ✅ 完了 | 両方とも実装済み |
 
 依存グラフ:
 
@@ -76,23 +82,26 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 ### P4 / P7 — #3 テスト連動ループ
 
 - P4 (v0): 新 tool `test.run_affected`(flag `test_loop`、**optInOnly**)。既存 `bun test --changed` / turbo `--affected` を呼ぶだけ。失敗時に `checkpoint/create` を自動発行し、TUI に「失敗時点へ戻す」導線(user 操作)。偽陰性率を replay 50 commit で測る。
-- P7 (v1): P6 のグラフで file→test 写像を細粒度化。v0 の上位互換。
+- P7 (v1): **取消**(P6 依存)。file→test 写像の細粒度化は依存グラフ導入とセットでのみ意味があり、P6 取消に伴い取り消した。#3 は v0(`runaffectedtests` ツール)で完成形。
 
 ### P5 — FileMutation イベント層の最小版
 
 - `file-mutation.ts` の TODO を 1 つ消化: `FileMutation` service 境界で **advisory(非 durable)** `file.mutated` を publish。冪等キー = `Tool.Called` id + path。
 - LSP/診断、複数ファイル transaction、crash recovery(残りの TODO)はこのフェーズではやらない。
 
-### P6 — #1 TS import-graph slice(計測ゲート付き)
+### P6 — #1 TS import-graph slice — **取消**
+
+> **2026-12-03 取消**: 計測ハーネスの実測(grep 空振り率 10.1%、閾値 15% 未満)で着手条件を満たさず、見送りを決定した。以下は取り消し時の設計メモとして残す。
 
 - `packages/core/src/codeintel/`(新規)。TS のみ、型検査なしの軽量 import 解決 → `codeintel_edge(source, target, kind)` を SQLite projection に。lazy build + mtime 無効化。
 - 公開: `GET /api/experimental/codeintel/affected` + model tool `codeintel.affected_tests`(flag `codeintel_graph`、**optInOnly**)。
 - **symbol index / impact analysis は P6 の計測結果が出るまで着手しない。**
 
-### P8 — #5 マルチエージェント編成
+### P8 — #5 マルチエージェント編成 — **C2-min 完了**
 
-- 先に session→worktree pin: 新規 `session_workspace` テーブル + サービス。`Worktree.adopt` の projectID 再割当には**触らない**。
-- その上で C2(task workspace 内 subagent、親へ synthetic 報告)→ C3(並列 workspace)。C1 は pin 完成と同時。
+- session→worktree pin: ✅ 新規 `session_workspace` テーブル + `SessionWorkspace` サービス。`Worktree.adopt` の projectID 再割当には**触れていない**。
+- C2-min: ✅ jj worktree 戦略(既存 strategy seam、`.jj` リポジトリで自動選択)+ `subagent` の `workspace` 入力(create → pin → 移動の原子化、失敗時完全ロールバック、遅延 serviceOption 解決)+ TUI execution 行の worktree 列。flag `agent_workspaces`(**optInOnly**)。
+- 残り: C2-auto(taskwrite の bookmark/change を持つ独立タスクへ worktree を割当)→ C3(同時数上限・tree 予算)→ 統合レビュー(読み取り専用レビューア + `jj diff`/checkpoint 添付、マージは user 専用)。
 
 ### #6a / #6b — 小改善
 
@@ -104,26 +113,30 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 
 | key | 種別 | 卒業条件 |
 |---|---|---|
-| `checkpoint` | 通常 | P2 の fixture 全通過 |
+| `checkpoint` | 通常 | P2 の fixture 全通過 ✅ → 卒業待ち |
 | `budget_guard` | 通常 | 誤発火 0 件/2 週 |
 | `test_loop` | optInOnly | 偽陰性 0 を replay で確認 |
-| `codeintel_graph` | optInOnly | 下記撤退条件を満たす |
 | `tui_history_search` | 通常 | 即卒業可 |
 | `prompt_spotlight` | 通常 | offline 評価 + 1 release |
+| `agent_workspaces` | optInOnly | C2-min の live 検証 + C3 着手判断 |
+
+(`codeintel_graph` は P6 取消に伴い未登録のまま廃案。)
 
 卒業 = フラグと分岐の削除。PR 本文に削除予定を明記する。
 
 ## 5. やらないこと
 
-1. LSP 級・型正確な symbol index — 型検査常駐のコストに見合わない。P6 の計測が覆した場合のみ再検討。
-2. model-facing restore — 副作用の巻き戻しを約束できない。restore は user 専用。
-3. whole-tree restore — ignored・ビルド成果物を消す。明示 path Map のみ。
-4. `session/revert.ts` の多段化 — upstream ホットスポット。checkpoint は別ストアで持ち、Phase 3 で tree 参照のみ共有する。
-5. ファイル編集の durable event 化 — 履歴から導出可能な状態を保存しない規約に反する。advisory + index のみ。
-6. core でのクラウド予算強制(Console 置換) — local-first の非目標。
-7. TUI の tree-sitter 資産を Core から再利用 — 依存方向違反(client は Core に依存できない)。
-8. `Worktree.adopt` の改修 — #5 は additive な pin テーブルで解決する。
-9. binary rename / telemetry 置換 — 非目標。
+1. **#1 コードインテリジェンス層(シンボル索引・依存グラフ・影響範囲)全体** — 計測(grep/glob 空振り率 10.1% < 閾値 15%)により価値が実証されず、2026-12-03 に見送りを決定。LLM は grep で十分に探索できている。再検討は `bun run metrics` で空振り率が 15% を超えたときのみ。
+2. LSP 級・型正確な symbol index — #1 見送りに伴い当然対象外。
+3. model-facing restore — 副作用の巻き戻しを約束できない。restore は user 専用。
+4. whole-tree restore — ignored・ビルド成果物を消す。明示 path Map のみ。
+5. `session/revert.ts` の多段化 — upstream ホットスポット。checkpoint は別ストアで持ち、Phase 3 で tree 参照のみ共有する。
+6. ファイル編集の durable event 化 — 履歴から導出可能な状態を保存しない規約に反する。advisory + index のみ。
+7. core でのクラウド予算強制(Console 置換) — local-first の非目標。
+8. TUI の tree-sitter 資産を Core から再利用 — 依存方向違反(client は Core に依存できない)。
+9. `Worktree.adopt` の改修 — #5 は additive な pin テーブルで解決する。
+10. jj リポジトリへの git worktree 適用 / デフォルトでの子 worktree 分離 / サーバ側 durable scheduler / レビューなし自動マージ — #5 の設計判断として確定済み。
+11. binary rename / telemetry 置換 — 非目標。
 
 ## 6. リスク管理
 
@@ -134,7 +147,7 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 
 ### 撤退条件(数値で固定)
 
-- #1 (P6): replay 50 commit で graph ベース affected-tests が turbo closure より偽陰性率を 5pp 以上改善しない → 撤退し #3 v0 のみ残す。cold build > 3s または warm > 300ms → 撤退。grep 空振り率 < 15% → 着手しない。
+- #1 (P6): replay 50 commit で graph ベース affected-tests が turbo closure より偽陰性率を 5pp 以上改善しない → 撤退し #3 v0 のみ残す。cold build > 3s または warm > 300ms → 撤退。grep 空振り率 < 15% → 着手しない。**→ この条件は発動済み(実測 10.1%)。#1 は見送り確定。**
 - #3 (P4/P7): テスト実行 token 削減 < 20% かつ replay で偽陰性 > 0 → optInOnly のまま凍結。
 - #5 (P8): pin が `Worktree.adopt` か projectID 再割当の変更を要求した時点で停止し、C2 の read-only 報告までに留める。
 - #2 (P3): 誤発火(正常セッションの deny)が 2 週で 1 件でも出たら `on_exceed` 既定を `ask` に固定し、自動 deny を撤回する。
@@ -143,4 +156,4 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 
 - P0 の 4 指標を `docs/metrics/` に時系列で残し、各フェーズの受け入れ判定に使う。出荷物には計測コードを含めない(dev スクリプトのみ)。
 - #4 は fixture ベースの復元テスト(ignored 保護・pre-restore capture・差分限定)を必須ゲートにする。`workspace.ts` の janitor / snapshot rotation は独立 PR として P2 直後に後追いする。
-- **2026-12-03 計測結果**(`packages/core` で `bun run metrics`、164 セッション時点): grep 151 コール中 15 空振り(9.9%)、glob 28 中 3(10.7%)、**合計空振り率 10.1%**。撤退条件「grep 空振り率 < 15% → 着手しない」に該当するため、**P6(#1 import-graph slice)は現時点で着手しない**。テスト実行は 15 セッションで 93 回(#3 のベースライン)。復旧率は上限値(パス一致未検証)。再測定はいつでも `bun run metrics` で行える。
+- **2026-12-03 計測結果と決定**(`packages/core` で `bun run metrics`、164 セッション時点): grep 151 コール中 15 空振り(9.9%)、glob 28 中 3(10.7%)、**合計空振り率 10.1%**。撤退条件「grep 空振り率 < 15% → 着手しない」に該当したため、**#1(P6/P7)は見送りが確定した(意思決定)**。テスト実行は 15 セッションで 93 回(#3 のベースライン)。復旧率は上限値(パス一致未検証)。再測定はいつでも `bun run metrics` で行える。
