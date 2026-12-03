@@ -7,7 +7,7 @@
 > ## 2026-12-03 実行状況
 >
 > - **完了**: P0(計測ハーネス。stats は上流実装済み)、P1–P2(チェックポイント create/list/diff/restore)、P3(予算ガード)、P4(test loop v0)、P5(FileMutation advisory イベント)、#6a(TUI 履歴検索)、#6b(prompt spotlight)、P8 前提の session→worktree pin、P8 C2-min(jj worktree 戦略 + workspace subagent + TUI worktree 列)。
-> - **取消**: P6/P7(#1 コードインテリジェンス層と #3 v1)。計測(grep/glob 空振り率 **10.1%**、閾値 15% 未満)により価値が実証されず、見送りを決定した。再検討は `bun run metrics` で空振り率が 15% を超えたときのみ。
+> - **取消**: P6/P7(#1 コードインテリジェンス層と #3 v1)。計測(grep/glob 空振り率 **10.1%**、閾値 15% 未満)により価値が実証されず、加えて **opencode の軽量性を維持する方針**により実装しないことを恒久決定した(再検討の条件は設けない)。
 > - **残作業**: 各 experimental フラグの卒業(1 release 観察など)と live 検証のみ。実装すべき機能段階は 2026-12-04 時点で全て完了(C2-auto・C3・統合レビュー・workspace janitor/rotation を含む)。
 
 ## 1. 総合判断
@@ -91,7 +91,7 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 
 ### P6 — #1 TS import-graph slice — **取消**
 
-> **2026-12-03 取消**: 計測ハーネスの実測(grep 空振り率 10.1%、閾値 15% 未満)で着手条件を満たさず、見送りを決定した。以下は取り消し時の設計メモとして残す。
+> **取消(恒久)**: 計測ハーネスの実測(grep 空振り率 10.1%、閾値 15% 未満)で着手条件を満たさず、opencode の軽量性を維持する方針により実装しないことを恒久決定した。以下は取り消し時の設計メモとして残す。
 
 - `packages/core/src/codeintel/`(新規)。TS のみ、型検査なしの軽量 import 解決 → `codeintel_edge(source, target, kind)` を SQLite projection に。lazy build + mtime 無効化。
 - 公開: `GET /api/experimental/codeintel/affected` + model tool `codeintel.affected_tests`(flag `codeintel_graph`、**optInOnly**)。
@@ -130,7 +130,7 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 
 ## 5. やらないこと
 
-1. **#1 コードインテリジェンス層(シンボル索引・依存グラフ・影響範囲)全体** — 計測(grep/glob 空振り率 10.1% < 閾値 15%)により価値が実証されず、2026-12-03 に見送りを決定。LLM は grep で十分に探索できている。再検討は `bun run metrics` で空振り率が 15% を超えたときのみ。
+1. **#1 コードインテリジェンス層(シンボル索引・依存グラフ・影響範囲)全体** — 計測(grep/glob 空振り率 10.1% < 閾値 15%)により価値が実証されず、**opencode の軽量性を優先する方針として実装しないことを恒久決定**(2026-12-04)。LLM は grep で十分に探索できていることが実測で裏付けられている。再検討の条件は設けない。
 2. LSP 級・型正確な symbol index — #1 見送りに伴い当然対象外。
 3. model-facing restore — 副作用の巻き戻しを約束できない。restore は user 専用。
 4. whole-tree restore — ignored・ビルド成果物を消す。明示 path Map のみ。
@@ -151,7 +151,7 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 
 ### 撤退条件(数値で固定)
 
-- #1 (P6): replay 50 commit で graph ベース affected-tests が turbo closure より偽陰性率を 5pp 以上改善しない → 撤退し #3 v0 のみ残す。cold build > 3s または warm > 300ms → 撤退。grep 空振り率 < 15% → 着手しない。**→ この条件は発動済み(実測 10.1%)。#1 は見送り確定。**
+- #1 (P6): replay 50 commit で graph ベース affected-tests が turbo closure より偽陰性率を 5pp 以上改善しない → 撤退し #3 v0 のみ残す。cold build > 3s または warm > 300ms → 撤退。grep 空振り率 < 15% → 着手しない。**→ この条件は発動済み(実測 10.1%)。#1 は軽量性維持の方針により恒久見送り(実装しない)。**
 - #3 (P4/P7): テスト実行 token 削減 < 20% かつ replay で偽陰性 > 0 → optInOnly のまま凍結。
 - #5 (P8): pin が `Worktree.adopt` か projectID 再割当の変更を要求した時点で停止し、C2 の read-only 報告までに留める。
 - #2 (P3): 誤発火(正常セッションの deny)が 2 週で 1 件でも出たら `on_exceed` 既定を `ask` に固定し、自動 deny を撤回する。
@@ -160,4 +160,4 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 
 - P0 の 4 指標を `docs/metrics/` に時系列で残し、各フェーズの受け入れ判定に使う。出荷物には計測コードを含めない(dev スクリプトのみ)。
 - #4 は fixture ベースの復元テスト(ignored 保護・pre-restore capture・差分限定)を必須ゲートにする。`workspace.ts` の janitor / snapshot rotation は独立 PR として P2 直後に後追いする。
-- **2026-12-03 計測結果と決定**(`packages/core` で `bun run metrics`、164 セッション時点): grep 151 コール中 15 空振り(9.9%)、glob 28 中 3(10.7%)、**合計空振り率 10.1%**。撤退条件「grep 空振り率 < 15% → 着手しない」に該当したため、**#1(P6/P7)は見送りが確定した(意思決定)**。テスト実行は 15 セッションで 93 回(#3 のベースライン)。復旧率は上限値(パス一致未検証)。再測定はいつでも `bun run metrics` で行える。
+- **2026-12-03 計測結果と決定**(`packages/core` で `bun run metrics`、164 セッション時点): grep 151 コール中 15 空振り(9.9%)、glob 28 中 3(10.7%)、**合計空振り率 10.1%**。撤退条件「grep 空振り率 < 15% → 着手しない」に該当したため、**#1(P6/P7)は 2026-12-04 に軽量性維持の方針として恒久見送りが確定した(実装しない)**。テスト実行は 15 セッションで 93 回(#3 のベースライン)。復旧率は上限値(パス一致未検証)。再測定はいつでも `bun run metrics` で行ける(grep 空振り率は #1 の gate 指標としては役割を終えた)。
