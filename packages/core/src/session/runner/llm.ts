@@ -5,6 +5,8 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm"
 import { Cause, Effect, Exit, FiberMap, Layer } from "effect"
 import { Database } from "../../database/database.js"
 import { Bus } from "../../bus.js"
+import { Config } from "../../config.js"
+import { Permission } from "../../permission.js"
 import { CodeModeAgents } from "../../codemode/agents.js"
 import { Environment } from "../../environment/index.js"
 import { Flag } from "../../flag.js"
@@ -24,7 +26,7 @@ import { SessionModelTransport } from "../model-transport.js"
 import { SessionMessage } from "../message.js"
 import { SessionSchema } from "../schema.js"
 import { SessionStore } from "../store.js"
-import { SessionMessageTable } from "../sql.js"
+import { SessionMessageTable, SessionTable } from "../sql.js"
 import { SessionTitle } from "../title.js"
 import { toSessionError } from "../to-session-error.js"
 import { DrainResult, reach, Service, type Interface, type Position } from "./index.js"
@@ -32,6 +34,7 @@ import { Snapshot } from "../../snapshot.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { llmClient } from "../../effect/app-node-platform.js"
 import { StepFailedError } from "../error.js"
+import { SessionRunnerBudget } from "./budget.js"
 import { SessionRunnerRetry } from "./retry.js"
 import { SessionStep } from "./step.js"
 import { PersistentPty } from "../../persistent-pty/index.js"
@@ -50,6 +53,8 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const bus = yield* Bus.Service
     const flags = yield* Flag.Service
+    const config = yield* Config.Service
+    const permission = yield* Permission.Service
     const lifecycle = yield* LocationLifecycle.Service
     const store = yield* SessionStore.Service
     const context = yield* SessionContext.Service
@@ -261,6 +266,7 @@ const layer = Layer.effect(
         }
         yield* compaction.precompute(Effect.succeed(loaded), estimate)
         const stepLimitReached = loaded.agent.info.steps !== undefined && step >= loaded.agent.info.steps
+        yield* enforceBudget(sessionID)
         const transcript = SessionModelRequest.baseTranscript({
           agent: loaded.agent.info,
           model: loaded.model,
@@ -397,6 +403,59 @@ const layer = Layer.effect(
       }
     })
 
+    /** The highest-priority Session budget, when a config document sets one. */
+    const sessionBudget = Effect.fnUntraced(function* () {
+      const entries = yield* config.entries()
+      const entry = entries.findLast(
+        (item) => item.type === "document" && item.info.experimental?.budget !== undefined,
+      )
+      if (entry?.type !== "document") return undefined
+      return entry.info.experimental?.budget?.session
+    })
+
+    const sessionUsage = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
+      const row = yield* db
+        .select({
+          cost: SessionTable.cost,
+          input: SessionTable.tokens_input,
+          output: SessionTable.tokens_output,
+          reasoning: SessionTable.tokens_reasoning,
+          cacheRead: SessionTable.tokens_cache_read,
+          cacheWrite: SessionTable.tokens_cache_write,
+        })
+        .from(SessionTable)
+        .where(eq(SessionTable.id, sessionID))
+        .get()
+        .pipe(Effect.orDie)
+      return row === undefined ? undefined : SessionRunnerBudget.usageOf(row)
+    })
+
+    /** Stops in front of a Step once the Session has spent its configured budget. */
+    const enforceBudget = Effect.fn("SessionRunner.enforceBudget")(function* (sessionID: SessionSchema.ID) {
+      if (!(yield* flags.enabled("budget_guard"))) return
+      const budget = yield* sessionBudget()
+      if (budget === undefined) return
+      const usage = yield* sessionUsage(sessionID)
+      if (usage === undefined) return
+      const decision = SessionRunnerBudget.evaluate(usage, budget)
+      if (!decision.exceeded) return
+      const message =
+        decision.kind === "tokens"
+          ? `Session token budget exceeded: ${usage.tokens} of ${budget.tokens} tokens used`
+          : `Session cost budget exceeded: ${usage.costMicrocents} of ${budget.cost_microcents} microcents used`
+      if (decision.onExceed === "deny")
+        return yield* new StepFailedError({ error: { type: "budget.exceeded", message } })
+      // `ask` files the request and returns at once; only an already-allowed rule lets the Step run, and an
+      // unanswered prompt stops it rather than spending more of an exhausted budget.
+      const reply = yield* permission
+        .ask({ sessionID, action: "budget", resources: [sessionID], metadata: { message } })
+        .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.undefined))
+      if (reply?.effect === "allow") return
+      return yield* new StepFailedError({
+        error: { type: "budget.exceeded", message: `${message}; approval required` },
+      })
+    })
+
     const settleStaleCompactions = Effect.fn("SessionRunner.settleStaleCompactions")(function* (
       sessionID: SessionSchema.ID,
     ) {
@@ -463,8 +522,10 @@ export const node = makeLocationNode({
   layer,
   deps: [
     Bus.node,
+    Config.node,
     Environment.node,
     Flag.node,
+    Permission.node,
     LocationLifecycle.node,
     Environments.node,
     llmClient,

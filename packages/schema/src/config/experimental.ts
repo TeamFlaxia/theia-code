@@ -2,6 +2,7 @@ export * as ConfigExperimental from "./experimental.js"
 
 import { Record, Schema } from "effect"
 import { NonNegativeInt, optional } from "../schema.js"
+import { ConfigBudget } from "./budget.js"
 import { ConfigFlag } from "./flag.js"
 import { ConfigModel } from "./model.js"
 import { ConfigPolicy } from "./policy.js"
@@ -59,6 +60,9 @@ export class Info extends Schema.Class<Info>("ConfigExperimental.Info")({
     }),
   subagent_depth: NonNegativeInt.pipe(optional).annotate({
     description: "Maximum subagent nesting depth. Defaults to 1.",
+  }),
+  budget: ConfigBudget.Info.pipe(optional).annotate({
+    description: "Per-session token and cost budgets (experimental).",
   }),
   location_idle_timeout: Schema.Union([Schema.DurationFromString, Schema.Literal(false)])
     .pipe(optional)
