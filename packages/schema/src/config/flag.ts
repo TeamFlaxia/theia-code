@@ -39,8 +39,6 @@ export const registry = {
     "Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.",
   "task-graph":
     "Enable the experimental task graph: /divide splits an instruction into a task graph the session works through, and the taskwrite tool lets it record the graph.",
-  session_stats:
-    "Report per-session usage statistics (input and output tokens, cost and a per-tool breakdown) at experimental.session.stats, folded from existing session data without new durable events.",
   checkpoint:
     "Create, list and diff named checkpoints of a location's files over the snapshot layer at experimental.checkpoint routes, and later restore explicitly chosen paths on request.",
   budget_guard:
