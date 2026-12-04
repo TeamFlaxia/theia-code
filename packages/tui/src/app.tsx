@@ -80,6 +80,7 @@ import { DialogAgent } from "./component/dialog-agent"
 import { DialogSessionList } from "./component/dialog-session-list"
 import { DialogOpen, DialogOpenKey, moveOpenSession } from "./component/dialog-open"
 import { DialogSessionSearch } from "./ui/dialog-session-search"
+import { DialogFeatureFlags } from "./component/dialog-feature-flags"
 import { SessionTabs } from "./component/session-tabs"
 import { DashboardDock } from "./component/dashboard-dock"
 import { DashboardView } from "./component/dashboard-view"
@@ -896,6 +897,19 @@ function App() {
               slash: { name: "history", aliases: ["search"] },
               run: () => {
                 dialog.replace(() => <DialogSessionSearch />)
+              },
+            },
+          ]
+        : []),
+      ...(config.data.experimental?.["flag-manager"] === true
+        ? [
+            {
+              name: "flags",
+              title: "Feature flags",
+              category: "Developer",
+              slash: { name: "flags" },
+              run: () => {
+                dialog.replace(() => <DialogFeatureFlags />)
               },
             },
           ]
