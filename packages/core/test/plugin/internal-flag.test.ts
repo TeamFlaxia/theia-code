@@ -7,6 +7,8 @@ import { PluginHost } from "@opencode/core/plugin/host"
 import { ArtifactTools } from "@opencode/core/tool/plugin/artifact"
 import { AutomationTools } from "@opencode/core/tool/plugin/automation"
 import { ImageGenerateTool } from "@opencode/core/tool/plugin/image-generate"
+import { IntegrationReviewTool } from "@opencode/core/tool/plugin/integration-review"
+import { TestRunAffectedTool } from "@opencode/core/tool/plugin/test-run-affected"
 import { VideoGenerateTool } from "@opencode/core/tool/plugin/video-generate"
 import { WebSearchTool } from "@opencode/core/tool/plugin/websearch"
 import { SessionInterruptTool } from "@opencode/core/tool/plugin/session-interrupt"
@@ -109,7 +111,28 @@ describe("PluginInternal flags", () => {
       expect(registered).toContain("shell")
       expect(registered).not.toContain(TodoTool.name)
       expect(direct).not.toContain("shell")
+      expect(registered).not.toContain(IntegrationReviewTool.name)
+      expect(registered).not.toContain(TestRunAffectedTool.name)
     }).pipe(Effect.provideService(Flag.Overrides, undefined)),
+  )
+
+  it.live("registers the opt-in integration review and test loop tools when their flags are enabled", () =>
+    Effect.gen(function* () {
+      const directory = yield* tmpdirScoped()
+      const locations = yield* LocationServiceMap.Service
+      const registered = yield* Effect.gen(function* () {
+        const plugins = yield* Plugin.Service
+        yield* plugins.awaitActivation
+        const tools = yield* Tool.Service
+        return (yield* tools.list()).map((tool) => tool.id)
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(directory.path) }))),
+      )
+
+      expect(registered).toContain(IntegrationReviewTool.name)
+      expect(registered).toContain(TestRunAffectedTool.name)
+    }).pipe(Effect.provideService(Flag.Overrides, "integration_review,test_loop")),
   )
 })
 

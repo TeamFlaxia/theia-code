@@ -58,6 +58,7 @@ import { Reference } from "../reference.js"
 import { WebSearch } from "../websearch.js"
 import { Ripgrep } from "../ripgrep.js"
 import { Automation } from "../automation.js"
+import { Checkpoint } from "../checkpoint.js"
 import { Session } from "../session.js"
 import { SessionCompaction } from "../session/compaction.js"
 import { SessionInstructions } from "../session/instructions.js"
@@ -77,6 +78,7 @@ import { EditTool } from "../tool/plugin/edit.js"
 import { GlobTool } from "../tool/plugin/glob.js"
 import { GrepTool } from "../tool/plugin/grep.js"
 import { ImageGenerateTool } from "../tool/plugin/image-generate.js"
+import { IntegrationReviewTool } from "../tool/plugin/integration-review.js"
 import { VideoGenerateTool } from "../tool/plugin/video-generate.js"
 import { CdTool } from "../tool/plugin/cd.js"
 import { MachineTools } from "../tool/plugin/machine.js"
@@ -95,6 +97,7 @@ import { SubagentTool } from "../tool/plugin/subagent.js"
 import { CodeModeAgentsPlugin } from "../tool/plugin/codemode-agents.js"
 import { CodeModeAgents } from "../codemode/agents.js"
 import { TaskWriteTool } from "../tool/plugin/taskgraph.js"
+import { TestRunAffectedTool } from "../tool/plugin/test-run-affected.js"
 import { TodoTool } from "../tool/plugin/todo.js"
 import { Tool } from "../tool.js"
 import { ToolOutput } from "../tool-output.js"
@@ -141,6 +144,7 @@ const nodes = [
   Provider.node,
   Model.node,
   Command.node,
+  Checkpoint.node,
   Config.node,
   Credential.node,
   Bus.node,
@@ -251,6 +255,8 @@ const pre = [
   WebFetchTool.Plugin,
   WebSearchTool.Plugin,
   WriteTool.Plugin,
+  IntegrationReviewTool.Plugin,
+  TestRunAffectedTool.Plugin,
   WarmingPlugin.Plugin,
 ] as const satisfies readonly InternalPlugin[]
 
