@@ -37,6 +37,7 @@ import { location } from "../fixture/location"
 import { tmpdir, withTempDir } from "../fixture/tmpdir"
 import { advance, trackSleeps } from "../lib/clock"
 import { testEffect } from "../lib/effect"
+import { parse } from "jsonc-parser"
 
 const it = testEffect(Layer.empty)
 const itWithPermissions = process.platform === "win32" || process.getuid?.() === 0 ? it.live.skip : it.live
@@ -2303,6 +2304,45 @@ describe("Config", () => {
           expect(sleeps.total()).toBe(before)
           expect(refreshes).toBe(1)
         }).pipe(Effect.provide(layer), Effect.provideService(Clock.Clock, sleeps.clock))
+      }),
+    ),
+  )
+})
+
+describe("Config.update", () => {
+  it.live("writes experimental flags into the global document without disturbing JSONC", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const global = path.join(tmp.path, "global")
+        const project = path.join(tmp.path, "project")
+        const file = path.join(global, "opencode.json")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(global, { recursive: true })
+          await fs.mkdir(project, { recursive: true })
+          await fs.writeFile(file, '{\n  // keep this comment\n  "shell": "bash"\n}\n')
+        })
+        const layer = testLayer(project, global)
+        yield* Effect.gen(function* () {
+          const config = yield* Config.Service
+          const update = config.update
+          if (!update) return yield* Effect.die(new Error("Config updates are unavailable"))
+          const read = () => Effect.promise(() => Bun.file(file).text())
+
+          yield* update({ experimental: { test_loop: true, budget_guard: false, not_a_flag: true } })
+          const first = yield* read()
+          expect(first).toContain("// keep this comment")
+          expect(parse(first)).toEqual({
+            shell: "bash",
+            experimental: { test_loop: true, budget_guard: false },
+          })
+
+          yield* update({ experimental: { test_loop: null } })
+          expect(parse(yield* read()).experimental).toEqual({ budget_guard: false })
+
+          const before = yield* read()
+          yield* update({})
+          expect(yield* read()).toBe(before)
+        }).pipe(Effect.provide(layer))
       }),
     ),
   )

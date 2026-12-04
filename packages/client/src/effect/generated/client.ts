@@ -375,6 +375,8 @@ import type {
   ExperimentalCheckpointRestoreOutput,
   ExperimentalFlagGetInput,
   ExperimentalFlagGetOutput,
+  ExperimentalFlagListInput,
+  ExperimentalFlagListOutput,
   ConfigGetInput,
   ConfigGetOutput,
   ConfigShellsOutput,
@@ -2330,7 +2332,15 @@ const EndpointExperimentalFlagGet = (raw: RawClient["server.flag"]) => (input?: 
     raw["experimental.flag.get"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
   )
 
-const adaptGroupExperimentalFlag = (raw: RawClient["server.flag"]) => ({ get: EndpointExperimentalFlagGet(raw) })
+const EndpointExperimentalFlagList = (raw: RawClient["server.flag"]) => (input?: ExperimentalFlagListInput) =>
+  preserveEffect<ExperimentalFlagListOutput>()(
+    raw["experimental.flag.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupExperimentalFlag = (raw: RawClient["server.flag"]) => ({
+  get: EndpointExperimentalFlagGet(raw),
+  list: EndpointExperimentalFlagList(raw),
+})
 
 const EndpointConfigGet = (raw: RawClient["server.config"]) => (input?: ConfigGetInput) =>
   preserveEffect<ConfigGetOutput>()(
@@ -2345,9 +2355,11 @@ const adaptGroupConfig = (raw: RawClient["server.config"]) => ({
   shells: EndpointConfigShells(raw),
 })
 
-const EndpointExperimentalConfigUpdate = (raw: RawClient["server.config"]) => (input: ExperimentalConfigUpdateInput) =>
+const EndpointExperimentalConfigUpdate = (raw: RawClient["server.config"]) => (input?: ExperimentalConfigUpdateInput) =>
   preserveEffect<ExperimentalConfigUpdateOutput>()(
-    raw["config.update"]({ payload: { shell: input["shell"] } }).pipe(Effect.mapError(mapClientError)),
+    raw["config.update"]({ payload: { shell: input?.["shell"], experimental: input?.["experimental"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
   )
 
 const adaptGroupExperimentalConfig = (raw: RawClient["server.config"]) => ({

@@ -5433,13 +5433,23 @@ export type ExperimentalFlagGetInput = { readonly location?: { readonly director
 
 export type ExperimentalFlagGetOutput = { location: LocationPublicRef; data: { [x: string]: boolean } }
 
+export type ExperimentalFlagListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
+
+export type ExperimentalFlagListOutput = {
+  location: LocationPublicRef
+  data: { channel: string; flags: { [x: string]: { enabled: boolean; source: "env" | "config" | "default" } } }
+}
+
 export type ConfigGetInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 
 export type ConfigGetOutput = Array<ConfigEntry>
 
 export type ConfigShellsOutput = Array<ConfigShellOption>
 
-export type ExperimentalConfigUpdateInput = { readonly shell: string | null }
+export type ExperimentalConfigUpdateInput = {
+  readonly shell?: string | null | undefined
+  readonly experimental?: { readonly [x: string]: boolean | null } | undefined
+}
 
 export type ExperimentalConfigUpdateOutput = void
 

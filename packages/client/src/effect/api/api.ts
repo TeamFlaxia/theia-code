@@ -3202,8 +3202,23 @@ export type ExperimentalFlagGetOperation<E = never> = (
   input?: ExperimentalFlagGetInput,
 ) => Effect.Effect<ExperimentalFlagGetOutput, E>
 
+export type ExperimentalFlagListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
+export type ExperimentalFlagListOutput = {
+  readonly location: Location.PublicRef
+  readonly data: {
+    readonly channel: string
+    readonly flags: {
+      readonly [x: string]: { readonly enabled: boolean; readonly source: "env" | "config" | "default" }
+    }
+  }
+}
+export type ExperimentalFlagListOperation<E = never> = (
+  input?: ExperimentalFlagListInput,
+) => Effect.Effect<ExperimentalFlagListOutput, E>
+
 export interface ExperimentalFlagApi<E = never> {
   readonly get: ExperimentalFlagGetOperation<E>
+  readonly list: ExperimentalFlagListOperation<E>
 }
 
 export type ConfigGetInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
@@ -3225,10 +3240,13 @@ export interface ConfigApi<E = never> {
   readonly update: ExperimentalConfigUpdateOperation<E>
 }
 
-export type ExperimentalConfigUpdateInput = { readonly shell: string | null }
+export type ExperimentalConfigUpdateInput = {
+  readonly shell?: string | null | undefined
+  readonly experimental?: { readonly [x: string]: boolean | null } | undefined
+}
 export type ExperimentalConfigUpdateOutput = void
 export type ExperimentalConfigUpdateOperation<E = never> = (
-  input: ExperimentalConfigUpdateInput,
+  input?: ExperimentalConfigUpdateInput,
 ) => Effect.Effect<ExperimentalConfigUpdateOutput, E>
 
 export interface ExperimentalConfigApi<E = never> {

@@ -379,6 +379,8 @@ import type {
   ExperimentalCheckpointRestoreOutput,
   ExperimentalFlagGetInput,
   ExperimentalFlagGetOutput,
+  ExperimentalFlagListInput,
+  ExperimentalFlagListOutput,
   ConfigGetInput,
   ConfigGetOutput,
   ConfigShellsOutput,
@@ -2238,14 +2240,26 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ),
+        list: (input?: ExperimentalFlagListInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalFlagListOutput>(
+            {
+              method: "GET",
+              path: `/api/experimental/flag/list`,
+              query: { location: input?.["location"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
       },
       config: {
-        update: (input: ExperimentalConfigUpdateInput, requestOptions?: RequestOptions) =>
+        update: (input?: ExperimentalConfigUpdateInput, requestOptions?: RequestOptions) =>
           request<ExperimentalConfigUpdateOutput>(
             {
               method: "PATCH",
               path: `/api/experimental/config`,
-              body: { shell: input["shell"] },
+              body: { shell: input?.["shell"], experimental: input?.["experimental"] },
               successStatus: 204,
               declaredStatuses: [400, 401, 404],
               empty: true,

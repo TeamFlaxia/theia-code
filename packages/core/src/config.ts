@@ -23,6 +23,7 @@ import { ConfigIntegration } from "./config/integration.js"
 import { ManagedPolicy } from "./managed-policy.js"
 import { Connection } from "@opencode/schema/connection"
 import { ConfigPlugin } from "@opencode/schema/config/plugin"
+import { ConfigFlag } from "@opencode/schema/config/flag"
 import { WellKnown } from "./wellknown.js"
 import { AppProcess } from "@opencode/util/process"
 import { ChildProcess } from "effect/process"
@@ -552,13 +553,20 @@ export const layer = (options?: Options) =>
             (yield* Effect.filter(candidates, fs.isFile)).at(-1) ?? path.join(directory, "theiacode.jsonc")
           const text = (yield* fs.readFileStringSafe(filepath)) ?? "{}\n"
           const updated = yield* Effect.try({
-            try: () =>
-              applyEdits(
-                text,
-                modify(text, ["shell"], patch.shell ?? undefined, {
-                  formattingOptions: { tabSize: 2, insertSpaces: true },
-                }),
-              ),
+            try: () => {
+              const options = { formattingOptions: { tabSize: 2, insertSpaces: true } }
+              let next = text
+              const set = (keyPath: (string | number)[], value: unknown) => {
+                next = applyEdits(next, modify(next, keyPath, value, options))
+              }
+              if (patch.shell !== undefined) set(["shell"], patch.shell ?? undefined)
+              // Only registry keys are writable here: this is the feature-flag surface, not a general experimental writer.
+              for (const [key, value] of Object.entries(patch.experimental ?? {})) {
+                if (!(key in ConfigFlag.registry)) continue
+                set(["experimental", key], value ?? undefined)
+              }
+              return next
+            },
             catch: (cause) => new FSUtil.FileSystemError({ method: "config.update", cause }),
           })
           yield* fs.writeWithDirs(filepath, updated.endsWith("\n") ? updated : `${updated}\n`)

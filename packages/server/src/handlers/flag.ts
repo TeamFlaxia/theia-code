@@ -1,3 +1,4 @@
+import { App } from "@opencode/core/app"
 import { Flag } from "@opencode/core/flag"
 import { ConfigFlag } from "@opencode/schema/config/flag"
 import { Effect } from "effect"
@@ -7,14 +8,37 @@ import { response } from "../location"
 
 export const FlagHandler = HttpApiBuilder.group(Api, "server.flag", (handlers) =>
   Effect.gen(function* () {
-    return handlers.handle(
-      "experimental.flag.get",
-      Effect.fn("server.flag.get")(function* () {
-        const flags = yield* Flag.Service
-        return yield* response(
-          flags.all.pipe(Effect.map((all) => Object.fromEntries(ConfigFlag.ui.map((key) => [key, all[key].enabled])))),
-        )
-      }),
-    )
+    return handlers
+      .handle(
+        "experimental.flag.get",
+        Effect.fn("server.flag.get")(function* () {
+          const flags = yield* Flag.Service
+          return yield* response(
+            flags.all.pipe(
+              Effect.map((all) => Object.fromEntries(ConfigFlag.ui.map((key) => [key, all[key].enabled]))),
+            ),
+          )
+        }),
+      )
+      .handle(
+        "experimental.flag.list",
+        Effect.fn("server.flag.list")(function* () {
+          const flags = yield* Flag.Service
+          const app = yield* App.Service
+          return yield* response(
+            flags.all.pipe(
+              Effect.map((all) => ({
+                channel: app.channel,
+                flags: Object.fromEntries(
+                  (Object.keys(ConfigFlag.registry) as ConfigFlag.Key[]).map((key) => [
+                    key,
+                    { enabled: all[key].enabled, source: all[key].source },
+                  ]),
+                ),
+              })),
+            ),
+          )
+        }),
+      )
   }),
 )
