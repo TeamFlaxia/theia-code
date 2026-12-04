@@ -7,6 +7,7 @@ export function DashboardView(props: { onClose: () => void }) {
   const route = useRoute()
   return (
     <ProjectDashboard
+      currentSessionID={route.data.type === "session" ? route.data.sessionID : undefined}
       onClose={props.onClose}
       onOpenSession={(sessionID) => {
         props.onClose()

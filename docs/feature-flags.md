@@ -132,12 +132,18 @@ flag by setting `all_flags: true` and that flag to `false`.
 
 ### Budget guard settings
 
-`/budget_guard` in the TUI opens an editor for the `budget_guard` flag and the
-`experimental.budget.session` / `experimental.budget.fanout` values. Its Scope row
-selects where the editor writes: **Project** updates the nearest project config
+`/budget_guard` in the TUI opens an editor with separate **Project** and **Global**
+sections for the `budget_guard` flag and the `experimental.budget.session` /
+`experimental.budget.fanout` values. Both scopes can be edited in one dialog; only
+the sections you change are written. **Project** updates the nearest project config
 document (creating `theiacode.jsonc` in the location directory when the project has
 none) and **Global** updates the highest-precedence global document. Both targets
 preserve unrelated JSONC content, and config reloads apply to the next model step.
+
+The project dashboard shows a `BUDGET GUARD` card with token and cost bars for the
+current session. It follows the project selected in the dashboard (All projects uses
+the current folder's project budget). When both scopes define limits, the project
+budget is shown first and the global budget is marked as overridden by the project.
 
 `session.cost_microcents` is in microcents of a US dollar (1 USD = 100,000,000).
 The dialog accepts the cost in dollars.

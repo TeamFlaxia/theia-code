@@ -7,7 +7,7 @@ import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import path from "path"
 import { createSignal, For, Show } from "solid-js"
 import { ProjectDashboardView } from "../../../component/dashboard"
-import { type DashboardRange } from "../dashboard-data"
+import { type DashboardBudget, type DashboardRange } from "../dashboard-data"
 import { StoryFooter } from "./footer"
 import type { Story } from "./index"
 
@@ -109,6 +109,20 @@ const FIXTURE_PROJECTS: Project.Info[] = [
   fixtureProject("opencode", "/work/opencode", "OpenCode"),
   fixtureProject("unnamed-playground", "/work/unnamed-playground"),
 ]
+
+const FIXTURE_BUDGETS: DashboardBudget[] = [
+  {
+    scope: "project",
+    session: { tokens: 500_000, costMicrocents: 500_000_000, onExceed: "ask" },
+    fanout: { children: 2, tokens: 1_000_000 },
+  },
+  {
+    scope: "global",
+    session: { tokens: 2_000_000, costMicrocents: 2_000_000_000, onExceed: "deny" },
+  },
+]
+
+const FIXTURE_BUDGET_USAGE = { tokens: 137_000, cost: 1.24 }
 
 type StoryMode = "normal" | "loading" | "empty" | "error"
 
@@ -285,6 +299,8 @@ function ProjectDashboardStory(props: { context: Plugin.Context }) {
         project={project()}
         currentProject={currentFolder()}
         pickerOpen={pickerOpen()}
+        budgets={mode() === "empty" ? [] : FIXTURE_BUDGETS}
+        budgetUsage={FIXTURE_BUDGET_USAGE}
         onOpenProjectPicker={openPicker}
         showChart={chart()}
         onRangeChange={(value) => {

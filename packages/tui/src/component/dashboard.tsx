@@ -1,10 +1,11 @@
 import type { SessionInfo, SessionStatsInfo } from "@opencode/client"
 import type { Project } from "@opencode/schema/project"
+import { TokenUsage } from "@opencode/schema/token-usage"
 import type { ResolvedTheme } from "@opencode/theme/tui"
 import { TextAttributes } from "@opentui/core"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import path from "path"
-import { createMemo, createResource, createSignal, For, Show, type JSX } from "solid-js"
+import { createMemo, createResource, createSignal, For, onCleanup, Show, type JSX } from "solid-js"
 import { useClient } from "../context/client"
 import { useData } from "../context/data"
 import { useLocation } from "../context/location"
@@ -13,6 +14,7 @@ import { useI18n } from "../i18n"
 import { useSessionTabs } from "../context/session-tabs"
 import {
   dashboardActivityBars,
+  dashboardBudgets,
   dashboardModelRows,
   dashboardProjects,
   dashboardRanges,
@@ -23,6 +25,7 @@ import {
   formatTokens,
   loadDashboardStats,
   loadRecentSessions,
+  type DashboardBudget,
   type DashboardRange,
 } from "../feature-plugins/system/dashboard-data"
 import { useDialog } from "../ui/dialog"
@@ -230,6 +233,119 @@ function SessionStatusPanel(props: {
   )
 }
 
+function BudgetGuardCard(props: {
+  budgets: readonly DashboardBudget[]
+  usage?: { tokens: number; cost: number }
+  width: number
+  theme: ResolvedTheme
+}) {
+  const { t } = useI18n()
+  const project = () => props.budgets.some((budget) => budget.scope === "project")
+  return (
+    <Show
+      when={props.budgets.length > 0}
+      fallback={<text fg={props.theme.text.muted}>{t("No budget guard configured. Run /budget_guard.")}</text>}
+    >
+      <box flexDirection="column" gap={1}>
+        <text fg={props.theme.text.muted}>{t("Current session")}</text>
+        <Show when={props.usage === undefined}>
+          <text fg={props.theme.text.muted}>{t("No active session.")}</text>
+        </Show>
+        <For each={props.budgets}>
+          {(budget) => {
+            const session = budget.session
+            const overridden = budget.scope === "global" && project()
+            const hasSession = session?.tokens !== undefined || session?.costMicrocents !== undefined
+            return (
+              <box flexDirection="column" gap={1}>
+                <box flexDirection="row" gap={1}>
+                  <text fg={props.theme.text.base} attributes={TextAttributes.BOLD}>
+                    {budget.scope === "project" ? t("Project") : t("Global")}
+                  </text>
+                  <Show when={overridden}>
+                    <text fg={props.theme.text.muted}>{t("overridden by project")}</text>
+                  </Show>
+                </box>
+                <Show when={session?.tokens !== undefined}>
+                  <BudgetBar
+                    label={t("TOKENS")}
+                    used={props.usage?.tokens ?? 0}
+                    limit={session!.tokens!}
+                    width={props.width}
+                    format={formatTokens}
+                    theme={props.theme}
+                  />
+                </Show>
+                <Show when={session?.costMicrocents !== undefined}>
+                  <BudgetBar
+                    label={t("COST")}
+                    used={props.usage?.cost ?? 0}
+                    limit={session!.costMicrocents! / 100_000_000}
+                    width={props.width}
+                    format={formatCost}
+                    theme={props.theme}
+                  />
+                </Show>
+                <Show when={!hasSession}>
+                  <text fg={props.theme.text.muted}>{t("No session limits.")}</text>
+                </Show>
+                <Show when={session?.onExceed}>
+                  <text fg={props.theme.text.muted}>
+                    {t("On exceed: {{mode}}", {
+                      mode: t(session!.onExceed === "deny" ? "deny" : "ask"),
+                    })}
+                  </text>
+                </Show>
+                <Show when={budget.fanout}>
+                  <text fg={props.theme.text.muted}>
+                    {t("Fanout: {{children}} children · {{tokens}} tokens", {
+                      children: budget.fanout!.children ?? 3,
+                      tokens: budget.fanout!.tokens === undefined ? t("unlimited") : formatTokens(budget.fanout!.tokens),
+                    })}
+                  </text>
+                </Show>
+              </box>
+            )
+          }}
+        </For>
+      </box>
+    </Show>
+  )
+}
+
+function BudgetBar(props: {
+  label: string
+  used: number
+  limit: number
+  width: number
+  format: (value: number) => string
+  theme: ResolvedTheme
+}) {
+  const percent = () => (props.limit > 0 ? props.used / props.limit : props.used > 0 ? 1 : 0)
+  const filled = () => Math.max(0, Math.min(props.width, Math.round(percent() * props.width)))
+  const color = () =>
+    percent() >= 1
+      ? props.theme.text.feedback.error.base
+      : percent() >= 0.75
+        ? props.theme.text.feedback.warning.base
+        : props.theme.categorical[0][200]
+  return (
+    <box flexDirection="column">
+      <box flexDirection="row" gap={1}>
+        <text fg={props.theme.text.muted}>{props.label}</text>
+        <text fg={props.theme.text.base}>
+          {props.format(props.used)} / {props.format(props.limit)}
+        </text>
+        <text fg={props.theme.text.muted}>{formatPercent(props.used, props.limit)}</text>
+      </box>
+      <text fg={color()}>
+        {"█".repeat(filled())}
+        {"░".repeat(Math.max(0, props.width - filled()))}
+      </text>
+    </box>
+  )
+}
+
 export type ProjectDashboardViewProps = {
   theme: ResolvedTheme
   stats?: SessionStatsInfo
@@ -246,6 +362,10 @@ export type ProjectDashboardViewProps = {
   currentProject?: { id: Project.ID; canonical: string; name?: string }
   pickerOpen?: boolean
   showChart?: boolean
+  /** Project and global budget guard settings, in display order. */
+  budgets?: readonly DashboardBudget[]
+  /** Usage of the session the dashboard is showing, in session tokens and US dollars. */
+  budgetUsage?: { tokens: number; cost: number }
   onRangeChange: (range: DashboardRange) => void
   onRefresh: () => void
   onOpenSessionList?: (kind: "active" | "idle" | "closed") => void
@@ -273,6 +393,10 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
     const reserved = tokenWidth() + costWidth() + percentWidth() + 4 + 16
     const available = wide() ? Math.floor(props.width / 2) : props.width
     return Math.max(4, Math.min(compact() ? 8 : 14, available - 8 - reserved))
+  }
+  const budgetBarWidth = () => {
+    const available = wide() ? Math.floor(props.width / 2) : props.width
+    return Math.max(6, Math.min(24, available - 34))
   }
   const totals = createMemo(() => (props.stats ? dashboardTotals(props.stats) : undefined))
   const models = createMemo(() => (props.stats ? dashboardModelRows(props.stats).slice(0, 5) : []))
@@ -441,6 +565,14 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                     {t("{{count}} steps", { count: formatTokens(totals()!.steps) })}
                   </text>
                 </Card>
+                <Card title={t("Budget guard")} theme={props.theme}>
+                  <BudgetGuardCard
+                    budgets={props.budgets ?? []}
+                    usage={props.budgetUsage}
+                    width={budgetBarWidth()}
+                    theme={props.theme}
+                  />
+                </Card>
                 <box flexDirection={panelDirection()} gap={1}>
                   <SessionStatusPanel
                     title={t("Active sessions")}
@@ -594,7 +726,11 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
 }
 
 /** Container: loads projects, stats and recent sessions for the selected range and project. */
-export function ProjectDashboard(props: { onOpenSession?: (sessionID: string) => void; onClose?: () => void }) {
+export function ProjectDashboard(props: {
+  currentSessionID?: string
+  onOpenSession?: (sessionID: string) => void
+  onClose?: () => void
+}) {
   const { t } = useI18n()
   const client = useClient()
   const theme = useTheme()
@@ -617,6 +753,21 @@ export function ProjectDashboard(props: { onOpenSession?: (sessionID: string) =>
     () => ({ project: project(), refresh: refresh() }),
     ({ project }) => loadRecentSessions(client.api, 100, project),
   )
+  const directory = createMemo(
+    () => location.current?.directory ?? location.ref?.directory ?? data.location.default().directory,
+  )
+  const selectedProject = createMemo(() =>
+    project() ? projects()?.find((item) => item.id === project()) : undefined,
+  )
+  const projectDirectory = createMemo(
+    () => selectedProject()?.canonical ?? location.current?.project.directory ?? directory(),
+  )
+  const [configEntries, { refetch: refetchConfig }] = createResource(
+    () => ({ directory: projectDirectory(), refresh: refresh() }),
+    ({ directory }) => client.api.config.get({ location: { directory } }),
+  )
+  onCleanup(client.event.on("config.updated", () => void refetchConfig()))
+  const budgets = createMemo(() => dashboardBudgets(configEntries() ?? [], projectDirectory()))
   const openTabSessionIDs = createMemo(
     () => new Set(sessionTabs.enabled() ? sessionTabs.tabs().map((tab) => tab.sessionID) : []),
   )
@@ -629,10 +780,23 @@ export function ProjectDashboard(props: { onOpenSession?: (sessionID: string) =>
   const closedSessions = createMemo(() =>
     (sessions() ?? []).filter((session) => !isRunning(session) && !isInTab(session)),
   )
+  const budgetSession = createMemo(() => {
+    if (props.currentSessionID && (!project() || project() === location.current?.project.id)) {
+      const session = data.session.get(props.currentSessionID)
+      if (session) return session
+    }
+    return activeSessions()[0] ?? sessions()?.[0]
+  })
+  const budgetUsage = createMemo(() => {
+    const session = budgetSession()
+    if (!session) return
+    return { tokens: TokenUsage.total(session.tokens), cost: session.cost }
+  })
   const refreshAll = () => {
     setRefresh((value) => value + 1)
     void refetchStats()
     void refetchSessions()
+    void refetchConfig()
   }
   // The location's project is a lightweight descriptor; reconcile it with the loaded project info when possible.
   const folderProject = createMemo(() => {
@@ -711,12 +875,14 @@ export function ProjectDashboard(props: { onOpenSession?: (sessionID: string) =>
       closedSessions={closedSessions()}
       range={range()}
       width={dimensions().width}
-      loading={stats.loading || sessions.loading || projects.loading}
-      error={stats.error ?? sessions.error}
+      loading={stats.loading || sessions.loading || projects.loading || configEntries.loading}
+      error={stats.error ?? sessions.error ?? configEntries.error}
       projects={projects() ?? []}
       project={project()}
       currentProject={folderProject()}
       pickerOpen={pickerOpen() || sessionListOpen()}
+      budgets={budgets()}
+      budgetUsage={budgetUsage()}
       onProjectChange={setProject}
       onOpenProjectPicker={openProjectPicker}
       onRangeChange={setRange}

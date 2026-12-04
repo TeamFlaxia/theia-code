@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import path from "path"
 import { createAppFixture } from "./fixture/app"
 import { directory, json } from "./fixture/tui-client"
 
@@ -17,7 +18,7 @@ type Request = { body: unknown; query: string }
 const setupApp = (input: { requests?: Request[] } = {}) =>
   createAppFixture({
     width: 120,
-    height: 40,
+    height: 44,
     config: {
       animations: false,
       tabs: { mode: "off" },
@@ -28,9 +29,19 @@ const setupApp = (input: { requests?: Request[] } = {}) =>
         return json([
           {
             type: "document",
+            path: "/global/opencode.json",
             info: {
               experimental: {
-                budget_guard: false,
+                budget_guard: true,
+                budget: { session: { tokens: 500000 }, fanout: {} },
+              },
+            },
+          },
+          {
+            type: "document",
+            path: path.join(directory, ".opencode", "opencode.json"),
+            info: {
+              experimental: {
                 budget: { session: { tokens: 1234 }, fanout: { max_children: 2 } },
               },
             },
@@ -47,26 +58,37 @@ const setupApp = (input: { requests?: Request[] } = {}) =>
     },
   })
 
-test("saves the effective budget to the current project", async () => {
+async function open(setup: Awaited<ReturnType<typeof setupApp>>) {
+  await setup.mockInput.typeText("/budget_guard")
+  await setup.waitForFrame((frame) => frame.includes("Budget guard"))
+  await setup.mockInput.pressEnter()
+  await setup.waitForFrame(
+    (frame) => frame.includes("Budget guard") && frame.includes("1234") && frame.includes("500000"),
+  )
+  await setup.waitForVisualIdle({ quietFrames: 3 })
+}
+
+// Rows: project enabled, tokens, cost, on exceed, max children, max tree tokens, then the global set, then save.
+const projectRows = 6
+const globalRows = 6
+const save = projectRows + globalRows
+
+test("saves an edited project budget without writing the global scope", async () => {
   const requests: Request[] = []
   await using setup = await setupApp({ requests })
   await setup.ready
   await setup.waitForFrame((frame) => frame.includes("commands"))
   await setup.waitForVisualIdle({ quietFrames: 3 })
+  await open(setup)
 
-  await setup.mockInput.typeText("/budget_guard")
-  await setup.waitForFrame((frame) => frame.includes("Budget guard"))
+  // Enable the guard for the project, then save.
   await setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Budget guard") && frame.includes("1234"))
-  await setup.waitForVisualIdle({ quietFrames: 3 })
-
-  // scope, enabled, tokens, cost, on exceed, max children, max tree tokens, save
-  for (let index = 0; index < 7; index++) await setup.mockInput.pressArrow("down")
+  for (let index = 0; index < save; index++) await setup.mockInput.pressArrow("down")
   await setup.mockInput.pressEnter()
   await setup.waitFor(() => requests.length === 1)
 
   expect(requests[0]?.body).toEqual({
-    experimental: { budget_guard: false },
+    experimental: { budget_guard: true },
     budget: {
       session: { tokens: 1234, on_exceed: "ask" },
       fanout: { max_children: 2 },
@@ -74,5 +96,32 @@ test("saves the effective budget to the current project", async () => {
   })
   const query = new URLSearchParams(requests[0]?.query)
   expect(query.get("scope")).toBe("project")
+  expect(query.get("location[directory]")).toBe(directory)
+})
+
+test("edits and saves the global budget separately", async () => {
+  const requests: Request[] = []
+  await using setup = await setupApp({ requests })
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("commands"))
+  await setup.waitForVisualIdle({ quietFrames: 3 })
+  await open(setup)
+
+  for (let index = 0; index < projectRows; index++) await setup.mockInput.pressArrow("down")
+  // The global guard starts on; turn it off.
+  await setup.mockInput.pressEnter()
+  for (let index = 0; index < globalRows; index++) await setup.mockInput.pressArrow("down")
+  await setup.mockInput.pressEnter()
+  await setup.waitFor(() => requests.length === 1)
+
+  expect(requests[0]?.body).toEqual({
+    experimental: { budget_guard: false },
+    budget: {
+      session: { tokens: 500000, on_exceed: "ask" },
+      fanout: {},
+    },
+  })
+  const query = new URLSearchParams(requests[0]?.query)
+  expect(query.get("scope")).toBe("global")
   expect(query.get("location[directory]")).toBe(directory)
 })

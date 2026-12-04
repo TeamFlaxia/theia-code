@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import type { SessionStatsInfo } from "@opencode/client"
 import type { AbsolutePath } from "@opencode/schema"
 import type { Project } from "@opencode/schema/project"
 import { testRender } from "@opentui/solid"
@@ -35,6 +36,21 @@ const projects: Project.Info[] = [
 ]
 
 const folder = { id: "theia-code" as Project.ID, canonical: "/work/theia-code", name: "Theia Code" }
+
+const stats: SessionStatsInfo = {
+  range: { from: NOW - 30 * 86_400_000, to: NOW },
+  sessions: 1,
+  subagents: 0,
+  prompts: 1,
+  steps: 2,
+  tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 0, write: 0 } },
+  cost: 0,
+  tools: { mode: "none" },
+  activeDays: 1,
+  streak: 1,
+  activity: [],
+  models: [],
+}
 
 function Providers(props: ParentProps) {
   return (
@@ -78,7 +94,7 @@ function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
   }
 }
 
-function renderView(overrides: Partial<ViewProps> = {}) {
+function renderView(overrides: Partial<ViewProps> = {}, height = 24) {
   const props = viewProps(overrides)
   return testRender(
     () => (
@@ -88,7 +104,7 @@ function renderView(overrides: Partial<ViewProps> = {}) {
         </box>
       </Providers>
     ),
-    { width: 120, height: 24, kittyKeyboard: true },
+    { width: 120, height, kittyKeyboard: true },
   )
 }
 
@@ -97,6 +113,41 @@ function locate(frame: string, needle: string) {
   const row = lines.findIndex((line) => line.includes(needle))
   return { row, column: lines[row]?.indexOf(needle) ?? -1 }
 }
+
+test("shows project and global budget guard bars", async () => {
+  const app = await renderView(
+    {
+      stats,
+      budgets: [
+        {
+          scope: "project",
+          session: { tokens: 1000, costMicrocents: 500_000_000, onExceed: "ask" },
+          fanout: { children: 2, tokens: 4000 },
+        },
+        {
+          scope: "global",
+          session: { tokens: 5000, costMicrocents: 1_000_000_000, onExceed: "deny" },
+        },
+      ],
+      budgetUsage: { tokens: 500, cost: 2.5 },
+    },
+    44,
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame(
+      (frame) => frame.includes("BUDGET GUARD") && frame.includes("Project") && frame.includes("Global"),
+    )
+    const frame = app.captureCharFrame()
+    expect(frame).toContain("500 / 1K")
+    expect(frame).toContain("$2.50 / $5.00")
+    expect(frame).toContain("overridden by project")
+    expect(frame).toContain("Current session")
+  } finally {
+    app.renderer.destroy()
+  }
+})
 
 test("renders the All projects ⇆ name indicator on a single line", async () => {
   const app = await renderView()

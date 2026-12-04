@@ -1412,11 +1412,24 @@ const ja: Record<string, string> = {
   Save: "保存",
   ask: "確認",
   deny: "拒否",
+  Inherit: "継承",
+  "Not set": "未設定",
+  clear: "クリア",
   "default ({{value}})": "既定 ({{value}})",
   "Invalid number": "数値が正しくありません",
   "Budget guard saved": "予算ガードを保存しました",
   "Budget cleared": "予算をクリアしました",
   "Failed to update budget guard: {{error}}": "予算ガードの更新に失敗しました: {{error}}",
+  COST: "コスト",
+  Global: "グローバル",
+  "Current session": "現在のセッション",
+  "No active session.": "実行中セッションなし",
+  "No session limits.": "セッション上限なし",
+  "No budget guard configured. Run /budget_guard.":
+    "予算ガードが設定されていません。/budget_guard で設定してください。",
+  "overridden by project": "プロジェクト設定が優先",
+  "On exceed: {{mode}}": "超過時: {{mode}}",
+  "Fanout: {{children}} children · {{tokens}} tokens": "ファンアウト: 子 {{children}} · {{tokens}} トークン",
 
   // Feature flag descriptions
   "Enable the experimental todowrite tool. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=todo or experimental.todo: true.":

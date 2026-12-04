@@ -1,4 +1,10 @@
-import type { OpenCodeClient, ProjectID, SessionStatsActivity, SessionStatsInfo } from "@opencode/client"
+import type {
+  ConfigEntry,
+  OpenCodeClient,
+  ProjectID,
+  SessionStatsActivity,
+  SessionStatsInfo,
+} from "@opencode/client"
 import { Project } from "@opencode/schema/project"
 import { TokenUsage } from "@opencode/schema/token-usage"
 import { Schema } from "effect"
@@ -64,6 +70,65 @@ export function formatCost(value: number) {
 export function formatPercent(part: number, total: number) {
   if (total <= 0) return "0%"
   return `${Math.round((part / total) * 100)}%`
+}
+
+export type DashboardBudget = {
+  scope: "project" | "global"
+  session?: {
+    tokens?: number
+    /** Microcents of a US dollar. */
+    costMicrocents?: number
+    onExceed?: "ask" | "deny"
+  }
+  fanout?: {
+    children?: number
+    tokens?: number
+  }
+}
+
+/** Resolve the effective project budget and the global fallback, in display order. */
+export function dashboardBudgets(entries: readonly ConfigEntry[], projectDirectory: string): DashboardBudget[] {
+  const root = projectDirectory.replace(/\/+$/, "")
+  const budgets = entries.flatMap((entry) => {
+    if (entry.type !== "document" || !entry.info.experimental?.budget) return []
+    const scope = entry.path && isProjectConfig(entry.path, root) ? ("project" as const) : ("global" as const)
+    return [{ scope, budget: entry.info.experimental.budget }]
+  })
+  const project = budgets.filter((item) => item.scope === "project").at(-1)
+  const global = budgets.filter((item) => item.scope === "global").at(-1)
+  return [project, global].flatMap((item) =>
+    item
+      ? [
+          {
+            scope: item.scope,
+            session: item.budget.session
+              ? {
+                  tokens: item.budget.session.tokens,
+                  costMicrocents: item.budget.session.cost_microcents,
+                  onExceed: item.budget.session.on_exceed,
+                }
+              : undefined,
+            fanout: item.budget.fanout
+              ? {
+                  children: item.budget.fanout.max_children,
+                  tokens: item.budget.fanout.max_tree_tokens,
+                }
+              : undefined,
+          } satisfies DashboardBudget,
+        ]
+      : [],
+  )
+}
+
+/** Whether a config document belongs to the project rather than the global config. */
+export function isProjectConfig(file: string, root: string) {
+  if (file.includes("/.config/opencode/") || file.includes("/.config/theiacode/")) return false
+  return (
+    file === root ||
+    file.startsWith(`${root}/`) ||
+    file.includes("/.opencode/") ||
+    file.includes("/.theiacode/")
+  )
 }
 
 export function dashboardTotals(stats: SessionStatsInfo) {

@@ -1,9 +1,10 @@
-import type { OpenCodeClient, SessionListInput, SessionStatsInfo } from "@opencode/client"
+import type { ConfigEntry, OpenCodeClient, SessionListInput, SessionStatsInfo } from "@opencode/client"
 import type { Project } from "@opencode/schema/project"
 import { expect, test } from "bun:test"
 import {
   dashboardActivity,
   dashboardActivityBars,
+  dashboardBudgets,
   dashboardCalendar,
   dashboardChartRows,
   dashboardModelRows,
@@ -16,6 +17,7 @@ import {
   formatCost,
   formatPercent,
   formatTokens,
+  isProjectConfig,
   loadDashboardStats,
   loadRecentSessions,
 } from "../../src/feature-plugins/system/dashboard-data"
@@ -26,6 +28,55 @@ const now = Date.UTC(2026, 0, 31, 12)
 function tokens(input = 100, output = 50, reasoning = 10, read = 20, write = 5) {
   return { input, output, reasoning, cache: { read, write } }
 }
+
+test("resolves project and global budget guards from config documents", () => {
+  const entries = [
+    {
+      type: "document",
+      path: "/home/user/.config/opencode/opencode.json",
+      info: {
+        experimental: {
+          budget_guard: true,
+          budget: { session: { tokens: 5000 }, fanout: { max_children: 3 } },
+        },
+      },
+    },
+    {
+      type: "document",
+      path: "/work/project/opencode.json",
+      info: {
+        experimental: {
+          budget: { session: { tokens: 1000, cost_microcents: 250_000_000, on_exceed: "deny" } },
+        },
+      },
+    },
+  ] as ConfigEntry[]
+
+  expect(dashboardBudgets(entries, "/work/project")).toEqual([
+    {
+      scope: "project",
+      session: { tokens: 1000, costMicrocents: 250_000_000, onExceed: "deny" },
+      fanout: undefined,
+    },
+    {
+      scope: "global",
+      session: { tokens: 5000, costMicrocents: undefined, onExceed: undefined },
+      fanout: { children: 3, tokens: undefined },
+    },
+  ])
+  expect(dashboardBudgets(entries.slice(0, 1), "/work/project")).toEqual([
+    {
+      scope: "global",
+      session: { tokens: 5000, costMicrocents: undefined, onExceed: undefined },
+      fanout: { children: 3, tokens: undefined },
+    },
+  ])
+  expect(dashboardBudgets([], "/work/project")).toEqual([])
+  expect(isProjectConfig("/work/project/.opencode/opencode.json", "/work/project")).toBe(true)
+  expect(isProjectConfig("/work/project/opencode.json", "/work/project")).toBe(true)
+  expect(isProjectConfig("/home/user/.config/opencode/opencode.json", "/work/project")).toBe(false)
+  expect(isProjectConfig("/home/user/.config/opencode/opencode.json", "/home/user")).toBe(false)
+})
 
 function fixture(overrides: Partial<SessionStatsInfo> = {}): SessionStatsInfo {
   return {
