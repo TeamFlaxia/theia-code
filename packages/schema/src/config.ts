@@ -5,6 +5,7 @@ import { ephemeral, inventory } from "./event.js"
 import { Permission } from "./permission.js"
 import { AbsolutePath, optional } from "./schema.js"
 import { ConfigAgent } from "./config/agent.js"
+import { ConfigBudget } from "./config/budget.js"
 import { ConfigMedia } from "./config/media.js"
 import { ConfigCompaction } from "./config/compaction.js"
 import { ConfigCommand } from "./config/command.js"
@@ -123,6 +124,10 @@ export class Info extends Schema.Class<Info>("Config.Info")({
 export const Patch = Schema.Struct({
   shell: Schema.optional(Schema.NullOr(Schema.String)),
   experimental: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(Schema.Boolean))),
+  budget: Schema.optional(Schema.NullOr(ConfigBudget.Info)).annotate({
+    description:
+      "Replace the experimental budget block. Null removes it; omitted fields leave that part of the budget unset.",
+  }),
 }).annotate({ identifier: "Config.Patch" })
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}
 

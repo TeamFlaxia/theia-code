@@ -62,8 +62,11 @@ export interface Interface {
    * source files they parse and rebuild their own state.
    */
   readonly changes: () => Stream.Stream<Watcher.Update>
-  /** Updates supported global config fields while preserving unrelated JSONC content. */
-  readonly update?: (patch: Patch) => Effect.Effect<void, FSUtil.Error>
+  /** Updates supported config fields while preserving unrelated JSONC content. */
+  readonly update?: (
+    patch: Patch,
+    target?: { readonly scope?: "global" | "project" },
+  ) => Effect.Effect<void, FSUtil.Error>
   /**
    * Replaces, or clears with `undefined`, the document an integration connection contributes. It loads right after
    * managed policies: its settings layer below remote, user, and project config, while its policies outrank theirs.
@@ -546,11 +549,15 @@ export const layer = (options?: Options) =>
       yield* reloadLock.withPermit(reconcile(sources))
 
       const update = Effect.fn("Config.update")(
-        function* (patch: Patch) {
+        function* (patch: Patch, target?: { readonly scope?: "global" | "project" }) {
           const directory = initial.global ?? AbsolutePath.make(globalService.config)
-          const candidates = ConfigDiscovery.names.map((name) => path.join(directory, name))
           const filepath =
-            (yield* Effect.filter(candidates, fs.isFile)).at(-1) ?? path.join(directory, "theiacode.jsonc")
+            target?.scope === "project"
+              ? yield* ConfigDiscovery.projectDocument(location.directory, options).pipe(Effect.provide(context))
+              : ((yield* Effect.filter(
+                  ConfigDiscovery.names.map((name) => path.join(directory, name)),
+                  fs.isFile,
+                )).at(-1) ?? path.join(directory, "theiacode.jsonc"))
           const text = (yield* fs.readFileStringSafe(filepath)) ?? "{}\n"
           const updated = yield* Effect.try({
             try: () => {
@@ -560,7 +567,8 @@ export const layer = (options?: Options) =>
                 next = applyEdits(next, modify(next, keyPath, value, options))
               }
               if (patch.shell !== undefined) set(["shell"], patch.shell ?? undefined)
-              // Only registry keys are writable here: this is the feature-flag surface, not a general experimental writer.
+              if (patch.budget !== undefined) set(["experimental", "budget"], patch.budget ?? undefined)
+              // Flags are limited to registry keys: the experimental object is not a general config writer.
               for (const [key, value] of Object.entries(patch.experimental ?? {})) {
                 if (!(key in ConfigFlag.registry)) continue
                 set(["experimental", key], value ?? undefined)

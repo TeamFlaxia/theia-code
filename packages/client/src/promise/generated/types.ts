@@ -5447,8 +5447,22 @@ export type ConfigGetOutput = Array<ConfigEntry>
 export type ConfigShellsOutput = Array<ConfigShellOption>
 
 export type ExperimentalConfigUpdateInput = {
-  readonly shell?: string | null | undefined
-  readonly experimental?: { readonly [x: string]: boolean | null } | undefined
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly scope?: "global" | "project" | undefined
+  readonly shell?: string | null | null | undefined
+  readonly experimental?: { readonly [x: string]: boolean | null } | null | undefined
+  readonly budget?:
+    | {
+        readonly session?: {
+          readonly tokens?: number
+          readonly cost_microcents?: number
+          readonly on_exceed?: "ask" | "deny"
+        }
+        readonly fanout?: { readonly max_children?: number; readonly max_tree_tokens?: number }
+      }
+    | null
+    | null
+    | undefined
 }
 
 export type ExperimentalConfigUpdateOutput = void

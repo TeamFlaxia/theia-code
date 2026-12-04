@@ -3241,8 +3241,25 @@ export interface ConfigApi<E = never> {
 }
 
 export type ExperimentalConfigUpdateInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly scope?: "global" | "project" | undefined
   readonly shell?: string | null | undefined
   readonly experimental?: { readonly [x: string]: boolean | null } | undefined
+  readonly budget?:
+    | {
+        readonly session?:
+          | {
+              readonly tokens?: number | undefined
+              readonly cost_microcents?: number | undefined
+              readonly on_exceed?: "ask" | "deny" | undefined
+            }
+          | undefined
+        readonly fanout?:
+          | { readonly max_children?: number | undefined; readonly max_tree_tokens?: number | undefined }
+          | undefined
+      }
+    | null
+    | undefined
 }
 export type ExperimentalConfigUpdateOutput = void
 export type ExperimentalConfigUpdateOperation<E = never> = (

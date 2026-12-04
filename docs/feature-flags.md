@@ -130,6 +130,18 @@ flag by setting `all_flags: true` and that flag to `false`.
   unload (default `"60 minutes"`, or `false` to never unload).
 - `all_flags` — the config equivalent of `OPENCODE_FLAGS=all`.
 
+### Budget guard settings
+
+`/budget_guard` in the TUI opens an editor for the `budget_guard` flag and the
+`experimental.budget.session` / `experimental.budget.fanout` values. Its Scope row
+selects where the editor writes: **Project** updates the nearest project config
+document (creating `theiacode.jsonc` in the location directory when the project has
+none) and **Global** updates the highest-precedence global document. Both targets
+preserve unrelated JSONC content, and config reloads apply to the next model step.
+
+`session.cost_microcents` is in microcents of a US dollar (1 USD = 100,000,000).
+The dialog accepts the cost in dollars.
+
 `portable_shell_scanner`, `codemode_vm`, and `policies` are deprecated: the shell
 scanner is always on, Code Mode always runs on the VM, and policies are configured at
 the top level.

@@ -1399,6 +1399,25 @@ const ja: Record<string, string> = {
   "{{key}} stays {{state}}: OPENCODE_FLAGS overrides the config file":
     "{{key}} は{{state}}のままです: OPENCODE_FLAGS が設定ファイルより優先されます",
 
+  // Budget guard
+  "Budget guard": "予算ガード",
+  Enabled: "有効",
+  "On exceed": "超過時",
+  "Session token limit": "セッショントークン上限",
+  "Session cost limit (USD)": "セッションコスト上限 (USD)",
+  "Fanout max children": "ファンアウト最大子数",
+  "Fanout max tree tokens": "ファンアウトツリーのトークン上限",
+  "Clear budget": "予算をクリア",
+  unlimited: "無制限",
+  Save: "保存",
+  ask: "確認",
+  deny: "拒否",
+  "default ({{value}})": "既定 ({{value}})",
+  "Invalid number": "数値が正しくありません",
+  "Budget guard saved": "予算ガードを保存しました",
+  "Budget cleared": "予算をクリアしました",
+  "Failed to update budget guard: {{error}}": "予算ガードの更新に失敗しました: {{error}}",
+
   // Feature flag descriptions
   "Enable the experimental todowrite tool. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=todo or experimental.todo: true.":
     "実験的な todowrite ツールを有効にします。local や dev を含むすべてのビルドで既定はオフです。OPENCODE_FLAGS=todo または experimental.todo: true で有効化します。",

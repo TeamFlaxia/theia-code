@@ -187,3 +187,25 @@ export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options
     ],
   } satisfies Sources
 })
+
+/**
+ * The project config document a write should target: the highest-precedence existing project file, or
+ * `theiacode.jsonc` in the location directory when the project has none yet.
+ */
+export const projectDocument = Effect.fn("ConfigDiscovery.projectDocument")(function* (
+  directory: AbsolutePath,
+  options?: Options,
+) {
+  const fs = yield* FSUtil.Service
+  const sources = yield* discover(options)
+  const candidates = [
+    ...sources.direct,
+    ...sources.project
+      .filter((entry) => entry.present)
+      .flatMap((entry) => names.map((name) => AbsolutePath.make(path.join(entry.path, name)))),
+  ].toReversed()
+  for (const candidate of candidates) {
+    if (yield* fs.isFile(candidate)) return candidate
+  }
+  return AbsolutePath.make(path.join(directory, "theiacode.jsonc"))
+})

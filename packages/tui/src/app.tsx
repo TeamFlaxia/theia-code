@@ -81,6 +81,7 @@ import { DialogSessionList } from "./component/dialog-session-list"
 import { DialogOpen, DialogOpenKey, moveOpenSession } from "./component/dialog-open"
 import { DialogSessionSearch } from "./ui/dialog-session-search"
 import { DialogFeatureFlags } from "./component/dialog-feature-flags"
+import { DialogBudgetGuard } from "./component/dialog-budget-guard"
 import { DialogExperiments } from "./component/dialog-experiments"
 import { SessionTabs } from "./component/session-tabs"
 import { DashboardDock } from "./component/dashboard-dock"
@@ -893,6 +894,15 @@ function App() {
         slash: { name: "flags" },
         run: () => {
           dialog.replace(() => <DialogFeatureFlags />)
+        },
+      },
+      {
+        name: "budget_guard",
+        title: "Budget guard",
+        category: "Developer",
+        slash: { name: "budget_guard" },
+        run: () => {
+          dialog.replace(() => <DialogBudgetGuard />)
         },
       },
       {

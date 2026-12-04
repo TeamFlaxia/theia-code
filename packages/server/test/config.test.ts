@@ -99,6 +99,47 @@ it.live("updates the global shell without replacing unrelated JSONC", () =>
   }),
 )
 
+it.live("writes a budget into the requested project document", () =>
+  Effect.gen(function* () {
+    const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-config-budget-")))
+    const global = path.join(tmp.path, "global")
+    const project = path.join(tmp.path, "project")
+    const config = path.join(project, ".opencode", "opencode.json")
+    yield* Effect.promise(() =>
+      Promise.all([fs.mkdir(global, { recursive: true }), fs.mkdir(path.dirname(config), { recursive: true })]),
+    )
+    yield* Effect.promise(() => fs.writeFile(config, '{\n  // keep this comment\n  "shell": "bash"\n}\n'))
+    const server = yield* startServer(global)
+    const url = new URL("/api/experimental/config", server.base)
+    url.searchParams.set("scope", "project")
+    url.searchParams.set("location[directory]", project)
+    const response = yield* Effect.promise(() =>
+      fetch(url, {
+        method: "PATCH",
+        headers: { ...server.headers, "content-type": "application/json" },
+        body: JSON.stringify({
+          experimental: { budget_guard: true },
+          budget: {
+            session: { tokens: 12, cost_microcents: 500, on_exceed: "deny" },
+            fanout: { max_children: 2 },
+          },
+        }),
+      }),
+    )
+
+    expect(response.status).toBe(204)
+    const text = yield* Effect.promise(() => fs.readFile(config, "utf8"))
+    expect(text).toContain("// keep this comment")
+    expect(text).toContain('"shell": "bash"')
+    expect(text).toContain('"budget_guard": true')
+    expect(text).toContain('"tokens": 12')
+    expect(text).toContain('"cost_microcents": 500')
+    expect(text).toContain('"on_exceed": "deny"')
+    expect(text).toContain('"max_children": 2')
+    expect(yield* Effect.promise(() => fs.readdir(global))).toEqual([])
+  }),
+)
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }

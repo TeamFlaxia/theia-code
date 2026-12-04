@@ -2346,4 +2346,53 @@ describe("Config.update", () => {
       }),
     ),
   )
+
+  it.live("writes a budget into the nearest project document", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const global = path.join(tmp.path, "global")
+        const project = path.join(tmp.path, "project")
+        const file = path.join(project, ".opencode", "opencode.json")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(global, { recursive: true })
+          await fs.mkdir(path.dirname(file), { recursive: true })
+          await fs.writeFile(file, '{\n  // keep this comment\n  "shell": "bash"\n}\n')
+        })
+        const layer = testLayer(project, global)
+        yield* Effect.gen(function* () {
+          const config = yield* Config.Service
+          const update = config.update
+          if (!update) return yield* Effect.die(new Error("Config updates are unavailable"))
+          const read = () => Effect.promise(() => Bun.file(file).text())
+
+          yield* update(
+            {
+              experimental: { budget_guard: true },
+              budget: {
+                session: { tokens: 1000, cost_microcents: 500, on_exceed: "deny" },
+                fanout: { max_children: 2 },
+              },
+            },
+            { scope: "project" },
+          )
+          const first = yield* read()
+          expect(first).toContain("// keep this comment")
+          expect(parse(first)).toEqual({
+            shell: "bash",
+            experimental: {
+              budget_guard: true,
+              budget: {
+                session: { tokens: 1000, cost_microcents: 500, on_exceed: "deny" },
+                fanout: { max_children: 2 },
+              },
+            },
+          })
+
+          yield* update({ budget: null }, { scope: "project" })
+          expect(parse(yield* read()).experimental).toEqual({ budget_guard: true })
+          expect(yield* Effect.promise(() => Bun.file(path.join(global, "opencode.json")).exists())).toBe(false)
+        }).pipe(Effect.provide(layer))
+      }),
+    ),
+  )
 })
