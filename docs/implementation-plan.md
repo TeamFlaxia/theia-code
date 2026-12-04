@@ -130,6 +130,13 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 
 live 検証(2026-12-04、HEAD を `serve` で起動): フラグ API は `full_codemode` と `sqlite_fts` を返し、checkpoint の create / list / diff / restore がフラグなしで成功。TUI は `packages/tui/test/session-history-search.test.tsx` が `sqlite_fts` 有効時の `/history` 表示と無効時の非表示を確認。
 
+### フラグ管理 UI
+
+- `GET /api/experimental/flag/list` が registry 全体の `{ enabled, source }` とビルド channel を返す。既存の `GET /api/experimental/flag`(`ui` キーだけの boolean)はクライアント互換のため残す。
+- `PATCH /api/experimental/config` の `experimental` で global config を更新する。`true` / `false` は明示設定、`null` はキー削除。registry にないキーは無視する。
+- TUI は `/flags`(TUI 実験 `flag-manager`、既定 off)で一覧を表示する。`→` で on、`←` で off、`r` でリセット。`env` が優先している行は警告を出し、`localOnly` は local/dev 以外で無効表示。`optInOnly` の有効化だけ確認ダイアログを挟む。
+- 設定変更は `Config Event.Updated` → `Flag` 再解決でライブ反映される(検索索引など一方通行の機能は有効化時に開始)。
+
 ## 5. やらないこと
 
 1. **#1 コードインテリジェンス層(シンボル索引・依存グラフ・影響範囲)全体** — 計測(grep/glob 空振り率 10.1% < 閾値 15%)により価値が実証されず、**opencode の軽量性を優先する方針として実装しないことを恒久決定**(2026-12-04)。LLM は grep で十分に探索できていることが実測で裏付けられている。再検討の条件は設けない。
