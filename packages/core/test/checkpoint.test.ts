@@ -6,7 +6,6 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Checkpoint } from "@opencode/core/checkpoint"
 import { CheckpointTable } from "@opencode/core/checkpoint/sql"
 import { Database } from "@opencode/core/database/database"
-import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
 import { upsertProject } from "@opencode/core/project/sql"
 import { Snapshot } from "@opencode/core/snapshot"
@@ -29,7 +28,7 @@ describe("Checkpoint", () => {
           await fs.writeFile(path.join(project, "tracked.txt"), "one\n")
           await initGit(project)
         })
-        const layer = yield* checkpointLayer(tmp.path, project, true)
+        const layer = yield* checkpointLayer(tmp.path, project)
 
         yield* Effect.gen(function* () {
           const checkpoint = yield* Checkpoint.Service
@@ -74,7 +73,7 @@ describe("Checkpoint", () => {
           await fs.writeFile(path.join(project, "tracked.txt"), "one\n")
           await initGit(project)
         })
-        const layer = yield* checkpointLayer(tmp.path, project, true)
+        const layer = yield* checkpointLayer(tmp.path, project)
 
         yield* Effect.gen(function* () {
           const checkpoint = yield* Checkpoint.Service
@@ -108,7 +107,7 @@ describe("Checkpoint", () => {
           await fs.writeFile(path.join(project, "tracked.txt"), "one\n")
           await initGit(project)
         })
-        const layer = yield* checkpointLayer(tmp.path, project, true)
+        const layer = yield* checkpointLayer(tmp.path, project)
 
         yield* Effect.gen(function* () {
           const checkpoint = yield* Checkpoint.Service
@@ -152,7 +151,7 @@ describe("Checkpoint", () => {
           await fs.writeFile(path.join(project, ".gitignore"), "ignored.txt\n")
           await initGit(project)
         })
-        const layer = yield* checkpointLayer(tmp.path, project, true)
+        const layer = yield* checkpointLayer(tmp.path, project)
 
         yield* Effect.gen(function* () {
           const checkpoint = yield* Checkpoint.Service
@@ -195,7 +194,7 @@ describe("Checkpoint", () => {
           await fs.writeFile(path.join(project, "tracked.txt"), "one\n")
           await initGit(project)
         })
-        const layer = yield* checkpointLayer(tmp.path, project, true)
+        const layer = yield* checkpointLayer(tmp.path, project)
 
         yield* Effect.gen(function* () {
           const checkpoint = yield* Checkpoint.Service
@@ -232,7 +231,7 @@ describe("Checkpoint", () => {
           await fs.writeFile(path.join(project, "tracked.txt"), "one\n")
           await initGit(project)
         })
-        const layer = yield* checkpointLayer(tmp.path, project, true)
+        const layer = yield* checkpointLayer(tmp.path, project)
 
         yield* Effect.gen(function* () {
           const checkpoint = yield* Checkpoint.Service
@@ -266,35 +265,9 @@ describe("Checkpoint", () => {
     ),
   )
 
-  it.live("fails cleanly when the checkpoint flag is disabled", () =>
-    withTempDir((tmp) =>
-      Effect.gen(function* () {
-        const project = path.join(tmp.path, "project")
-        yield* Effect.promise(async () => {
-          await fs.mkdir(project)
-          await fs.writeFile(path.join(project, "tracked.txt"), "one\n")
-          await initGit(project)
-        })
-        const layer = yield* checkpointLayer(tmp.path, project, false)
-
-        yield* Effect.gen(function* () {
-          const checkpoint = yield* Checkpoint.Service
-          const error = yield* checkpoint.create({ name: "blocked" }).pipe(Effect.flip)
-          expect(error.operation).toBe("create")
-          expect(error.message).toBe("Checkpoints are disabled")
-
-          const restore = yield* checkpoint
-            .restore({ id: Checkpoint.ID.create(), paths: [RelativePath.make("tracked.txt")] })
-            .pipe(Effect.flip)
-          expect(restore.operation).toBe("restore")
-          expect(restore.message).toBe("Checkpoints are disabled")
-        }).pipe(Effect.provide(layer))
-      }),
-    ),
-  )
 })
 
-function checkpointLayer(data: string, directory: string, enabled: boolean) {
+function checkpointLayer(data: string, directory: string) {
   return Effect.gen(function* () {
     const location = yield* Location.Service.pipe(
       Effect.provide(
@@ -306,12 +279,6 @@ function checkpointLayer(data: string, directory: string, enabled: boolean) {
       [
         Location.node.replace(Layer.succeed(Location.Service, location)),
         Global.node.replace(Global.layerWith({ data, config: path.join(data, "config") })),
-        Flag.node.replace(
-          Layer.mock(Flag.Service, {
-            enabled: () => Effect.succeed(enabled),
-            current: () => Flag.resolve({ entries: [], channel: "release" }),
-          }),
-        ),
       ],
     )
   })

@@ -571,18 +571,6 @@ function App() {
   const keymap = Keymap.use()
   const event = useEvent()
   const client = useClient()
-  // The server reports the feature flags clients may adapt their UI to (GET /api/experimental/flag).
-  // A config opt-in also works for flags the server keeps off in the current build.
-  const [serverFlags, setServerFlags] = createSignal<Record<string, boolean>>({})
-  createEffect(() => {
-    if (client.connection.status() !== "connected") return
-    void client.api.experimental.flag
-      .get()
-      .then((response) => setServerFlags(response.data))
-      .catch(() => {})
-  })
-  const historySearchEnabled = () =>
-    serverFlags()["tui_history_search"] === true || config.data.experimental?.["tui_history_search"] === true
   const toast = useToast()
   const updater = useUpdateNotification()
   const theme = useTheme()
@@ -887,19 +875,15 @@ function App() {
           dialog.replace(() => <DialogSessionList />)
         },
       },
-      ...(historySearchEnabled()
-        ? [
-            {
-              name: "session.history_search",
-              title: "Search session history",
-              category: "Session",
-              slash: { name: "history", aliases: ["search"] },
-              run: () => {
-                dialog.replace(() => <DialogSessionSearch />)
-              },
-            },
-          ]
-        : []),
+      {
+        name: "session.history_search",
+        title: "Search session history",
+        category: "Session",
+        slash: { name: "history", aliases: ["search"] },
+        run: () => {
+          dialog.replace(() => <DialogSessionSearch />)
+        },
+      },
       {
         name: "session.new",
         title: "New session",

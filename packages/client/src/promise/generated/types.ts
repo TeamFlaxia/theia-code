@@ -2878,16 +2878,19 @@ export type ConfigEntry =
           google_ai_plan?: boolean
           browser_stream_tunnel?: boolean
           "task-graph"?: boolean
-          checkpoint?: boolean
           budget_guard?: boolean
           test_loop?: boolean
-          tui_history_search?: boolean
           prompt_spotlight?: boolean
+          agent_workspaces?: boolean
+          integration_review?: boolean
           video_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
           part_rows?: boolean
           image_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
           subagent_depth?: number
-          budget?: { session?: { tokens?: number; cost_microcents?: number; on_exceed?: "ask" | "deny" } }
+          budget?: {
+            session?: { tokens?: number; cost_microcents?: number; on_exceed?: "ask" | "deny" }
+            fanout?: { max_children?: number; max_tree_tokens?: number }
+          }
           location_idle_timeout?: string | false
           policies?: Array<{
             action:

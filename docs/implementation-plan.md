@@ -68,7 +68,7 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 ### P1–P2 — #4 チェックポイント(最高 ROI)
 
 - 新規 dir のみ: `packages/core/src/checkpoint/`(`service.ts` / `index.ts` / `store.ts`)。`snapshot.ts` は**変更しない**(`CompareInput` / `DiffInput` / `RestoreInput` をそのまま呼ぶ)。
-- P1: `POST /api/experimental/checkpoint/create|list|diff`、flag `checkpoint`。保存は snapshot repo の tree 参照 + メタ(名前・時刻・session・label)を SQLite index(再構築可能 projection)に置く。durable event は「checkpoint 作成」の 1 種のみ(payload は id と name、tree 内容は保存しない)。**restore は実装しない。**
+- P1: `POST /api/experimental/checkpoint/create|list|diff`。保存は snapshot repo の tree 参照 + メタ(名前・時刻・session・label)を SQLite index(再構築可能 projection)に置く。durable event は「checkpoint 作成」の 1 種のみ(payload は id と name、tree 内容は保存しない)。**restore は実装しない。**
 - P2: `POST /api/experimental/checkpoint/restore` を user 専用(model tool なし)。復元は `Map<path, blob>` の明示列挙のみ(whole-tree 同期禁止 = ignored / ビルド成果物の保護)。復元前に自動で `pre-restore` checkpoint を作成する。TUI に `/checkpoint` ダイアログ。
 - 受け入れ(fixture 必須ゲート): (a) `node_modules` / `dist` / ignored が消えない、(b) restore 後の `git status` が意図した差分だけ、(c) snapshot repo サイズ増分が tree 共有で最小。
 
@@ -108,7 +108,7 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 
 ### #6a / #6b — 小改善
 
-- 6a: `sqlite_fts` の既存 index を TUI から叩く experimental route + dialog(flag `tui_history_search`)。6b: `packages/core/src/prompt/spotlight.ts` に隔離し、message build 時にのみ合成(system prompt 本体は編集しない)。flag `prompt_spotlight`、offline 評価(既知の injection コーパスで誤検知率)後に dev で有効化。
+- 6a: `sqlite_fts` の既存 index を TUI から叩く experimental route + dialog。6b: `packages/core/src/prompt/spotlight.ts` に隔離し、message build 時にのみ合成(system prompt 本体は編集しない)。flag `prompt_spotlight`、offline 評価(既知の injection コーパスで誤検知率)後に dev で有効化。
 
 ## 4. フラグ一覧
 
@@ -116,10 +116,8 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 
 | key | 種別 | 卒業条件 |
 |---|---|---|
-| `checkpoint` | 通常 | P2 の fixture 全通過 ✅ → 卒業待ち |
 | `budget_guard` | 通常 | 誤発火 0 件/2 週 |
 | `test_loop` | optInOnly | 偽陰性 0 を replay で確認 |
-| `tui_history_search` | 通常 | 即卒業可 |
 | `prompt_spotlight` | 通常 | offline 評価 + 1 release |
 | `agent_workspaces` | optInOnly | C2-min の live 検証 + C3 着手判断 |
 | `integration_review` | optInOnly | live 検証。指摘が人手マージで覆る率 > 50% → diff 要約へ縮小 |
@@ -127,6 +125,10 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 (`codeintel_graph` は P6 取消に伴い未登録のまま廃案。)
 
 卒業 = フラグと分岐の削除。PR 本文に削除予定を明記する。
+
+卒業済み: `checkpoint` と `tui_history_search` はフラグと分岐を削除し、常時有効とした。
+
+live 検証(2026-12-04、HEAD を `serve` で起動): フラグ API は `full_codemode` のみを返し、checkpoint の create / list / diff / restore がフラグなしで成功。TUI は `packages/tui/test/session-history-search.test.tsx` が `/history` から "Search session history" が出ることを確認。
 
 ## 5. やらないこと
 

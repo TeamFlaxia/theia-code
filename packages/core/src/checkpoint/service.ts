@@ -4,7 +4,6 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Checkpoint } from "@opencode/schema/checkpoint"
 import { FileDiff } from "@opencode/schema/file-diff"
 import { Database } from "../database/database.js"
-import { Flag } from "../flag.js"
 import { Location } from "../location.js"
 import { Snapshot } from "../snapshot.js"
 import { CheckpointTable } from "./sql.js"
@@ -31,7 +30,6 @@ const layer = Layer.effect(
     const snapshot = yield* Snapshot.Service
     const database = yield* Database.Service
     const db = database.db
-    const flag = yield* Flag.Service
     const location = yield* Location.Service
 
     const info = (row: typeof CheckpointTable.$inferSelect): Checkpoint.Info => ({
@@ -43,13 +41,7 @@ const layer = Layer.effect(
       createdAt: DateTime.makeUnsafe(row.time_created),
     })
 
-    const enabled = Effect.fnUntraced(function* (operation: Error["operation"]) {
-      if (yield* flag.enabled("checkpoint")) return
-      return yield* new Error({ operation, message: "Checkpoints are disabled" })
-    })
-
     const create = Effect.fn("Checkpoint.create")(function* (input: Checkpoint.CreateInput) {
-      yield* enabled("create")
       const startTree = yield* snapshot.capture()
       if (!startTree)
         return yield* new Error({
@@ -73,7 +65,6 @@ const layer = Layer.effect(
     })
 
     const list = Effect.fn("Checkpoint.list")(function* () {
-      yield* enabled("list")
       const rows = yield* db
         .select()
         .from(CheckpointTable)
@@ -96,7 +87,6 @@ const layer = Layer.effect(
     })
 
     const diff = Effect.fn("Checkpoint.diff")(function* (input: Checkpoint.DiffInput) {
-      yield* enabled("diff")
       const from = yield* get(input.from)
       const to = yield* get(input.to)
       if (!from.startTree || !to.startTree)
@@ -111,7 +101,6 @@ const layer = Layer.effect(
     })
 
     const restore = Effect.fn("Checkpoint.restore")(function* (input: Checkpoint.RestoreInput) {
-      yield* enabled("restore")
       // An empty selection would capture a redundant pre-restore checkpoint and change nothing, so reject it instead of treating it as a silent no-op.
       if (input.paths.length === 0)
         return yield* new Error({ operation: "restore", message: "Select at least one path to restore" })
@@ -157,5 +146,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Database.node, Flag.node, Location.node, Snapshot.node],
+  deps: [Database.node, Location.node, Snapshot.node],
 })

@@ -12,7 +12,7 @@ const SEARCH_DEBOUNCE_MS = 200
 
 type SearchStatus = "idle" | "loading" | "ready" | "unavailable" | "error"
 
-/** Session history search through the local full-text index, gated by the `tui_history_search` flag. */
+/** Session history search through the local full-text index. */
 export function DialogSessionSearch() {
   const dialog = useDialog()
   const client = useClient()
