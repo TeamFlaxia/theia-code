@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { test } from "bun:test"
 import { createAppFixture } from "./fixture/app"
 import { directory, json } from "./fixture/tui-client"
 
@@ -12,38 +12,23 @@ const session = {
   time: { created: 0, updated: 0 },
 }
 
-const setupApp = (sqliteFts: boolean) =>
-  createAppFixture({
+test("the session history search command is always available as /history", async () => {
+  await using setup = await createAppFixture({
     width: 100,
     height: 30,
     config: { animations: false, tabs: { mode: "off" } },
     args: { sessionID: session.id },
     fetch: (url) => {
-      if (url.pathname === "/api/experimental/flag") return json({ data: { sqlite_fts: sqliteFts } })
       if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
       if (url.pathname === `/api/session/${session.id}/message`) return json({ data: [], cursor: {} })
       if (url.pathname === `/api/session/${session.id}/inbox`) return json({ data: [] })
     },
   })
-
-test("the session history search command is available as /history when sqlite_fts is on", async () => {
-  await using setup = await setupApp(true)
   await setup.ready
   await setup.waitForFrame((frame) => frame.includes("commands"))
   await setup.waitForVisualIdle({ quietFrames: 3 })
 
   await setup.mockInput.typeText("/history")
   await setup.waitForFrame((frame) => frame.includes("Search session history"))
-})
-
-test("the session history search command stays hidden while sqlite_fts is off", async () => {
-  await using setup = await setupApp(false)
-  await setup.ready
-  await setup.waitForFrame((frame) => frame.includes("commands"))
-  await setup.waitForVisualIdle({ quietFrames: 3 })
-
-  await setup.mockInput.typeText("/history")
-  await setup.waitForVisualIdle({ quietFrames: 3 })
-  expect(setup.captureCharFrame()).not.toContain("Search session history")
 })
