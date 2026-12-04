@@ -1,0 +1,145 @@
+# Experimental feature flags
+
+Every entry in the flag registry is experimental: a flag can change behavior or be
+removed without a deprecation cycle, and flags are deleted once their feature ships.
+Local and dev builds default every non-opt-in flag on; release builds default them
+off, so a flag never turns on by accident outside development.
+
+Two safety nets narrow that rule. **Opt-in-only** flags stay off on every channel,
+including local and dev, until they are named explicitly. **Local-only** flags are
+forced off outside local and dev builds, whatever the environment or config says.
+
+Flags are read with `Flag.enabled("<key>")` from `@opencode/core/flag`, and the
+registry lives in `packages/schema/src/config/flag.ts`.
+
+## Resolving a flag
+
+Resolution runs once per flag, highest priority first:
+
+1. `OPENCODE_FLAGS`, a comma-separated list such as `artifacts,-media_blob`.
+2. `experimental.<key>` from the highest-priority config document that sets that key.
+3. `experimental.all_flags: true` from the highest-priority document that sets it.
+4. The build default: on for local and dev channels, off for releases.
+
+Because config is resolved one key at a time, an unrelated `experimental` block in a
+higher-priority document does not shadow a flag set lower down. `all_flags: false`
+falls through to the build default rather than turning flags off.
+
+Each resolved flag reports a `source` of `env`, `config`, or `default`, which is what
+`/flags` and `GET /api/experimental/flag` show.
+
+Wildcards are deliberately incomplete. `OPENCODE_FLAGS=all` and
+`experimental.all_flags: true` skip opt-in-only flags, and a `-key` entry in the same
+environment list wins over `all`, as in `all,-media_blob`.
+
+## Flags
+
+| Key                  | Default                  | What it enables                                                                                                                                                                                                |
+| -------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `todo`               | opt-in only              | The experimental todowrite tool. Off in every build until enabled explicitly.                                                                                                                                  |
+| `media_blob`         | local/dev                | Store new session media once in a deduplicated blob table instead of inline in every message row.                                                                                                              |
+| `artifacts`          | local/dev                | Experimental artifacts backed by pluggable providers.                                                                                                                                                          |
+| `console_watches`    | local/dev                | Watch Slack threads, GitHub pull requests, issues, commits and Actions runs, and workspace MCP server events through OpenCode Console, waking sessions when they change.                                        |
+| `model_speeds`       | local/dev                | Offer a model's faster and slower service tiers (fast, flex…) as speeds of one model picker entry with a speed selector, instead of a separate entry per tier.                                                  |
+| `full_codemode`      | local/dev, client-reported | The full Code Mode work in progress.                                                                                                                                                                          |
+| `codemode_agents`    | local/dev                | Let Code Mode scripts start subagents with `agent()` and make single model calls with `llm()`, each optionally checked against a schema.                                                                       |
+| `machines`           | local/dev                | Let a tool path name a machine, as in `gpu:/work/train.py`, and act on that machine's files and processes.                                                                                                      |
+| `home_memory`        | local/dev                | Give sessions a shared global `memory/`, `docs/` and `scripts/` workspace, tidied by a daily maintenance session that reads recent conversations across projects.                                               |
+| `project_overlay`    | local/dev                | Load a personal config dir for each project from `~/.config/opencode/project/<project-id>/`, ranking above the repo's own `.opencode` dir.                                                                     |
+| `opencode_api`       | local only               | Let Code Mode scripts call the OpenCode HTTP API with `fetch("opencode:///api/...")`, in-process and already signed in. Forced off outside local and dev builds.                                                |
+| `mcp_resilience`     | local/dev                | Keep MCP tools available through dropped connections and reconnect on demand, using saved tool listings during startup.                                                                                        |
+| `mcp_skills`         | local/dev                | Load skills from MCP servers that offer them (the `io.modelcontextprotocol/skills` extension), named `<server>:<skill>`.                                                                                        |
+| `compaction_jobs`    | local/dev                | List a session's subagents and running background jobs in its compaction checkpoints, so the agent can continue or account for them after compacting.                                                          |
+| `sqlite_fts`         | local/dev, client-reported | Build an SQLite full-text index of session titles and message text in the background and enable the `opencode.session.search` and `opencode.session.read` tools.                                              |
+| `google_ai_plan`     | local/dev                | Offer Sign in with Google (AI Ultra), which runs Gemini models on the user's Google AI plan instead of an API key.                                                                                             |
+| `browser_stream_tunnel` | local/dev             | Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.                                                       |
+| `task-graph`         | local/dev                | The experimental task graph: `/divide` splits an instruction into a graph the session works through, and the `taskwrite` tool records it.                                                                       |
+| `budget_guard`       | local/dev                | Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.                                                                |
+| `test_loop`          | opt-in only              | Run the repository's affected tests with the `runaffectedtests` tool, creating a checkpoint when they fail. Off in every build until enabled explicitly.                                                        |
+| `prompt_spotlight`   | local/dev                | Mark content fetched from the web (`webfetch` and `websearch` results) as untrusted in model messages, wrapped in clear delimiters.                                                                             |
+| `agent_workspaces`   | opt-in only              | Let the subagent tool run a child in its own worktree (a jj workspace for jj repos, a git worktree otherwise), reporting back the worktree, bookmark and diff. Off in every build until enabled explicitly.     |
+| `integration_review` | opt-in only              | Add a read-only review tool that summarizes each workspace child's changes, flags files touched in more than one worktree as merge-conflict candidates, and leaves merging to the user. Off in every build until enabled explicitly. |
+
+## Opt-in only
+
+`todo`, `test_loop`, `agent_workspaces`, and `integration_review` are opt-in only.
+They ignore `OPENCODE_FLAGS=all` and `experimental.all_flags`, and they ignore the
+local/dev default. Enable one with `OPENCODE_FLAGS=<key>` or
+`experimental.<key>: true` in every build, including local and dev.
+
+The TUI asks for confirmation before enabling an opt-in-only flag from the flags
+dialog, because the behavior is opt-in by design rather than merely unfinished.
+
+## Local-only
+
+`opencode_api` is local-only. The resolver forces it off outside local and dev
+channels, whatever `OPENCODE_FLAGS` or config say, so release builds never expose the
+in-process API bridge. Inside local and dev builds it follows the normal precedence.
+
+## Client-reported flags
+
+`full_codemode` and `sqlite_fts` are in the `ui` set. The server reports their
+resolved state at `GET /api/experimental/flag` so clients can adapt their UI — hide a
+Code Mode surface or show the session search entry point — without guessing the
+channel. Reporting does not change resolution.
+
+## Enabling a flag
+
+In the TUI, open `/flags` or Settings → Features → Experimental flags. The dialog
+lists every resolved flag with its on/off state and `source`, and writes
+`experimental.<key>` to the global config when you toggle one. `/flags` is always
+available, including on release builds.
+
+From the environment, name the flags explicitly:
+
+```sh
+OPENCODE_FLAGS=task-graph,budget_guard opencode
+```
+
+Prefix an entry with `-` to turn it off, and combine it with the wildcard:
+
+```sh
+OPENCODE_FLAGS=all,-media_blob opencode
+```
+
+From config, set the experimental key. Keys are the registry keys verbatim, and
+`task-graph` keeps its hyphen in JSON:
+
+```json
+{
+  "experimental": {
+    "task-graph": true,
+    "budget_guard": true
+  }
+}
+```
+
+Per-flag config beats `all_flags`, so a document can enable everything except one
+flag by setting `all_flags: true` and that flag to `false`.
+
+## Related experimental settings
+
+`packages/schema/src/config/experimental.ts` also holds settings that are not flags:
+
+- `image_generate` / `video_generate` — enable the matching generate tool (with an
+  optional default model) while a connected provider offers that modality.
+- `part_rows` — write each assistant part as its own `session_part` row (default on).
+- `subagent_depth` — maximum subagent nesting depth (default 1).
+- `budget` — per-session token and cost budgets, enforced by `budget_guard`.
+- `location_idle_timeout` — how long a location may sit idle before its services
+  unload (default `"60 minutes"`, or `false` to never unload).
+- `all_flags` — the config equivalent of `OPENCODE_FLAGS=all`.
+
+`portable_shell_scanner`, `codemode_vm`, and `policies` are deprecated: the shell
+scanner is always on, Code Mode always runs on the VM, and policies are configured at
+the top level.
+
+## See also
+
+- [task-graph.md](task-graph.md) — the task graph and `/divide`, gated by `task-graph`.
+- [development.md](development.md) — building, running, and verifying a development
+  checkout where flags default on.
+- [README.md](README.md) — the documentation index.
+
+Flags are temporary by design. When a feature ships, delete its registry entry, its
+`optInOnly` / `localOnly` membership, and the `Flag.enabled` checks that read it.
