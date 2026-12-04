@@ -126,9 +126,9 @@ P8 #5 <─ session→worktree pin(新規) + P2 + worktree API
 
 卒業 = フラグと分岐の削除。PR 本文に削除予定を明記する。
 
-卒業済み: `checkpoint` と `tui_history_search` はフラグと分岐を削除し、常時有効とした。
+卒業済み: `checkpoint` と `tui_history_search` はフラグと分岐を削除した。TUI の入口は専用の UI フラグではなく `sqlite_fts`（検索索引のビルドを開始するフラグ）一本でゲートし、有効時のみ `/history` を登録する。
 
-live 検証(2026-12-04、HEAD を `serve` で起動): フラグ API は `full_codemode` のみを返し、checkpoint の create / list / diff / restore がフラグなしで成功。TUI は `packages/tui/test/session-history-search.test.tsx` が `/history` から "Search session history" が出ることを確認。
+live 検証(2026-12-04、HEAD を `serve` で起動): フラグ API は `full_codemode` と `sqlite_fts` を返し、checkpoint の create / list / diff / restore がフラグなしで成功。TUI は `packages/tui/test/session-history-search.test.tsx` が `sqlite_fts` 有効時の `/history` 表示と無効時の非表示を確認。
 
 ## 5. やらないこと
 
