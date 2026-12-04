@@ -30,10 +30,12 @@ const document = (experimental?: ConstructorParameters<typeof ConfigExperimental
     info: new Info(experimental === undefined ? {} : { experimental: new ConfigExperimental.Info(experimental) }),
   })
 
-// todo is opt-in only, so the build defaults and both wildcards leave it off.
+// Opt-in-only flags stay off under the build defaults and both wildcards, so every expectation starts with them off.
 const every = (state: Flag.State, opencode_api: Flag.State = { enabled: false, source: "default" }): Record<Flag.Key, Flag.State> => ({
   ...Record.map(ConfigFlag.registry, () => state),
-  todo: { enabled: false, source: "default" },
+  ...Object.fromEntries(
+    [...ConfigFlag.optInOnly].map((key) => [key, { enabled: false, source: "default" as const }]),
+  ),
   opencode_api,
 })
 
