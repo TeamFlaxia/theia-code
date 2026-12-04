@@ -90,3 +90,18 @@ test("left and right toggle the selected flag", async () => {
   await setup.waitFor(() => requests.length === 1)
   expect(requests).toEqual([{ experimental: { todo: false } }])
 })
+
+test("r resets the selected flag", async () => {
+  const requests: unknown[] = []
+  await using setup = await setupApp({ requests })
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("commands"))
+  await setup.waitForVisualIdle({ quietFrames: 3 })
+  await setup.mockInput.typeText("/flags")
+  await setup.waitForFrame((frame) => frame.includes("Feature flags"))
+  await setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => frame.includes("Feature flags (dev)") && frame.includes("todo"))
+  await setup.mockInput.pressKey("r")
+  await setup.waitFor(() => requests.length === 1)
+  expect(requests).toEqual([{ experimental: { todo: null } }])
+})
