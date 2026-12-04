@@ -5,6 +5,7 @@ import { useDialog, type DialogContext } from "../ui/dialog"
 import { DialogSelect, DialogSelectChoice } from "../ui/dialog-select"
 import { useToast } from "../ui/toast"
 import { DialogThemeList } from "./dialog-theme-list"
+import { DialogFeatureFlags } from "./dialog-feature-flags"
 import { features } from "./features"
 import { useI18n } from "../i18n"
 
@@ -24,6 +25,8 @@ type Setting = {
   keywords?: readonly string[]
   /** Under the "new-designs" experiment, enter opens this picker instead of cycling. ←/→ still cycle. */
   open?: (dialog: DialogContext) => void
+  /** Enter always opens this action, whatever the "new-designs" experiment says. */
+  action?: (dialog: DialogContext) => void
 }
 
 export const settings: Setting[] = [
@@ -392,6 +395,16 @@ export const settings: Setting[] = [
     labels: ["off", "on"],
     keywords: ["debug bar", "developer tools"],
   },
+  {
+    title: "Experimental flags",
+    category: "Features",
+    path: ["experimental", "flag-manager"],
+    description: "Inspect and toggle every experimental server feature flag",
+    default: false,
+    format: () => "open",
+    keywords: ["flags", "features", "experimental", "developer"],
+    action: (dialog) => dialog.replace(() => <DialogFeatureFlags />),
+  },
   ...features.map(
     (feature): Setting => ({
       title: feature.title,
@@ -462,6 +475,7 @@ export function DialogConfig(props: { current?: string }) {
   async function change(direction: number, index = selected()) {
     if (saving()) return
     const setting = settings[index]
+    if (setting.action) return
     const current = value(setting)
     const choices = values(setting)
     const next = choices
@@ -495,8 +509,9 @@ export function DialogConfig(props: { current?: string }) {
       filterThreshold={0.7}
       onMove={(option) => setSelected(option.value)}
       onSelect={(option) => {
-        const open = settings[option.value].open
-        if (newDesigns() && open) return open(dialog)
+        const setting = settings[option.value]
+        if (setting.action) return setting.action(dialog)
+        if (newDesigns() && setting.open) return setting.open(dialog)
         void change(1, option.value)
       }}
       footerHints={newDesigns() ? [] : [{ title: t("change"), label: "←/→" }]}

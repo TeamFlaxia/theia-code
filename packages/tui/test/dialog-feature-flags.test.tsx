@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { settings } from "../src/component/dialog-config"
 import { createAppFixture } from "./fixture/app"
 import { directory, json } from "./fixture/tui-client"
 
@@ -79,4 +80,10 @@ test("the flags command stays hidden unless the flag-manager experiment is on", 
   await setup.mockInput.typeText("/flags")
   await setup.waitForVisualIdle({ quietFrames: 3 })
   expect(setup.captureCharFrame()).not.toContain("Feature flags")
+})
+
+test("settings exposes the experimental flags entry", () => {
+  const entry = settings.find((setting) => setting.title === "Experimental flags")
+  expect(entry?.action).toBeDefined()
+  expect(entry?.format?.(undefined)).toBe("open")
 })

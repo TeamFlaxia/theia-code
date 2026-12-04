@@ -134,7 +134,7 @@ live 検証(2026-12-04、HEAD を `serve` で起動): フラグ API は `full_co
 
 - `GET /api/experimental/flag/list` が registry 全体の `{ enabled, source }` とビルド channel を返す。既存の `GET /api/experimental/flag`(`ui` キーだけの boolean)はクライアント互換のため残す。
 - `PATCH /api/experimental/config` の `experimental` で global config を更新する。`true` / `false` は明示設定、`null` はキー削除。registry にないキーは無視する。
-- TUI は `/flags`(TUI 実験 `flag-manager`、既定 off)で一覧を表示する。`→` で on、`←` で off、`r` でリセット。`env` が優先している行は警告を出し、`localOnly` は local/dev 以外で無効表示。`optInOnly` の有効化だけ確認ダイアログを挟む。`/experiments` から `flag-manager` を有効化する。
+- TUI は `/flags`(TUI 実験 `flag-manager`、既定 off)で一覧を表示する。`→` で on、`←` で off、`r` でリセット。`env` が優先している行は警告を出し、`localOnly` は local/dev 以外で無効表示。`optInOnly` の有効化だけ確認ダイアログを挟む。`/experiments` から `flag-manager` を有効化する。Settings → Features の「Experimental flags」からは実験の有効化なしで同じダイアログを開ける。
 - 設定変更は `Config Event.Updated` → `Flag` 再解決でライブ反映される(検索索引など一方通行の機能は有効化時に開始)。
 
 ## 5. やらないこと
