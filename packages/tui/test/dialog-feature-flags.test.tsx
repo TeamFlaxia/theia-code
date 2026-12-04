@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test"
+import { ConfigFlag } from "@opencode/schema/config/flag"
 import { settings } from "../src/component/dialog-config"
+import { translate } from "../src/i18n"
 import { createAppFixture } from "./fixture/app"
 import { directory, json } from "./fixture/tui-client"
 
@@ -25,13 +27,14 @@ const flagList = (channel: string) => ({
   },
 })
 
-const setupApp = (input: { channel?: string; requests?: unknown[] }) =>
+const setupApp = (input: { channel?: string; requests?: unknown[]; language?: "en" | "ja" }) =>
   createAppFixture({
     width: 120,
     height: 32,
     config: {
       animations: false,
       tabs: { mode: "off" },
+      ...(input.language ? { language: input.language } : {}),
     },
     args: { sessionID: session.id },
     fetch: async (url, request) => {
@@ -58,12 +61,17 @@ test("toggling an opt-in flag confirms, then patches the global config", async (
   await setup.mockInput.typeText("/flags")
   await setup.waitForFrame((frame) => frame.includes("Feature flags"))
   await setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Feature flags (dev)") && frame.includes("todo"))
+  await setup.waitForFrame(
+    (frame) =>
+      frame.includes("Feature flags (dev)") &&
+      frame.includes("todo") &&
+      frame.includes("Enable the experimental todowrite tool"),
+  )
   await setup.waitForVisualIdle({ quietFrames: 3 })
 
   // The first registry flag is the opt-in "todo", so enabling it goes through confirmation.
   await setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("press enter again to confirm"))
+  await setup.waitForFrame((frame) => frame.includes("Press Enter again to confirm"))
   await setup.mockInput.pressEnter()
   await setup.waitFor(() => requests.length === 1)
 
@@ -74,6 +82,28 @@ test("settings exposes the experimental flags entry", () => {
   const entry = settings.find((setting) => setting.title === "Experimental flags")
   expect(entry?.action).toBeDefined()
   expect(entry?.format?.(undefined)).toBe("open")
+})
+
+test("translates every feature flag description", () => {
+  for (const [key, description] of Object.entries(ConfigFlag.registry))
+    expect(translate("ja", description), key).not.toBe(description)
+})
+
+test("renders the dialog, state, and flag description in Japanese", async () => {
+  await using setup = await setupApp({ language: "ja" })
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("コマンド"))
+  await setup.waitForVisualIdle({ quietFrames: 3 })
+
+  await setup.mockInput.typeText("/flags")
+  await setup.waitForFrame((frame) => frame.includes("機能フラグ"))
+  await setup.mockInput.pressEnter()
+  await setup.waitForFrame(
+    (frame) =>
+      frame.includes("機能フラグ (dev)") &&
+      frame.includes("オフ · デフォルト") &&
+      frame.includes("ツールを有効にします"),
+  )
 })
 
 test("left and right toggle the selected flag", async () => {

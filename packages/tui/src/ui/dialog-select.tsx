@@ -119,9 +119,8 @@ export interface DialogSelectOption<T = any> {
   gutter?: (color: RGBA) => JSX.Element
   margin?: JSX.Element
   /**
-   * Shown below the list while this option is selected, under the "new-designs" experiment. A string is shown in muted
-   * text. A function is called each time the option becomes selected, because a rendered element cannot be shown again
-   * once it is removed.
+   * Shown below the list while this option is selected. A string is shown in muted text. A function is called each
+   * time the option becomes selected, because a rendered element cannot be shown again once it is removed.
    */
   detail?: string | (() => JSX.Element)
   onSelect?: (ctx: DialogContext) => void
@@ -848,7 +847,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
             </For>
           </scrollbox>
           {/* Reserved whenever any option has a detail, so the dialog does not resize as the selection moves. */}
-          <Show when={newDesigns() && flat().some((option) => option.detail !== undefined)}>
+          <Show when={flat().some((option) => option.detail !== undefined)}>
             <box paddingTop={1} paddingLeft={DIALOG_LIST_INSET} paddingRight={DIALOG_LIST_INSET} flexShrink={0}>
               <Show
                 when={detailView()}

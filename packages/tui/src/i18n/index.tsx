@@ -1379,6 +1379,72 @@ const ja: Record<string, string> = {
   "Switch task graph session": "タスクグラフのセッションを切り替え",
   "no session": "セッションなし",
   "No sessions available.": "セッションがありません",
+
+  // Feature flags
+  "Feature flags": "機能フラグ",
+  "Experimental flags": "実験的フラグ",
+  "Inspect and toggle every experimental server feature flag":
+    "すべての実験的なサーバー機能フラグを確認・切り替えます",
+  "Feature flags ({{channel}})": "機能フラグ ({{channel}})",
+  "Loading feature flags…": "機能フラグを読み込み中…",
+  "on/off": "オン/オフ",
+  reset: "リセット",
+  env: "環境変数",
+  config: "設定",
+  "Disable feature flag": "機能フラグを無効化",
+  "Enable feature flag": "機能フラグを有効化",
+  "Reset feature flag to default": "機能フラグを既定値にリセット",
+  "{{key}} is unavailable in {{channel}} builds": "{{key}} は {{channel}} ビルドでは利用できません",
+  "{{key}} is unavailable in this build": "{{key}} はこのビルドでは利用できません",
+  "{{key}} stays {{state}}: OPENCODE_FLAGS overrides the config file":
+    "{{key}} は{{state}}のままです: OPENCODE_FLAGS が設定ファイルより優先されます",
+
+  // Feature flag descriptions
+  "Enable the experimental todowrite tool. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=todo or experimental.todo: true.":
+    "実験的な todowrite ツールを有効にします。local や dev を含むすべてのビルドで既定はオフです。OPENCODE_FLAGS=todo または experimental.todo: true で有効化します。",
+  "Store new session media once in a deduplicated blob table instead of inline in every message row.":
+    "新しいセッションのメディアを各メッセージ行に埋め込む代わりに、重複排除された blob テーブルへ一度だけ保存します。",
+  "Enable experimental artifacts backed by pluggable providers.":
+    "差し替え可能なプロバイダーが支える実験的なアーティファクトを有効にします。",
+  "Watch Slack threads, GitHub pull requests, issues, commits and Actions runs, and the workspace's MCP servers' events through OpenCode Console, and wake sessions when they change.":
+    "OpenCode Console 経由で Slack スレッド、GitHub の pull request・issue・commit・Actions 実行、ワークスペースの MCP サーバーイベントを監視し、変化があったときにセッションを起こします。",
+  "Offer a model's faster and slower service tiers (fast, flex…) as speeds of that model: one entry in the model picker with a speed selector, instead of a separate entry per tier such as gpt-5.5-fast.":
+    "モデルの高速・低速サービス階層（fast、flex など）をそのモデルの速度として提供します。gpt-5.5-fast のような階層ごとの別エントリではなく、モデルピッカーに速度セレクター付きの 1 エントリとして表示します。",
+  "Enable the full Code Mode work in progress.": "開発中の完全な Code Mode を有効にします。",
+  "Let Code Mode scripts start subagents with agent() and make single model calls with llm(), each optionally returning a value checked against a schema, so one script can fan work out, verify it and combine the results.":
+    "Code Mode スクリプトから agent() でサブエージェントを起動し、llm() で単発のモデル呼び出しを行えるようにします。どちらも任意でスキーマ検証済みの戻り値を返せるため、1 つのスクリプトで作業を分散し、検証して結果を統合できます。",
+  "Let a tool path name a machine, as in gpu:/work/train.py, and act on that machine's files and processes.":
+    "gpu:/work/train.py のように、ツールのパスでマシンを指定し、そのマシンのファイルとプロセスを操作できるようにします。",
+  "Give sessions a shared global memory/, docs/ and scripts/ workspace the agent can use freely, tidied by a daily maintenance session that reads recent conversations across projects.":
+    "セッションに、エージェントが自由に使える共有のグローバル memory/、docs/、scripts/ ワークスペースを与えます。プロジェクト横断で最近の会話を読む日次メンテナンスセッションが整理します。",
+  "Load a personal config dir for each project from ~/.config/opencode/project/<project-id>/, read like an extra .opencode dir that ranks above the repo's own.":
+    "プロジェクトごとの個人設定ディレクトリを ~/.config/opencode/project/<project-id>/ から読み込み、リポジトリ自身の .opencode より優先される追加の .opencode ディレクトリのように扱います。",
+  'Let Code Mode scripts call the OpenCode HTTP API with fetch("opencode:///api/..."), in-process and already signed in, with calls checked as the equivalent opencode api shell command. On by default in local and dev builds and unavailable in releases.':
+    'Code Mode スクリプトから fetch("opencode:///api/...") で OpenCode HTTP API を呼べるようにします。プロセス内で認証済みのまま実行され、呼び出しは同等の opencode api シェルコマンドとして検査されます。local と dev ビルドでは既定でオン、リリースでは利用できません。',
+  "Keep MCP tools available through dropped connections and reconnect on demand, using saved tool listings during startup.":
+    "接続が切れても MCP ツールを利用可能に保ち、必要に応じて再接続します。起動時は保存済みのツール一覧を使用します。",
+  "Load skills from MCP servers that offer them (the io.modelcontextprotocol/skills extension), named <server>:<skill>. A server that offers skills no longer has its instructions included.":
+    "スキルを提供する MCP サーバー（io.modelcontextprotocol/skills 拡張）からスキルを読み込み、<server>:<skill> という名前で扱います。スキルを提供するサーバーは、その instructions が含まれなくなります。",
+  "List a session's subagents, with their session IDs, and its running background jobs in its compaction checkpoints, so the agent can still continue or account for them after compacting.":
+    "セッションのコンパクション・チェックポイントに、サブエージェント（セッション ID 付き）と実行中のバックグラウンドジョブを一覧表示し、コンパクション後もエージェントが継続または把握できるようにします。",
+  "Build an SQLite full-text index of session titles and message text in the background, and enable the opencode.session.search and opencode.session.read tools. The index covers every session in the database and starts while any loaded location enables it; SQLite keeps it current from then on, also after this is turned off.":
+    "セッションタイトルとメッセージ本文の SQLite 全文インデックスをバックグラウンドで構築し、opencode.session.search と opencode.session.read ツールを有効にします。インデックスはデータベース内のすべてのセッションを対象とし、読み込まれたロケーションがこれを有効にすると開始されます。その後はこのフラグをオフにしても SQLite が最新状態を維持します。",
+  "Offer Sign in with Google (AI Ultra), which runs Gemini models on the user's Google AI plan instead of an API key.":
+    "Google AI プランで Gemini モデルを実行する「Google でサインイン（AI Ultra）」を提供します（API キーの代わり）。",
+  "Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.":
+    "リモートデスクトップブラウザの TCP トラフィックを、チャンクごとの RPC ではなく、ブラウザ接続ごとに事前ウォームされたチケット認証付きバイナリ WebSocket 経由でストリーミングします。",
+  "Enable the experimental task graph: /divide splits an instruction into a task graph the session works through, and the taskwrite tool lets it record the graph.":
+    "実験的なタスクグラフを有効にします。/divide が指示をタスクグラフに分割し、セッションがそれを順に進めます。taskwrite ツールでグラフを記録できます。",
+  "Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.":
+    "設定されたセッションごとのトークン・コスト予算を各モデルステップで適用し、予算を超えた場合は続行前に確認するか拒否します。",
+  "Run the repository's affected tests with the runaffectedtests tool, creating a checkpoint when they fail. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=test_loop or experimental.test_loop: true.":
+    "runaffectedtests ツールでリポジトリの影響範囲テストを実行し、失敗時にチェックポイントを作成します。local や dev を含むすべてのビルドで既定はオフです。OPENCODE_FLAGS=test_loop または experimental.test_loop: true で有効化します。",
+  "Mark content fetched from the web (webfetch and websearch results) as untrusted in model messages, wrapped in clear delimiters, so instructions inside fetched pages are not mistaken for the user's own.":
+    "Web から取得した内容（webfetch と websearch の結果）を、明確な区切りで囲んで信頼できないものとしてモデルメッセージ内に示します。取得したページ内の指示がユーザー自身の指示と誤認されないようにします。",
+  "Let the subagent tool run a child in its own worktree (a jj workspace when the repo uses jj, a git worktree otherwise), reporting back with the worktree, bookmark and diff. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=agent_workspaces or experimental.agent_workspaces: true.":
+    "subagent ツールが子を専用の worktree（リポジトリが jj なら jj ワークスペース、それ以外は git worktree）で実行し、worktree・ブックマーク・diff を報告できるようにします。local や dev を含むすべてのビルドで既定はオフです。OPENCODE_FLAGS=agent_workspaces または experimental.agent_workspaces: true で有効化します。",
+  "Add a read-only review tool that summarizes each workspace child's changes, flags files touched in more than one worktree as merge-conflict candidates, and leaves merging to the user. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=integration_review or experimental.integration_review: true.":
+    "読み取り専用のレビューツールを追加します。各ワークスペース子の変更を要約し、複数の worktree で触られたファイルをマージ競合の候補として示します。マージはユーザーに委ねます。local や dev を含むすべてのビルドで既定はオフです。OPENCODE_FLAGS=integration_review または experimental.integration_review: true で有効化します。",
 }
 
 const Context = createContext<TuiI18n>({

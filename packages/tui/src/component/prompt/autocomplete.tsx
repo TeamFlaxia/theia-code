@@ -29,6 +29,7 @@ import { useTuiPaths } from "../../context/runtime"
 import { useConfig, useNewDesigns } from "../../config"
 import { useLocation } from "../../context/location"
 import { useTheme } from "../../context/theme"
+import { useI18n } from "../../i18n"
 import { SplitBorder } from "../../ui/border"
 import { useRenderer, useTerminalDimensions } from "@opentui/solid"
 import { Locale } from "../../util/locale"
@@ -96,6 +97,7 @@ export function Autocomplete(props: {
   const keymap = Keymap.use()
   const keymapCommands = Keymap.useCommands()
   const theme = useTheme()
+  const { t } = useI18n()
   const dimensions = useTerminalDimensions()
   const frecency = useFrecency()
   const config = useConfig().data
@@ -486,7 +488,7 @@ export function Autocomplete(props: {
       if (!slash) return []
       return [slash.name, ...(slash.aliases ?? [])].map((name) => ({
         display: `/${name}`,
-        description: command.description ?? command.title,
+        description: t(command.description ?? command.title ?? ""),
         onSelect: slash.arguments ? () => insertSlash(name) : command.run,
       }))
     })

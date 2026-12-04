@@ -2,6 +2,7 @@ import { ConfigFlag } from "@opencode/schema/config/flag"
 import { createMemo, createSignal, onMount } from "solid-js"
 import { useClient } from "../context/client"
 import { useTheme } from "../context/theme"
+import { useI18n } from "../i18n"
 import { DIALOG_LIST_INSET } from "../ui/dialog"
 import { DialogSelect } from "../ui/dialog-select"
 import { useToast } from "../ui/toast"
@@ -14,6 +15,7 @@ export function DialogFeatureFlags() {
   const client = useClient()
   const theme = useTheme()
   const toast = useToast()
+  const { t } = useI18n()
   const keys = Object.keys(ConfigFlag.registry) as ConfigFlag.Key[]
   const [channel, setChannel] = createSignal<string>()
   const [flags, setFlags] = createSignal<Record<string, FlagState>>()
@@ -37,7 +39,12 @@ export function DialogFeatureFlags() {
   async function write(key: ConfigFlag.Key, value: boolean | null) {
     if (saving()) return
     if (unavailable(key)) {
-      toast.show({ variant: "error", message: `${key} is unavailable in ${channel() ?? "this"} builds` })
+      toast.show({
+        variant: "error",
+        message: channel()
+          ? t("{{key}} is unavailable in {{channel}} builds", { key, channel: channel() ?? "" })
+          : t("{{key}} is unavailable in this build", { key }),
+      })
       return
     }
     const previous = info(key)
@@ -60,7 +67,10 @@ export function DialogFeatureFlags() {
       if (previous.source === "env")
         toast.show({
           variant: "warning",
-          message: `${key} stays ${previous.enabled ? "on" : "off"}: OPENCODE_FLAGS overrides the config file`,
+          message: t("{{key}} stays {{state}}: OPENCODE_FLAGS overrides the config file", {
+            key,
+            state: t(previous.enabled ? "on" : "off"),
+          }),
         })
       // Reconcile with the server after the config reload; reset needs this because it restores the build default.
       setTimeout(() => void refresh().catch(toast.error), 200).unref()
@@ -81,15 +91,16 @@ export function DialogFeatureFlags() {
   const options = createMemo(() => {
     const list = keys.map((key) => {
       const state = info(key)
+      const description = t(ConfigFlag.registry[key])
       return {
         title: key,
         value: key,
-        searchText: `${key} ${ConfigFlag.registry[key]}`,
-        description: ConfigFlag.registry[key],
+        searchText: `${key} ${ConfigFlag.registry[key]} ${description}`,
+        detail: description,
         footer:
           confirming() === key
-            ? "press enter again to confirm"
-            : `${state.enabled ? "on" : "off"} · ${state.source}${saving() === key ? " · saving" : ""}`,
+            ? t("Press {{key}} again to confirm", { key: "Enter" })
+            : `${t(state.enabled ? "on" : "off")} · ${t(state.source)}${saving() === key ? ` · ${t("saving")}` : ""}`,
         disabled: unavailable(key),
       }
     })
@@ -98,7 +109,11 @@ export function DialogFeatureFlags() {
 
   return (
     <DialogSelect
-      title={channel() === undefined ? "Feature flags" : `Feature flags (${channel()})`}
+      title={
+        channel() === undefined
+          ? t("Feature flags")
+          : t("Feature flags ({{channel}})", { channel: channel() ?? "" })
+      }
       options={options()}
       renderFilter={options().length > 0}
       onMove={(option) => {
@@ -108,14 +123,14 @@ export function DialogFeatureFlags() {
       onSelect={(option) => (info(option.value).enabled ? void write(option.value, false) : enable(option.value))}
       emptyView={
         <box paddingLeft={DIALOG_LIST_INSET} paddingRight={DIALOG_LIST_INSET}>
-          <text fg={theme.text.muted}>Loading feature flags…</text>
+          <text fg={theme.text.muted}>{t("Loading feature flags…")}</text>
         </box>
       }
       footerHints={
         options().length > 0
           ? [
-              { title: "on/off", label: "←/→" },
-              { title: "reset", label: "r" },
+              { title: t("on/off"), label: "←/→" },
+              { title: t("reset"), label: "r" },
             ]
           : []
       }
@@ -124,7 +139,7 @@ export function DialogFeatureFlags() {
           ? [
               {
                 bind: "left",
-                title: "Disable feature flag",
+                title: t("Disable feature flag"),
                 group: "Feature flags",
                 run: () => {
                   const key = selected()
@@ -133,13 +148,13 @@ export function DialogFeatureFlags() {
               },
               {
                 bind: "right",
-                title: "Enable feature flag",
+                title: t("Enable feature flag"),
                 group: "Feature flags",
                 run: () => enable(),
               },
               {
                 bind: "r",
-                title: "Reset feature flag to default",
+                title: t("Reset feature flag to default"),
                 group: "Feature flags",
                 run: () => {
                   const key = selected()
