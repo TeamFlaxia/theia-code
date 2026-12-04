@@ -2,8 +2,7 @@ import { ConfigFlag } from "@opencode/schema/config/flag"
 import { createMemo, createSignal, onMount } from "solid-js"
 import { useClient } from "../context/client"
 import { useTheme } from "../context/theme"
-import { DIALOG_LIST_INSET, useDialog } from "../ui/dialog"
-import { DialogConfirm } from "../ui/dialog-confirm"
+import { DIALOG_LIST_INSET } from "../ui/dialog"
 import { DialogSelect } from "../ui/dialog-select"
 import { useToast } from "../ui/toast"
 
@@ -13,12 +12,13 @@ const isLocalChannel = (channel: string | undefined) => channel === "local" || c
 
 export function DialogFeatureFlags() {
   const client = useClient()
-  const dialog = useDialog()
   const theme = useTheme()
   const toast = useToast()
+  const keys = Object.keys(ConfigFlag.registry) as ConfigFlag.Key[]
   const [channel, setChannel] = createSignal<string>()
   const [flags, setFlags] = createSignal<Record<string, FlagState>>()
-  const [selected, setSelected] = createSignal<ConfigFlag.Key>()
+  const [selected, setSelected] = createSignal<ConfigFlag.Key | undefined>(keys[0])
+  const [confirming, setConfirming] = createSignal<ConfigFlag.Key>()
   const [saving, setSaving] = createSignal<ConfigFlag.Key>()
 
   async function refresh() {
@@ -31,7 +31,6 @@ export function DialogFeatureFlags() {
     void refresh().catch(toast.error)
   })
 
-  const keys = Object.keys(ConfigFlag.registry) as ConfigFlag.Key[]
   const info = (key: ConfigFlag.Key) => flags()?.[key] ?? { enabled: false, source: "default" as const }
   const unavailable = (key: ConfigFlag.Key) => ConfigFlag.localOnly.has(key) && !isLocalChannel(channel())
 
@@ -42,15 +41,29 @@ export function DialogFeatureFlags() {
       return
     }
     const previous = info(key)
+    setConfirming(undefined)
     setSaving(key)
     try {
       await client.api.experimental.config.update({ experimental: { [key]: value } })
-      await refresh()
+      // Show the change immediately; the server re-resolves flags asynchronously from its config watcher.
+      if (value !== null)
+        setFlags((current) =>
+          current === undefined
+            ? current
+            : {
+                ...current,
+                [key]: previous.source === "env"
+                  ? previous
+                  : { enabled: value, source: "config" as const },
+              },
+        )
       if (previous.source === "env")
         toast.show({
           variant: "warning",
           message: `${key} stays ${previous.enabled ? "on" : "off"}: OPENCODE_FLAGS overrides the config file`,
         })
+      // Reconcile with the server after the config reload; reset needs this because it restores the build default.
+      setTimeout(() => void refresh().catch(toast.error), 200).unref()
     } catch (error) {
       toast.error(error)
     } finally {
@@ -61,13 +74,8 @@ export function DialogFeatureFlags() {
   function enable(key = selected()) {
     if (!key) return
     if (!ConfigFlag.optInOnly.has(key)) return void write(key, true)
-    dialog.replace(() => (
-      <DialogConfirm
-        title={`Enable ${key}?`}
-        message={`${ConfigFlag.registry[key]} It enables model-facing behavior; toggling it back off stays your decision.`}
-        onConfirm={() => void write(key, true)}
-      />
-    ))
+    if (confirming() !== key) return setConfirming(key)
+    void write(key, true)
   }
 
   const options = createMemo(() => {
@@ -78,7 +86,10 @@ export function DialogFeatureFlags() {
         value: key,
         searchText: `${key} ${ConfigFlag.registry[key]}`,
         description: ConfigFlag.registry[key],
-        footer: `${state.enabled ? "on" : "off"} · ${state.source}${saving() === key ? " · saving" : ""}`,
+        footer:
+          confirming() === key
+            ? "press enter again to confirm"
+            : `${state.enabled ? "on" : "off"} · ${state.source}${saving() === key ? " · saving" : ""}`,
         disabled: unavailable(key),
       }
     })
@@ -90,7 +101,10 @@ export function DialogFeatureFlags() {
       title={channel() === undefined ? "Feature flags" : `Feature flags (${channel()})`}
       options={options()}
       renderFilter={options().length > 0}
-      onMove={(option) => setSelected(option.value)}
+      onMove={(option) => {
+        setSelected(option.value)
+        if (option.value !== confirming()) setConfirming(undefined)
+      }}
       onSelect={(option) => (info(option.value).enabled ? void write(option.value, false) : enable(option.value))}
       emptyView={
         <box paddingLeft={DIALOG_LIST_INSET} paddingRight={DIALOG_LIST_INSET}>

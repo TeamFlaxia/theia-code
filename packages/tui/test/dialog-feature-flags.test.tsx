@@ -25,14 +25,13 @@ const flagList = (channel: string) => ({
   },
 })
 
-const setupApp = (input: { flagManager: boolean; channel?: string; requests?: unknown[] }) =>
+const setupApp = (input: { channel?: string; requests?: unknown[] }) =>
   createAppFixture({
     width: 120,
     height: 32,
     config: {
       animations: false,
       tabs: { mode: "off" },
-      experimental: input.flagManager ? { "flag-manager": true } : {},
     },
     args: { sessionID: session.id },
     fetch: async (url, request) => {
@@ -51,7 +50,7 @@ const setupApp = (input: { flagManager: boolean; channel?: string; requests?: un
 
 test("toggling an opt-in flag confirms, then patches the global config", async () => {
   const requests: unknown[] = []
-  await using setup = await setupApp({ flagManager: true, requests })
+  await using setup = await setupApp({ requests })
   await setup.ready
   await setup.waitForFrame((frame) => frame.includes("commands"))
   await setup.waitForVisualIdle({ quietFrames: 3 })
@@ -64,26 +63,30 @@ test("toggling an opt-in flag confirms, then patches the global config", async (
 
   // The first registry flag is the opt-in "todo", so enabling it goes through confirmation.
   await setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Enable todo?"))
+  await setup.waitForFrame((frame) => frame.includes("press enter again to confirm"))
   await setup.mockInput.pressEnter()
   await setup.waitFor(() => requests.length === 1)
 
   expect(requests).toEqual([{ experimental: { todo: true } }])
 })
 
-test("the flags command stays hidden unless the flag-manager experiment is on", async () => {
-  await using setup = await setupApp({ flagManager: false })
-  await setup.ready
-  await setup.waitForFrame((frame) => frame.includes("commands"))
-  await setup.waitForVisualIdle({ quietFrames: 3 })
-
-  await setup.mockInput.typeText("/flags")
-  await setup.waitForVisualIdle({ quietFrames: 3 })
-  expect(setup.captureCharFrame()).not.toContain("Feature flags")
-})
-
 test("settings exposes the experimental flags entry", () => {
   const entry = settings.find((setting) => setting.title === "Experimental flags")
   expect(entry?.action).toBeDefined()
   expect(entry?.format?.(undefined)).toBe("open")
+})
+
+test("left and right toggle the selected flag", async () => {
+  const requests: unknown[] = []
+  await using setup = await setupApp({ requests })
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("commands"))
+  await setup.waitForVisualIdle({ quietFrames: 3 })
+  await setup.mockInput.typeText("/flags")
+  await setup.waitForFrame((frame) => frame.includes("Feature flags"))
+  await setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => frame.includes("Feature flags (dev)") && frame.includes("todo"))
+  await setup.mockInput.pressArrow("left")
+  await setup.waitFor(() => requests.length === 1)
+  expect(requests).toEqual([{ experimental: { todo: false } }])
 })

@@ -398,7 +398,7 @@ export const settings: Setting[] = [
   {
     title: "Experimental flags",
     category: "Features",
-    path: ["experimental", "flag-manager"],
+    path: ["experimental", "flags"],
     description: "Inspect and toggle every experimental server feature flag",
     default: false,
     format: () => "open",

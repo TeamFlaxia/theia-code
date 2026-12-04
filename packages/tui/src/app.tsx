@@ -902,19 +902,15 @@ function App() {
             },
           ]
         : []),
-      ...(config.data.experimental?.["flag-manager"] === true
-        ? [
-            {
-              name: "flags",
-              title: "Feature flags",
-              category: "Developer",
-              slash: { name: "flags" },
-              run: () => {
-                dialog.replace(() => <DialogFeatureFlags />)
-              },
-            },
-          ]
-        : []),
+      {
+        name: "flags",
+        title: "Feature flags",
+        category: "Developer",
+        slash: { name: "flags" },
+        run: () => {
+          dialog.replace(() => <DialogFeatureFlags />)
+        },
+      },
       {
         name: "experiments",
         title: "Experiments",

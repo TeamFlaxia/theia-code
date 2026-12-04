@@ -37,10 +37,4 @@ export const features: Feature[] = [
     description: "Preview the new TUI designs",
     keywords: ["design", "preview", "ui"],
   },
-  {
-    id: "flag-manager",
-    title: "Feature flags",
-    description: "Inspect and toggle the server's experimental feature flags with /flags",
-    keywords: ["flags", "features", "experimental", "developer"],
-  },
 ]
