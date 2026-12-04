@@ -81,6 +81,7 @@ import { DialogSessionList } from "./component/dialog-session-list"
 import { DialogOpen, DialogOpenKey, moveOpenSession } from "./component/dialog-open"
 import { DialogSessionSearch } from "./ui/dialog-session-search"
 import { DialogFeatureFlags } from "./component/dialog-feature-flags"
+import { DialogExperiments } from "./component/dialog-experiments"
 import { SessionTabs } from "./component/session-tabs"
 import { DashboardDock } from "./component/dashboard-dock"
 import { DashboardView } from "./component/dashboard-view"
@@ -914,6 +915,15 @@ function App() {
             },
           ]
         : []),
+      {
+        name: "experiments",
+        title: "Experiments",
+        category: "Developer",
+        slash: { name: "experiments" },
+        run: () => {
+          dialog.replace(() => <DialogExperiments />)
+        },
+      },
       {
         name: "session.new",
         title: "New session",
