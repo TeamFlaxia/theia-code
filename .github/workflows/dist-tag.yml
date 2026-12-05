@@ -1,0 +1,60 @@
+name: dist-tag
+
+# Point an already-published @theiacode version at a different npm dist-tag, for example promoting a prerelease
+# from `beta` to `latest`. Publishing itself stays in release-tag.yml.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published version to promote, for example 2.4.3-theia.11"
+        required: true
+        type: string
+      tag:
+        description: "npm dist-tag to point at the version"
+        required: true
+        default: latest
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  promote:
+    name: promote
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Point every published package at the version
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ inputs.version }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$VERSION" || -z "$TAG" ]]; then
+            echo "::error::version and tag are required"
+            exit 1
+          fi
+          npm whoami
+          # The search index is the only registry API that lists a whole scope without guessing package names.
+          packages=$(curl -fsSL "https://registry.npmjs.org/-/v1/search?text=theiacode&size=250" |
+            jq -r '.objects[].package.name' | grep '^@theiacode/' | sort -u)
+          if [[ -z "$packages" ]]; then
+            echo "::error::No @theiacode packages found"
+            exit 1
+          fi
+          for pkg in $packages; do
+            if npm view "$pkg@$VERSION" version >/dev/null 2>&1; then
+              echo "$pkg@$VERSION -> $TAG"
+              npm dist-tag add "$pkg@$VERSION" "$TAG"
+            else
+              echo "$pkg@$VERSION is not published, skipping"
+            fi
+          done
