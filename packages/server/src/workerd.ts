@@ -31,10 +31,11 @@ import { WorkerdMachineLink } from "./workerd-machine-link"
  * or disabled.
  *
  * - Database runs on the injected `DurableObjectStorage` SQLite.
- * - `Workspace` is configured with `keepWarm: 0`, `pollInterval: null`, and
- *   `storage.setAlarm` scheduling so the Durable Object can hibernate at zero
- *   idle cost. Callers forward the Durable Object's `alarm()` method to
- *   `handler.alarm()` (or `opencode.alarm()` via `@opencode/sdk/workerd`).
+ * - `Workspace` is configured with `keepWarm: 0`, `pollInterval: null`,
+ *   `rotateInterval: null`, and `storage.setAlarm` scheduling so the Durable
+ *   Object can hibernate at zero idle cost. Callers forward the Durable
+ *   Object's `alarm()` method to `handler.alarm()` (or `opencode.alarm()` via
+ *   `@opencode/sdk/workerd`).
  * - Watcher and fff are disabled through their existing option flags; pty, fff,
  *   and photon native modules resolve to inert stubs under the `workerd` bundle
  *   condition (pass `options.image` to supply a host image resizer).
@@ -182,6 +183,8 @@ export function replacements(options: Options): LayerNode.Replacements {
       Workspace.configured({
         keepWarm: 0,
         pollInterval: null,
+        // A Durable Object cannot hold a 23-hour sleep across hibernation; idle scheduling goes through the alarm.
+        rotateInterval: null,
         onIdleScheduled: (atMs) => Effect.tryPromise(() => options.storage.setAlarm(atMs)),
         onIdleCleared: () =>
           options.storage.deleteAlarm ? Effect.tryPromise(() => options.storage.deleteAlarm!()) : Effect.void,
