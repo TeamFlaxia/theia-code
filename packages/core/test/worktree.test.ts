@@ -143,7 +143,8 @@ function stored(projectID: Project.ID) {
 }
 
 describe("Worktree", () => {
-  const jjEnabled = Bun.which("jj") !== undefined
+  const jjProbe = Bun.spawnSync(["jj", "--version"], { stdout: "ignore", stderr: "ignore" })
+  const jjEnabled = jjProbe.exitCode === 0
 
   projectIt.live("tracks canonical and linked worktrees when a project resolves", () =>
     Effect.gen(function* () {

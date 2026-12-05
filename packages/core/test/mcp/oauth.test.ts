@@ -809,6 +809,10 @@ const refreshes: ReadonlyArray<{
       )
       expect(error instanceof OAuthError && error.code).toBe("temporarily_unavailable")
       expect((await saved.stored())?.access).toBe("a1")
+      const deadline = Date.now() + 1_000
+      while (!server.state.aborted && Date.now() < deadline) {
+        await Bun.sleep(1)
+      }
       expect(server.state.aborted).toBe(true)
     },
   },
