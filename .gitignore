@@ -9,6 +9,7 @@ node_modules
 *~
 playground
 tmp
+.tmp-supervisor-*
 dist
 dist-node
 ts-dist
