@@ -143,8 +143,14 @@ function stored(projectID: Project.ID) {
 }
 
 describe("Worktree", () => {
-  const jjProbe = Bun.spawnSync(["jj", "--version"], { stdout: "ignore", stderr: "ignore" })
-  const jjEnabled = jjProbe.exitCode === 0
+  // `Bun.which` can find an unusable entry, and `spawnSync` throws when the executable is missing.
+  const jjEnabled = (() => {
+    try {
+      return Bun.spawnSync(["jj", "--version"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0
+    } catch {
+      return false
+    }
+  })()
 
   projectIt.live("tracks canonical and linked worktrees when a project resolves", () =>
     Effect.gen(function* () {
