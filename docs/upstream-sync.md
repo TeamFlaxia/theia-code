@@ -68,11 +68,15 @@ fetch・ブランチ作成・マージ・push は一切行いません。
    新しい安定タグ（`vX.Y.Z`）を選ぶ。上流の maintenance ブランチにあるタグは `main` の
    祖先とは限らないため、祖先判定ではなくバージョンで比較する。
 2. `main` から `upstream-sync-<version>` ブランチを作り、`--no-ff` でマージする。
+   コンフリクトは `main` 側を優先して自動解決し、フォークが削除したパスは削除を維持する。
 3. 生成クライアント / OpenAPI を再生成し、`bun run check`、`bun run typecheck:tsc`、生成物の差分確認を実行する。
-4. ブランチを push し、`main` 宛の PR を作成または更新する。
+4. ブランチを push し、`main` 宛の PR を作成する。内容競合または検証失敗がある場合は
+   draft で作成し、PR 本文に自動解決したファイルを列挙する。
 
-- コンフリクトした場合は**自動解消せず**、 dedicated issue を更新して失敗します。ローカルの
-  `bun run sync:upstream --tag <tag>` で解消してください。
-- この workflow は `main` への push、タグの作成、GitHub Release の公開を行いません。
+- 自動解決できない生成物（データベースマイグレーションなど）は PR 本文に残るため、
+  マージ前に確認してください。
+- 同じリリースの PR が既にある場合は、手動コミットを上書きしないよう再実行しません。
+  再開するには PR を reopen してください。
+- この workflow は `main` への push、PR のマージ、タグの作成、GitHub Release の公開を行いません。
   PR をマージした後に、`v<base>-theia.1` を push してリリースします。
 - ミラー（`origin/upstream`）は更新しません。必要なら手動で `--push-mirror` を使ってください。

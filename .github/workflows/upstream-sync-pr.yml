@@ -1,7 +1,8 @@
 name: upstream-sync-pr
 
-# Opens a pull request when a newer stable upstream release is available. It never pushes main,
-# creates release tags, or publishes a GitHub Release: merging and tagging stay human decisions.
+# Opens a pull request when a newer stable upstream release is available. Conflicts are resolved in
+# favor of main so the PR can always be created; content conflicts or failed verification keep the PR
+# in draft. It never merges the PR, pushes main, creates release tags, or publishes a GitHub Release.
 
 on:
   schedule:
@@ -20,7 +21,6 @@ concurrency:
 permissions:
   contents: write
   pull-requests: write
-  issues: write
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -54,7 +54,7 @@ jobs:
           REQUESTED_TAG: ${{ inputs.tag }}
         run: |
           git remote add upstream "$UPSTREAM_URL" 2>/dev/null || git remote set-url upstream "$UPSTREAM_URL"
-          git fetch upstream --tags dev
+          git fetch --force upstream --tags dev
 
           # The root version is the upstream base last merged into main. Release tags on upstream
           # maintenance branches are not ancestors of dev, so ancestry cannot detect "already synced".
@@ -92,81 +92,224 @@ jobs:
           echo "branch=upstream-sync-${tag#v}" >> "$GITHUB_OUTPUT"
           echo "Found upstream release $tag (synced base $base)"
 
+      - name: Check for an existing pull request
+        id: existing
+        if: steps.release.outputs.tag != ''
+        env:
+          BRANCH: ${{ steps.release.outputs.branch }}
+        run: |
+          info=$(gh pr list --repo "$GITHUB_REPOSITORY" --state all --head "$BRANCH" --base main \
+            --json number,state --jq 'if length == 0 then "" else "\(.[0].number) \(.[0].state)" end')
+          if [ -z "$info" ]; then
+            echo "No pull request exists for $BRANCH yet."
+            exit 0
+          fi
+          echo "number=${info%% *}" >> "$GITHUB_OUTPUT"
+          echo "state=${info#* }" >> "$GITHUB_OUTPUT"
+          echo "PR #${info%% *} already exists (${info#* }); leaving it unchanged."
+
       - name: Merge upstream release
         id: merge
-        if: steps.release.outputs.tag != ''
+        if: steps.release.outputs.tag != '' && steps.existing.outputs.number == ''
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          BRANCH: ${{ steps.release.outputs.branch }}
         run: |
-          tag="${{ steps.release.outputs.tag }}"
-          branch="${{ steps.release.outputs.branch }}"
-          git switch -c "$branch" origin/main
-          git merge --no-ff --no-edit "$tag"
+          set -euo pipefail
 
-      - name: Report merge conflict
-        if: failure() && steps.release.outputs.tag != ''
-        run: |
-          git merge --abort 2>/dev/null || true
-          tag="${{ steps.release.outputs.tag }}"
-          title="[upstream-sync] conflict: $tag"
-          body=$(cat <<EOF
-          Upstream \`$tag\` conflicts with \`main\`. The automation does not resolve conflicts.
+          git switch -c "$BRANCH" origin/main
 
-          Resolve locally with \`bun run sync:upstream --tag $tag\`, keep the upstream structure and
-          re-apply fork features, then push the result and open the PR manually. This issue is
-          updated on every failed sync attempt for the same release.
-          EOF
-          )
-          issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
-          if [ -n "$issue" ]; then
-            gh issue edit "$issue" --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          # main removes UI surfaces and other upstream-only paths. Record those removals so the
+          # merge keeps them deleted even when upstream changed or added the same files.
+          base="$(git merge-base HEAD "$TAG")"
+          deleted="$(mktemp)"
+          removals="$(mktemp)"
+          content="$RUNNER_TEMP/upstream-sync-content.txt"
+          deletions="$RUNNER_TEMP/upstream-sync-deletions.txt"
+          : > "$content"
+          : > "$deletions"
+          git diff --diff-filter=D --name-only "$base" HEAD > "$deleted"
+          awk -F/ 'NF >= 2 { print $1 "/" $2 }' "$deleted" | sort -u | while IFS= read -r dir; do
+            if [ -z "$(git ls-tree -r --name-only HEAD -- "$dir")" ]; then
+              echo "$dir"
+            fi
+          done > "$removals"
+
+          # Try a normal merge first so the real conflicts can be listed in the PR body.
+          if git merge --no-commit --no-ff "$TAG"; then
+            :
           else
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+            git diff --name-only --diff-filter=U | while IFS= read -r path; do
+              if git cat-file -e "HEAD:$path" 2>/dev/null && git cat-file -e "$TAG:$path" 2>/dev/null; then
+                echo "$path" >> "$content"
+              else
+                echo "$path" >> "$deletions"
+              fi
+            done
+            git merge --abort
+            # Content conflicts take main's side; modify/delete conflicts remain for the loop below.
+            git merge --no-commit --no-ff -X ours "$TAG" || true
           fi
 
-      - name: Regenerate and verify
-        if: steps.release.outputs.tag != '' && success()
+          # Keep main's file when it exists, otherwise keep main's deletion.
+          while IFS= read -r path; do
+            [ -n "$path" ] || continue
+            if git cat-file -e "HEAD:$path" 2>/dev/null; then
+              git checkout --ours -- "$path"
+              git add -- "$path"
+            else
+              git rm -q -f --ignore-unmatch -- "$path"
+            fi
+          done < <(git diff --name-only --diff-filter=U)
+
+          # New upstream files under a directory main removed wholesale are removed as well.
+          while IFS= read -r dir; do
+            [ -n "$dir" ] || continue
+            git rm -r -q -f --ignore-unmatch -- "$dir"
+          done < "$removals"
+
+          if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+            echo "::error::Unresolved conflicts remain after automatic resolution."
+            git diff --name-only --diff-filter=U
+            exit 1
+          fi
+
+          # main's package.json carries the fork identity; the version is the upstream sync base.
+          VERSION="${TAG#v}" bun -e '
+            const fs = require("node:fs")
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"))
+            pkg.version = process.env.VERSION
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n")
+          '
+
+          git add -A
+          git commit -m "chore: sync upstream $TAG"
+          echo "content=$(wc -l < "$content" | tr -d ' ')" >> "$GITHUB_OUTPUT"
+          echo "deletions=$(wc -l < "$deletions" | tr -d ' ')" >> "$GITHUB_OUTPUT"
+
+      - name: Install and regenerate
+        id: regenerate
+        if: steps.merge.outcome == 'success'
+        continue-on-error: true
         run: |
-          bun install --frozen-lockfile
+          bun install
           (cd packages/protocol && bun run generate)
           (cd packages/client && bun run generate)
+
+      - name: Commit regenerated artifacts
+        if: steps.merge.outcome == 'success' && steps.regenerate.outcome == 'success'
+        run: |
           if [ -n "$(git status --porcelain)" ]; then
             git add -A
             git commit -m "chore: regenerate artifacts for ${{ steps.release.outputs.tag }}"
           fi
+
+      - name: Verify
+        id: verify
+        if: steps.merge.outcome == 'success'
+        continue-on-error: true
+        run: |
           bun run check
           bun run typecheck:tsc
           (cd packages/client && bun run check:generated)
           (cd packages/protocol && bun run check:generated)
 
-      - name: Push branch and open PR
-        if: steps.release.outputs.tag != '' && success()
+      - name: Push branch
+        id: push
+        if: steps.merge.outcome == 'success'
+        env:
+          BRANCH: ${{ steps.release.outputs.branch }}
         run: |
-          tag="${{ steps.release.outputs.tag }}"
-          branch="${{ steps.release.outputs.branch }}"
-          expected=$(git ls-remote origin "refs/heads/$branch" | awk '{print $1}')
+          expected=$(git ls-remote origin "refs/heads/$BRANCH" | awk '{print $1}')
           if [ -n "$expected" ]; then
-            git fetch origin "refs/heads/$branch:refs/remotes/origin/$branch" >/dev/null
-            git push --force-with-lease="refs/heads/$branch:$expected" origin "HEAD:refs/heads/$branch"
+            git push --force-with-lease="refs/heads/$BRANCH:$expected" origin "HEAD:refs/heads/$BRANCH"
           else
-            git push origin "HEAD:refs/heads/$branch"
+            git push origin "HEAD:refs/heads/$BRANCH"
+          fi
+
+      - name: Create pull request
+        id: pr
+        if: steps.push.outcome == 'success'
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          BRANCH: ${{ steps.release.outputs.branch }}
+          CONTENT: ${{ steps.merge.outputs.content }}
+          DELETIONS: ${{ steps.merge.outputs.deletions }}
+          REGEN: ${{ steps.regenerate.outcome }}
+          VERIFY: ${{ steps.verify.outcome }}
+        run: |
+          conflict_list="$(sed 's/^/- /' "$RUNNER_TEMP/upstream-sync-content.txt" 2>/dev/null || true)"
+          [ -n "$conflict_list" ] || conflict_list="(none)"
+
+          draft=""
+          if [ "${CONTENT:-0}" != "0" ] || [ "$REGEN" != "success" ] || [ "$VERIFY" != "success" ]; then
+            draft="--draft"
           fi
 
           body=$(cat <<EOF
-          Automated sync of upstream \`$tag\` into \`main\`.
+          Automated sync of upstream $TAG into main. **This PR is never merged automatically.**
 
-          - Resolve conflicts by keeping the upstream structure and re-applying fork features.
-          - If Protocol or Server \`HttpApi\` changed, regenerate with \`bun run generate\` from \`packages/client\`.
-          - Merge this PR, then tag \`${tag#v}-theia.1\` (N restarts at 1 for each upstream base version).
-          - **This workflow does not push tags or publish a release.**
-          - This branch is automation-managed; manual commits to it are overwritten on the next run.
+          - Upstream release: $TAG
+          - Content conflicts resolved in favor of main: ${CONTENT:-0}
+          - Fork deletions preserved: ${DELETIONS:-0}
+          - Regeneration: ${REGEN:-skipped}
+          - Verification: ${VERIFY:-skipped}
 
-          \`pr-check\` runs lint, typecheck, generated-file checks, tests, and the CLI build on this PR.
+          ### Content conflicts resolved in favor of main
+
+          $conflict_list
+
+          Review these files first: upstream changes in these files were not applied. Generated clients and OpenAPI are regenerated by the workflow; database migration files may need bun run --cwd packages/core migration and a manual review.
+
+          ### After reviewing
+
+          - Fix anything the automatic resolution could not represent.
+          - Mark the PR ready so pr-check runs, or merge it as-is.
+          - After merging, tag v<base>-theia.1 (N restarts at 1 for each upstream base version).
+
+          The workflow leaves an existing PR alone, so manual commits are not overwritten. It does not push main, create release tags, or publish a GitHub Release.
           EOF
           )
-          title="chore: sync upstream $tag"
-          existing=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --head "$branch" --base main --json number --jq '.[0].number // empty')
-          if [ -n "$existing" ]; then
-            gh pr edit "$existing" --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
-            echo "Updated PR #$existing"
-          else
-            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" --title "$title" --body "$body"
+
+          title="chore: sync upstream $TAG"
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --title "$title" --body "$body" $draft
+          echo "number=$(gh pr view --repo "$GITHUB_REPOSITORY" "$BRANCH" --json number --jq .number)" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        if: always()
+        env:
+          RELEASE_OUTCOME: ${{ steps.release.outcome }}
+          TAG: ${{ steps.release.outputs.tag }}
+          BRANCH: ${{ steps.release.outputs.branch }}
+          EXISTING: ${{ steps.existing.outputs.number }}
+          EXISTING_STATE: ${{ steps.existing.outputs.state }}
+          CONTENT: ${{ steps.merge.outputs.content }}
+          DELETIONS: ${{ steps.merge.outputs.deletions }}
+          REGEN: ${{ steps.regenerate.outcome }}
+          VERIFY: ${{ steps.verify.outcome }}
+          PR: ${{ steps.pr.outputs.number }}
+        run: |
+          {
+            echo "## Upstream sync"
+            echo
+            if [ "$RELEASE_OUTCOME" != "success" ]; then
+              echo "Upstream release resolution failed. Check the job log."
+            elif [ -z "$TAG" ]; then
+              echo "No newer stable upstream release. main is up to date."
+            elif [ -n "$EXISTING" ]; then
+              echo "PR #$EXISTING already exists for $TAG ($EXISTING_STATE); left unchanged. Reopen it to continue that sync."
+            elif [ -n "$PR" ]; then
+              echo "Created PR #$PR for $TAG."
+              echo
+              echo "- Content conflicts resolved in favor of main: ${CONTENT:-0}"
+              echo "- Fork deletions preserved: ${DELETIONS:-0}"
+              echo "- Regeneration: ${REGEN:-skipped}"
+              echo "- Verification: ${VERIFY:-skipped}"
+            else
+              echo "No PR was created for $TAG. Check the job log."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -n "$PR" ] && { [ "$REGEN" != "success" ] || [ "$VERIFY" != "success" ]; }; then
+            echo "::warning::Verification did not pass; the PR was opened as a draft."
           fi
