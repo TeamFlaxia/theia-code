@@ -21,6 +21,7 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { llmClient } from "@opencode/core/effect/app-node-platform"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Bus } from "@opencode/core/bus"
+import { Flag } from "@opencode/core/flag"
 import { Event } from "@opencode/schema/event"
 import { EventTable } from "@opencode/core/event/sql"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
@@ -150,6 +151,7 @@ const it = testEffect(
     LayerNode.group([
       Database.node,
       Bus.node,
+      Flag.node,
       Project.node,
       SessionProjector.node,
       SessionStore.node,

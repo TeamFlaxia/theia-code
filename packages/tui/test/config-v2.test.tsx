@@ -21,7 +21,7 @@ test("exposes the language setting", () => {
 })
 
 test("exposes theia-code features as settings toggles", () => {
-  const features = settings.filter((setting) => setting.category === "Features")
+  const features = settings.filter((setting) => setting.category === "Features" && setting.action === undefined)
   expect(features.map((setting) => setting.path.join("."))).toEqual([
     "experimental.vcs-dock",
     "experimental.task-graph",
