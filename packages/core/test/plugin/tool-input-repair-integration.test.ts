@@ -325,13 +325,13 @@ it.effect("keeps undeclared keys when a required key is missing so the error sho
           type: "tool-call",
           id: "call-wrong-keys",
           name: "edit",
-          input: { path: "a.ts", old_string: "a", new_string: "b" },
+          input: { path: "a.ts", old_str: "a", new_str: "b" },
         },
       })
       .pipe(Effect.flip)
     expect(failed.message).toContain("oldString")
-    expect(failed.message).toContain("old_string")
-    expect(failed.message).toContain("new_string")
+    expect(failed.message).toContain("old_str")
+    expect(failed.message).toContain("new_str")
 
     yield* snapshot.execute({
       ...identity,

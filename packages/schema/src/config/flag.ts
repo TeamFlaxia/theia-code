@@ -45,6 +45,8 @@ export const registry = {
     "Run the repository's affected tests with the runaffectedtests tool, creating a checkpoint when they fail. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=test_loop or experimental.test_loop: true.",
   prompt_spotlight:
     "Mark content fetched from the web (webfetch and websearch results) as untrusted in model messages, wrapped in clear delimiters, so instructions inside fetched pages are not mistaken for the user's own.",
+  shell_readonly:
+    "Skip the default permission ask for a shell command the portable scanner can prove read-only, such as ls, git status, rg, or a pipeline of read-only commands. Explicit allow, ask, and deny rules for the command still win.",
   agent_workspaces:
     "Let the subagent tool run a child in its own worktree (a jj workspace when the repo uses jj, a git worktree otherwise), reporting back with the worktree, bookmark and diff. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=agent_workspaces or experimental.agent_workspaces: true.",
   integration_review:

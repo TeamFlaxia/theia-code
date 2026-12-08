@@ -6,7 +6,7 @@ import { Wildcard } from "../src/util/wildcard.js"
 describe("native shell syntax compatibility", () => {
   test("PowerShell invocation approvals include the operator instead of saving an ineffective prefix", async () => {
     const command = "& $Command value"
-    expect(await Effect.runPromise(ShellParse.scan(command, "pwsh", "/workspace"))).toEqual({
+    expect(await Effect.runPromise(ShellParse.scan(command, "pwsh", "/workspace"))).toMatchObject({
       commands: [{ resource: command, save: "& $Command *" }],
       directories: [],
     })
@@ -78,7 +78,7 @@ describe("native shell syntax compatibility", () => {
       ],
       directories: [],
     }
-    expect(await Effect.runPromise(ShellParse.scan(command, "bash", "/workspace"))).toEqual(expected)
+    expect(await Effect.runPromise(ShellParse.scan(command, "bash", "/workspace"))).toMatchObject(expected)
   })
 
   test("keeps heredoc and here-string spans attached to their own commands across lists and pipelines", async () => {
@@ -86,7 +86,7 @@ describe("native shell syntax compatibility", () => {
       await Effect.runPromise(
         ShellParse.scan("true && cat <<'EOF' && git status\nhello\nEOF", "bash", "/workspace"),
       ),
-    ).toEqual({
+    ).toMatchObject({
       commands: [
         { resource: "true", save: "true *" },
         { resource: "cat <<'EOF'", save: "cat *" },
@@ -97,7 +97,7 @@ describe("native shell syntax compatibility", () => {
 
     expect(
       await Effect.runPromise(ShellParse.scan("cat <<'EOF' && git status\nhello\nEOF", "bash", "/workspace")),
-    ).toEqual({
+    ).toMatchObject({
       commands: [
         { resource: "cat <<'EOF'", save: "cat *" },
         { resource: "git status", save: "git status *" },
@@ -109,7 +109,7 @@ describe("native shell syntax compatibility", () => {
       await Effect.runPromise(
         ShellParse.scan("if cat <<'EOF' | grep -q hi; then echo ok; fi\nhi\nEOF", "bash", "/workspace"),
       ),
-    ).toEqual({
+    ).toMatchObject({
       commands: [
         { resource: "cat <<'EOF'", save: "cat *" },
         { resource: "grep -q hi", save: "grep *" },
@@ -122,7 +122,7 @@ describe("native shell syntax compatibility", () => {
       await Effect.runPromise(
         ShellParse.scan("true && git add -p file.rs <<< $'n\\ny\\n' >/dev/null", "bash", "/workspace"),
       ),
-    ).toEqual({
+    ).toMatchObject({
       commands: [
         { resource: "true", save: "true *" },
         { resource: "git add -p file.rs <<< $'n\\ny\\n' >/dev/null", save: "git add *" },
@@ -140,7 +140,7 @@ describe("native shell syntax compatibility", () => {
           "/workspace",
         ),
       ),
-    ).toEqual({
+    ).toMatchObject({
       commands: [
         { resource: 'echo "${(P)f}"', save: "echo *" },
         { resource: "ls -d src/**/target(N/) *.ts(.OL[1,3])", save: "ls *" },

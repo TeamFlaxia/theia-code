@@ -6,6 +6,7 @@ import { Context, Deferred, Effect, Layer, Schema, Scope } from "effect"
 import { Permission } from "@opencode/schema/permission"
 import type { Tool } from "@opencode/schema/tool"
 import { Bus } from "./bus.js"
+import { Flag } from "./flag.js"
 import { Location } from "./location.js"
 import { Agent } from "./agent.js"
 import { SessionErrors } from "./session/error.js"
@@ -14,6 +15,7 @@ import { SessionStore } from "./session/store.js"
 import { PermissionPolicy } from "./permission/policy.js"
 import { PermissionSaved } from "./permission/saved.js"
 import { PluginHooks } from "./plugin/hooks.js"
+import { Wildcard } from "./util/wildcard.js"
 
 export * as Policy from "./permission/policy.js"
 const PermissionEffect = Permission.Effect
@@ -36,6 +38,8 @@ export type Reply = typeof Reply.Type
 export interface AssertInput extends Omit<Request, "id" | "message"> {
   readonly id?: ID
   readonly agent?: Agent.ID
+  /** Set only by core code that proved the request read-only; never serialized onto the published request. */
+  readonly readOnly?: boolean
 }
 
 /** The requester fields of a permission request made by a tool call. */
@@ -153,6 +157,7 @@ const layer = Layer.effect(
     const sessions = yield* SessionStore.Service
     const saved = yield* PermissionSaved.Service
     const hooks = yield* PluginHooks.Service
+    const flags = yield* Flag.Service
     const pending = new Map<ID, Pending>()
     const parents = new Map<string, Tool.CallID>()
     let closed = false
@@ -207,8 +212,21 @@ const layer = Layer.effect(
       const base = yield* configured(input.sessionID, input.agent)
       if (PermissionPolicy.evaluateAll(base, input.action, input.resources) === "deny")
         return { effect: "deny" as const, policy: base }
+      // A command the scanner proved read-only skips the default ask, but only when no configured rule names it.
+      // Rules for the same action with a different resource pattern (such as `git push *`) do not block `ls`.
+      const readOnly =
+        input.action === "shell" &&
+        input.readOnly === true &&
+        !input.resources.some((resource) =>
+          PermissionPolicy.relevant(base, input.action).some((rule) =>
+            Wildcard.match(resource, rule.resource, PermissionPolicy.ignoresCase(input.action, resource)),
+          ),
+        ) &&
+        (yield* flags.enabled("shell_readonly"))
       const effective = PermissionPolicy.fallback(base, yield* savedPolicy())
-      const effect = PermissionPolicy.evaluateAll(effective, input.action, input.resources)
+      const effect = readOnly
+        ? ("allow" as const)
+        : PermissionPolicy.evaluateAll(effective, input.action, input.resources)
       const event = yield* hooks.trigger("permission", "evaluate", {
         sessionID: input.sessionID,
         agent: input.agent,
@@ -418,5 +436,5 @@ function withoutUndefined(record: Record<string, unknown>): Record<string, unkno
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Bus.node, Location.node, Agent.node, SessionStore.node, PermissionSaved.node, PluginHooks.node],
+  deps: [Bus.node, Flag.node, Location.node, Agent.node, SessionStore.node, PermissionSaved.node, PluginHooks.node],
 })

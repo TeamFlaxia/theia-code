@@ -3,10 +3,14 @@ import { Cause, Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { Environment } from "@opencode/core/environment/index"
+import { FileAccess } from "@opencode/core/file-access"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Bus } from "@opencode/core/bus"
+import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
 import { Permission } from "@opencode/core/permission"
+import { PermissionPolicy } from "@opencode/core/permission/policy"
 import { PermissionTable } from "@opencode/core/permission/sql"
 import { PermissionSaved } from "@opencode/core/permission/saved"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
@@ -17,6 +21,7 @@ import { Session } from "@opencode/core/session"
 import { SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { ShellParse } from "@opencode/core/shell/parse"
+import { ShellPermissions } from "@opencode/core/shell/permissions"
 import { Tool } from "@opencode/core/tool"
 import { Wildcard } from "@opencode/core/util/wildcard"
 import { eq } from "drizzle-orm"
@@ -27,19 +32,26 @@ const current = Layer.succeed(
   Location.Service,
   Location.Service.of(location({ directory: AbsolutePath.make("/project") })),
 )
+const nodes = LayerNode.group([
+  Database.node,
+  Bus.node,
+  SessionStore.node,
+  PermissionSaved.node,
+  Agent.node,
+  PluginHooks.node,
+  Permission.node,
+])
 const it = testEffect(
-  AppNodeBuilder.build(
-    LayerNode.group([
-      Database.node,
-      Bus.node,
-      SessionStore.node,
-      PermissionSaved.node,
-      Agent.node,
-      PluginHooks.node,
-      Permission.node,
-    ]),
-    [Location.node.replace(current)],
-  ),
+  AppNodeBuilder.build(nodes, [
+    Location.node.replace(current),
+    Flag.node.replace(Flag.testLayer([], { overrides: "" })),
+  ]),
+)
+const readOnlyIt = testEffect(
+  AppNodeBuilder.build(nodes, [
+    Location.node.replace(current),
+    Flag.node.replace(Flag.testLayer([], { overrides: "shell_readonly" })),
+  ]),
 )
 
 function setup(rules: Permission.Ruleset = [], sessionID = Session.ID.make("ses_test")) {
@@ -107,6 +119,95 @@ function waitForRequest(input: Partial<Permission.AssertInput> = {}) {
     return { service, fiber, request }
   })
 }
+
+describe("shell read-only fast path", () => {
+  const readOnly = (resource: string) => assertion({ action: "shell", resources: [resource], readOnly: true })
+
+  readOnlyIt.effect("allows commands the scanner proved read-only under the default ask policy", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const service = yield* Permission.Service
+      for (const command of ["ls -la", "git status", "rg foo", "cat file", "ls | grep foo"])
+        expect(yield* service.allows(readOnly(command))).toBe(true)
+      const result = yield* service.ask(readOnly("ls -la"))
+      expect(result.effect).toBe("allow")
+      expect(yield* service.list()).toEqual([])
+    }),
+  )
+
+  readOnlyIt.effect("still asks for commands the scanner cannot prove read-only", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const service = yield* Permission.Service
+      for (const command of ["rm file", "git commit", "find . -delete", "echo x > out", "bash -c 'ls'"])
+        expect(yield* service.allows(assertion({ action: "shell", resources: [command] }))).toBe(false)
+    }),
+  )
+
+  readOnlyIt.effect("does not relax an ask for metadata that claims read-only", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const service = yield* Permission.Service
+      expect(
+        yield* service.allows(assertion({ action: "shell", resources: ["ls -la"], metadata: { readOnly: true } })),
+      ).toBe(false)
+    }),
+  )
+
+  readOnlyIt.effect("carries readOnly only for a command the scanner proves read-only", () =>
+    Effect.gen(function* () {
+      const access = FileAccess.Service.of({
+        locate: () => Effect.die("unused"),
+        resolve: () => Effect.die("unused"),
+        authorizeExternal: () => Effect.die("unused"),
+        authorizeRead: () => Effect.die("unused"),
+      })
+      const target = {
+        absolute: AbsolutePath.make("/project"),
+        resource: ".",
+        environment: Environment.bare(),
+      } satisfies FileAccess.Target
+      const policy = Effect.succeed(PermissionPolicy.empty)
+      const read = yield* ShellPermissions.requests(access, { command: "ls -la", program: "bash", target, policy })
+      expect(read).toMatchObject([{ action: "shell", readOnly: true }])
+      const write = yield* ShellPermissions.requests(access, { command: "rm file", program: "bash", target, policy })
+      expect(write[0]).toMatchObject({ action: "shell" })
+      expect(write[0] && "readOnly" in write[0]).toBe(false)
+    }),
+  )
+
+  readOnlyIt.effect("lets an explicit ask rule override the fast path", () =>
+    Effect.gen(function* () {
+      yield* setup([{ action: "shell", resource: "*", effect: "ask" }])
+      const service = yield* Permission.Service
+      expect(yield* service.allows(readOnly("ls -la"))).toBe(false)
+    }),
+  )
+
+  readOnlyIt.effect("keeps an explicit deny rule", () =>
+    Effect.gen(function* () {
+      yield* setup([{ action: "shell", resource: "*", effect: "deny" }])
+      const service = yield* Permission.Service
+      expect(yield* service.allows(readOnly("ls -la"))).toBe(false)
+    }),
+  )
+
+  readOnlyIt.effect("ignores configured rules for other resources of the same action", () =>
+    Effect.gen(function* () {
+      yield* setup([{ action: "shell", resource: "git push *", effect: "ask" }])
+      const service = yield* Permission.Service
+      expect(yield* service.allows(readOnly("ls -la"))).toBe(true)
+    }),
+  )
+
+  it.effect("asks for a read-only command when the flag is off", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const service = yield* Permission.Service
+      expect(yield* service.allows(readOnly("ls -la"))).toBe(false)
+    }),
+  )
+})
 
 test("Permission.site saves a web URL's site as written, and only the URL itself when its site isn't plain", () => {
   expect(Permission.site("https://opencode.ai/docs/x?y#z")).toEqual(["https://opencode.ai", "https://opencode.ai/*"])

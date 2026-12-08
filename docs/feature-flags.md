@@ -57,8 +57,26 @@ environment list wins over `all`, as in `all,-media_blob`.
 | `budget_guard`       | local/dev                | Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.                                                                |
 | `test_loop`          | opt-in only              | Run the repository's affected tests with the `runaffectedtests` tool, creating a checkpoint when they fail. Off in every build until enabled explicitly.                                                        |
 | `prompt_spotlight`   | local/dev                | Mark content fetched from the web (`webfetch` and `websearch` results) as untrusted in model messages, wrapped in clear delimiters.                                                                             |
+| `shell_readonly`     | local/dev                | Skip the default permission ask for a shell command the portable scanner proves read-only. Explicit allow, ask, and deny rules for the command still win.                                                      |
 | `agent_workspaces`   | opt-in only              | Let the subagent tool run a child in its own worktree (a jj workspace for jj repos, a git worktree otherwise), reporting back the worktree, bookmark and diff. Off in every build until enabled explicitly.     |
 | `integration_review` | opt-in only              | Add a read-only review tool that summarizes each workspace child's changes, flags files touched in more than one worktree as merge-conflict candidates, and leaves merging to the user. Off in every build until enabled explicitly. |
+
+## Shell read-only fast path
+
+With `shell_readonly` enabled, a shell command the portable scanner proves read-only
+does not ask under the default `ask` policy. The allowlist covers single commands such
+as `ls`, `pwd`, `cat`, `head`, `tail`, `wc`, `stat`, `grep`, and `rg`; `find` without
+`-delete`, `-exec`, or the other write flags; read subcommands of `git`; and pipelines
+whose every command passes. Output redirection, wrappers such as `bash -c`, `env`,
+`sudo`, and `xargs`, and commands whose word is a path are never read-only. A command
+whose operand is an absolute, home-relative, or parent-relative path (such as
+`cat /etc/passwd`, `ls ~`, or `grep x ../other/file`) still asks, matching the `read`
+tool. Runtime expansion and options that write, including git's abbreviated long
+options, also keep the ask.
+
+An explicit permission rule for the command always wins: a matching `ask` still asks,
+a matching `deny` still denies, and an `allow` keeps working. Configured rules for
+other resources of the same action do not disable the fast path for this one.
 
 ## Opt-in only
 

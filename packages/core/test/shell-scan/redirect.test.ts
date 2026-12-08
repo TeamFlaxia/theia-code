@@ -110,7 +110,7 @@ describe("Bash redirect resource oracle", () => {
     })
     expect(result.commands[2]).toMatchObject({ resource: "printf output", rawWords: ["printf", "output"] })
     const parsed = await Effect.runPromise(ShellParse.scan(source, "/bin/bash", "/workspace"))
-    expect(parsed.commands[1]).toEqual({ resource: 'git >"$(printf output)" status', save: "git *" })
+    expect(parsed.commands[1]).toEqual({ resource: 'git >"$(printf output)" status', save: "git *", readOnly: false })
     expect(Wildcard.match(parsed.commands[1]!.resource, parsed.commands[1]!.save)).toBe(true)
   })
 
@@ -122,8 +122,8 @@ describe("Bash redirect resource oracle", () => {
     expect(result.commands[1]?.rawWords).toEqual(["cat"])
     const parsed = await Effect.runPromise(ShellParse.scan(source, "/bin/bash", "/workspace"))
     expect(parsed.commands).toEqual([
-      { resource: "pwd", save: "pwd *" },
-      { resource: "cat\\\n >out", save: "cat *" },
+      { resource: "pwd", save: "pwd *", readOnly: true },
+      { resource: "cat\\\n >out", save: "cat *", readOnly: false },
     ])
   })
 
@@ -135,7 +135,11 @@ describe("Bash redirect resource oracle", () => {
       if (result.kind !== "scanned") throw new Error(result.reason)
       expect(result.commands[0]?.rawWords).toEqual(["cat"])
       const parsed = await Effect.runPromise(ShellParse.scan(source, "/bin/bash", "/workspace"))
-      expect(parsed.commands[0]).toEqual({ resource: source.includes(">out") ? "cat >out" : "cat", save: "cat *" })
+      expect(parsed.commands[0]).toEqual({
+        resource: source.includes(">out") ? "cat >out" : "cat",
+        save: "cat *",
+        readOnly: !source.includes(">out"),
+      })
       expect(parsed.commands.every((command) => Wildcard.match(command.resource, command.save))).toBe(true)
     },
   )
@@ -155,14 +159,14 @@ describe("Bash redirect resource oracle", () => {
     const source = "printf ok | FOO=bar >output git status 3>tail"
     const parsed = await Effect.runPromise(ShellParse.scan(source, "/bin/bash", "/workspace"))
     expect(parsed.commands).toEqual([
-      { resource: "printf ok", save: "printf *" },
-      { resource: "FOO=bar >output git status 3>tail", save: "git status *" },
+      { resource: "printf ok", save: "printf *", readOnly: true },
+      { resource: "FOO=bar >output git status 3>tail", save: "git status *", readOnly: false },
     ])
   })
 
   test("redirect before cd operand retains the target directory", async () => {
     const source = "pwd && cd >out /outside"
     const parsed = await Effect.runPromise(ShellParse.scan(source, "/bin/bash", "/workspace"))
-    expect(parsed).toEqual({ commands: [{ resource: "pwd", save: "pwd *" }], directories: ["/outside"] })
+    expect(parsed).toEqual({ commands: [{ resource: "pwd", save: "pwd *", readOnly: true }], directories: ["/outside"] })
   })
 })

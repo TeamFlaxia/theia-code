@@ -2881,6 +2881,7 @@ export type ConfigEntry =
           budget_guard?: boolean
           test_loop?: boolean
           prompt_spotlight?: boolean
+          shell_readonly?: boolean
           agent_workspaces?: boolean
           integration_review?: boolean
           video_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }

@@ -9,7 +9,11 @@ import { Effect, type JsonSchema } from "effect"
 import { it } from "../lib/effect"
 import { host } from "./host"
 
-function run(input: unknown, inputSchema: JsonSchema.JsonSchema) {
+function call(
+  input: unknown,
+  inputSchema: JsonSchema.JsonSchema,
+  options: { readonly info?: boolean; readonly status?: "completed" | "error" } = {},
+) {
   const tool = {
     id: "test",
     name: "test",
@@ -19,7 +23,7 @@ function run(input: unknown, inputSchema: JsonSchema.JsonSchema) {
   }
   const event: ToolHooks["execute.before"] = {
     tool: "test",
-    info: tool,
+    info: options.info === false ? undefined : tool,
     codemode: false,
     input,
     sessionID: Session.ID.make("ses_repair"),
@@ -27,9 +31,17 @@ function run(input: unknown, inputSchema: JsonSchema.JsonSchema) {
     messageID: SessionMessage.ID.make("msg_repair"),
     id: Tool.CallID.make("call_repair"),
   }
+  const settled: { after?: ToolHooks["execute.after"] } = {}
   const events: ToolHooks = {
     "execute.before": event,
-    "execute.after": { ...event, status: "error", error: new Tool.Error({ message: "unused" }) },
+    get "execute.after"(): ToolHooks["execute.after"] {
+      const after: ToolHooks["execute.after"] =
+        options.status === "completed"
+          ? { ...event, status: "completed", result: { content: [{ type: "text", text: "done" }] } }
+          : { ...event, status: "error", error: new Tool.Error({ message: "unused" }) }
+      settled.after = after
+      return after
+    },
   }
   const base = host()
   return ToolInputRepairPlugin.Plugin.effect(
@@ -40,7 +52,11 @@ function run(input: unknown, inputSchema: JsonSchema.JsonSchema) {
         hook: (name, callback) => callback(events[name]).pipe(Effect.orDie, Effect.as({ dispose: Effect.void })),
       },
     }),
-  ).pipe(Effect.as(event))
+  ).pipe(Effect.map(() => ({ event, after: settled.after })))
+}
+
+function run(input: unknown, inputSchema: JsonSchema.JsonSchema) {
+  return call(input, inputSchema).pipe(Effect.map(({ event }) => event))
 }
 
 const object = (properties: Record<string, unknown>, required?: string[]) => ({
@@ -452,6 +468,73 @@ describe("tool input repair plugin", () => {
       expect(event.input).toBe(input)
       expect((yield* run(input, { properties: { numeric: { type: "integer" } } })).input).toBe(input)
       expect((yield* run(input, { allOf: [object({ numeric: { type: "integer" } })] })).input).toBe(input)
+    }),
+  )
+
+  it.effect("renames another harness's argument names before validation and says so", () =>
+    Effect.gen(function* () {
+      const input = { old_string: "before", new_string: "after", file_path: "a.ts" }
+      const { event, after } = yield* call(
+        input,
+        object({ path: { type: "string" }, oldString: { type: "string" }, newString: { type: "string" } }),
+        { info: false, status: "completed" },
+      )
+
+      expect(event.input).toEqual({ path: "a.ts", oldString: "before", newString: "after" })
+      expect(input).toEqual({ old_string: "before", new_string: "after", file_path: "a.ts" })
+      expect(event.input).not.toBe(input)
+      const first =
+        after === undefined || after.status !== "completed" || !Array.isArray(after.result.content)
+          ? undefined
+          : after.result.content[0]
+      expect(first).toEqual({
+        type: "text",
+        text: '<tool-repair>\nRenamed old_string → oldString. Use oldString next time.\nRenamed new_string → newString. Use newString next time.\nRenamed file_path → path. Use path next time.\n</tool-repair>',
+      })
+    }),
+  )
+
+  it.effect("does not note canonical argument names", () =>
+    Effect.gen(function* () {
+      const input = { path: "a.ts", oldString: "before", newString: "after" }
+      const { event, after } = yield* call(
+        input,
+        object({ path: { type: "string" }, oldString: { type: "string" }, newString: { type: "string" } }),
+        { info: false, status: "completed" },
+      )
+
+      expect(event.input).toEqual(input)
+      expect(after?.status).toBe("completed")
+      if (after?.status !== "completed") return
+      expect(after.result.content).toEqual([{ type: "text", text: "done" }])
+    }),
+  )
+
+  it.effect("keeps the canonical value when both an alias and its canonical name are present", () =>
+    Effect.gen(function* () {
+      const input = { path: "a.ts", oldString: "canonical", old_string: "alias", newString: "after" }
+      const { event } = yield* call(
+        input,
+        object({ path: { type: "string" }, oldString: { type: "string" }, newString: { type: "string" } }),
+        { info: false, status: "completed" },
+      )
+
+      expect(event.input).toMatchObject({ oldString: "canonical" })
+      expect(input.oldString).toBe("canonical")
+    }),
+  )
+
+  it.effect("does not mutate the caller's input when renaming", () =>
+    Effect.gen(function* () {
+      const input = { file_path: "a.ts", old_text: "before", new_text: "after" }
+      const { event } = yield* call(
+        input,
+        object({ path: { type: "string" }, oldString: { type: "string" }, newString: { type: "string" } }),
+        { info: false, status: "completed" },
+      )
+
+      expect(event.input).toEqual({ path: "a.ts", oldString: "before", newString: "after" })
+      expect(input).toEqual({ file_path: "a.ts", old_text: "before", new_text: "after" })
     }),
   )
 })

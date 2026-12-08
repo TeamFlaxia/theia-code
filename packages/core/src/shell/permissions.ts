@@ -44,6 +44,8 @@ export const requests = Effect.fnUntraced(function* <E>(
     ]
   }
   const parsed = scanned.success
+  const readOnly =
+    parsed.commands.length > 0 && parsed.commands.every((command) => command.readOnly)
   // Directory arguments are relative to the command's working directory on the same machine.
   const directories = yield* Effect.forEach(parsed.directories, (directory) =>
     access.resolve({ path: directory, base: input.target, kind: "directory" }),
@@ -55,6 +57,8 @@ export const requests = Effect.fnUntraced(function* <E>(
           action: "shell",
           resources: parsed.commands.length > 0 ? parsed.commands.map((command) => command.resource) : [input.command],
           save: parsed.commands.map((command) => command.save),
+          // The permission check may skip its default ask only when every command is proven read-only.
+          ...(readOnly ? { readOnly: true } : {}),
         }
       : undefined
   return [external, command].flatMap((request) =>
