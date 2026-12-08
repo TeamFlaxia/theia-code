@@ -18406,6 +18406,114 @@
         }
       }
     },
+    "/api/experimental/rewind": {
+      "post": {
+        "tags": ["rewind"],
+        "operationId": "experimental.rewind.run",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SessionRewind.Output"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Experimental: may change without compatibility guarantees. Rewind a session to a chosen message. Scope `files` restores the files changed after it and keeps the conversation, `conversation` deletes the messages from it onward and keeps the files, and `both` restores the files before deleting the messages.",
+        "summary": "Rewind a session to a message",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionRewind.Input"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/experimental/flag": {
       "get": {
         "tags": ["flag"],
@@ -20729,6 +20837,9 @@
                 "type": "boolean"
               },
               "diagnostics": {
+                "type": "boolean"
+              },
+              "session_rewind": {
                 "type": "boolean"
               },
               "video_generate": {
@@ -28980,6 +29091,42 @@
         "required": ["_tag", "sessionID", "message"],
         "additionalProperties": false
       },
+      "SessionRewind.Input": {
+        "type": "object",
+        "properties": {
+          "sessionID": {
+            "$ref": "#/components/schemas/Session.ID"
+          },
+          "messageID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/SessionRewind.Scope"
+          }
+        },
+        "required": ["sessionID", "messageID", "scope"],
+        "additionalProperties": false
+      },
+      "SessionRewind.Output": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/SessionRewind.Scope"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelativePath"
+            }
+          }
+        },
+        "required": ["scope", "paths"],
+        "additionalProperties": false
+      },
+      "SessionRewind.Scope": {
+        "type": "string",
+        "enum": ["files", "conversation", "both"]
+      },
       "SessionSearch.Match": {
         "type": "object",
         "properties": {
@@ -35955,6 +36102,10 @@
     {
       "name": "checkpoint",
       "description": "Experimental named checkpoint routes over the snapshot layer."
+    },
+    {
+      "name": "rewind",
+      "description": "Experimental scoped rewind routes over the session and snapshot layers."
     },
     {
       "name": "flag",

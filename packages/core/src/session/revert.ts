@@ -80,6 +80,48 @@ export const commit = Effect.fn("SessionRevert.commit")(function* (bus: Bus.Inte
   })
 })
 
+export type Scope = "files" | "conversation" | "both"
+
+/** Restore the files changed after a message without touching the conversation or its revert state. */
+export const restoreFiles = Effect.fn("SessionRevert.restoreFiles")(function* (input: {
+  session: SessionSchema.Info
+  messageID: SessionMessage.ID
+}) {
+  const instances = yield* Instance.Service
+  const database = yield* Database.Service
+
+  return yield* Effect.gen(function* () {
+    const snapshot = yield* Snapshot.Service
+    const files = yield* plan(database.db, { sessionID: input.session.id, messageID: input.messageID })
+    if (files.size) yield* snapshot.restore({ files })
+    return Array.from(files.keys())
+  }).pipe(instances.provide(input.session))
+})
+
+export const rewind = Effect.fn("SessionRevert.rewind")(function* (input: {
+  session: SessionSchema.Info
+  messageID: SessionMessage.ID
+  scope: Scope
+}) {
+  if (input.scope === "files") return { scope: input.scope, paths: yield* restoreFiles(input) }
+
+  const bus = yield* Bus.Service
+  // Files are restored before the durable commit that deletes messages, so a failed restore leaves the conversation intact.
+  const staged = yield* stage({
+    session: input.session,
+    messageID: input.messageID,
+    files: input.scope === "both",
+  })
+  yield* commit(bus, { ...input.session, revert: staged })
+  return {
+    scope: input.scope,
+    paths:
+      input.scope === "both"
+        ? (staged.files?.map((file) => RelativePath.make(file.file)) ?? [])
+        : [],
+  }
+})
+
 const plan = Effect.fn("SessionRevert.plan")(function* (db: Database.Interface["db"], input: BoundaryInput) {
   const boundary = yield* db
     .select({ seq: SessionMessageTable.seq })

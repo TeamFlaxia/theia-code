@@ -89,6 +89,7 @@ const it = testEffect(
             stage: () => Effect.die(new Error("unused")),
             clear: () => Effect.die(new Error("unused")),
             commit: () => Effect.die(new Error("unused")),
+            rewind: () => Effect.die(new Error("unused")),
           },
         }),
       ),

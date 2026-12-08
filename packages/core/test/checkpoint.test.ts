@@ -265,6 +265,62 @@ describe("Checkpoint", () => {
     ),
   )
 
+  it.live("verifies the restored paths against the checkpoint before returning", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const project = path.join(tmp.path, "project")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(project)
+          await fs.writeFile(path.join(project, "tracked.txt"), "one\n")
+          await fs.writeFile(path.join(project, "removed.txt"), "gone\n")
+          await initGit(project)
+        })
+        const layer = yield* checkpointLayer(tmp.path, project)
+
+        yield* Effect.gen(function* () {
+          const checkpoint = yield* Checkpoint.Service
+          const location = yield* Location.Service
+          const database = yield* Database.Service
+          yield* upsertProject(database.db, {
+            id: location.project.id,
+            canonical: AbsolutePath.make(project),
+          })
+
+          const base = yield* checkpoint.create({ name: "base" })
+          yield* Effect.promise(async () => {
+            await fs.writeFile(path.join(project, "tracked.txt"), "two\n")
+            await fs.rm(path.join(project, "removed.txt"))
+          })
+
+          const restored = yield* checkpoint.restore({
+            id: base.id,
+            paths: [RelativePath.make("tracked.txt"), RelativePath.make("removed.txt")],
+          })
+
+          // Verification passed: the working tree matches the checkpoint for both an updated and a removed path.
+          expect(yield* Effect.promise(() => fs.readFile(path.join(project, "tracked.txt"), "utf8"))).toBe(
+            "one\n",
+          )
+          expect(yield* Effect.promise(() => fs.readFile(path.join(project, "removed.txt"), "utf8"))).toBe(
+            "gone\n",
+          )
+          expect(restored.preRestore.name).toBe("pre-restore of base")
+          expect(restored.preRestore.startTree).toBeDefined()
+          expect((yield* checkpoint.list()).map((item) => item.id)).toContain(restored.preRestore.id)
+
+          // The pre-restore checkpoint still holds the state from just before this restore.
+          yield* checkpoint.restore({
+            id: restored.preRestore.id,
+            paths: [RelativePath.make("tracked.txt")],
+          })
+          expect(yield* Effect.promise(() => fs.readFile(path.join(project, "tracked.txt"), "utf8"))).toBe(
+            "two\n",
+          )
+        }).pipe(Effect.provide(layer))
+      }),
+    ),
+  )
+
 })
 
 function checkpointLayer(data: string, directory: string) {

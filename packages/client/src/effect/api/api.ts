@@ -3193,6 +3193,24 @@ export interface ExperimentalCheckpointApi<E = never> {
   readonly restore: ExperimentalCheckpointRestoreOperation<E>
 }
 
+export type ExperimentalServerRewindRunInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly sessionID: Session.ID
+  readonly messageID: SessionMessage.ID
+  readonly scope: "files" | "conversation" | "both"
+}
+export type ExperimentalServerRewindRunOutput = {
+  readonly location: Location.PublicRef
+  readonly data: { readonly scope: "files" | "conversation" | "both"; readonly paths: ReadonlyArray<RelativePath> }
+}
+export type ExperimentalServerRewindRunOperation<E = never> = (
+  input: ExperimentalServerRewindRunInput,
+) => Effect.Effect<ExperimentalServerRewindRunOutput, E>
+
+export interface ExperimentalServerRewindApi<E = never> {
+  readonly run: ExperimentalServerRewindRunOperation<E>
+}
+
 export type ExperimentalFlagGetInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 export type ExperimentalFlagGetOutput = {
   readonly location: Location.PublicRef
@@ -3517,6 +3535,7 @@ export interface AppApi<E = never> {
     readonly migration: ExperimentalMigrationApi<E>
     readonly usage: ExperimentalUsageApi<E>
     readonly checkpoint: ExperimentalCheckpointApi<E>
+    readonly "server.rewind": ExperimentalServerRewindApi<E>
     readonly flag: ExperimentalFlagApi<E>
     readonly config: ExperimentalConfigApi<E>
   }

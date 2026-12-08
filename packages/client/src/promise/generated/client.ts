@@ -377,6 +377,8 @@ import type {
   ExperimentalCheckpointDiffOutput,
   ExperimentalCheckpointRestoreInput,
   ExperimentalCheckpointRestoreOutput,
+  ExperimentalServerRewindRunInput,
+  ExperimentalServerRewindRunOutput,
   ExperimentalFlagGetInput,
   ExperimentalFlagGetOutput,
   ExperimentalFlagListInput,
@@ -2220,6 +2222,21 @@ export function make(options: ClientOptions) {
               path: `/api/experimental/checkpoint/restore`,
               query: { location: input["location"] },
               body: { id: input["id"], paths: input["paths"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+      },
+      "server.rewind": {
+        run: (input: ExperimentalServerRewindRunInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalServerRewindRunOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/rewind`,
+              query: { location: input["location"] },
+              body: { sessionID: input["sessionID"], messageID: input["messageID"], scope: input["scope"] },
               successStatus: 200,
               declaredStatuses: [400, 401, 404, 503],
               empty: false,

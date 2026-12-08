@@ -373,6 +373,8 @@ import type {
   ExperimentalCheckpointDiffOutput,
   ExperimentalCheckpointRestoreInput,
   ExperimentalCheckpointRestoreOutput,
+  ExperimentalServerRewindRunInput,
+  ExperimentalServerRewindRunOutput,
   ExperimentalFlagGetInput,
   ExperimentalFlagGetOutput,
   ExperimentalFlagListInput,
@@ -2327,6 +2329,19 @@ const adaptGroupExperimentalCheckpoint = (raw: RawClient["server.checkpoint"]) =
   restore: EndpointExperimentalCheckpointRestore(raw),
 })
 
+const EndpointExperimentalServerRewindRun =
+  (raw: RawClient["server.rewind"]) => (input: ExperimentalServerRewindRunInput) =>
+    preserveEffect<ExperimentalServerRewindRunOutput>()(
+      raw["rewind.run"]({
+        query: { location: input["location"] },
+        payload: { sessionID: input["sessionID"], messageID: input["messageID"], scope: input["scope"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const adaptGroupExperimentalServerRewind = (raw: RawClient["server.rewind"]) => ({
+  run: EndpointExperimentalServerRewindRun(raw),
+})
+
 const EndpointExperimentalFlagGet = (raw: RawClient["server.flag"]) => (input?: ExperimentalFlagGetInput) =>
   preserveEffect<ExperimentalFlagGetOutput>()(
     raw["experimental.flag.get"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
@@ -2385,6 +2400,7 @@ const adaptClient = (raw: RawClient) => {
       migration: adaptGroupExperimentalMigration(raw["server.migration"]),
       usage: adaptGroupExperimentalUsage(raw["server.usage"]),
       checkpoint: adaptGroupExperimentalCheckpoint(raw["server.checkpoint"]),
+      "server.rewind": adaptGroupExperimentalServerRewind(raw["server.rewind"]),
       flag: adaptGroupExperimentalFlag(raw["server.flag"]),
       config: adaptGroupExperimentalConfig(raw["server.config"]),
     },

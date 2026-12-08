@@ -1483,6 +1483,8 @@ const ja: Record<string, string> = {
     "読み取り専用のレビューツールを追加します。各ワークスペース子の変更を要約し、複数の worktree で触られたファイルをマージ競合の候補として示します。マージはユーザーに委ねます。local や dev を含むすべてのビルドで既定はオフです。OPENCODE_FLAGS=integration_review または experimental.integration_review: true で有効化します。",
   "Enable the diagnostics tool, which runs the nearest package's typecheck script and returns only the diagnostics that mention the given files, so the model can self-correct instead of waiting for errors to be pasted. Off by default in releases.":
     "diagnostics ツールを有効にします。最も近いパッケージの typecheck スクリプトを実行し、指定したファイルに関する診断のみを返すため、モデルはエラーの貼り付けを待たずに自己修正できます。リリースビルドでは既定でオフです。",
+  "Enable the experimental rewind route, which restores the files changed after a chosen message, drops the messages from it onward, or both.":
+    "実験的な rewind ルートを有効にします。指定したメッセージ以降に変更されたファイルを復元するか、そのメッセージ以降のメッセージを削除するか、その両方を行います。",
 }
 
 const Context = createContext<TuiI18n>({

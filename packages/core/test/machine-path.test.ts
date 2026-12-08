@@ -108,6 +108,7 @@ const revert: Session.Interface["revert"] = {
   stage: () => Effect.die("unused"),
   clear: () => Effect.die("unused"),
   commit: () => Effect.die("unused"),
+  rewind: () => Effect.die("unused"),
 }
 
 interface Fixture {
