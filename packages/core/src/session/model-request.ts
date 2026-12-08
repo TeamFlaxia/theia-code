@@ -14,7 +14,7 @@ import {
   Message,
   SystemPart,
   ToolMessage,
-  type ToolResultPart,
+  ToolResultPart,
   UserMessage,
   TextPart,
 } from "@opencode/ai/effect"
@@ -40,6 +40,7 @@ import { Permission } from "../permission.js"
 import { PluginHooks } from "../plugin/hooks.js"
 import { QuestionTool } from "../tool/plugin/question.js"
 import { Tool } from "../tool.js"
+import { Token } from "../util/token.js"
 import { SessionAffinity } from "./affinity.js"
 import { SessionModelTransport } from "./model-transport.js"
 import { SessionRunnerModel } from "./runner/model.js"
@@ -64,6 +65,16 @@ const ESTIMATE_ERROR = 0.15
 const WINDOW_HEADROOM = 0.01
 // Never ask for less; only reachable with automatic compaction off, since it keeps the window from filling this far.
 const OUTPUT_TOKEN_MIN = 1_024
+// Newest tool results kept once the prompt fills half the model window.
+const TRIM_KEEP_1 = 20
+// Newest tool results kept once the prompt fills four fifths of the model window.
+const TRIM_KEEP_2 = 10
+// Prompt fill, as a share of the window, where old tool results start being replaced.
+const TRIM_THRESHOLD_1 = 0.5
+// Prompt fill, as a share of the window, where fewer tool results are kept.
+const TRIM_THRESHOLD_2 = 0.8
+const TOOL_RESULT_REMOVED =
+  "[An earlier tool result was removed to reduce the request size and is no longer visible. Re-run the tool if you need it again.]"
 
 /** Tool errors, plus the user declining a permission or dismissing a question. */
 export type ExecuteError = Tool.Error | Permission.DeclinedError | QuestionTool.CancelledError
@@ -91,6 +102,8 @@ export interface Input {
   readonly webSocket?: "session"
   /** Prompt size, measured by the provider or estimated. The default output limit leaves room for it. */
   readonly inputTokens?: { readonly measured: number; readonly estimated: number }
+  /** Replace old tool results with a notice once the prompt fills the window. Request-only, never stored. */
+  readonly trim?: boolean
 }
 
 /** The default output limit: the catalog limit, fitted to the room the prompt leaves in the context window. */
@@ -102,6 +115,64 @@ export const outputLimit = (limit: Model.Info["limit"], inputTokens?: Input["inp
     inputTokens.measured -
     Math.ceil(inputTokens.estimated * (1 + ESTIMATE_ERROR))
   return Math.min(requested, Math.max(OUTPUT_TOKEN_MIN, room))
+}
+
+// Mirrors SessionCompaction's input window, so a prompt trims against the same budget summarization measures.
+const inputWindow = (limit: Model.Info["limit"]) =>
+  limit.input && limit.context ? Math.min(limit.input, limit.context) : limit.input || limit.context
+
+/** Newest tool results to keep at the prompt's current fill; `undefined` keeps every result. */
+export const trimKeep = (limit: Model.Info["limit"], fill: number) => {
+  const window = inputWindow(limit)
+  if (window <= 0) return
+  if (fill >= window * TRIM_THRESHOLD_2) return TRIM_KEEP_2
+  if (fill >= window * TRIM_THRESHOLD_1) return TRIM_KEEP_1
+}
+
+// Deliberately mirrors SessionCompaction's estimator, minus system and tool schemas, so the trim triggers slightly
+// later rather than earlier.
+const estimatePart = (part: ContentPart) => {
+  if (part.type === "text" || part.type === "reasoning") return Token.estimate(part.text)
+  if (part.type === "tool-call") return Token.estimate(JSON.stringify(part.input) ?? "")
+  if (part.type !== "tool-result") return 0
+  if (part.result.type === "content")
+    return part.result.value.reduce(
+      (sum, content) => sum + (content.type === "text" ? Token.estimate(content.text) : 0),
+      0,
+    )
+  const value = part.result.value
+  return Token.estimate(typeof value === "string" ? value : (JSON.stringify(value) ?? ""))
+}
+
+const estimateMessages = (messages: LLMRequest["messages"]) =>
+  messages.reduce((sum, message) => sum + message.content.reduce((parts, part) => parts + estimatePart(part), 0), 0)
+
+/**
+ * Replaces the content of every tool result older than the newest `keep` with a notice, except results from the
+ * newest step, which the model is about to reason over. Messages stay in place, so call/result pairing and message
+ * indices survive; the model still sees a result for every call.
+ */
+export const trimToolResults = (messages: LLMRequest["messages"], keep: number): LLMRequest["messages"] => {
+  const indices = messages.flatMap((message, index) => (message.role === "tool" ? [index] : []))
+  // The last assistant message with a tool call opens the step in progress; everything from there on is kept.
+  const newestStep = messages.findLastIndex(
+    (message) => message.role === "assistant" && message.content.some((part) => part.type === "tool-call"),
+  )
+  const cut = new Set(
+    indices
+      .slice(0, Math.max(0, indices.length - keep))
+      .filter((index) => newestStep < 0 || index < newestStep),
+  )
+  if (cut.size === 0) return messages
+  return messages.map((message, index) => {
+    if (message.role !== "tool" || !cut.has(index)) return message
+    return new ToolMessage({
+      ...message,
+      content: message.content.map((part) =>
+        ToolResultPart.make({ ...part, result: TOOL_RESULT_REMOVED, resultType: "text" }),
+      ),
+    })
+  })
 }
 
 export const baseTranscript = (input: {
@@ -319,6 +390,17 @@ export const layer = Layer.effect(
       const generation = Object.fromEntries(entries.filter(([k]) => GENERATION_KEYS.has(k))) as GenerationOptionsFields
       const providerOptions = Object.fromEntries(entries.filter(([k]) => !GENERATION_KEYS.has(k)))
       const affinity = SessionAffinity.get(session)
+      // Estimate the untrimmed request, so the decision does not depend on the trimmed size it produces.
+      const fill = estimateMessages(shaped.messages)
+      const keep = input.trim === true ? trimKeep(model.limit, fill) : undefined
+      // Strip the stored metadata hooks could read, so it never reaches the provider.
+      const stripped = shaped.messages.map((message) => {
+        const { metadata, ...rest } = message
+        return metadata === undefined ? message : Message.make(rest)
+      })
+      // Trim old tool results before bounding images, so the media scan sees less data. The trim is request-only:
+      // stored history keeps every result.
+      const messages = keep === undefined ? stripped : trimToolResults(stripped, keep)
       const base = ai.request({
         model: model.model,
         http: {
@@ -338,17 +420,7 @@ export const layer = Layer.effect(
         affinity: /^ses_[0-9a-f]{64}$/.test(affinity) ? affinity.slice(4) : affinity,
         cache: model.cache?.ttl === undefined ? undefined : { ttl: model.cache.ttl },
         system: shaped.system,
-        // Strip the stored metadata hooks could read, so it never reaches the provider.
-        messages: boundImages(
-          unsupportedParts(
-            shaped.messages.map((message) => {
-              const { metadata, ...rest } = message
-              return metadata === undefined ? message : Message.make(rest)
-            }),
-            model.capabilities,
-            model.model.provider,
-          ),
-        ),
+        messages: boundImages(unsupportedParts(messages, model.capabilities, model.model.provider)),
         tools: Array.from(hooked, ([name, t]) => ({ ...t, name })),
         toolChoice: input.toolChoice,
         ...generation,
