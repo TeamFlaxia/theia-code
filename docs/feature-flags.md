@@ -60,6 +60,7 @@ environment list wins over `all`, as in `all,-media_blob`.
 | `shell_readonly`     | local/dev                | Skip the default permission ask for a shell command the portable scanner proves read-only. Explicit allow, ask, and deny rules for the command still win.                                                      |
 | `agent_workspaces`   | opt-in only              | Let the subagent tool run a child in its own worktree (a jj workspace for jj repos, a git worktree otherwise), reporting back the worktree, bookmark and diff. Off in every build until enabled explicitly.     |
 | `integration_review` | opt-in only              | Add a read-only review tool that summarizes each workspace child's changes, flags files touched in more than one worktree as merge-conflict candidates, and leaves merging to the user. Off in every build until enabled explicitly. |
+| `diagnostics`        | local/dev                | Run the nearest package's typecheck script with the `diagnostics` tool and return only the diagnostics that mention the given files, so the model can self-correct.                                              |
 
 ## Shell read-only fast path
 

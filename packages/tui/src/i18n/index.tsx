@@ -1479,6 +1479,8 @@ const ja: Record<string, string> = {
     "subagent ツールが子を専用の worktree（リポジトリが jj なら jj ワークスペース、それ以外は git worktree）で実行し、worktree・ブックマーク・diff を報告できるようにします。local や dev を含むすべてのビルドで既定はオフです。OPENCODE_FLAGS=agent_workspaces または experimental.agent_workspaces: true で有効化します。",
   "Add a read-only review tool that summarizes each workspace child's changes, flags files touched in more than one worktree as merge-conflict candidates, and leaves merging to the user. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=integration_review or experimental.integration_review: true.":
     "読み取り専用のレビューツールを追加します。各ワークスペース子の変更を要約し、複数の worktree で触られたファイルをマージ競合の候補として示します。マージはユーザーに委ねます。local や dev を含むすべてのビルドで既定はオフです。OPENCODE_FLAGS=integration_review または experimental.integration_review: true で有効化します。",
+  "Enable the diagnostics tool, which runs the nearest package's typecheck script and returns only the diagnostics that mention the given files, so the model can self-correct instead of waiting for errors to be pasted. Off by default in releases.":
+    "diagnostics ツールを有効にします。最も近いパッケージの typecheck スクリプトを実行し、指定したファイルに関する診断のみを返すため、モデルはエラーの貼り付けを待たずに自己修正できます。リリースビルドでは既定でオフです。",
 }
 
 const Context = createContext<TuiI18n>({
