@@ -150,6 +150,7 @@ live 検証(2026-12-04、HEAD を `serve` で起動): フラグ API は `full_co
 9. `Worktree.adopt` の改修 — #5 は additive な pin テーブルで解決する。
 10. jj リポジトリへの git worktree 適用 / デフォルトでの子 worktree 分離 / サーバ側 durable scheduler / レビューなし自動マージ — #5 の設計判断として確定済み。
 11. binary rename / telemetry 置換 — 非目標。
+12. 役割別モデル指定（compaction / title / subagent ごとに別モデルを config で選ぶ機能） — 内部の `resolveModel(..., { kind })` は残すが、ユーザー設定としては公開しない。**恒久決定（2026-12-08）**。理由は `docs/README.md` の非目標に記す。
 
 ## 6. リスク管理
 
