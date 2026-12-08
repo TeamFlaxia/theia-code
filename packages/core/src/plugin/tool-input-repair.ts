@@ -18,6 +18,7 @@ import { definition, normalizeContent } from "../tool/runtime.js"
 // - Positional tuple: { pair: ["2", "false"] } -> { pair: [2, false] }
 // - Typed dictionary: { counts: { first: "2" } } -> { counts: { first: 2 } }
 // - Nested fields and local references: { items: [{ count: "2" }] } -> { items: [{ count: 2 }] }
+// - Argument names from other harnesses: { old_string: "a" } -> { oldString: "a" }
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
 const maxDepth = 6
@@ -28,6 +29,38 @@ const aliases = new Map([
   ["Bash", "shell"],
 ])
 
+// Argument names other harnesses use, renamed only when the canonical property is declared and absent.
+const argumentAliases: ReadonlyArray<readonly [string, string]> = [
+  ["old_string", "oldString"],
+  ["old_text", "oldString"],
+  ["oldValue", "oldString"],
+  ["old_content", "oldString"],
+  ["new_string", "newString"],
+  ["new_text", "newString"],
+  ["newValue", "newString"],
+  ["new_content", "newString"],
+  ["file_path", "path"],
+  ["filePath", "path"],
+  ["absolute_path", "path"],
+  ["absolutePath", "path"],
+  ["dir_path", "path"],
+  ["directory_path", "path"],
+  ["cmd", "command"],
+  ["command_line", "command"],
+  ["query", "pattern"],
+  ["regex", "pattern"],
+  ["include", "glob"],
+  ["includes", "include"],
+  ["num_lines", "limit"],
+  ["line_count", "limit"],
+  ["line_offset", "offset"],
+  ["start_line", "offset"],
+  ["file_text", "content"],
+  ["timeout_ms", "timeout"],
+  ["timeoutMs", "timeout"],
+  ["replace_all", "replaceAll"],
+]
+
 export const Plugin = define({
   id: "opencode.tool.input.repair",
   effect: (ctx) =>
@@ -36,7 +69,13 @@ export const Plugin = define({
       // call's own copy of its input, which execute.after receives, so a call that never runs leaves nothing behind.
       const notes = new WeakMap<
         object,
-        { readonly called: string; readonly tool: string; readonly expression: string; readonly aliased: boolean }
+        {
+          readonly called: string
+          readonly tool: string
+          readonly expression: string
+          readonly aliased: boolean
+          readonly renamed: ReadonlyArray<readonly [string, string]>
+        }
       >()
       yield* ctx.tool.hook("execute.before", (event) =>
         Effect.gen(function* () {
@@ -54,7 +93,9 @@ export const Plugin = define({
           const called = event.tool
           if (aliased) event.tool = aliased.id
           const schema = definition(tool, event.codemode).inputSchema
-          if (schema.type === "object") event.input = repair(event.input, schema, schema, 0)
+          const renaming =
+            schema.type === "object" ? renameArguments(event.input, schema) : { input: event.input, renamed: [] }
+          if (schema.type === "object") event.input = repair(renaming.input, schema, schema, 0)
           if (!target || !isRecord(event.input)) return
           const input = { ...event.input }
           event.input = input
@@ -63,6 +104,7 @@ export const Plugin = define({
             tool: target.id,
             expression: toolExpression(CodeModeTool.qualifiedName(target)),
             aliased: aliased !== undefined,
+            renamed: renaming.renamed,
           })
         }),
       )
@@ -71,15 +113,19 @@ export const Plugin = define({
           const call = isRecord(event.input) ? notes.get(event.input) : undefined
           if (call === undefined) return
           const inProgram = event.codemode
-          if (!inProgram && !call.aliased) return
-          const note = `<tool-repair>\n${
-            !inProgram
+          const toolLine = inProgram
+            ? call.aliased
+              ? `There is no "${call.called}" tool, so this ran inside execute as ${call.expression}(input). Call it there next time.`
+              : `${call.called} is a Code Mode tool, so this ran inside execute as ${call.expression}(input). Call it there next time.`
+            : call.aliased
               ? `There is no "${call.called}" tool, so this ran as "${call.tool}". Call "${call.tool}" next time.`
-              : call.aliased
-                ? `There is no "${call.called}" tool, so this ran inside execute as ${call.expression}(input). Call it there next time.`
-                : `${call.called} is a Code Mode tool, so this ran inside execute as ${call.expression}(input). Call it there next time.`
-          }\n</tool-repair>`
+              : undefined
+          if (toolLine === undefined && call.renamed.length === 0) return
           // First, so it survives when a long result is cut at the tool output limit.
+          const note = `<tool-repair>\n${[
+            ...(toolLine === undefined ? [] : [toolLine]),
+            ...call.renamed.map(([alias, canonical]) => `Renamed ${alias} → ${canonical}. Use ${canonical} next time.`),
+          ].join("\n")}\n</tool-repair>`
           if (event.status === "error") {
             event.error = new ToolFailure({
               message: `${note}\n\n${event.error.message}`,
@@ -145,6 +191,29 @@ function repair(value: unknown, schema: JsonSchema.JsonSchema, root: JsonSchema.
   if (schema.type === "object") return repairObject(value, schema, root, depth)
   if (schema.type === "array") return repairArray(value, schema, root, depth)
   return value
+}
+
+function renameArguments(
+  value: unknown,
+  schema: JsonSchema.JsonSchema,
+): { readonly input: unknown; readonly renamed: ReadonlyArray<readonly [string, string]> } {
+  const properties = Predicate.isObject(schema.properties) ? schema.properties : undefined
+  if (!isRecord(value) || properties === undefined) return { input: value, renamed: [] }
+
+  const renamed: Array<readonly [string, string]> = []
+  const input = argumentAliases.reduce<Record<string, unknown>>((result, [alias, canonical]) => {
+    if (
+      !Object.hasOwn(properties, canonical) ||
+      Object.hasOwn(result, canonical) ||
+      !Object.hasOwn(result, alias)
+    )
+      return result
+    renamed.push([alias, canonical])
+    const { [alias]: moved, ...rest } = result
+    return { ...rest, [canonical]: moved }
+  }, value)
+
+  return { input, renamed }
 }
 
 function repairObject(
