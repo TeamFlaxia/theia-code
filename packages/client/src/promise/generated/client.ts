@@ -2238,7 +2238,7 @@ export function make(options: ClientOptions) {
               query: { location: input["location"] },
               body: { sessionID: input["sessionID"], messageID: input["messageID"], scope: input["scope"] },
               successStatus: 200,
-              declaredStatuses: [400, 401, 404, 503],
+              declaredStatuses: [400, 401, 404, 409, 500, 503],
               empty: false,
             },
             requestOptions,

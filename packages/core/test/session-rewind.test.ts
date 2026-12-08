@@ -23,7 +23,7 @@ import { Snapshot } from "@opencode/core/snapshot"
 import { Money } from "@opencode/schema/money"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
-import { eq } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
@@ -81,10 +81,41 @@ describe("Session.rewind", () => {
         })
 
         expect(result).toEqual({ scope: "conversation", paths: [] })
-        expect(yield* messageCount(fixture.sessionID)).toBe(0)
+        // The message before the boundary survives; only the boundary and everything after it is removed.
+        expect(yield* messageCount(fixture.sessionID)).toBe(1)
+        expect(yield* messageExists(fixture.sessionID, fixture.earlierMessageID)).toBe(true)
         expect(yield* Effect.promise(() => Bun.file(path.join(fixture.directory, "tracked.txt")).text())).toBe(
           "after\n",
         )
+        expect((yield* session.get(fixture.sessionID)).revert).toBeUndefined()
+      }),
+    { timeout: 15_000 },
+  )
+
+  it.live(
+    "scope conversation keeps files edited after a revert was staged",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* prepare()
+        const session = yield* Session.Service
+
+        // Staging restores tracked.txt to its pre-change content and records the restore tree.
+        yield* session.revert.stage({ sessionID: fixture.sessionID, messageID: fixture.messageID, files: true })
+        // The user keeps editing after staging; rewinding only the conversation must not undo that edit.
+        yield* Effect.promise(() => Bun.write(path.join(fixture.directory, "tracked.txt"), "edited\n"))
+
+        const result = yield* session.revert.rewind({
+          sessionID: fixture.sessionID,
+          messageID: fixture.messageID,
+          scope: "conversation",
+        })
+
+        expect(result).toEqual({ scope: "conversation", paths: [] })
+        expect(yield* Effect.promise(() => Bun.file(path.join(fixture.directory, "tracked.txt")).text())).toBe(
+          "edited\n",
+        )
+        expect(yield* messageCount(fixture.sessionID)).toBe(1)
+        expect(yield* messageExists(fixture.sessionID, fixture.earlierMessageID)).toBe(true)
         expect((yield* session.get(fixture.sessionID)).revert).toBeUndefined()
       }),
     { timeout: 15_000 },
@@ -104,7 +135,8 @@ describe("Session.rewind", () => {
         })
 
         expect(result).toEqual({ scope: "both", paths: [fixture.tracked] })
-        expect(yield* messageCount(fixture.sessionID)).toBe(0)
+        expect(yield* messageCount(fixture.sessionID)).toBe(1)
+        expect(yield* messageExists(fixture.sessionID, fixture.earlierMessageID)).toBe(true)
         expect(yield* Effect.promise(() => Bun.file(path.join(fixture.directory, "tracked.txt")).text())).toBe(
           "before\n",
         )
@@ -118,6 +150,7 @@ type Prepared = {
   readonly directory: string
   readonly sessionID: Session.ID
   readonly messageID: SessionMessage.ID
+  readonly earlierMessageID: SessionMessage.ID
   readonly tracked: RelativePath
 }
 
@@ -145,6 +178,9 @@ const prepare = (): Effect.Effect<
     const database = yield* Database.Service
     const bus = yield* Bus.Service
     const created = yield* session.create({ location: { directory: AbsolutePath.make(directory) } })
+    // A message before the boundary so over-deletion is detectable, not just "everything is gone".
+    const earlier = yield* session.prompt({ sessionID: created.id, text: "Earlier message", resume: false })
+    yield* SessionInbox.promote(database.db, bus, created.id, "steer")
     const prompt = yield* session.prompt({ sessionID: created.id, text: "Change the file", resume: false })
     yield* SessionInbox.promote(database.db, bus, created.id, "steer")
 
@@ -177,7 +213,25 @@ const prepare = (): Effect.Effect<
       })
     }).pipe(Effect.provide(LocationServiceMap.Service.get(created.location)))
 
-    return { directory, sessionID: created.id, messageID: prompt.id, tracked: RelativePath.make("tracked.txt") }
+    return {
+      directory,
+      sessionID: created.id,
+      messageID: prompt.id,
+      earlierMessageID: earlier.id,
+      tracked: RelativePath.make("tracked.txt"),
+    }
+  })
+
+const messageExists = (sessionID: Session.ID, messageID: SessionMessage.ID) =>
+  Effect.gen(function* () {
+    const database = yield* Database.Service
+    const row = yield* database.db
+      .select({ id: SessionMessageTable.id })
+      .from(SessionMessageTable)
+      .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.id, messageID)))
+      .get()
+      .pipe(Effect.orDie)
+    return row !== undefined
   })
 
 const messageCount = (sessionID: Session.ID) =>

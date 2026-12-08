@@ -1,7 +1,13 @@
 import { Location } from "@opencode/schema/location"
 import { SessionRewind } from "@opencode/schema/session-rewind"
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api"
-import { ServiceUnavailableError } from "../errors.js"
+import {
+  MessageNotFoundError,
+  ServiceUnavailableError,
+  SessionBusyError,
+  SessionNotFoundError,
+  UnknownError,
+} from "../errors.js"
 import { LocationQuery, locationQueryOpenApi } from "./location.js"
 
 const root = "/api/experimental/rewind"
@@ -12,7 +18,13 @@ export const RewindGroup = HttpApiGroup.make("server.rewind")
       query: LocationQuery,
       payload: SessionRewind.Input,
       success: Location.response(SessionRewind.Output),
-      error: ServiceUnavailableError,
+      error: [
+        MessageNotFoundError,
+        SessionNotFoundError,
+        SessionBusyError,
+        ServiceUnavailableError,
+        UnknownError,
+      ],
     })
       .annotateMerge(locationQueryOpenApi)
       .annotateMerge(

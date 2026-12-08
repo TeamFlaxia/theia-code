@@ -50,7 +50,7 @@ import { SessionEvent } from "./session/event.js"
 import { SessionInbox } from "./session/inbox.js"
 import { InstructionState } from "./session/instruction-state.js"
 import { SessionGenerate } from "./session/generate.js"
-import type { SessionRevert } from "./session/revert.js"
+import { SessionRewind } from "@opencode/schema/session-rewind"
 import { SessionCommand } from "./session/command.js"
 import {
   SessionMove,
@@ -277,9 +277,9 @@ export interface Interface {
     readonly rewind: (input: {
       sessionID: SessionSchema.ID
       messageID: SessionMessage.ID
-      scope: SessionRevert.Scope
+      scope: SessionRewind.Scope
     }) => Effect.Effect<
-      { scope: SessionRevert.Scope; paths: readonly RelativePath[] },
+      { scope: SessionRewind.Scope; paths: readonly RelativePath[] },
       NotFoundError | MessageNotFoundError | BusyError | Snapshot.Error | FileSystem.DirectoryNotFoundError
     >
   }

@@ -5,6 +5,7 @@ import type { Agent } from "@opencode/schema/agent"
 import type { Model } from "@opencode/schema/model"
 import type { Permission } from "@opencode/schema/permission"
 import { Event } from "@opencode/schema/event"
+import { SessionRewind } from "@opencode/schema/session-rewind"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
@@ -329,7 +330,7 @@ export const make = Effect.fn("Session.make")(function* () {
   })
   const rewind = Effect.fn("Session.revert.rewind")(function* (
     sessionID: SessionSchema.ID,
-    input: { messageID: SessionMessage.ID; scope: SessionRevert.Scope },
+    input: { messageID: SessionMessage.ID; scope: SessionRewind.Scope },
   ) {
     const session = yield* get(sessionID)
     if (yield* execution.isActive(sessionID)) return yield* new BusyError({ sessionID })

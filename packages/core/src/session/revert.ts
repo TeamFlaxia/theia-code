@@ -6,6 +6,7 @@ import { Database } from "../database/database.js"
 import { Bus } from "../bus.js"
 import { Instance } from "../instance/service.js"
 import { RelativePath } from "../schema.js"
+import { SessionRewind } from "@opencode/schema/session-rewind"
 import { Snapshot } from "../snapshot.js"
 import { SessionEvent } from "./event.js"
 import { MessageNotFoundError } from "./error.js"
@@ -80,8 +81,6 @@ export const commit = Effect.fn("SessionRevert.commit")(function* (bus: Bus.Inte
   })
 })
 
-export type Scope = "files" | "conversation" | "both"
-
 /** Restore the files changed after a message without touching the conversation or its revert state. */
 export const restoreFiles = Effect.fn("SessionRevert.restoreFiles")(function* (input: {
   session: SessionSchema.Info
@@ -93,7 +92,50 @@ export const restoreFiles = Effect.fn("SessionRevert.restoreFiles")(function* (i
   return yield* Effect.gen(function* () {
     const snapshot = yield* Snapshot.Service
     const files = yield* plan(database.db, { sessionID: input.session.id, messageID: input.messageID })
-    if (files.size) yield* snapshot.restore({ files })
+    if (!files.size) return []
+
+    // Capture the current state before mutating anything so an incomplete restore can be undone,
+    // mirroring Checkpoint.restore instead of trusting the best-effort snapshot restore.
+    const startTree = yield* snapshot.capture()
+    if (!startTree)
+      return yield* new Snapshot.Error({
+        operation: "capture",
+        message: "Snapshots are unavailable; cannot capture the pre-restore state",
+      })
+    const rollback = (tree: Snapshot.ID) =>
+      snapshot.restore({ files: new Map(Array.from(files.keys(), (file) => [file, tree] as const)) })
+    yield* snapshot.restore({ files })
+
+    const actual = yield* snapshot.capture()
+    if (!actual) {
+      yield* rollback(startTree)
+      return yield* new Snapshot.Error({
+        operation: "capture",
+        message: "Cannot verify the restore: snapshots are unavailable",
+      })
+    }
+
+    // Each file was restored from the tree of the assistant message that changed it, so compare per
+    // tree and merge the differences. A plan can mix trees when several messages changed the files.
+    const trees = new Map<Snapshot.ID, RelativePath[]>()
+    for (const [file, tree] of files) {
+      const paths = trees.get(tree)
+      if (paths) paths.push(file)
+      else trees.set(tree, [file])
+    }
+    const differences = yield* Effect.forEach(Array.from(trees.entries()), ([tree, paths]) =>
+      snapshot.diff({ from: tree, to: actual, paths }),
+    ).pipe(Effect.map((results) => results.flat()))
+    if (differences.length > 0) {
+      yield* rollback(startTree)
+      return yield* new Snapshot.Error({
+        operation: "restore",
+        message: `Files were not restored: ${differences
+          .slice(0, 5)
+          .map((difference) => difference.file)
+          .join(", ")}`,
+      })
+    }
     return Array.from(files.keys())
   }).pipe(instances.provide(input.session))
 })
@@ -101,24 +143,24 @@ export const restoreFiles = Effect.fn("SessionRevert.restoreFiles")(function* (i
 export const rewind = Effect.fn("SessionRevert.rewind")(function* (input: {
   session: SessionSchema.Info
   messageID: SessionMessage.ID
-  scope: Scope
+  scope: SessionRewind.Scope
 }) {
   if (input.scope === "files") return { scope: input.scope, paths: yield* restoreFiles(input) }
 
   const bus = yield* Bus.Service
+  if (input.scope === "conversation") {
+    // Deleting the messages is the whole operation, so commit the boundary directly. Staging would
+    // first restore any previously staged revert files and overwrite edits made since that stage.
+    yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID: input.session.id, to: input.messageID })
+    return { scope: input.scope, paths: [] }
+  }
+
   // Files are restored before the durable commit that deletes messages, so a failed restore leaves the conversation intact.
-  const staged = yield* stage({
-    session: input.session,
-    messageID: input.messageID,
-    files: input.scope === "both",
-  })
+  const staged = yield* stage({ session: input.session, messageID: input.messageID, files: true })
   yield* commit(bus, { ...input.session, revert: staged })
   return {
     scope: input.scope,
-    paths:
-      input.scope === "both"
-        ? (staged.files?.map((file) => RelativePath.make(file.file)) ?? [])
-        : [],
+    paths: staged.files?.map((file) => RelativePath.make(file.file)) ?? [],
   }
 })
 

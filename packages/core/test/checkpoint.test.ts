@@ -265,7 +265,7 @@ describe("Checkpoint", () => {
     ),
   )
 
-  it.live("verifies the restored paths against the checkpoint before returning", () =>
+  it.live("restores the paths and returns a distinct pre-restore checkpoint covering a deleted file", () =>
     withTempDir((tmp) =>
       Effect.gen(function* () {
         const project = path.join(tmp.path, "project")
@@ -276,6 +276,9 @@ describe("Checkpoint", () => {
           await initGit(project)
         })
         const layer = yield* checkpointLayer(tmp.path, project)
+
+        // Only the happy path is reachable here: the mismatch branch needs git to silently drop a
+        // restore, which cannot be triggered without mocking git, so it is compile-verified only.
 
         yield* Effect.gen(function* () {
           const checkpoint = yield* Checkpoint.Service
