@@ -15,8 +15,139 @@ const POWERSHELL_LITERAL_FLAG_RE =
 const POWERSHELL_STACK_FLAG_RE = /^-(?:stack(?:name|nam|na|n)?|st):?$/i
 
 export type Result = {
-  commands: Array<{ resource: string; save: string }>
+  commands: Array<{ resource: string; save: string; readOnly: boolean }>
   directories: string[]
+}
+
+// Programs that only read their inputs. Anything not listed is treated as able to change state.
+const READ_ONLY = new Set([
+  "ls",
+  "pwd",
+  "cat",
+  "head",
+  "tail",
+  "wc",
+  "stat",
+  "file",
+  "tree",
+  "basename",
+  "dirname",
+  "realpath",
+  "echo",
+  "printf",
+  "date",
+  "whoami",
+  "uname",
+  "which",
+  "type",
+  "grep",
+  "rg",
+])
+// Wrappers and editors that can run or rewrite anything, listed so a later allowlist addition cannot make them safe.
+const NEVER_READ_ONLY = new Set([
+  "bash",
+  "sh",
+  "zsh",
+  "env",
+  "sudo",
+  "eval",
+  "exec",
+  "watch",
+  "xargs",
+  "sed",
+  "awk",
+  "perl",
+  "tee",
+  "curl",
+  "wget",
+  "dd",
+  "truncate",
+  "install",
+  "rm",
+  "mv",
+  "cp",
+  "mkdir",
+  "touch",
+  "chmod",
+  "chown",
+])
+const FIND_WRITES = new Set([
+  "-delete",
+  "-exec",
+  "-execdir",
+  "-ok",
+  "-okdir",
+  "-fprint",
+  "-fprint0",
+  "-fprintf",
+  "-fls",
+])
+const GIT_READS = new Set([
+  "status",
+  "log",
+  "diff",
+  "show",
+  "rev-parse",
+  "ls-files",
+  "blame",
+  "shortlog",
+  "describe",
+  "show-ref",
+  "ls-tree",
+  "cat-file",
+  "merge-base",
+  "rev-list",
+  "for-each-ref",
+])
+// Options that write a file or run a configured external command even under a read subcommand.
+const GIT_WRITES = new Set(["--ext-diff", "--textconv", "--filters", "--open-files-in-pager"])
+const GIT_CONFIG_READS = new Set(["--get", "--get-all", "--list", "-l"])
+const GIT_CONFIG_WRITES = new Set([
+  "--add",
+  "--replace-all",
+  "--unset",
+  "--unset-all",
+  "--rename-section",
+  "--remove-section",
+  "--edit",
+  "-e",
+])
+
+// Some allowlisted programs write files or run commands through an option, so the option must be absent.
+function writesThroughFlag(name: string, words: readonly string[]) {
+  const flags = words.slice(1)
+  if (name === "rg") return flags.some((word) => word.startsWith("--pre"))
+  if (name === "tree") return flags.some((word) => word.startsWith("-o") && !word.startsWith("--"))
+  if (name === "file")
+    return flags.some(
+      (word) =>
+        word.startsWith("--compile") ||
+        (word.startsWith("-") && !word.startsWith("--") && word.includes("C")),
+    )
+  if (name === "date")
+    return flags.some((word) => word.startsWith("--set") || (word.startsWith("-s") && !word.startsWith("--")))
+  return false
+}
+
+// Conservative: only forms proven to leave the working tree unchanged are read-only.
+function isReadOnly(command: { readonly resource: string; readonly words: string[] }) {
+  // An output redirect can overwrite any file, including one hidden inside an argument.
+  if (command.resource.includes(">")) return false
+  const name = command.words[0]
+  if (!name || name.includes("/") || NEVER_READ_ONLY.has(name)) return false
+  if (READ_ONLY.has(name)) return !writesThroughFlag(name, command.words)
+  if (name === "find") return !command.words.some((word) => FIND_WRITES.has(word))
+  if (name !== "git") return false
+  const subcommand = command.words[1]
+  if (subcommand === undefined) return false
+  const options = command.words.slice(2)
+  if (GIT_READS.has(subcommand))
+    return !options.some((word) => word.startsWith("--output") || GIT_WRITES.has(word))
+  return (
+    subcommand === "config" &&
+    !options.some((word) => GIT_CONFIG_WRITES.has(word)) &&
+    options.some((word) => GIT_CONFIG_READS.has(word))
+  )
 }
 
 export class OpaqueError extends Schema.TaggedError<OpaqueError>()("ShellParse.OpaqueError", {
@@ -169,7 +300,7 @@ export function scan(
         const head = item.resource.slice(0, item.redirectPrefixEnd)
         const next = item.resource[item.redirectPrefixEnd]
         const separator = next === "\t" || next === "\n" ? next : " "
-        output.commands.push({ resource: item.resource, save: `${head}${separator}*` })
+        output.commands.push({ resource: item.resource, save: `${head}${separator}*`, readOnly: false })
         continue
       }
       const words =
@@ -235,6 +366,7 @@ export function scan(
       output.commands.push({
         resource: item.resource,
         save,
+        readOnly: !powershell && isReadOnly(item),
       })
     }
     return output

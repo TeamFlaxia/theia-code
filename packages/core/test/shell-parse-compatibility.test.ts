@@ -4,8 +4,20 @@ import os from "os"
 import path from "path"
 import { ShellParse } from "../src/shell/parse.js"
 
+type Expected = {
+  commands: Array<{ resource: string; save: string }>
+  directories: string[]
+}
+
+function withoutReadOnly(result: Expected) {
+  return {
+    commands: result.commands.map(({ resource, save }) => ({ resource, save })),
+    directories: result.directories,
+  }
+}
+
 describe("portable shell parser compatibility", () => {
-const compatibilityCases: Array<[string, string, Record<string, string>, ShellParse.Result]> = [
+const compatibilityCases: Array<[string, string, Record<string, string>, Expected]> = [
     ["bash", "echo $((1+1))", {}, { commands: [{ resource: "echo $((1+1))", save: "echo *" }], directories: [] }],
     [
       "bash",
@@ -273,18 +285,18 @@ const compatibilityCases: Array<[string, string, Record<string, string>, ShellPa
           child.exited,
         ])
         expect(code, error).toBe(0)
-        expect(JSON.parse(output)).toEqual(expected)
+        expect(withoutReadOnly(JSON.parse(output))).toEqual(expected)
         return
       }
       const scanned = await Effect.runPromise(ShellParse.scan(command, shell, "/workspace"))
-      expect(scanned).toEqual(expected)
+      expect(withoutReadOnly(scanned)).toEqual(expected)
     },
   )
 
   test("derives the prefix for long argument lists", async () => {
     const command = `echo ${"x ".repeat(16_000)}`.trimEnd()
     const result = await Effect.runPromise(ShellParse.scan(command, "bash", "/workspace"))
-    expect(result).toEqual({ commands: [{ resource: command, save: "echo *" }], directories: [] })
+    expect(withoutReadOnly(result)).toEqual({ commands: [{ resource: command, save: "echo *" }], directories: [] })
   })
 
   test("extracts inline PowerShell directory flags with case-insensitive names and quoted values", async () => {
@@ -295,7 +307,7 @@ const compatibilityCases: Array<[string, string, Record<string, string>, ShellPa
         "/workspace",
       ),
     )
-    expect(result).toEqual({
+    expect(withoutReadOnly(result)).toEqual({
       commands: [],
       directories: [
         "C:\\outside",
@@ -322,7 +334,7 @@ const compatibilityCases: Array<[string, string, Record<string, string>, ShellPa
     const result = await Effect.runPromise(
       ShellParse.scan("ForEach-Object -InputObject $proc -MemberName Kill", "pwsh", "/workspace"),
     )
-    expect(result).toEqual({
+    expect(withoutReadOnly(result)).toEqual({
       commands: [{ resource: "ForEach-Object -InputObject $proc -MemberName Kill", save: "ForEach-Object *" }],
       directories: [],
     })
@@ -426,7 +438,7 @@ describe("scanner behavior on former tree-sitter gaps", () => {
   ]) {
     test(fixture.name, async () => {
       const scanned = await Effect.runPromise(ShellParse.scan(fixture.command, fixture.shell, "/workspace"))
-      expect(scanned).toEqual(fixture.expected)
+      expect(withoutReadOnly(scanned)).toEqual(fixture.expected)
     })
   }
 })
@@ -440,7 +452,7 @@ describe("directory command set", () => {
         "/workspace",
       ),
     )
-    expect(result).toEqual({
+    expect(withoutReadOnly(result)).toEqual({
       commands: [
         { resource: "sl .", save: "sl *" },
         { resource: "pop-location", save: "pop-location *" },

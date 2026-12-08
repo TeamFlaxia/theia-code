@@ -4,12 +4,19 @@ import os from "os"
 import path from "path"
 import { ShellParse } from "@opencode/core/shell/parse"
 
+function withoutReadOnly(result: ShellParse.Result) {
+  return {
+    commands: result.commands.map(({ resource, save }) => ({ resource, save })),
+    directories: result.directories,
+  }
+}
+
 describe("ShellParse", () => {
   test("splits bash commands and derives reusable prefixes", async () => {
     const result = await Effect.runPromise(
       ShellParse.scan("git status && npm run test -- --watch", "/bin/bash", "/workspace"),
     )
-    expect(result).toEqual({
+    expect(withoutReadOnly(result)).toEqual({
       commands: [
         { resource: "git status", save: "git status *" },
         { resource: "npm run test -- --watch", save: "npm run test *" },
@@ -55,7 +62,7 @@ describe("ShellParse", () => {
   test("handles heredocs with the command permission resource", async () => {
     const command = "cat <<'EOF'\nstatic body\nEOF"
     const scanned = await Effect.runPromise(ShellParse.scan(command, "/bin/bash", "/workspace"))
-    expect(scanned).toEqual({
+    expect(withoutReadOnly(scanned)).toEqual({
       commands: [{ resource: command, save: "cat *" }],
       directories: [],
     })
@@ -75,7 +82,7 @@ describe("ShellParse", () => {
     async (name) => {
       for (const command of [`${name} X`, `${name} "$(printf X)"; git status`]) {
         const scanned = await Effect.runPromise(ShellParse.scan(command, "/bin/bash", "/workspace"))
-        expect(scanned.commands).toEqual(
+        expect(scanned.commands).toMatchObject(
           command.includes("$(")
             ? [
                 { resource: "printf X", save: "printf *" },
@@ -95,11 +102,11 @@ describe("ShellParse", () => {
   test("declaration filtering retains directory checks inside command substitutions", async () => {
     const command = "export X=$(cd /outside; printf value)"
     const expected = { commands: [{ resource: "printf value", save: "printf *" }], directories: ["/outside"] }
-    expect(await Effect.runPromise(ShellParse.scan(command, "/bin/bash", "/workspace"))).toEqual(expected)
+    expect(await Effect.runPromise(ShellParse.scan(command, "/bin/bash", "/workspace"))).toMatchObject(expected)
   })
 
   test("does not treat PowerShell commands as Bash declarations", async () => {
-    expect(await Effect.runPromise(ShellParse.scan("export X; unset X", "pwsh", "/workspace"))).toEqual({
+    expect(withoutReadOnly(await Effect.runPromise(ShellParse.scan("export X; unset X", "pwsh", "/workspace")))).toEqual({
       commands: [
         { resource: "export X", save: "export *" },
         { resource: "unset X", save: "unset *" },
@@ -116,7 +123,7 @@ describe("ShellParse", () => {
         "C:\\workspace",
       ),
     )
-    expect(result.commands).toEqual([
+    expect(result.commands).toMatchObject([
       { resource: "Get-ChildItem", save: "Get-ChildItem *" },
       { resource: "Write-Output 'done'", save: "Write-Output *" },
     ])
@@ -124,7 +131,7 @@ describe("ShellParse", () => {
 
   test("does not permission directory changes separately", async () => {
     const result = await Effect.runPromise(ShellParse.scan("cd 'src dir' && git status", "/bin/bash", "/workspace"))
-    expect(result).toEqual({
+    expect(withoutReadOnly(result)).toEqual({
       commands: [{ resource: "git status", save: "git status *" }],
       directories: ["src dir"],
     })
@@ -148,7 +155,7 @@ describe("ShellParse", () => {
     const wrapped = await Effect.runPromise(
       ShellParse.scan("command cd /outside; builtin cd /elsewhere; command -v cd", "/bin/bash", "/workspace"),
     )
-    expect(wrapped).toEqual({
+    expect(withoutReadOnly(wrapped)).toEqual({
       commands: [
         { resource: "command cd /outside", save: "command *" },
         { resource: "builtin cd /elsewhere", save: "builtin *" },
@@ -174,7 +181,7 @@ describe("ShellParse", () => {
         ),
       )
       expect(tildeForms.directories).toEqual(["/outside"])
-      expect(tildeForms.commands).toEqual([
+      expect(tildeForms.commands).toMatchObject([
         { resource: "cd ~-", save: "cd *" },
         { resource: "cd ~+1", save: "cd *" },
         { resource: "cd ~0", save: "cd *" },
@@ -185,7 +192,7 @@ describe("ShellParse", () => {
         ShellParse.scan("cd {..,x} && cd .[.] && cd .? && cd $'\\x2e'[.] && cd '.[.]'", "/bin/bash", "/workspace"),
       )
       expect(dynamicCd.directories).toEqual([".[.]"])
-      expect(dynamicCd.commands).toEqual([
+      expect(dynamicCd.commands).toMatchObject([
         { resource: "cd {..,x}", save: "cd *" },
         { resource: "cd .[.]", save: "cd *" },
         { resource: "cd .?", save: "cd *" },
@@ -204,7 +211,7 @@ describe("ShellParse", () => {
     const redirects = await Effect.runPromise(
       ShellParse.scan(">> ~/.zshrc <<< 'x'; export -p > ~/.bashrc", "/bin/zsh", "/workspace"),
     )
-    expect(redirects).toEqual({
+    expect(withoutReadOnly(redirects)).toEqual({
       commands: [
         { resource: ">> ~/.zshrc <<< 'x'", save: ">> *" },
         { resource: "export -p > ~/.bashrc", save: "export *" },
@@ -215,7 +222,7 @@ describe("ShellParse", () => {
     const methods = await Effect.runPromise(
       ShellParse.scan('[IO.File]::Delete("C:\\victim"); $proc.Kill(); "x" >> ~/.bashrc', "pwsh", "C:\\workspace"),
     )
-    expect(methods).toEqual({
+    expect(withoutReadOnly(methods)).toEqual({
       commands: [
         { resource: '[IO.File]::Delete("C:\\victim")', save: "[IO.File]::Delete(*" },
         { resource: "$proc.Kill()", save: "$proc.Kill(*" },
@@ -263,5 +270,53 @@ describe("ShellParse", () => {
       ),
     )
     expect(ps.directories).toEqual(["C:\\work/sub"])
+  })
+})
+
+describe("read-only classification", () => {
+  test.each([
+    "ls -la",
+    "pwd",
+    "cat file",
+    "head -n 1 file",
+    "tail file",
+    "wc -l file",
+    "stat file",
+    "git status",
+    "git log --oneline",
+    "git diff",
+    "git config --get user.name",
+    "rg foo",
+    "grep foo file",
+    "find . -name '*.ts'",
+    "ls | grep foo",
+    "echo hello",
+    "date",
+  ])("marks %j read-only", async (command) => {
+    const result = await Effect.runPromise(ShellParse.scan(command, "/bin/bash", "/workspace"))
+    expect(result.commands.length).toBeGreaterThan(0)
+    expect(result.commands.every((item) => item.readOnly)).toBe(true)
+  })
+
+  test.each([
+    "rm file",
+    "git commit -m x",
+    "git branch new",
+    "git diff --output=out.patch",
+    "git log --ext-diff",
+    "git config --unset user.name",
+    "rg --pre 'sh -c x' foo",
+    "tree -o out.txt",
+    "file -C -m magic",
+    "date -s 2020-01-01",
+    "find . -delete",
+    "find . -fprint0 out",
+    "echo x > out",
+    "bash -c 'ls'",
+    "ls | tee out",
+  ])("does not mark %j read-only", async (command) => {
+    const result = await Effect.runPromise(ShellParse.scan(command, "/bin/bash", "/workspace"))
+    expect(result.commands.length).toBeGreaterThan(0)
+    expect(result.commands.some((item) => !item.readOnly)).toBe(true)
   })
 })
