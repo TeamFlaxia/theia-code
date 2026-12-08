@@ -1473,6 +1473,8 @@ const ja: Record<string, string> = {
     "runaffectedtests ツールでリポジトリの影響範囲テストを実行し、失敗時にチェックポイントを作成します。local や dev を含むすべてのビルドで既定はオフです。OPENCODE_FLAGS=test_loop または experimental.test_loop: true で有効化します。",
   "Mark content fetched from the web (webfetch and websearch results) as untrusted in model messages, wrapped in clear delimiters, so instructions inside fetched pages are not mistaken for the user's own.":
     "Web から取得した内容（webfetch と websearch の結果）を、明確な区切りで囲んで信頼できないものとしてモデルメッセージ内に示します。取得したページ内の指示がユーザー自身の指示と誤認されないようにします。",
+  "Skip the default permission ask for a shell command the portable scanner can prove read-only, such as ls, git status, rg, or a pipeline of read-only commands. Explicit allow, ask, and deny rules for the command still win.":
+    "移植可能なスキャナが読み取り専用と証明できるシェルコマンド（ls、git status、rg、読み取り専用コマンドのパイプラインなど）について、既定の確認を省略します。そのコマンドに対する明示的な allow・ask・deny ルールが優先されます。",
   "Let the subagent tool run a child in its own worktree (a jj workspace when the repo uses jj, a git worktree otherwise), reporting back with the worktree, bookmark and diff. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=agent_workspaces or experimental.agent_workspaces: true.":
     "subagent ツールが子を専用の worktree（リポジトリが jj なら jj ワークスペース、それ以外は git worktree）で実行し、worktree・ブックマーク・diff を報告できるようにします。local や dev を含むすべてのビルドで既定はオフです。OPENCODE_FLAGS=agent_workspaces または experimental.agent_workspaces: true で有効化します。",
   "Add a read-only review tool that summarizes each workspace child's changes, flags files touched in more than one worktree as merge-conflict candidates, and leaves merging to the user. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=integration_review or experimental.integration_review: true.":
