@@ -377,8 +377,8 @@ import type {
   ExperimentalCheckpointDiffOutput,
   ExperimentalCheckpointRestoreInput,
   ExperimentalCheckpointRestoreOutput,
-  ExperimentalServerRewindRunInput,
-  ExperimentalServerRewindRunOutput,
+  ExperimentalRewindRunInput,
+  ExperimentalRewindRunOutput,
   ExperimentalFlagGetInput,
   ExperimentalFlagGetOutput,
   ExperimentalFlagListInput,
@@ -2229,9 +2229,9 @@ export function make(options: ClientOptions) {
             requestOptions,
           ),
       },
-      "server.rewind": {
-        run: (input: ExperimentalServerRewindRunInput, requestOptions?: RequestOptions) =>
-          request<ExperimentalServerRewindRunOutput>(
+      rewind: {
+        run: (input: ExperimentalRewindRunInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalRewindRunOutput>(
             {
               method: "POST",
               path: `/api/experimental/rewind`,

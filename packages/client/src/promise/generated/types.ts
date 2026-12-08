@@ -5437,14 +5437,14 @@ export type ExperimentalCheckpointRestoreInput = {
 
 export type ExperimentalCheckpointRestoreOutput = { location: LocationPublicRef; data: CheckpointRestoreOutput }
 
-export type ExperimentalServerRewindRunInput = {
+export type ExperimentalRewindRunInput = {
   readonly location?: { readonly directory?: string | undefined } | undefined
   readonly sessionID: string
   readonly messageID: string
   readonly scope: "files" | "conversation" | "both"
 }
 
-export type ExperimentalServerRewindRunOutput = { location: LocationPublicRef; data: SessionRewindOutput }
+export type ExperimentalRewindRunOutput = { location: LocationPublicRef; data: SessionRewindOutput }
 
 export type ExperimentalFlagGetInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 

@@ -373,8 +373,8 @@ import type {
   ExperimentalCheckpointDiffOutput,
   ExperimentalCheckpointRestoreInput,
   ExperimentalCheckpointRestoreOutput,
-  ExperimentalServerRewindRunInput,
-  ExperimentalServerRewindRunOutput,
+  ExperimentalRewindRunInput,
+  ExperimentalRewindRunOutput,
   ExperimentalFlagGetInput,
   ExperimentalFlagGetOutput,
   ExperimentalFlagListInput,
@@ -2329,18 +2329,15 @@ const adaptGroupExperimentalCheckpoint = (raw: RawClient["server.checkpoint"]) =
   restore: EndpointExperimentalCheckpointRestore(raw),
 })
 
-const EndpointExperimentalServerRewindRun =
-  (raw: RawClient["server.rewind"]) => (input: ExperimentalServerRewindRunInput) =>
-    preserveEffect<ExperimentalServerRewindRunOutput>()(
-      raw["rewind.run"]({
-        query: { location: input["location"] },
-        payload: { sessionID: input["sessionID"], messageID: input["messageID"], scope: input["scope"] },
-      }).pipe(Effect.mapError(mapClientError)),
-    )
+const EndpointExperimentalRewindRun = (raw: RawClient["server.rewind"]) => (input: ExperimentalRewindRunInput) =>
+  preserveEffect<ExperimentalRewindRunOutput>()(
+    raw["rewind.run"]({
+      query: { location: input["location"] },
+      payload: { sessionID: input["sessionID"], messageID: input["messageID"], scope: input["scope"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
 
-const adaptGroupExperimentalServerRewind = (raw: RawClient["server.rewind"]) => ({
-  run: EndpointExperimentalServerRewindRun(raw),
-})
+const adaptGroupExperimentalRewind = (raw: RawClient["server.rewind"]) => ({ run: EndpointExperimentalRewindRun(raw) })
 
 const EndpointExperimentalFlagGet = (raw: RawClient["server.flag"]) => (input?: ExperimentalFlagGetInput) =>
   preserveEffect<ExperimentalFlagGetOutput>()(
@@ -2400,7 +2397,7 @@ const adaptClient = (raw: RawClient) => {
       migration: adaptGroupExperimentalMigration(raw["server.migration"]),
       usage: adaptGroupExperimentalUsage(raw["server.usage"]),
       checkpoint: adaptGroupExperimentalCheckpoint(raw["server.checkpoint"]),
-      "server.rewind": adaptGroupExperimentalServerRewind(raw["server.rewind"]),
+      rewind: adaptGroupExperimentalRewind(raw["server.rewind"]),
       flag: adaptGroupExperimentalFlag(raw["server.flag"]),
       config: adaptGroupExperimentalConfig(raw["server.config"]),
     },
