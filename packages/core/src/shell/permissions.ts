@@ -58,7 +58,7 @@ export const requests = Effect.fnUntraced(function* <E>(
           resources: parsed.commands.length > 0 ? parsed.commands.map((command) => command.resource) : [input.command],
           save: parsed.commands.map((command) => command.save),
           // The permission check may skip its default ask only when every command is proven read-only.
-          ...(readOnly ? { metadata: { readOnly: true } } : {}),
+          ...(readOnly ? { readOnly: true } : {}),
         }
       : undefined
   return [external, command].flatMap((request) =>

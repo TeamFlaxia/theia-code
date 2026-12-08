@@ -291,7 +291,6 @@ describe("read-only classification", () => {
     "find . -name '*.ts'",
     "ls | grep foo",
     "echo hello",
-    "date",
   ])("marks %j read-only", async (command) => {
     const result = await Effect.runPromise(ShellParse.scan(command, "/bin/bash", "/workspace"))
     expect(result.commands.length).toBeGreaterThan(0)
@@ -304,19 +303,37 @@ describe("read-only classification", () => {
     "git branch new",
     "git diff --output=out.patch",
     "git log --ext-diff",
+    "git log --ext-dif",
+    "git diff --outp=x",
     "git config --unset user.name",
     "rg --pre 'sh -c x' foo",
+    "rg --pre cmd x",
+    "rg -pre cmd x",
     "tree -o out.txt",
+    "tree -aof out.txt",
     "file -C -m magic",
+    "file --compile -m magic",
     "date -s 2020-01-01",
+    "date -s 2020",
+    "date --se=2020",
+    "date 010100002020",
     "find . -delete",
     "find . -fprint0 out",
+    "find . $FLAG",
     "echo x > out",
     "bash -c 'ls'",
     "ls | tee out",
+    "cat /etc/passwd",
+    "ls ~",
+    "grep x ../other/f",
+    "git -C /other status",
+    "git -c core.pager=less log",
+    "git -c diff.external=x diff",
+    "cat <(rm x)",
   ])("does not mark %j read-only", async (command) => {
     const result = await Effect.runPromise(ShellParse.scan(command, "/bin/bash", "/workspace"))
     expect(result.commands.length).toBeGreaterThan(0)
-    expect(result.commands.some((item) => !item.readOnly)).toBe(true)
+    if (result.commands.length === 1) expect(result.commands[0]?.readOnly).toBe(false)
+    else expect(result.commands.some((item) => item.readOnly === false)).toBe(true)
   })
 })

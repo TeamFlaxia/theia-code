@@ -3,11 +3,14 @@ import { Cause, Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { Environment } from "@opencode/core/environment/index"
+import { FileAccess } from "@opencode/core/file-access"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Bus } from "@opencode/core/bus"
 import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
 import { Permission } from "@opencode/core/permission"
+import { PermissionPolicy } from "@opencode/core/permission/policy"
 import { PermissionTable } from "@opencode/core/permission/sql"
 import { PermissionSaved } from "@opencode/core/permission/saved"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
@@ -18,6 +21,7 @@ import { Session } from "@opencode/core/session"
 import { SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { ShellParse } from "@opencode/core/shell/parse"
+import { ShellPermissions } from "@opencode/core/shell/permissions"
 import { Tool } from "@opencode/core/tool"
 import { Wildcard } from "@opencode/core/util/wildcard"
 import { eq } from "drizzle-orm"
@@ -117,8 +121,7 @@ function waitForRequest(input: Partial<Permission.AssertInput> = {}) {
 }
 
 describe("shell read-only fast path", () => {
-  const readOnly = (resource: string) =>
-    assertion({ action: "shell", resources: [resource], metadata: { readOnly: true } })
+  const readOnly = (resource: string) => assertion({ action: "shell", resources: [resource], readOnly: true })
 
   readOnlyIt.effect("allows commands the scanner proved read-only under the default ask policy", () =>
     Effect.gen(function* () {
@@ -138,6 +141,38 @@ describe("shell read-only fast path", () => {
       const service = yield* Permission.Service
       for (const command of ["rm file", "git commit", "find . -delete", "echo x > out", "bash -c 'ls'"])
         expect(yield* service.allows(assertion({ action: "shell", resources: [command] }))).toBe(false)
+    }),
+  )
+
+  readOnlyIt.effect("does not relax an ask for metadata that claims read-only", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const service = yield* Permission.Service
+      expect(
+        yield* service.allows(assertion({ action: "shell", resources: ["ls -la"], metadata: { readOnly: true } })),
+      ).toBe(false)
+    }),
+  )
+
+  readOnlyIt.effect("carries readOnly only for a command the scanner proves read-only", () =>
+    Effect.gen(function* () {
+      const access = FileAccess.Service.of({
+        locate: () => Effect.die("unused"),
+        resolve: () => Effect.die("unused"),
+        authorizeExternal: () => Effect.die("unused"),
+        authorizeRead: () => Effect.die("unused"),
+      })
+      const target = {
+        absolute: AbsolutePath.make("/project"),
+        resource: ".",
+        environment: Environment.bare(),
+      } satisfies FileAccess.Target
+      const policy = Effect.succeed(PermissionPolicy.empty)
+      const read = yield* ShellPermissions.requests(access, { command: "ls -la", program: "bash", target, policy })
+      expect(read).toMatchObject([{ action: "shell", readOnly: true }])
+      const write = yield* ShellPermissions.requests(access, { command: "rm file", program: "bash", target, policy })
+      expect(write[0]).toMatchObject({ action: "shell" })
+      expect(write[0] && "readOnly" in write[0]).toBe(false)
     }),
   )
 

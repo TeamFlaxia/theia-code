@@ -68,7 +68,11 @@ does not ask under the default `ask` policy. The allowlist covers single command
 as `ls`, `pwd`, `cat`, `head`, `tail`, `wc`, `stat`, `grep`, and `rg`; `find` without
 `-delete`, `-exec`, or the other write flags; read subcommands of `git`; and pipelines
 whose every command passes. Output redirection, wrappers such as `bash -c`, `env`,
-`sudo`, and `xargs`, and commands whose word is a path are never read-only.
+`sudo`, and `xargs`, and commands whose word is a path are never read-only. A command
+whose operand is an absolute, home-relative, or parent-relative path (such as
+`cat /etc/passwd`, `ls ~`, or `grep x ../other/file`) still asks, matching the `read`
+tool. Runtime expansion and options that write, including git's abbreviated long
+options, also keep the ask.
 
 An explicit permission rule for the command always wins: a matching `ask` still asks,
 a matching `deny` still denies, and an `allow` keeps working. Configured rules for

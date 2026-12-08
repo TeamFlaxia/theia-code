@@ -38,6 +38,8 @@ export type Reply = typeof Reply.Type
 export interface AssertInput extends Omit<Request, "id" | "message"> {
   readonly id?: ID
   readonly agent?: Agent.ID
+  /** Set only by core code that proved the request read-only; never serialized onto the published request. */
+  readonly readOnly?: boolean
 }
 
 /** The requester fields of a permission request made by a tool call. */
@@ -214,7 +216,7 @@ const layer = Layer.effect(
       // Rules for the same action with a different resource pattern (such as `git push *`) do not block `ls`.
       const readOnly =
         input.action === "shell" &&
-        input.metadata?.readOnly === true &&
+        input.readOnly === true &&
         !input.resources.some((resource) =>
           PermissionPolicy.relevant(base, input.action).some((rule) =>
             Wildcard.match(resource, rule.resource, PermissionPolicy.ignoresCase(input.action, resource)),

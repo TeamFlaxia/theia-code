@@ -35,7 +35,6 @@ const READ_ONLY = new Set([
   "realpath",
   "echo",
   "printf",
-  "date",
   "whoami",
   "uname",
   "which",
@@ -100,9 +99,9 @@ const GIT_READS = new Set([
   "for-each-ref",
 ])
 // Options that write a file or run a configured external command even under a read subcommand.
-const GIT_WRITES = new Set(["--ext-diff", "--textconv", "--filters", "--open-files-in-pager"])
+const GIT_WRITES = ["--output", "--ext-diff", "--textconv", "--filters", "--open-files-in-pager"]
 const GIT_CONFIG_READS = new Set(["--get", "--get-all", "--list", "-l"])
-const GIT_CONFIG_WRITES = new Set([
+const GIT_CONFIG_WRITES = [
   "--add",
   "--replace-all",
   "--unset",
@@ -111,30 +110,48 @@ const GIT_CONFIG_WRITES = new Set([
   "--remove-section",
   "--edit",
   "-e",
-])
+]
+
+/** A word that expands at run time can turn a read into anything, so a command containing one is never proven read-only. */
+const EXPANSION = /[$`]|<\(|>\(/
+
+/** The option name without leading dashes or an attached value; undefined for a non-option word. */
+const optionValue = (token: string) => (token.startsWith("-") ? token.replace(/^--?/, "").split("=")[0] : undefined)
+
+/** Whether `token` selects `write`, allowing `=value` and the long-option abbreviation git accepts. */
+const namesWrite = (token: string, write: string) => {
+  const option = optionValue(token)
+  if (option === undefined) return false
+  if (write.startsWith("--")) return write.slice(2).startsWith(option) && option.length >= 3
+  return option === write.slice(1)
+}
+
+const shortOption = (token: string) => token.startsWith("-") && !token.startsWith("--")
+
+/** A path operand that is absolute, home-relative, parent-relative, or drive-qualified leaves the location. */
+const outside = (word: string) =>
+  word.startsWith("/") || word.startsWith("~") || /^[A-Za-z]:[\\/]/.test(word) || word.split(/[\\/]/).includes("..")
 
 // Some allowlisted programs write files or run commands through an option, so the option must be absent.
 function writesThroughFlag(name: string, words: readonly string[]) {
-  const flags = words.slice(1)
-  if (name === "rg") return flags.some((word) => word.startsWith("--pre"))
-  if (name === "tree") return flags.some((word) => word.startsWith("-o") && !word.startsWith("--"))
+  const options = words.slice(1)
+  if (name === "rg") return options.some((word) => optionValue(word)?.startsWith("pre") === true)
+  if (name === "tree") return options.some((word) => shortOption(word) && word.includes("o"))
   if (name === "file")
-    return flags.some(
-      (word) =>
-        word.startsWith("--compile") ||
-        (word.startsWith("-") && !word.startsWith("--") && word.includes("C")),
-    )
-  if (name === "date")
-    return flags.some((word) => word.startsWith("--set") || (word.startsWith("-s") && !word.startsWith("--")))
+    return options.some((word) => optionValue(word) === "compile" || (shortOption(word) && word.includes("C")))
   return false
 }
 
 // Conservative: only forms proven to leave the working tree unchanged are read-only.
 function isReadOnly(command: { readonly resource: string; readonly words: string[] }) {
+  if (EXPANSION.test(command.resource)) return false
   // An output redirect can overwrite any file, including one hidden inside an argument.
   if (command.resource.includes(">")) return false
   const name = command.words[0]
   if (!name || name.includes("/") || NEVER_READ_ONLY.has(name)) return false
+  // A path operand that leaves the location still asks, as the read tool does. This is a lexical check, deliberately
+  // conservative: absolute, home-relative, parent-relative, and drive-qualified operands are never proven read-only.
+  if (command.words.slice(1).some(outside)) return false
   if (READ_ONLY.has(name)) return !writesThroughFlag(name, command.words)
   if (name === "find") return !command.words.some((word) => FIND_WRITES.has(word))
   if (name !== "git") return false
@@ -142,10 +159,10 @@ function isReadOnly(command: { readonly resource: string; readonly words: string
   if (subcommand === undefined) return false
   const options = command.words.slice(2)
   if (GIT_READS.has(subcommand))
-    return !options.some((word) => word.startsWith("--output") || GIT_WRITES.has(word))
+    return !options.some((option) => GIT_WRITES.some((write) => namesWrite(option, write)))
   return (
     subcommand === "config" &&
-    !options.some((word) => GIT_CONFIG_WRITES.has(word)) &&
+    !options.some((option) => GIT_CONFIG_WRITES.some((write) => namesWrite(option, write))) &&
     options.some((word) => GIT_CONFIG_READS.has(word))
   )
 }

@@ -49,7 +49,6 @@ const argumentAliases: ReadonlyArray<readonly [string, string]> = [
   ["command_line", "command"],
   ["query", "pattern"],
   ["regex", "pattern"],
-  ["include", "glob"],
   ["includes", "include"],
   ["num_lines", "limit"],
   ["line_count", "limit"],
@@ -197,6 +196,7 @@ function renameArguments(
   value: unknown,
   schema: JsonSchema.JsonSchema,
 ): { readonly input: unknown; readonly renamed: ReadonlyArray<readonly [string, string]> } {
+  // A composed root schema (`$ref`, `allOf`, ...) declares no `properties`, so it is skipped on purpose.
   const properties = Predicate.isObject(schema.properties) ? schema.properties : undefined
   if (!isRecord(value) || properties === undefined) return { input: value, renamed: [] }
 
@@ -205,6 +205,7 @@ function renameArguments(
     if (
       !Object.hasOwn(properties, canonical) ||
       Object.hasOwn(result, canonical) ||
+      Object.hasOwn(properties, alias) ||
       !Object.hasOwn(result, alias)
     )
       return result

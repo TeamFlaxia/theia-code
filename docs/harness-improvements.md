@@ -31,7 +31,7 @@ Command Code の修復層は 2 段で、うち 2 段目が Zod 検証前の固�
 ### 設計
 
 - 別名表は `[別名, 正規名]` の対。適用条件は「呼び出し先ツールの入力 schema に正規名があり、別名が無く、入力に別名キーがある」。正規名が既にある場合は触らない。
-- 表の内容（28 対）: `old_string` / `old_text` / `oldValue` / `old_content` → `oldString`、`new_*` 系 → `newString`、`file_path` / `filePath` / `absolute_path` / `absolutePath` / `dir_path` / `directory_path` → `path`、`cmd` / `command_line` → `command`、`query` / `regex` → `pattern`、`include` → `glob`、`includes` → `include`、`num_lines` / `line_count` → `limit`、`line_offset` / `start_line` → `offset`、`file_text` → `content`、`timeout_ms` / `timeoutMs` → `timeout`、`replace_all` → `replaceAll`。
+- 表の内容（27 対）: `old_string` / `old_text` / `oldValue` / `old_content` → `oldString`、`new_*` 系 → `newString`、`file_path` / `filePath` / `absolute_path` / `absolutePath` / `dir_path` / `directory_path` → `path`、`cmd` / `command_line` → `command`、`query` / `regex` → `pattern`、`includes` → `include`、`num_lines` / `line_count` → `limit`、`line_offset` / `start_line` → `offset`、`file_text` → `content`、`timeout_ms` / `timeoutMs` → `timeout`、`replace_all` → `replaceAll`。
 - 改名は構造修復の**前**に行う。別名キーの値が文字列化 JSON や数値文字列でも、改名後の通常修復で直る。
 - ノートは既存の `<tool-repair>` に一文を足す形にする。構造修復だけが発火した呼び出し（Code Mode 外）では従来どおりノートを出さない。別名改名は語彙の誤りなので、Code Mode 外でも出す。
 - 別名表はツール schema を参照して解決するため、ツールごとに表を持たない。新しいツールを足しても表の更新は不要。
@@ -60,25 +60,25 @@ Command Code はシェル権限の判定順の先頭に **読み取り専用コ�
 ### 設計
 
 - 判定は `packages/core/src/shell/parse.ts` で行う。`scan.ts` が返すコマンド語（`words`）とリダイレクト情報を使い、結果に `readOnly` を足す。判定は保守的に倒す（疑わしければ読み取り専用としない）。
-  - 許可: `ls` `pwd` `cat` `head` `tail` `wc` `stat` `file` `tree` `basename` `dirname` `realpath` `echo` `printf` `date` `whoami` `uname` `which` `type` `grep` `rg` `basename`
+  - 許可: `ls` `pwd` `cat` `head` `tail` `wc` `stat` `file` `tree` `basename` `dirname` `realpath` `echo` `printf` `whoami` `uname` `which` `type` `grep` `rg` `basename`
   - 条件付き: `find`（`-delete` `-exec` `-execdir` `-ok` `-okdir` `-fprint` `-fprintf` `-fls` を含むものは不可）、`git`（`status` `log` `diff` `show` `branch` `rev-parse` `ls-files` `blame` `shortlog` `describe` `show-ref` `ls-tree` `cat-file` `merge-base` `rev-list` `for-each-ref` のみ。`config` は `--get`/`--list` 付きのみ）
   - 不可: 出力リダイレクト（`>` `>>` `&>`）を含む文、`bash -c`/`sh -c`/`env`/`sudo`/`watch`/`xargs`/`sed`/`awk`/`perl`/`tee`/`curl`/`wget`、パイプ先が不可コマンドのもの
   - パイプは各コマンドが個別に条件を満たすときだけ読み取り専用とみなす
-- `packages/core/src/shell/permissions.ts` は、判定が真ならシェル要求に `metadata: { readOnly: true }` を付ける（メタデータは既に `AssertInput` を通って request に載る）。
-- `packages/core/src/permission.ts` の判定で、`action === "shell"` かつ `metadata.readOnly === true` かつ**明示ルールが 1 つも一致していない**とき、既定の `ask` を `allow` に読み替える。`deny` ルールと明示 `ask` ルールは従来どおり優先する。permission の evaluate フックは読み替え後の効果を受け取るので、プラグインは従来どおり上書きできる。
+- `packages/core/src/shell/permissions.ts` は、判定が真ならシェル要求に core 専用の `readOnly: true` を付ける。これは `AssertInput` にだけあり、ワイヤ上の `Request` schema には載らないため、呼び出し側が `metadata` で偽装できない。
+- `packages/core/src/permission.ts` の判定で、`action === "shell"` かつ `input.readOnly === true` かつ**明示ルールが 1 つも一致していない**とき、既定の `ask` を `allow` に読み替える。`deny` ルールと明示 `ask` ルールは従来どおり優先する。permission の evaluate フックは読み替え後の効果を受け取るので、プラグインは従来どおり上書きできる。
 - フラグ `shell_readonly` で守る（local/dev で既定 on、release で off）。読み替え箇所は 1 分岐に閉じる。
 
 ### 実装
 
 - `packages/core/src/shell/parse.ts`: `isReadOnly` と `READ_ONLY` / `NEVER_READ_ONLY` / `FIND_WRITES` / `GIT_READS` / `GIT_WRITES` / `GIT_CONFIG_READS` / `GIT_CONFIG_WRITES` の各表。`Result.commands[].readOnly` を追加。
-- `packages/core/src/shell/permissions.ts`: 全コマンドが read-only のときだけ `metadata: { readOnly: true }` を付ける。
+- `packages/core/src/shell/permissions.ts`: 全コマンドが read-only のときだけ core 専用の `readOnly: true` を付ける。
 - `packages/core/src/permission.ts`: `evaluateInput` に緩和分岐。`PermissionPolicy.relevant(base, action)` と `Wildcard.match` で「この resource に一致する明示ルールが無い」ことを確認してから `allow` に読み替える。`Flag.Service` を捕捉し、`Permission.node` の依存に `Flag.node` を追加。
 - `packages/schema/src/config/flag.ts`: `shell_readonly` を通常フラグとして追加。
 - テスト: `shell-parse*.test.ts` の読み取り専用/非読み取り専用 32 ケース、`permission.test.ts` の高速路/明示 ask/deny/フラグ off、`shell-scan/redirect.test.ts` の exact shape 追随。
 
 ### 判定の境界（実装済み）
 
-読み取り専用でも**不可**とするもの: `git branch`（作成・削除・改名がある）、`git diff`/`log`/`show` 系の `--output`/`--ext-diff`/`--textconv`/`--filters`/`--open-files-in-pager`、`git config` の書き込み系、`rg --pre`、`tree -o`、`file -C/--compile`、`date -s/--set`、`find -fprint0`、出力リダイレクトを含む文、コマンド語がパスのもの。
+読み取り専用でも**不可**とするもの: `git branch`（作成・削除・改名がある）、`git diff`/`log`/`show` 系の `--output`/`--ext-diff`/`--textconv`/`--filters`/`--open-files-in-pager`（`=` 付きの値と git が許す長いオプションの省略形 `--ext-dif` / `--outp=x` も含む）、`git config` の書き込み系、`rg --pre`/`-pre`、`tree -o`（`-aof` のような連結短オプションを含む）、`file -C/--compile`、`find -fprint0`、出力リダイレクトを含む文、コマンド語がパスのもの、実行時に語を作りうる展開（`$`、バッククォート、`<(...)`、`>(...)`）を含む文、絶対・ホーム相対・親相対・ドライブ修飾のパス operand を持つ文（`cat /etc/passwd`、`ls ~`、`grep x ../other/f`）。`date` は `-s`/`--set` と BSD の位置引数でシステム時計を設定できるため許可リストから外し、常に確認する。パス operand の判定は字句的で保守的に倒す。
 
 ### やらないこと
 
