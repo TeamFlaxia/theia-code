@@ -50,6 +50,7 @@ import { SessionEvent } from "./session/event.js"
 import { SessionInbox } from "./session/inbox.js"
 import { InstructionState } from "./session/instruction-state.js"
 import { SessionGenerate } from "./session/generate.js"
+import { SessionRewind } from "@opencode/schema/session-rewind"
 import { SessionCommand } from "./session/command.js"
 import {
   SessionMove,
@@ -273,6 +274,14 @@ export interface Interface {
       sessionID: SessionSchema.ID,
     ) => Effect.Effect<void, NotFoundError | BusyError | Snapshot.Error | FileSystem.DirectoryNotFoundError>
     readonly commit: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError | BusyError>
+    readonly rewind: (input: {
+      sessionID: SessionSchema.ID
+      messageID: SessionMessage.ID
+      scope: SessionRewind.Scope
+    }) => Effect.Effect<
+      { scope: SessionRewind.Scope; paths: readonly RelativePath[] },
+      NotFoundError | MessageNotFoundError | BusyError | Snapshot.Error | FileSystem.DirectoryNotFoundError
+    >
   }
 }
 
@@ -573,6 +582,8 @@ const layer = Layer.effect(
         stage: (input) => sessions.forSession(input.sessionID).revert.stage(input),
         clear: (sessionID) => sessions.forSession(sessionID).revert.clear(),
         commit: (sessionID) => sessions.forSession(sessionID).revert.commit(),
+        rewind: (input) =>
+          sessions.forSession(input.sessionID).revert.rewind({ messageID: input.messageID, scope: input.scope }),
       },
     })
 

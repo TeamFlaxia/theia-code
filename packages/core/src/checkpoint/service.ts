@@ -129,13 +129,41 @@ const layer = Layer.effect(
         .get()
         .pipe(Effect.orDie)
 
-      yield* snapshot
-        .restore({ files: new Map(input.paths.map((file) => [file, tree] as const)) })
+      const restoreTree = (tree: Snapshot.ID) =>
+        snapshot.restore({ files: new Map(input.paths.map((file) => [file, tree] as const)) }).pipe(
+          Effect.mapError(
+            (cause) => new Error({ operation: "restore", message: cause.message, cause }),
+          ),
+        )
+      // The rollback is best-effort: the pre-restore checkpoint is the durable escape hatch, so a
+      // failed rollback must not replace the diagnostic error the caller receives.
+      const rollbackTree = (tree: Snapshot.ID) => restoreTree(tree).pipe(Effect.option)
+      yield* restoreTree(tree)
+
+      // Snapshot restore is best-effort, so verify that the selected paths now match the target tree.
+      const actual = yield* snapshot.capture()
+      if (!actual) {
+        yield* rollbackTree(startTree)
+        return yield* new Error({ operation: "restore", message: "Cannot verify the restore: snapshots are unavailable" })
+      }
+      const differences = yield* snapshot
+        .diff({ from: tree, to: actual, paths: input.paths })
         .pipe(
           Effect.mapError(
             (cause) => new Error({ operation: "restore", message: cause.message, cause }),
           ),
         )
+      if (differences.length > 0) {
+        // Put the files back rather than leave a partial restore behind; the pre-restore checkpoint stays available.
+        yield* rollbackTree(startTree)
+        return yield* new Error({
+          operation: "restore",
+          message: `Restore did not apply: ${differences
+            .slice(0, 5)
+            .map((difference) => difference.file)
+            .join(", ")}. The pre-restore checkpoint ${row.id} was kept and the files were put back.`,
+        })
+      }
       return { preRestore: info(row), paths: input.paths }
     })
 

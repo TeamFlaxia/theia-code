@@ -55,6 +55,8 @@ export const registry = {
     "Add a read-only review tool that summarizes each workspace child's changes, flags files touched in more than one worktree as merge-conflict candidates, and leaves merging to the user. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=integration_review or experimental.integration_review: true.",
   diagnostics:
     "Enable the diagnostics tool, which runs the nearest package's typecheck script and returns only the diagnostics that mention the given files, so the model can self-correct instead of waiting for errors to be pasted. Off by default in releases.",
+  session_rewind:
+    "Enable the experimental rewind route, which restores the files changed after a chosen message, drops the messages from it onward, or both.",
 } as const satisfies Record<string, string>
 export type Key = keyof typeof registry
 

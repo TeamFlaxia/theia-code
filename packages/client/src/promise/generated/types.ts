@@ -424,6 +424,8 @@ export type UsageLimitsMeter = { percent: number; limited: boolean; resetsAt: nu
 
 export type CheckpointID = string
 
+export type SessionRewindScope = "files" | "conversation" | "both"
+
 export type McpProtocol = "legacy" | "auto" | "2026-07-28"
 
 export type ConfigCompactionPercent = string
@@ -1163,6 +1165,8 @@ export type CheckpointInfo = {
   endTree?: SnapshotID
   createdAt: number
 }
+
+export type SessionRewindOutput = { scope: SessionRewindScope; paths: Array<RelativePath> }
 
 export type ConfigModelCapabilities = {
   tools?: boolean
@@ -2886,6 +2890,7 @@ export type ConfigEntry =
           agent_workspaces?: boolean
           integration_review?: boolean
           diagnostics?: boolean
+          session_rewind?: boolean
           video_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
           part_rows?: boolean
           image_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
@@ -5431,6 +5436,15 @@ export type ExperimentalCheckpointRestoreInput = {
 }
 
 export type ExperimentalCheckpointRestoreOutput = { location: LocationPublicRef; data: CheckpointRestoreOutput }
+
+export type ExperimentalRewindRunInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly sessionID: string
+  readonly messageID: string
+  readonly scope: "files" | "conversation" | "both"
+}
+
+export type ExperimentalRewindRunOutput = { location: LocationPublicRef; data: SessionRewindOutput }
 
 export type ExperimentalFlagGetInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 

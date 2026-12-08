@@ -5,6 +5,7 @@ import type { Agent } from "@opencode/schema/agent"
 import type { Model } from "@opencode/schema/model"
 import type { Permission } from "@opencode/schema/permission"
 import { Event } from "@opencode/schema/event"
+import { SessionRewind } from "@opencode/schema/session-rewind"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
@@ -327,7 +328,19 @@ export const make = Effect.fn("Session.make")(function* () {
     if (yield* execution.isActive(sessionID)) return yield* new BusyError({ sessionID })
     return yield* SessionRevert.commit(bus, session)
   })
-  const revert = { stage, clear, commit }
+  const rewind = Effect.fn("Session.revert.rewind")(function* (
+    sessionID: SessionSchema.ID,
+    input: { messageID: SessionMessage.ID; scope: SessionRewind.Scope },
+  ) {
+    const session = yield* get(sessionID)
+    if (yield* execution.isActive(sessionID)) return yield* new BusyError({ sessionID })
+    return yield* SessionRevert.rewind({ session, messageID: input.messageID, scope: input.scope }).pipe(
+      Effect.provideService(Instance.Service, instances),
+      Effect.provideService(Database.Service, database),
+      Effect.provideService(Bus.Service, bus),
+    )
+  })
+  const revert = { stage, clear, commit, rewind }
   const operations = {
     get,
     message,
@@ -380,7 +393,8 @@ export const make = Effect.fn("Session.make")(function* () {
     const stage = operations.revert.stage.bind(undefined, sessionID)
     const clear = operations.revert.clear.bind(undefined, sessionID)
     const commit = operations.revert.commit.bind(undefined, sessionID)
-    const revert = { stage, clear, commit }
+    const rewind = operations.revert.rewind.bind(undefined, sessionID)
+    const revert = { stage, clear, commit, rewind }
 
     return {
       id: sessionID,

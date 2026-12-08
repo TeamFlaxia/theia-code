@@ -60,6 +60,7 @@ const revert: Session.Interface["revert"] = {
   stage: () => Effect.die("unused"),
   clear: () => Effect.die("unused"),
   commit: () => Effect.die("unused"),
+  rewind: () => Effect.die("unused"),
 }
 
 // Runs `echo elsewhere` in a working directory whose environment is not the session's object and has the given
