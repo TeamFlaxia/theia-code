@@ -83,16 +83,24 @@ other resources of the same action do not disable the fast path for this one.
 ## Prompt trim
 
 With `prompt_trim` enabled, the model request drops the content of old tool results
-before it is sent. At or above half the model window it keeps the newest 20 results;
-at or above four fifths it keeps the newest 10. Older results stay in place as a single
-text notice saying the result was removed, instead of being deleted, so every tool call
-still has its result, message indices stay stable, and the pairing the provider expects
-is preserved. Non-tool messages are untouched.
+before it is sent. At or above half the model window it keeps the newest 20 tool result
+messages; at or above four fifths it keeps the newest 10. That count is per message, so
+a multi-part result counts once. Older results stay in place as a single text notice
+saying the result was removed, instead of being deleted, so every tool call still has
+its result, message indices stay stable, and the pairing the provider expects is
+preserved. Non-tool messages are untouched. Results from the newest assistant step are
+never replaced, because the model is about to reason over them, even if that step has
+more results than the keep count.
 
-The trim is applied only to the request, never to stored session history, and it does
-not call the summarizer. Because it only rewrites the request prefix at the two
-thresholds, the provider cache prefix changes when a threshold is crossed, not on every
-request.
+The fill is estimated from the untrimmed request messages with the same estimator
+compaction uses, never from provider usage, so the decision is stable and monotonic
+between compactions. The trim is applied only to the request, never to stored session
+history, and it does not call the summarizer. The prefix therefore changes only when a
+threshold is crossed as history grows; it never oscillates, because the decision does
+not read the trimmed size.
+
+Hosted tool results (`providerExecuted` / `executed: true`) live inline on assistant
+messages and are never trimmed.
 
 ## Opt-in only
 

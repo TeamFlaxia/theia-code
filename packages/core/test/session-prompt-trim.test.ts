@@ -16,6 +16,11 @@ const toolResult = (index: number) =>
     }),
   )
 const exchange = (index: number): LLMMessage[] => [Message.assistant(callPart(index)), toolResult(index)]
+/** One assistant step with `count` parallel calls, followed by their results. */
+const parallel = (count: number, offset = 0): LLMMessage[] => [
+  Message.assistant(Array.from({ length: count }, (_, index) => callPart(offset + index))),
+  ...Array.from({ length: count }, (_, index) => toolResult(offset + index)),
+]
 
 const toolMessages = (messages: ReadonlyArray<LLMMessage>) =>
   messages.filter((message) => message.role === "tool")
@@ -63,7 +68,6 @@ describe("SessionModelRequest.trimToolResults", () => {
     expect(callParts(trimmed)).toHaveLength(25)
     expect(toolMessages(trimmed)).toHaveLength(25)
     expect(paired(trimmed)).toBe(true)
-    expect(trimToolResults(messages, 10).filter((message) => message.role === "tool").length).toBe(25)
   })
 
   test("returns the same array when there are at most keep results", () => {
@@ -80,25 +84,60 @@ describe("SessionModelRequest.trimToolResults", () => {
     expect(trimmed[0]).toBe(user)
     expect(trimmed[1]).toBe(text)
   })
+
+  test("keeps every result of the newest step even past the keep count", () => {
+    const messages = parallel(12)
+    const keep = trimKeep({ context: 200_000, input: 100_000, output: 32_000 }, 160_000)!
+    expect(keep).toBe(10)
+
+    const trimmed = trimToolResults(messages, keep)
+    expect(trimmed).toBe(messages)
+    expect(toolMessages(trimmed)).toHaveLength(12)
+    expect(
+      toolMessages(trimmed).filter((message) => JSON.stringify(message.content[0]!.result).includes("removed")),
+    ).toHaveLength(0)
+  })
+
+  test("keeps only the newest step when older results also fill the keep count", () => {
+    const messages = [...Array.from({ length: 12 }, (_, index) => exchange(index)).flat(), ...parallel(12, 100)]
+    const keep = trimKeep({ context: 200_000, input: 100_000, output: 32_000 }, 160_000)!
+    const originalTools = toolMessages(messages)
+    const trimmed = trimToolResults(messages, keep)
+    const tools = toolMessages(trimmed)
+
+    expect(tools).toHaveLength(24)
+    expect(tools.slice(0, 12).map((message) => message.content[0]!.result)).toEqual(
+      Array.from({ length: 12 }, () => ({ type: "text", value: REMOVED })),
+    )
+    for (const [index, message] of tools.slice(12).entries()) expect(message).toBe(originalTools[index + 12])
+    expect(
+      tools.slice(12).filter((message) => JSON.stringify(message.content[0]!.result).includes("removed")),
+    ).toHaveLength(0)
+  })
 })
 
 describe("SessionModelRequest.trimKeep", () => {
   const limit = { context: 200_000, input: 100_000, output: 32_000 }
 
   test("keeps 20 at half the window and 10 past four fifths", () => {
-    expect(trimKeep(limit, { measured: 50_000, estimated: 0 })).toBe(20)
-    expect(trimKeep(limit, { measured: 60_000, estimated: 5_000 })).toBe(20)
-    expect(trimKeep(limit, { measured: 80_000, estimated: 0 })).toBe(10)
-    expect(trimKeep(limit, { measured: 90_000, estimated: 5_000 })).toBe(10)
+    expect(trimKeep(limit, 49_000)).toBeUndefined()
+    expect(trimKeep(limit, 50_000)).toBe(20)
+    expect(trimKeep(limit, 79_000)).toBe(20)
+    expect(trimKeep(limit, 80_000)).toBe(10)
+    expect(trimKeep(limit, 95_000)).toBe(10)
   })
 
-  test("keeps everything below half the window or without an estimate", () => {
-    expect(trimKeep(limit, { measured: 40_000, estimated: 9_000 })).toBeUndefined()
-    expect(trimKeep(limit, undefined)).toBeUndefined()
+  test("keeps everything below half the window", () => {
+    expect(trimKeep(limit, 0)).toBeUndefined()
+    expect(trimKeep(limit, 40_000)).toBeUndefined()
   })
 
   test("falls back to the context window when input is unset", () => {
-    expect(trimKeep({ context: 100_000, output: 32_000 }, { measured: 50_000, estimated: 0 })).toBe(20)
-    expect(trimKeep({ context: 100_000, output: 32_000 }, { measured: 80_000, estimated: 0 })).toBe(10)
+    expect(trimKeep({ context: 100_000, output: 32_000 }, 50_000)).toBe(20)
+    expect(trimKeep({ context: 100_000, output: 32_000 }, 80_000)).toBe(10)
+  })
+
+  test("keeps everything when the model has no usable window", () => {
+    expect(trimKeep({ context: 0, output: 32_000 }, 10_000)).toBeUndefined()
   })
 })

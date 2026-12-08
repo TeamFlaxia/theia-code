@@ -40,6 +40,7 @@ import { Permission } from "../permission.js"
 import { PluginHooks } from "../plugin/hooks.js"
 import { QuestionTool } from "../tool/plugin/question.js"
 import { Tool } from "../tool.js"
+import { Token } from "../util/token.js"
 import { SessionAffinity } from "./affinity.js"
 import { SessionModelTransport } from "./model-transport.js"
 import { SessionRunnerModel } from "./runner/model.js"
@@ -121,38 +122,54 @@ const inputWindow = (limit: Model.Info["limit"]) =>
   limit.input && limit.context ? Math.min(limit.input, limit.context) : limit.input || limit.context
 
 /** Newest tool results to keep at the prompt's current fill; `undefined` keeps every result. */
-export const trimKeep = (limit: Model.Info["limit"], inputTokens?: Input["inputTokens"]) => {
-  if (inputTokens === undefined) return
+export const trimKeep = (limit: Model.Info["limit"], fill: number) => {
   const window = inputWindow(limit)
   if (window <= 0) return
-  const fill = inputTokens.measured + inputTokens.estimated
   if (fill >= window * TRIM_THRESHOLD_2) return TRIM_KEEP_2
   if (fill >= window * TRIM_THRESHOLD_1) return TRIM_KEEP_1
 }
 
+// Deliberately mirrors SessionCompaction's estimator, minus system and tool schemas, so the trim triggers slightly
+// later rather than earlier.
+const estimatePart = (part: ContentPart) => {
+  if (part.type === "text" || part.type === "reasoning") return Token.estimate(part.text)
+  if (part.type === "tool-call") return Token.estimate(JSON.stringify(part.input) ?? "")
+  if (part.type !== "tool-result") return 0
+  if (part.result.type === "content")
+    return part.result.value.reduce(
+      (sum, content) => sum + (content.type === "text" ? Token.estimate(content.text) : 0),
+      0,
+    )
+  const value = part.result.value
+  return Token.estimate(typeof value === "string" ? value : (JSON.stringify(value) ?? ""))
+}
+
+const estimateMessages = (messages: LLMRequest["messages"]) =>
+  messages.reduce((sum, message) => sum + message.content.reduce((parts, part) => parts + estimatePart(part), 0), 0)
+
 /**
- * Replaces the content of every tool result older than the newest `keep` with a notice. Messages stay in place, so
- * call/result pairing and message indices survive; the model still sees a result for every call.
+ * Replaces the content of every tool result older than the newest `keep` with a notice, except results from the
+ * newest step, which the model is about to reason over. Messages stay in place, so call/result pairing and message
+ * indices survive; the model still sees a result for every call.
  */
 export const trimToolResults = (messages: LLMRequest["messages"], keep: number): LLMRequest["messages"] => {
   const indices = messages.flatMap((message, index) => (message.role === "tool" ? [index] : []))
-  if (indices.length <= keep) return messages
-  const cut = new Set(indices.slice(0, indices.length - keep))
+  // The last assistant message with a tool call opens the step in progress; everything from there on is kept.
+  const newestStep = messages.findLastIndex(
+    (message) => message.role === "assistant" && message.content.some((part) => part.type === "tool-call"),
+  )
+  const cut = new Set(
+    indices
+      .slice(0, Math.max(0, indices.length - keep))
+      .filter((index) => newestStep < 0 || index < newestStep),
+  )
+  if (cut.size === 0) return messages
   return messages.map((message, index) => {
     if (message.role !== "tool" || !cut.has(index)) return message
     return new ToolMessage({
       ...message,
       content: message.content.map((part) =>
-        ToolResultPart.make({
-          id: part.id,
-          name: part.name,
-          namespace: part.namespace,
-          cache: part.cache,
-          result: TOOL_RESULT_REMOVED,
-          resultType: "text",
-          providerExecuted: part.providerExecuted,
-          providerMetadata: part.providerMetadata,
-        }),
+        ToolResultPart.make({ ...part, result: TOOL_RESULT_REMOVED, resultType: "text" }),
       ),
     })
   })
@@ -373,7 +390,9 @@ export const layer = Layer.effect(
       const generation = Object.fromEntries(entries.filter(([k]) => GENERATION_KEYS.has(k))) as GenerationOptionsFields
       const providerOptions = Object.fromEntries(entries.filter(([k]) => !GENERATION_KEYS.has(k)))
       const affinity = SessionAffinity.get(session)
-      const keep = input.trim === true ? trimKeep(model.limit, input.inputTokens) : undefined
+      // Estimate the untrimmed request, so the decision does not depend on the trimmed size it produces.
+      const fill = estimateMessages(shaped.messages)
+      const keep = input.trim === true ? trimKeep(model.limit, fill) : undefined
       // Strip the stored metadata hooks could read, so it never reaches the provider.
       const stripped = shaped.messages.map((message) => {
         const { metadata, ...rest } = message

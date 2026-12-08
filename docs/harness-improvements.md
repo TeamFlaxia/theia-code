@@ -96,11 +96,12 @@ Command Code の自動圧縮はモデル窓に対する 3 段（50% / 80% / 90%�
 
 theiacode では履歴を捨てず、**リクエストだけ**を縮める。`packages/core/src/session/model-request.ts` の `trimToolResults` が、`boundImages` / `unsupportedParts` と同じ「履歴に触れずにリクエストを整形する」層で動く。
 
-- モデル窓は `Math.min(limit.input, limit.context)`（圧縮の `inputWindow` と同じ規則）。プロンプトの埋まり具合は runner が渡す `inputTokens` の `measured + estimated`。
-- 窓の 50% 以上で直近 `TRIM_KEEP_1 = 20` 個、80% 以上で `TRIM_KEEP_2 = 10` 個のツール結果だけを残す。50% 未満は何もしない。
-- 古いツール結果は削除せず、content を「以前のツール結果は削除された。必要なら再実行せよ」という通知に置き換える。メッセージ自体と `ToolResultPart.id` は残るので、tool call と結果の対応、およびメッセージ添字は不変で、プロバイダはすべての呼び出しに対する結果を受け取る。`tool-call` part には触れない。
+- モデル窓は `Math.min(limit.input, limit.context)`（圧縮の `inputWindow` と同じ規則）。プロンプトの埋まり具合は、トリム前のリクエストのメッセージから推定する（`compaction.ts` と同じ `Token.estimate` ベースの推定器。system とツール定義を含めないため、トリムは少し遅めに発火する）。provider の usage は読まないので、判定はトリム結果に依存せず、コンパクション間は履歴が増えるだけなので単調に決まる。
+- 窓の 50% 以上で直近 `TRIM_KEEP_1 = 20` 個、80% 以上で `TRIM_KEEP_2 = 10` 個のツール結果だけを残す。50% 未満は何もしない。ここで数えるのはツール結果メッセージであり、複数 part を持つ 1 メッセージも 1 個と数える。
+- 古いツール結果は削除せず、content を「以前のツール結果は削除された。必要なら再実行せよ」という通知に置き換える。メッセージ自体と `ToolResultPart.id` は残るので、tool call と結果の対応、およびメッセージ添字は不変で、プロバイダはすべての呼び出しに対する結果を受け取る。`tool-call` part には触れない。直近のアシスタントメッセージが持つ tool call 以降の結果（進行中のステップ）は、保持数を超えても置き換えない。モデルはその結果をこれから推論するため。
 - non-durable。durable event も保存済み履歴も増やさず、要約モデルも呼ばない。置き換えはリクエストを組み立てる瞬間だけに起きる。
-- 通知に置き換わるのは窓の 50% / 80% を跨いだときだけなので、プロバイダのキャッシュ接頭辞もその境界でだけ変わる。
+- 接頭辞が変わるのは、履歴の増加でしきい値を跨いだときだけ。判定はトリム後のサイズを読まないので、行き戻り（しきい値を跨いで戻る振動）は起きず、キャッシュは境界を越えた後は安定する。
+- 制約: provider 側で実行されるホスト型ツールの結果（`providerExecuted` / `executed: true`）はアシスタントメッセージ内にインラインで入るため、トリム対象外で常に残る。
 - フラグ `prompt_trim`（通常フラグ、local/dev で既定 on、release で off）で守る。フラグの読み取りは runner が行い、`Input.trim` として `prepare` に渡す。
 - 実装: `trimToolResults` / `trimKeep` と定数、runner の `Input.trim`、`packages/schema/src/config/flag.ts` の登録、`packages/core/test/session-prompt-trim.test.ts`。
 
