@@ -6,10 +6,11 @@ Command Code（`command-code` npm パッケージ v0.33.0、公開デコンパ�
 
 ## 1. 結論
 
-取り入れるのは 2 つ。どちらも「モデルの失敗を減らす」または「確認プロンプトを減らす」効果が明確で、既存の拡張点に収まる。
+取り入れるのは 3 つ。どれも「モデルの失敗を減らす」または「確認プロンプトを減らす」効果が明確で、既存の拡張点に収まる。
 
 1. **引数エイリアス修復**（H1、完了）— 別ハーネスの語彙で呼ばれたツール引数を正規名へ改名し、モデルに正規形を学習させる。
 2. **読み取り専用シェルの高速路**（H2、完了）— 読み取り専用と判定できるシェルコマンドは、明示ルールがない限り許可し、確認しない。
+3. **diagnostics ツール**（H4、完了）— 編集したファイルの型診断を agent 自身が取得し、ユーザーの貼り付けを待たずに自己修正できる。
 
 先送りは 1 つ（H3、圧縮の安いトリム段）。設計だけ残す。
 
@@ -107,17 +108,45 @@ Command Code の自動圧縮はモデル窓に対する 3 段（50% / 80% / 90%�
 
 条件を満たしたら、剪定を `SessionHistory.preview` の隣に閉じた純関数として実装し、durable event を増やさない。
 
-## 5. フラグ
+## 5. H4 — diagnostics ツール（完了）
+
+### 出所
+
+Command Code は `diagnostics` ツールで、開いているファイルの型診断を LSP サーバから直接取得する。モデルは編集直後に自分でエラーを確認でき、ユーザーがターミナルの出力を貼り付けるまで待たなくてよい。theiacode にはこの経路がなく、型エラーの発見がユーザーの貼り付けか、モデル自身が typecheck を shell で走らせるかに依存していた。後者は出力が大きく、無関係なパッケージのエラーまで混ざる。
+
+### 設計
+
+LSP クライアントは持たない。代わりに、`workdir` から最も近い `package.json` を最大 12 親まで遡り、`scripts.typecheck` を持つパッケージを見つけて、そのパッケージ自身の typecheck を `bun run typecheck` で実行する。パッケージごとの設定（tsc、eslint、biome など）をそのまま使うので、リポジトリごとの判定を再実装しない。
+
+出力は 5 種類の診断行（`path(line,col): error TSxxxx: message`、`path:line:col - error TSxxxx: message`、`path:line:col: error message`、`path(line,col): error message`、`script/lint-changed.ts` の `path:line:col  CODE  message`）を解析し、ANSI を除いたうえで `paths` に一致するファイルだけへ絞る。一致は `/` 区切りへ正規化したパス末尾で行い、`./` 接頭辞と末尾の `/` を落とし、絶対パスは末尾一致で照合する。診断は 50 件（`total` は上限前の全件数）を返し、モデル向けの要約は 20 行、生出力は末尾 4,000 文字で切り、`truncated` で示す。タイムアウトは既定 180 秒（5〜600 秒に丸め）、超えたら子プロセスを kill して `errors` とタイムアウト文言を返す。`clean`（exit 0）、`errors`（非ゼロで診断あり）、`unavailable`（typecheck スクリプトを持つパッケージがない）の 3 状態を返す。
+
+### 制約
+
+- LSP ではないため、保存前の編集中バッファや未保存の変更は見えない。ディスク上の状態を typecheck する。
+- パッケージ単位の実行なので、1 ファイルの確認でもパッケージ全体の型チェック時間がかかる。読むより遅い。
+- `diagnostics` フラグ（通常フラグ、リリースでは既定オフ）で登録を制御する。実験的なので互換保証はない。
+- 出力の解析は行ベースのヒューリスティックで、未知の書式の診断は取りこぼす。その場合は `output` の末尾に生出力が残る。
+
+### 実装ファイル
+
+- `packages/core/src/tool/plugin/diagnostics.ts` — ツール本体（`parse`、`run`、`Plugin`）
+- `packages/schema/src/config/flag.ts` — `diagnostics` フラグ
+- `packages/tui/src/i18n/index.tsx` — フラグ説明の日本語訳
+- `packages/core/src/plugin/internal.ts` — 組み込み登録
+- `packages/core/test/tool-diagnostics.test.ts` — 解析・実行・タイムアウトのテスト
+
+## 6. フラグ
 
 | key | 種別 | 卒業条件 |
 |---|---|---|
 | `shell_readonly` | 通常 | 誤許可（本来 ask すべきコマンドの通過）0 件 / 2 週 |
+| `diagnostics` | 通常 | 診断の取りこぼし・誤検出が実利用で問題にならないこと |
 
 `docs/feature-flags.md` の表に追記する。卒業 = フラグと分岐の削除。
 
-## 6. リスク管理
+## 7. リスク管理
 
 - H1 はツール登録と system prompt に触れない。変更は `core/src/plugin/tool-input-repair.ts` とそのテストのみ。
 - H2 は `permission.ts` の 1 分岐と `shell/parse.ts` の判定追加。`policy.ts`（upstream 由来の束演算）は変更しない。
-- どちらも新しい durable event を作らない。projector と session 履歴の形は不変。
+- いずれも新しい durable event を作らない。projector と session 履歴の形は不変。
 - 誤許可の観測: 読み替えが発火した回数を permission の evaluate フックのメタデータで数えられるようにする（フックは既存）。

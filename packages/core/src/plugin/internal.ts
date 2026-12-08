@@ -74,6 +74,7 @@ import { Skill } from "../skill.js"
 import { SkillDiscovery } from "../skill/discovery.js"
 import { Watcher } from "../filesystem/watcher.js"
 import { PatchTool } from "../tool/plugin/patch.js"
+import { DiagnosticsTool } from "../tool/plugin/diagnostics.js"
 import { EditTool } from "../tool/plugin/edit.js"
 import { GlobTool } from "../tool/plugin/glob.js"
 import { GrepTool } from "../tool/plugin/grep.js"
@@ -257,6 +258,7 @@ const pre = [
   WriteTool.Plugin,
   IntegrationReviewTool.Plugin,
   TestRunAffectedTool.Plugin,
+  DiagnosticsTool.Plugin,
   WarmingPlugin.Plugin,
 ] as const satisfies readonly InternalPlugin[]
 

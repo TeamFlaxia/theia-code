@@ -2884,6 +2884,7 @@ export type ConfigEntry =
           shell_readonly?: boolean
           agent_workspaces?: boolean
           integration_review?: boolean
+          diagnostics?: boolean
           video_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
           part_rows?: boolean
           image_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }

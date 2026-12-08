@@ -20725,6 +20725,9 @@
               "integration_review": {
                 "type": "boolean"
               },
+              "diagnostics": {
+                "type": "boolean"
+              },
               "video_generate": {
                 "anyOf": [
                   {
