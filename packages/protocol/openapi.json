@@ -20716,6 +20716,9 @@
               "prompt_spotlight": {
                 "type": "boolean"
               },
+              "prompt_trim": {
+                "type": "boolean"
+              },
               "shell_readonly": {
                 "type": "boolean"
               },

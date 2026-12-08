@@ -57,6 +57,7 @@ environment list wins over `all`, as in `all,-media_blob`.
 | `budget_guard`       | local/dev                | Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.                                                                |
 | `test_loop`          | opt-in only              | Run the repository's affected tests with the `runaffectedtests` tool, creating a checkpoint when they fail. Off in every build until enabled explicitly.                                                        |
 | `prompt_spotlight`   | local/dev                | Mark content fetched from the web (`webfetch` and `websearch` results) as untrusted in model messages, wrapped in clear delimiters.                                                                             |
+| `prompt_trim`        | local/dev                | Replace old tool results in model requests with a short notice past half the model window, keeping the newest 20, and keep the newest 10 past four fifths, without summarizing.                                |
 | `shell_readonly`     | local/dev                | Skip the default permission ask for a shell command the portable scanner proves read-only. Explicit allow, ask, and deny rules for the command still win.                                                      |
 | `agent_workspaces`   | opt-in only              | Let the subagent tool run a child in its own worktree (a jj workspace for jj repos, a git worktree otherwise), reporting back the worktree, bookmark and diff. Off in every build until enabled explicitly.     |
 | `integration_review` | opt-in only              | Add a read-only review tool that summarizes each workspace child's changes, flags files touched in more than one worktree as merge-conflict candidates, and leaves merging to the user. Off in every build until enabled explicitly. |
@@ -78,6 +79,20 @@ options, also keep the ask.
 An explicit permission rule for the command always wins: a matching `ask` still asks,
 a matching `deny` still denies, and an `allow` keeps working. Configured rules for
 other resources of the same action do not disable the fast path for this one.
+
+## Prompt trim
+
+With `prompt_trim` enabled, the model request drops the content of old tool results
+before it is sent. At or above half the model window it keeps the newest 20 results;
+at or above four fifths it keeps the newest 10. Older results stay in place as a single
+text notice saying the result was removed, instead of being deleted, so every tool call
+still has its result, message indices stay stable, and the pairing the provider expects
+is preserved. Non-tool messages are untouched.
+
+The trim is applied only to the request, never to stored session history, and it does
+not call the summarizer. Because it only rewrites the request prefix at the two
+thresholds, the provider cache prefix changes when a threshold is crossed, not on every
+request.
 
 ## Opt-in only
 
