@@ -118,7 +118,7 @@ Command Code は `diagnostics` ツールで、開いているファイルの型�
 
 LSP クライアントは持たない。代わりに、`workdir` から最も近い `package.json` を最大 12 親まで遡り、`scripts.typecheck` を持つパッケージを見つけて、そのパッケージ自身の typecheck を `bun run typecheck` で実行する。パッケージごとの設定（tsc、eslint、biome など）をそのまま使うので、リポジトリごとの判定を再実装しない。
 
-出力は 4 種類の診断行（`path(line,col): error TSxxxx: message`、`path:line:col - error TSxxxx: message`、`path:line:col: error message`、`path(line,col): error message`）を解析し、ANSI を除いたうえで `paths` に一致するファイルだけへ絞る。一致は `/` 区切りへ正規化したパス末尾で行い、`./` 接頭辞も落とす。診断は 50 件、モデル向けの要約は 20 行、生出力は末尾 4,000 文字で切り、`truncated` で示す。タイムアウトは既定 180 秒（5〜600 秒に丸め）、超えたら子プロセスを kill して `errors` とタイムアウト文言を返す。`clean`（exit 0）、`errors`（非ゼロで診断あり）、`unavailable`（typecheck スクリプトを持つパッケージがない）の 3 状態を返す。
+出力は 5 種類の診断行（`path(line,col): error TSxxxx: message`、`path:line:col - error TSxxxx: message`、`path:line:col: error message`、`path(line,col): error message`、`script/lint-changed.ts` の `path:line:col  CODE  message`）を解析し、ANSI を除いたうえで `paths` に一致するファイルだけへ絞る。一致は `/` 区切りへ正規化したパス末尾で行い、`./` 接頭辞と末尾の `/` を落とし、絶対パスは末尾一致で照合する。診断は 50 件（`total` は上限前の全件数）を返し、モデル向けの要約は 20 行、生出力は末尾 4,000 文字で切り、`truncated` で示す。タイムアウトは既定 180 秒（5〜600 秒に丸め）、超えたら子プロセスを kill して `errors` とタイムアウト文言を返す。`clean`（exit 0）、`errors`（非ゼロで診断あり）、`unavailable`（typecheck スクリプトを持つパッケージがない）の 3 状態を返す。
 
 ### 制約
 

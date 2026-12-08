@@ -82,6 +82,7 @@ const SHAPES = [
   /^(.+?)\((\d+),(\d+)\):\s*(?:error|warning)\s+(?:(TS\d+):\s*)?(.*)$/,
   /^(.+?):(\d+):(\d+)\s+-\s+(?:error|warning)\s+(?:(TS\d+):\s*)?(.*)$/,
   /^(.+?):(\d+):(\d+):\s*(?:error|warning)\s+(?:(TS\d+):\s*)?(.*)$/,
+  /^(.+?):(\d+):(\d+)\s{2,}(\S+)\s+(.*)$/,
 ]
 
 const normalise = (path: string) => path.replaceAll("\\", "/")
@@ -89,13 +90,14 @@ const normalise = (path: string) => path.replaceAll("\\", "/")
 const matchesFocus = (file: string, focus: readonly string[]) => {
   const normalised = normalise(file)
   return focus.some((entry) => {
-    const target = normalise(entry).replace(/^\.\//, "")
-    return normalised === target || normalised.endsWith(`/${target}`)
+    const target = normalise(entry).replace(/^\.\//, "").replace(/\/$/, "")
+    // Absolute focus entries match by suffix because diagnostics print relative files.
+    return normalised === target || normalised.endsWith(`/${target}`) || target.endsWith(`/${normalised}`)
   })
 }
 
 /** Parses the diagnostic line shapes this repository's tooling prints, keeping only `focus` files when given. */
-export const parse = (output: string, focus: readonly string[] | undefined): Diagnostic[] => {
+export const parse = (output: string, focus: readonly string[] | undefined): { diagnostics: Diagnostic[]; total: number } => {
   const diagnostics = output
     .replace(ANSI, "")
     .split("\n")
@@ -112,7 +114,7 @@ export const parse = (output: string, focus: readonly string[] | undefined): Dia
       return [diagnostic]
     })
     .filter((diagnostic) => focus === undefined || matchesFocus(diagnostic.file, focus))
-  return diagnostics.slice(0, MAX_DIAGNOSTICS)
+  return { diagnostics: diagnostics.slice(0, MAX_DIAGNOSTICS), total: diagnostics.length }
 }
 
 const Manifest = Schema.Struct({ scripts: Schema.optionalKey(Schema.Unknown) })
@@ -205,15 +207,15 @@ export const run = ({
     }
 
     const raw = finished.value.raw.trim()
-    const diagnostics = parse(raw, focus)
+    const parsed = parse(raw, focus)
     return {
       status: finished.value.exitCode === 0 ? "clean" : "errors",
       exitCode: finished.value.exitCode,
       packageDirectory,
       command,
-      diagnostics,
-      total: diagnostics.length,
-      truncated: diagnostics.length >= MAX_DIAGNOSTICS || raw.length > MAX_OUTPUT,
+      diagnostics: parsed.diagnostics,
+      total: parsed.total,
+      truncated: parsed.total > MAX_DIAGNOSTICS || raw.length > MAX_OUTPUT,
       output: clip(raw),
     }
   })
@@ -231,7 +233,7 @@ const summary = (result: Result) => {
   if (result.status === "clean") return `No diagnostics in ${result.packageDirectory}.`
   if (result.status === "unavailable")
     return `No package with a typecheck script was found from ${result.packageDirectory}. Read the file directly, or run the project's check command manually.`
-  const omitted = Math.max(result.total - MAX_LINES, 0)
+  const omitted = Math.max(result.total - Math.min(result.diagnostics.length, MAX_LINES), 0)
   return [
     `${result.total} diagnostics in ${result.packageDirectory}.`,
     ...result.diagnostics.slice(0, MAX_LINES).map(format),
@@ -263,7 +265,7 @@ export const Plugin = {
                 .assert({
                   action: name,
                   resources: [directory],
-                  save: ["*"],
+                  save: [directory],
                   ...Permission.invocation(context),
                 })
                 .pipe(Effect.mapError((error) => new ToolFailure({ message: "Unable to check diagnostics", error })))
