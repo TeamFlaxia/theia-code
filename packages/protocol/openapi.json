@@ -20716,6 +20716,9 @@
               "prompt_spotlight": {
                 "type": "boolean"
               },
+              "shell_readonly": {
+                "type": "boolean"
+              },
               "agent_workspaces": {
                 "type": "boolean"
               },
