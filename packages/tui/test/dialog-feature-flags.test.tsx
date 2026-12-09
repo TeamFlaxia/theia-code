@@ -27,10 +27,10 @@ const flagList = (channel: string) => ({
   },
 })
 
-const setupApp = (input: { channel?: string; requests?: unknown[]; language?: "en" | "ja" }) =>
+const setupApp = (input: { channel?: string; requests?: unknown[]; language?: "en" | "ja"; height?: number }) =>
   createAppFixture({
     width: 120,
-    height: 32,
+    height: input.height ?? 32,
     config: {
       animations: false,
       tabs: { mode: "off" },
@@ -61,21 +61,41 @@ test("toggling an opt-in flag confirms, then patches the global config", async (
   await setup.mockInput.typeText("/flags")
   await setup.waitForFrame((frame) => frame.includes("Feature flags"))
   await setup.mockInput.pressEnter()
-  await setup.waitForFrame(
-    (frame) =>
-      frame.includes("Feature flags (dev)") &&
-      frame.includes("todo") &&
-      frame.includes("Enable the experimental todowrite tool"),
-  )
+  await setup.waitForFrame((frame) => frame.includes("Feature flags (dev)"))
   await setup.waitForVisualIdle({ quietFrames: 3 })
 
-  // The first registry flag is the opt-in "todo", so enabling it goes through confirmation.
+  // Fork flags sort first, so narrow the list to the opt-in "todo" flag.
+  await setup.mockInput.typeText("todo")
+  await setup.waitForFrame(
+    (frame) => frame.includes("todo") && frame.includes("Enable the experimental todowrite tool"),
+  )
+  await setup.waitForVisualIdle({ quietFrames: 3 })
   await setup.mockInput.pressEnter()
   await setup.waitForFrame((frame) => frame.includes("Press Enter again to confirm"))
   await setup.mockInput.pressEnter()
   await setup.waitFor(() => requests.length === 1)
 
   expect(requests).toEqual([{ experimental: { todo: true } }])
+})
+
+test("renders Theia Code flags above upstream OpenCode flags", async () => {
+  // Tall enough that both section headers are on screen at once: the list holds 27 flags plus 2 headers.
+  await using setup = await setupApp({ height: 90 })
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("commands"))
+  await setup.waitForVisualIdle({ quietFrames: 3 })
+
+  await setup.mockInput.typeText("/flags")
+  await setup.waitForFrame((frame) => frame.includes("Feature flags"))
+  await setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => frame.includes("Theia Code") && frame.includes("OpenCode"))
+  await setup.waitForVisualIdle({ quietFrames: 3 })
+
+  const frame = setup.captureCharFrame()
+  const forkHeader = frame.indexOf("Theia Code")
+  const upstreamHeader = frame.indexOf("OpenCode")
+  expect(forkHeader).toBeGreaterThanOrEqual(0)
+  expect(upstreamHeader).toBeGreaterThan(forkHeader)
 })
 
 test("settings exposes the experimental flags entry", () => {
@@ -98,9 +118,11 @@ test("renders the dialog, state, and flag description in Japanese", async () => 
   await setup.mockInput.typeText("/flags")
   await setup.waitForFrame((frame) => frame.includes("機能フラグ"))
   await setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => frame.includes("機能フラグ (dev)"))
+  await setup.waitForVisualIdle({ quietFrames: 3 })
+  await setup.mockInput.typeText("todo")
   await setup.waitForFrame(
     (frame) =>
-      frame.includes("機能フラグ (dev)") &&
       frame.includes("オフ · デフォルト") &&
       frame.includes("ツールを有効にします"),
   )
@@ -115,10 +137,11 @@ test("left and right toggle the selected flag", async () => {
   await setup.mockInput.typeText("/flags")
   await setup.waitForFrame((frame) => frame.includes("Feature flags"))
   await setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Feature flags (dev)") && frame.includes("todo"))
+  await setup.waitForFrame((frame) => frame.includes("Feature flags (dev)") && frame.includes("task-graph"))
+  // The first fork flag is selected, so left toggles it off.
   await setup.mockInput.pressArrow("left")
   await setup.waitFor(() => requests.length === 1)
-  expect(requests).toEqual([{ experimental: { todo: false } }])
+  expect(requests).toEqual([{ experimental: { "task-graph": false } }])
 })
 
 test("r resets the selected flag", async () => {
@@ -130,8 +153,9 @@ test("r resets the selected flag", async () => {
   await setup.mockInput.typeText("/flags")
   await setup.waitForFrame((frame) => frame.includes("Feature flags"))
   await setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Feature flags (dev)") && frame.includes("todo"))
+  await setup.waitForFrame((frame) => frame.includes("Feature flags (dev)") && frame.includes("task-graph"))
+  // The first fork flag is selected, so reset targets it.
   await setup.mockInput.pressKey("r")
   await setup.waitFor(() => requests.length === 1)
-  expect(requests).toEqual([{ experimental: { todo: null } }])
+  expect(requests).toEqual([{ experimental: { "task-graph": null } }])
 })

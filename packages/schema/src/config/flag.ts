@@ -67,3 +67,17 @@ export const optInOnly: ReadonlySet<Key> = new Set(["todo", "test_loop", "agent_
 
 /** Flags that stay off outside local and dev builds, whatever `OPENCODE_FLAGS` or config say. */
 export const localOnly: ReadonlySet<Key> = new Set(["opencode_api"])
+
+/** Flags that exist only in Theia Code, so clients can tell them apart from upstream OpenCode flags. */
+export const forkOnly: ReadonlySet<Key> = new Set([
+  "task-graph",
+  "budget_guard",
+  "test_loop",
+  "prompt_spotlight",
+  "prompt_trim",
+  "shell_readonly",
+  "agent_workspaces",
+  "integration_review",
+  "diagnostics",
+  "session_rewind",
+])

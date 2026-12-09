@@ -17,9 +17,14 @@ export function DialogFeatureFlags() {
   const toast = useToast()
   const { t } = useI18n()
   const keys = Object.keys(ConfigFlag.registry) as ConfigFlag.Key[]
+  // Fork flags first, then upstream flags, each in registry order, so the categories stay contiguous.
+  const orderedKeys = [
+    ...keys.filter((key) => ConfigFlag.forkOnly.has(key)),
+    ...keys.filter((key) => !ConfigFlag.forkOnly.has(key)),
+  ]
   const [channel, setChannel] = createSignal<string>()
   const [flags, setFlags] = createSignal<Record<string, FlagState>>()
-  const [selected, setSelected] = createSignal<ConfigFlag.Key | undefined>(keys[0])
+  const [selected, setSelected] = createSignal<ConfigFlag.Key | undefined>(orderedKeys[0])
   const [confirming, setConfirming] = createSignal<ConfigFlag.Key>()
   const [saving, setSaving] = createSignal<ConfigFlag.Key>()
 
@@ -89,12 +94,13 @@ export function DialogFeatureFlags() {
   }
 
   const options = createMemo(() => {
-    const list = keys.map((key) => {
+    const list = orderedKeys.map((key) => {
       const state = info(key)
       const description = t(ConfigFlag.registry[key])
       return {
         title: key,
         value: key,
+        category: ConfigFlag.forkOnly.has(key) ? "Theia Code" : "OpenCode",
         searchText: `${key} ${ConfigFlag.registry[key]} ${description}`,
         detail: description,
         footer:
