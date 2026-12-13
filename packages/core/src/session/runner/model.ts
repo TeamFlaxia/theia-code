@@ -122,8 +122,9 @@ const layer = Layer.effect(
         })).model
         if (model.providerID === ref.providerID && model.id === ref.id && model.variant === ref.variant)
           return yield* resolver.resolveModel(selected.info, selected.variant)
-        // Same provider only: the model may be hidden from the picker, and its credentials and hooks stay the selection's.
-        const resolved = model.providerID === ref.providerID ? yield* resolver.resolve(model) : undefined
+        // A hook may route this request to any configured model, including another provider: it is resolved with its
+        // own credentials and hooks, while the Session keeps its selection.
+        const resolved = yield* resolver.resolve(model)
         if (resolved) return resolved
         return yield* new ModelUnavailableError({ providerID: model.providerID, modelID: model.id })
       }),

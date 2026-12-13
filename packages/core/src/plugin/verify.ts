@@ -35,7 +35,7 @@ function hasTypecheckScript(pkg: unknown) {
   )
 }
 
-const findTypecheckDirectory = (directory: string) =>
+export const findTypecheckDirectory = (directory: string) =>
   Effect.promise(async () => {
     let current = directory
     for (;;) {

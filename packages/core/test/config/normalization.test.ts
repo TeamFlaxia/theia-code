@@ -107,6 +107,22 @@ describe("ConfigNormalize", () => {
     expect(result.agents?.reviewer?.system).toBe("Use V2")
   })
 
+  test("keeps the fallback chain with provider, model and variant", () => {
+    const source = { fallback: ["anthropic/x", "openai/y#fast"] }
+    const result = normalized(source)
+    expect(result.diagnostics).toEqual([])
+    expect(result.encoded.fallback).toEqual([
+      { providerID: "anthropic", model: "x" },
+      { providerID: "openai", model: "y", variant: "fast" },
+    ])
+    const fallback = decoded(source).fallback
+    expect(fallback?.map((selection) => `${selection.providerID}/${selection.model}`)).toEqual([
+      "anthropic/x",
+      "openai/y",
+    ])
+    expect(`${fallback?.[1]?.variant}`).toBe("fast")
+  })
+
   test("canonicalizes transformed native values through decode then encode", () => {
     const result = normalized({ warming: { interval: "4 minutes", duration: "30 minutes" } })
     expect(result.encoded.warming).toEqual({ interval: "240000 millis", duration: "1800000 millis" })
