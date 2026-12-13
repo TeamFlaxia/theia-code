@@ -116,6 +116,7 @@ import { CouncilTool } from "../tool/plugin/council.js"
 import { DelegationPlugin } from "./delegation.js"
 import { FallbackPlugin } from "./fallback.js"
 import { PresetsPlugin } from "./presets.js"
+import { SetupPlugin } from "./setup.js"
 import { TieredPlugin } from "./tiered.js"
 import { IdentityPlugin } from "./identity.js"
 import { ForkNoticePlugin } from "./fork-notice.js"
@@ -229,6 +230,7 @@ const pre = [
   PlanPlugin.Plugin,
   CommandPlugin.Plugin,
   CouncilCommandPlugin.Plugin,
+  SetupPlugin.Plugin,
   GoalPlugin.Plugin,
   TaskLinkPlugin.Plugin,
   SkillPlugin.Plugin,

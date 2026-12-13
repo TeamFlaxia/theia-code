@@ -69,6 +69,8 @@ export const registry = {
     "Recognize an orchestration keyword at the start of a prompt and prepend a plan-delegate-verify directive for that turn. Off by default in releases.",
   model_fallback:
     "Switch to the next model in the configured fallback chain when a request keeps failing, then retry. Off by default in releases.",
+  setup_command:
+    "Add the /setup command, which previews a starter agent, preset, fallback and council configuration from the models this installation can use, and can write it to a config document. Off by default in releases.",
 } as const satisfies Record<string, string>
 export type Key = keyof typeof registry
 
@@ -98,4 +100,5 @@ export const forkOnly: ReadonlySet<Key> = new Set([
   "presets",
   "orchestration_keyword",
   "model_fallback",
+  "setup_command",
 ])

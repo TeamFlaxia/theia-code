@@ -4,9 +4,11 @@ Theia Code で「仕事の種類ごとにエージェントを分ける」「モ
 
 ## まず有効にする
 
+> **最短で始める**: `/setup` を実行すると、この環境で実際に使えるモデルから出発点の設定を作ります。`/setup apply` でグローバル設定、`/setup apply project` でプロジェクト設定に書き込みます。以下は手動で設定する場合の説明です。
+
 機能は experimental フラグで個別に切り替えます。local / dev ビルドでは既定で有効、リリースビルドでは既定で無効です。
 
-TUI で `/flags` を開き、次の6つを確認してください。
+TUI で `/flags` を開き、次の7つを確認してください。
 
 | フラグ | 有効にすると |
 |---|---|
@@ -14,13 +16,14 @@ TUI で `/flags` を開き、次の6つを確認してください。
 | `verify_command` | `/verify` が使える |
 | `council` | `council` ツールと `/council` が使える |
 | `presets` | `presets` 設定と `/preset` が使える |
+| `setup_command` | `/setup` で設定の雛形を生成・書き込みできる |
 | `model_fallback` | `fallback` 設定に従ってモデルを切り替える |
 | `orchestration_keyword` | `ultrawork` / `ulw` で計画的に進める |
 
 環境変数でまとめて有効にする場合:
 
 ```sh
-OPENCODE_FLAGS=agent_roster,verify_command,council,presets,model_fallback,orchestration_keyword theiacode
+OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,model_fallback,orchestration_keyword theiacode
 ```
 
 `/flags` はリリースビルドでも使えます。設定ファイルに書くなら `experimental.<key>: true` です。
@@ -29,6 +32,7 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,model_fallback,orches
 
 | やりたいこと | 使うもの |
 |---|---|
+| まず設定の雛形を作りたい | `/setup`（`/setup apply` で書き込み） |
 | 探索・レビューを別のエージェントに任せたい | `/roster` で一覧、`subagent` で委譲 |
 | 役割ごとにモデルを固定したい | `agents.<id>.model` |
 | この1回だけ別のモデルで走らせたい | `subagent` の `model` 引数 |
@@ -38,8 +42,32 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,model_fallback,orches
 | 大きな作業を計画的に進めたい | `ultrawork` / `ulw` |
 | 終わる前にテストと型を確認したい | `/verify` |
 
-## エージェントを一覧する
+## 設定の雛形を作る
 
+```
+/setup
+```
+
+この環境で**実際に使えるモデル**を調べ、次のような出発点を提示します。
+
+- 読み取り中心の役割（`explore` / `librarian` / `observer`）には**最も安いモデル**
+- それ以外の役割（`build` / `plan` / `reviewer` / `architect` / `designer`）には**同じプロバイダで最も高いモデル**
+- `fallback` は同プロバイダの残りのモデルから最大3件
+- `council` は強いモデルと安いモデルの2件
+- 関連する experimental フラグをまとめて有効化
+
+モデルIDを手で書く必要はありません。プレビューだけなので、まず内容を確認してください。
+
+```
+/setup apply          # グローバル設定に書き込む
+/setup apply project  # プロジェクトの設定に書き込む
+```
+
+`agents` は**IDごとにマージ**するので、すでに手で書いたエージェントを消しません。その他のキー（`presets` / `fallback` / `council`）は置き換えます。書き込み後は `/roster` で結果を確認できます。
+
+利用できるモデルが無い場合は、`theiacode auth login` でプロバイダに接続するよう案内します。
+
+## エージェントを一覧する
 ```
 /roster
 ```

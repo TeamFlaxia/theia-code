@@ -568,6 +568,14 @@ export const layer = (options?: Options) =>
               }
               if (patch.shell !== undefined) set(["shell"], patch.shell ?? undefined)
               if (patch.budget !== undefined) set(["experimental", "budget"], patch.budget ?? undefined)
+              if (patch.presets !== undefined) set(["presets"], patch.presets ?? undefined)
+              if (patch.council !== undefined) set(["council"], patch.council ?? undefined)
+              if (patch.fallback !== undefined) set(["fallback"], patch.fallback ?? undefined)
+              // Agents merge per id so a setup patch does not drop agents the user already wrote by hand.
+              if (patch.agents !== undefined) {
+                if (patch.agents === null) set(["agents"], undefined)
+                else for (const [id, agent] of Object.entries(patch.agents)) set(["agents", id], agent)
+              }
               // Flags are limited to registry keys: the experimental object is not a general config writer.
               for (const [key, value] of Object.entries(patch.experimental ?? {})) {
                 if (!(key in ConfigFlag.registry)) continue

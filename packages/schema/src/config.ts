@@ -140,6 +140,18 @@ export const Patch = Schema.Struct({
     description:
       "Replace the experimental budget block. Null removes it; omitted fields leave that part of the budget unset.",
   }),
+  agents: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, ConfigAgent.Info))).annotate({
+    description: "Merge named agent definitions into the document. Null removes the whole agents block.",
+  }),
+  presets: Schema.optional(Schema.NullOr(ConfigPresets.Info)).annotate({
+    description: "Replace the named model presets. Null removes them.",
+  }),
+  council: Schema.optional(Schema.NullOr(ConfigCouncil.Info)).annotate({
+    description: "Replace the council block. Null removes it.",
+  }),
+  fallback: Schema.optional(Schema.NullOr(Schema.Array(ConfigModel.Selection))).annotate({
+    description: "Replace the model fallback chain. Null removes it.",
+  }),
 }).annotate({ identifier: "Config.Patch" })
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}
 
