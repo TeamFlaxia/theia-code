@@ -1,0 +1,152 @@
+# エージェントの編成とモデル制御
+
+役割ごとのエージェント、モデルの割り当て、複数モデルの比較、失敗時の昇格、オーケストレーションの起動キーワードをまとめます。作業単位そのもの（タスクグラフの書き方や `/divide`）は [task-graph.md](task-graph.md)、役割の定義と委譲の作法は [agent-roster.md](agent-roster.md) を参照してください。
+
+## 全体像
+
+| 仕組み | 何をするか | フラグ |
+|---|---|---|
+| 役割ごとのエージェント | `agents` で定義し、`model` を固定する | `agent_roster`（既定3役のみ） |
+| 実行時のモデル指定 | `subagent` の `model` 引数で1回だけ上書きする | なし |
+| モデル系統別プロンプト | モデルIDから系統を判定し、専用の system prompt を使う | なし（既存） |
+| 委譲方針 | プライマリエージェントに短い判断基準を注入する | `agent_roster` |
+| 検証 | `/verify` でテストと型チェックをまとめて確認する | `verify_command` |
+| Council | 同じ質問を複数モデルに並列で投げ、回答を並べる | `council` |
+| 昇格チェーン | 失敗が続いたら次のモデルへ切り替えて再試行する | `model_fallback` |
+| 起動キーワード | `ultrawork` / `ulw` でそのターンだけ計画的に進める | `orchestration_keyword` |
+
+フラグは `packages/schema/src/config/flag.ts` にあります。local / dev では既定で有効、リリースでは既定で無効です。
+
+## 役割ごとのモデル
+
+```jsonc
+{
+  "agents": {
+    "explore":  { "mode": "subagent", "model": "anthropic/claude-haiku#low", "steps": 12 },
+    "reviewer": { "mode": "all",      "model": "anthropic/claude-opus#high" }
+  }
+}
+```
+
+`model` を書かなければ親セッションのモデルを継承します。既定は単一モデルで、書いた役割だけが別のモデルで動きます。
+
+## 実行時のモデル指定
+
+`subagent` ツールは `model` 引数を受け付けます。役割の既定より優先され、次の順で解決されます。
+
+```
+subagent の model  >  agents.<id>.model  >  親セッションのモデル
+```
+
+使いどころは2つです。
+
+- エージェントの説明文がモデルを名指ししている（例: 「重い差分は Opus で」）
+- ユーザーが特定のモデルを指定した
+
+指定しない場合は役割の既定に任せてください。値は `providerID/modelID` または `providerID/modelID#variant` です。
+
+## モデル系統別プロンプト
+
+モデルIDから系統を判定し、その系統向けの system prompt を使います（`packages/core/src/plugin/optimize.ts`）。
+
+| 系統 | 判定 | 挙動 |
+|---|---|---|
+| GPT | id に `gpt` を含む | 専用プロンプトで置き換え |
+| GPT-6.2 系 | `gpt-6.2` / `gpt-latest` など | 6.2 用で置き換え |
+| Astra | id に `astra` | Astra 用で置き換え |
+| Claude | id に `claude` | 既定プロンプトに追記 |
+| Trinity | id に `trinity` | 専用プロンプトで置き換え |
+| Muse | id に `muse` | 既定プロンプトに追記 |
+
+エージェントに `system` が設定されている場合は上書きしません。設定不要で常に有効です。
+
+## Council（複数モデルの比較）
+
+`council` ツールは、同じ質問を2〜5個のモデルへ**並列**で投げ、回答を並べて返します。合議や投票の判定はせず、材料を並べるところまでです。判定は呼び出し側が行います。
+
+```jsonc
+{
+  "prompt": "この設計の弱点は？",
+  "models": ["anthropic/claude-opus#high", "openai/gpt-6.2", "google/gemini-3-pro"]
+}
+```
+
+- **明示的に呼ばれたときだけ**動きます。常駐や自動起動はしません
+- モデルごとに1リクエスト発生します。数は2〜5に抑えてください
+- 1つのモデルが失敗しても、他の回答は返ります（`ok: false` で表示）
+- セッションを作らないため、履歴やツールは渡りません。質問文は自己完結させてください
+
+`council` フラグで gate されます。
+
+## 昇格チェーン
+
+リクエストが失敗し続けたとき、設定した順に次のモデルへ切り替えて再試行します。
+
+```jsonc
+{
+  "fallback": [
+    "anthropic/claude-opus#high",
+    "openai/gpt-6.2",
+    "google/gemini-3-pro"
+  ]
+}
+```
+
+- 2回目の失敗（`attempt >= 2`）から動きます
+- 現在のモデルがチェーンの途中なら次へ、チェーンに無ければ先頭へ、末尾なら何もしません
+- セッションのモデルを切り替えるため、以降のリクエストも新しいモデルで動きます
+- チェーンの位置は保存しません。現在のモデルから毎回導出します
+
+`model_fallback` フラグで gate されます。失敗の分類（利用上限・レート制限など）は既存のリトライ処理に従います。
+
+## 起動キーワード
+
+プロンプトの**先頭**が `ultrawork` または `ulw`（大文字小文字を問わない）のとき、そのターンだけ計画的に進める指示を先頭に差し込みます。
+
+```
+ultrawork 認証のリファクタをして
+```
+
+展開後は次のようになります（キーワードは除去されます）。
+
+```
+<orchestration>
+Plan before acting: split the work into a task graph with taskwrite, then work through it.
+Delegate every independent unit to a subagent in one message, and verify each result yourself.
+Do not stop until the task graph is done. Report what changed and how you verified it.
+</orchestration>
+
+認証のリファクタをして
+```
+
+- 先頭の1語だけが対象です。文中の `ultrawork` は反応しません
+- キーワードだけのプロンプトは何もしません
+- `orchestration_keyword` フラグで gate されます
+
+## 使い分けの目安
+
+`/roster` を開くと、フッターに Council の有効状態と、設定されている昇格チェーン（`fallback`）も並びます。何が有効かを TUI から確認できます。
+
+| 状況 | 使うもの |
+|---|---|
+| 役割ごとに普段からモデルを変えたい | `agents.<id>.model` |
+| この1回だけ重いモデルで走らせたい | `subagent` の `model` |
+| 判断が割れる設計を複数の意見で見たい | `council` |
+| プロバイダ障害や利用上限に備えたい | `fallback` |
+| 大きな作業を計画的に進めたい | `ultrawork` / `ulw` |
+| 終わる前にテストと型を確認したい | `/verify` |
+
+## 実装状況
+
+| 仕組み | 状態 | 主な実装 |
+|---|---|---|
+| 役割ごとのエージェント | 実装済み | `packages/core/src/plugin/agent.ts` |
+| 実行時のモデル指定 | 実装済み | `packages/core/src/tool/plugin/subagent.ts` |
+| モデル系統別プロンプト | 実装済み | `packages/core/src/plugin/optimize.ts` |
+| 委譲方針 | 実装済み | `packages/core/src/plugin/delegation.ts` |
+| `/verify` | 実装済み | `packages/core/src/plugin/verify.ts` |
+| Council | 実装済み | `packages/core/src/tool/plugin/council.ts` |
+| 昇格チェーン | 実装済み | `packages/core/src/plugin/fallback.ts` |
+| 起動キーワード | 実装済み | `packages/core/src/plugin/orchestration.ts` |
+
+すべて experimental です。フラグを外すと元の挙動に戻ります。

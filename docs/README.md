@@ -29,7 +29,9 @@ opencode v2（上流ブランチ `upstream`）を出発点に、開発体験を�
 - [upstream-sync.md](upstream-sync.md) — 上流ミラー同期ヘルパーと `v<base>-theia.N` タグ
 - [vcs-dock.md](vcs-dock.md) — バージョン管理ドックと内蔵 VCS ビュー
 - [task-graph.md](task-graph.md) — Task graph と `/divide`
-- [model-router.md](model-router.md) — 既定のモデルルーティングプラグイン、無効化、ライセンス
+- [agent-roster.md](agent-roster.md) — エージェントのロスター、役割ごとのモデル指定、委譲の方針
+- [agent-orchestration.md](agent-orchestration.md) — モデル制御、Council、昇格チェーン、起動キーワード
+- [model-router.md](model-router.md) — 廃止したモデル自動配分プラグインと移行手順
 - [feature-flags.md](feature-flags.md) — 実験的フラグの一覧、既定値、opt-in / local-only、切替方法
 - [harness-improvements.md](harness-improvements.md) — Command Code との比較から決めたハーネス改良（引数エイリアス修復、読み取り専用シェル高速路）
 
@@ -40,8 +42,10 @@ opencode v2（上流ブランチ `upstream`）を出発点に、開発体験を�
 | UI             | TUI が唯一のクライアント。タブ、ワークスペース、テーマ、音声、統計を備える。表示言語は日本語が既定で、英語へ切り替えられる。デスクトップ / Web UI は削除済み                                                                  | `packages/tui/`, `packages/tui/src/i18n/index.tsx`                                                                                                                |
 | バージョン管理 | タブバー横の VCS ドックと内蔵ビュー。jj / Git / Mercurial の状態、diff、ブックマーク / ブランチ、jj の describe / split、Git の stage / commit / fetch / pull / push を扱う。`lazyjj` / `jjui` / `lazygit` は任意の外部ツール | `packages/tui/src/component/vcs-*.tsx`, `packages/tui/src/context/vcs.tsx`, `packages/core/src/vcs/`                                                              |
 | タスク         | Task graph と `/divide`。タスク、依存関係、実行状況をライブ表示し、jj のブックマーク / チェンジを紐付けられる                                                                                                                 | `packages/tui/src/component/task-graph-*.tsx`, `packages/tui/src/context/task-graph.tsx`, `packages/core/src/plugin/goal.ts`, `packages/schema/src/task-graph.ts` |
-| モデル         | `opencode-model-router@latest` を既定で読み込み、fast / medium / heavy にタスクを振り分ける。npm から取得し、24 時間ごとのプラグイン更新確認で自動更新する。`"-opencode-model-router"` で無効化                               | `packages/cli/src/server-process.ts`, `packages/core/src/config.ts`, `docs/model-router.md`                                                                       |
-| セッション     | セッション、サブエージェント、バックグラウンド実行、compaction、revert、transfer                                                                                                                                              | `packages/core/src/session/`                                                                                                                                      |
+| モデル         | モデルの選択は役割ごとの設定で明示する。エージェントは JSON の `agents` で定義し、`model` を書かなければ親のモデルを継承する（[agent-roster.md](agent-roster.md)）。`agent_roster` フラグで `librarian` / `architect` / `reviewer` の3役と委譲方針の注入を有効にし、`/roster`（別名 `/model-router`）で全エージェントを読み取り専用で一覧できる。タスク種別による自動配分は行わない（[model-router.md](model-router.md)） | `packages/schema/src/config/agent.ts`, `packages/core/src/plugin/agent.ts`, `packages/core/src/plugin/delegation.ts`, `packages/tui/src/component/dialog-roster.tsx`, `docs/agent-roster.md` |
+| 検証           | `verify_command` フラグで `/verify` を追加。影響テストと最寄りパッケージの `typecheck` を実行し、`## Verify` レポートとしてセッションに返す（チェックポイントは作らない）。3役のロスターと委譲方針は `agent_roster` フラグ | `packages/core/src/plugin/verify.ts` |
+| モデル制御     | 役割ごとのモデル指定に加えて、実行時のモデル上書き、モデル系統別プロンプト、Council（複数モデル比較）、昇格チェーン、起動キーワード（`ultrawork` / `ulw`）を提供する。すべて experimental フラグで個別に gate する（[agent-orchestration.md](agent-orchestration.md)） | `packages/core/src/plugin/{optimize,fallback,orchestration}.ts`, `packages/core/src/tool/plugin/{subagent,council}.ts` |
+| セッション     | セッション、サブエージェント、バックグラウンド実行、compaction、revert、transfer。エージェントは config と Markdown で定義でき、役割ごとにモデルとバリアントを指定できる（既定は親モデルの継承）。詳細は [agent-roster.md](agent-roster.md) | `packages/core/src/session/`, `packages/schema/src/config/agent.ts`, `packages/core/src/plugin/agent.ts`                                                       |
 | 実行制御       | 実行キュー、再開、最大ステップ、リトライ、モデルフォールバック                                                                                                                                                                | `packages/core/src/session/runner/`, `run-coordinator.ts`                                                                                                         |
 | 作業環境       | worktree、スナップショット、diff、VCS 連携                                                                                                                                                                                    | `packages/core/src/worktree.ts`, `snapshot.ts`, `vcs/`                                                                                                            |
 | ツール         | read / write / edit / patch / glob / grep / shell / webfetch / websearch / subagent / skill / todo / taskwrite。別ハーネスの引数名（`old_string` など）は検証前に正規名へ改名し、モデルに正規形を返す                                                | `packages/core/src/tool/plugin/`, `plugin/tool-input-repair.ts`                                                                                                                                  |
@@ -83,7 +87,6 @@ TUI の組み込み既定値は、日本語、ダークテーマ、縦タブ、�
 ## 非目標（当面）
 
 - コードインテリジェンス層（シンボル索引・依存グラフ・影響範囲）。実測の grep/glob 空振り率 10.1% で LLM の探索精度は十分と実証されており、opencode の軽量性を優先する方針として**恒久的に実装しない**。
-- 役割別モデル指定（compaction / title / subagent ごとに別モデルを config で選ぶ機能）。内部の `resolveModel(..., { kind })` はそのまま残すが、ユーザー設定としては公開しない。**恒久的に実装しない**（2026-12-08）。理由: モデルごとの差分を設定で吸収するより、ハーネス側の既定（1 モデルで十分に動く）を保つほうが、設定の組み合わせ爆発と「どのモデルで何が起きたか」の追跡コストを避けられる。セッションのモデルは 1 つで読み解ける状態を優先する。
 - `explore` サブエージェントの `external_directory` 権限（現在 `allow`）を `ask`/`deny` へ厳格化すること。**恒久的に実装しない**（2026-12-08）。理由: モノレポやドットファイルリポジトリではワークスペース外の読み取りが正当に必要なため。プロンプトでワークスペース内に留まるよう指示する方を採る。
 - 上流のリリースチャネルやテレメトリ基盤の置き換え。
 - パッケージ名・バイナリ名の全面改名（機能検証が済むまで保留）。

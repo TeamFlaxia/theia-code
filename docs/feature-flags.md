@@ -63,6 +63,11 @@ environment list wins over `all`, as in `all,-media_blob`.
 | `integration_review` | opt-in only              | Add a read-only review tool that summarizes each workspace child's changes, flags files touched in more than one worktree as merge-conflict candidates, and leaves merging to the user. Off in every build until enabled explicitly. |
 | `diagnostics`        | local/dev                | Run the nearest package's typecheck script with the `diagnostics` tool and return only the diagnostics that mention the given files, so the model can self-correct.                                              |
 | `session_rewind`     | local/dev                | Enable the experimental `rewind` route, which restores the files changed after a chosen message, drops the messages from it onward, or both.                                                                    |
+| `agent_roster`       | local/dev                | Add the `librarian`, `architect`, and `reviewer` built-in agents, and append the delegation policy to primary agents' system prompt. See [agent-roster.md](agent-roster.md).                                   |
+| `verify_command`     | local/dev                | Add the `/verify` command, which runs the affected tests and the nearest package `typecheck` script and reports both without creating a checkpoint.                                                             |
+| `council`            | local/dev                | Add the `council` tool, which asks several models the same question in parallel and returns each answer. Explicit only; it never runs on its own. See [agent-orchestration.md](agent-orchestration.md).        |
+| `orchestration_keyword` | local/dev             | Recognize `ultrawork` or `ulw` as the first token of a prompt and prepend a plan-delegate-verify directive for that turn.                                                                                      |
+| `model_fallback`     | local/dev                | Switch to the next model in the configured `fallback` chain when a request keeps failing, then retry.                                                                                                          |
 
 ## Shell read-only fast path
 
