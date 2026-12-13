@@ -2,6 +2,7 @@ export * as VerifyPlugin from "./verify.js"
 
 import { define } from "@opencode/plugin/effect/plugin"
 import { SessionMessage } from "@opencode/schema/session-message"
+import type { Session } from "@opencode/schema/session"
 import { Effect } from "effect"
 import path from "path"
 import { Flag } from "../flag.js"
@@ -13,9 +14,12 @@ const MAX_OUTPUT = 4_000
 
 const clip = (text: string) => (text.length <= MAX_OUTPUT ? text : `…\n${text.slice(-MAX_OUTPUT)}`)
 
+export type CheckStatus = "passed" | "failed" | "skipped"
+export type TestStatus = "passed" | "failed" | "no_tests"
+
 export function report(input: {
-  readonly tests: "passed" | "failed" | "no_tests"
-  readonly typecheck: "passed" | "failed" | "skipped"
+  readonly tests: TestStatus
+  readonly typecheck: CheckStatus
   readonly output?: string
 }) {
   const lines = [
@@ -25,6 +29,15 @@ export function report(input: {
   ]
   if (input.output) lines.push("", "```", input.output, "```")
   return lines.join("\n")
+}
+
+/** Combines a finished subprocess into a check result. Kept pure so the report shape is testable without spawning. */
+export function combine(stdout: string, stderr: string, exitCode: number) {
+  const output = [stdout, stderr].filter((part) => part.trim().length > 0).join("\n").trim()
+  return {
+    status: exitCode === 0 ? ("passed" as const) : ("failed" as const),
+    output: clip(output),
+  }
 }
 
 function hasTypecheckScript(pkg: unknown) {
@@ -49,7 +62,7 @@ export const findTypecheckDirectory = (directory: string) =>
     }
   })
 
-const typecheck = (directory: string) =>
+export const typecheck = (directory: string) =>
   Effect.promise(async () => {
     const child = Bun.spawn([process.execPath, "run", "typecheck"], {
       cwd: directory,
@@ -62,12 +75,48 @@ const typecheck = (directory: string) =>
       new Response(child.stderr).text(),
       child.exited,
     ])
-    const output = [stdout, stderr].filter((part) => part.trim().length > 0).join("\n").trim()
-    return {
-      status: exitCode === 0 ? ("passed" as const) : ("failed" as const),
-      output: clip(output),
-    }
+    return combine(stdout, stderr, exitCode)
   })
+
+export interface Checks {
+  readonly tests: (directory: string) => Effect.Effect<{ readonly status: TestStatus }>
+  readonly findTypecheckDirectory: (directory: string) => Effect.Effect<string | undefined>
+  readonly typecheck: (directory: string) => Effect.Effect<{ readonly status: CheckStatus; readonly output: string }>
+}
+
+/**
+ * Runs both checks and formats the report. The checks are injected so the command's flow is tested without
+ * spawning tests or a typecheck.
+ */
+export const verify = (checks: Checks, directory: string) =>
+  Effect.gen(function* () {
+    const tests = yield* checks.tests(directory)
+    const typecheckDirectory = yield* checks.findTypecheckDirectory(directory)
+    const check = typecheckDirectory
+      ? yield* checks.typecheck(typecheckDirectory)
+      : { status: "skipped" as const, output: "" }
+    return report({ tests: tests.status, typecheck: check.status, output: check.output })
+  })
+
+const real: Checks = { tests: run, findTypecheckDirectory, typecheck }
+
+/**
+ * Builds the command with injected checks and a report sink, so the execute body is tested without spawning tests
+ * or a typecheck.
+ */
+export const command = (
+  checks: Checks,
+  directory: string,
+  post: (sessionID: Session.ID, text: string) => Effect.Effect<void, unknown>,
+) => ({
+  name: "verify",
+  description,
+  execute: (input: { readonly sessionID: Session.ID }) =>
+    Effect.gen(function* () {
+      const text = yield* verify(checks, directory)
+      yield* post(input.sessionID, text)
+    }).pipe(Effect.asVoid),
+})
 
 export const Plugin = define({
   id: "opencode.verify",
@@ -75,26 +124,19 @@ export const Plugin = define({
     if (!(yield* Flag.enabled("verify_command"))) return
     const location = yield* Location.Service
     yield* ctx.command.transform((editor) => {
-      editor.add({
-        name: "verify",
-        description,
-        execute: (input) =>
-          Effect.gen(function* () {
-            const directory = location.project.directory
-            const tests = yield* run(directory)
-            const typecheckDirectory = yield* findTypecheckDirectory(directory)
-            const check = typecheckDirectory
-              ? yield* typecheck(typecheckDirectory)
-              : { status: "skipped" as const, output: "" }
-            yield* ctx.session.synthetic({
-              sessionID: input.sessionID,
-              id: SessionMessage.ID.make(`msg_verify_${input.sessionID}_${Date.now()}`),
-              text: report({ tests: tests.status, typecheck: check.status, output: check.output }),
+      editor.add(
+        command(real, location.project.directory, (sessionID, text) =>
+          ctx.session
+            .synthetic({
+              sessionID,
+              id: SessionMessage.ID.make(`msg_verify_${sessionID}_${Date.now()}`),
+              text,
               description: "Verify results",
               resume: false,
             })
-          }).pipe(Effect.asVoid),
-      })
+            .pipe(Effect.asVoid),
+        ),
+      )
     })
   }),
 })

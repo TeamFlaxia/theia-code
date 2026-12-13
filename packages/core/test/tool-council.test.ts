@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test"
+import { Flag } from "@opencode/core/flag"
+import { Generate } from "@opencode/core/generate"
 import { Model } from "@opencode/schema/model"
 import { Effect, Option, Schema } from "effect"
 import { CouncilTool } from "../src/tool/plugin/council.js"
+import { it } from "./lib/effect"
+import { host } from "./plugin/host"
 
 // `Model.Ref` may stay a string or parse into a struct, so the stub compares its serialized form instead of its shape.
 const refText = (model: unknown) => (typeof model === "string" ? model : JSON.stringify(model))
@@ -108,4 +112,48 @@ describe("council tool", () => {
 
     expect(added).toEqual([])
   })
+
+  test("register adds the tool when enabled", () => {
+    const { added, editor: target } = editor()
+    const { generate } = stub()
+    CouncilTool.register(target, { enabled: true, generate })
+
+    expect(added.map((tool) => tool.name)).toEqual(["council"])
+    expect(added[0]?.input).toBe(CouncilTool.Input)
+  })
+
+  it.effect("Plugin registers the tool only when the council flag is on", () =>
+    Effect.gen(function* () {
+      const registered = (overrides: string) =>
+        Effect.gen(function* () {
+          const added: unknown[] = []
+          yield* CouncilTool.Plugin.effect(
+            host({
+              tool: {
+                list: () => Effect.die("unused tool.list"),
+                transform: (callback) => {
+                  callback({
+                    list: () => [],
+                    get: () => undefined,
+                    namespace: () => {},
+                    update: () => {},
+                    remove: () => {},
+                    add: (tool) => void added.push(tool),
+                  })
+                  return Effect.succeed({ dispose: Effect.void })
+                },
+                reload: () => Effect.die("unused tool.reload"),
+                hook: () => Effect.die("unused tool.hook"),
+              },
+            }),
+          ).pipe(
+            Effect.provide(Flag.testLayer([], { overrides })),
+            Effect.provideService(Generate.Service, stub().generate as unknown as Generate.Interface),
+          )
+          return added
+        })
+      expect(yield* registered("council")).toHaveLength(1)
+      expect(yield* registered("-council")).toEqual([])
+    }),
+  )
 })
