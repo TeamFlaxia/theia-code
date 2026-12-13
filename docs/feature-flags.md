@@ -70,7 +70,6 @@ environment list wins over `all`, as in `all,-media_blob`.
 | `orchestration_keyword` | local/dev             | Recognize `ultrawork` or `ulw` as the first token of a prompt and prepend a plan-delegate-verify directive for that turn.                                                                                      |
 | `model_fallback`     | local/dev                | Switch to the next model in the configured `fallback` chain when a request keeps failing, then retry.                                                                                                          |
 | `setup_command`      | local/dev                | Add `/setup`, which previews a starter agent, preset, fallback and council configuration from the models this installation can use, and can write it with `/setup apply`.                                      |
-
 ## Shell read-only fast path
 
 With `shell_readonly` enabled, a shell command the portable scanner proves read-only

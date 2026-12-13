@@ -24,6 +24,7 @@
     "typecheck:profile": "bun script/profile-typecheck.ts",
     "typecheck:profile:packages": "bun script/profile-typecheck-packages.ts",
     "pack": "bun run script/pack.ts",
+    "release:experimental": "bun run script/release-experimental.ts",
     "upgrade-opentui": "bun run script/upgrade-opentui.ts",
     "sync:upstream": "bun script/sync-upstream.ts",
     "postinstall": "bun run --cwd packages/core fix-node-pty",

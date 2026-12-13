@@ -135,7 +135,25 @@ git push origin v2.4.2-theia.1
 - フォークのタグは上流の semver 本体に `-theia.N` を付ける。`N` は上流のベースバージョンごとに 1 から始める（例: `v2.4.2-theia.1`）。
 - タグは `v<major>.<minor>.<patch>[-prerelease]` の形式のみ受け付ける。
 - `-` を含むタグは GitHub Release 上で prerelease として扱う。
-- タグのコミットが `main` の祖先であることを確認する（`main` 以外からのリリースを防ぐ）。
+- タグのコミットが `main` の祖先であることを確認する（`main` 以外からのリリースを防ぐ）。ただし `-experimental.N` のタグは `experimental` ブランチの祖先であればよく、`main` へのマージを待たずにリリースできる。
+
+### experimental 版をリリースする
+
+`experimental` ブランチの内容を、安定版に影響させずに試せる版として出します。
+
+```bash
+git switch experimental
+git pull
+bun run release:experimental            # タグを作成して push
+bun run release:experimental --dry-run  # 付くタグだけ確認
+```
+
+- タグは `v<現在のベース>-experimental.<N>`。`N` は同じベースの experimental タグを数えて自動で決まる
+- ブランチが `experimental` でない、または未コミットの変更がある場合は中止する
+- npm には `experimental` の dist-tag で publish され、GitHub Release では prerelease になる
+- 利用側は `experimental` チャネルで追従できる。CLI はこのチャネルで `-experimental.` のタグだけを選ぶので、beta や安定版を拾わない
+- 昇格させる場合は通常の prerelease と同じく `dist-tag.yml` を使う
+
 - `verify` … lint、`typecheck:tsc`、生成物の差分確認、全ユニットテスト
 - `build` … 12ターゲット分の CLI バイナリをビルドし、Linux は `tar.gz`、macOS / Windows は `zip` にまとめる。Windows の x64 / arm64 はさらに NSIS 製の `opencode-<version>-windows-<target>-setup.exe` インストーラーを生成する
 - `publish` … `SHA256SUMS.txt` と一緒に GitHub Release を作成する。既存 Release にはアセットを上書きアップロードする
