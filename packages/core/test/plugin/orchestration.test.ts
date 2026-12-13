@@ -1,11 +1,15 @@
 import { expect } from "bun:test"
+import { SystemPart } from "@opencode/ai/effect"
+import { Agent } from "@opencode/core/agent"
 import { Flag } from "@opencode/core/flag"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { OrchestrationPlugin } from "@opencode/core/plugin/orchestration"
+import { Provider } from "@opencode/core/provider"
 import { Session } from "@opencode/core/session"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
+import { Model } from "@opencode/schema/model"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Effect } from "effect"
 import { testEffect } from "../lib/effect"
@@ -13,12 +17,26 @@ import { PluginTestLayer } from "./fixture"
 
 const it = testEffect(PluginTestLayer)
 
+const sessionID = Session.ID.make("ses_orchestration")
+
 const prompt = (text: string): SessionHooks["prompt"] => ({
-  sessionID: Session.ID.make("ses_orchestration"),
+  sessionID,
   messageID: SessionMessage.ID.make("msg_orchestration"),
   prompt: { text },
   delivery: "steer",
 })
+
+const context = (): SessionHooks["context"] => ({
+  sessionID,
+  agent: Agent.ID.make("primary"),
+  model: Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("test") }),
+  system: [SystemPart.make("Agent prompt")],
+  messages: [],
+  tools: {},
+  options: {},
+})
+
+const idle = (): SessionHooks["experimental.idle"] => ({ sessionID, background: [] })
 
 const setup = Effect.fnUntraced(function* (overrides: string) {
   const hooks = yield* PluginHooks.Service
@@ -29,25 +47,31 @@ const setup = Effect.fnUntraced(function* (overrides: string) {
   return hooks
 })
 
-it.effect("prepends the orchestration directive for a leading ultrawork keyword", () =>
+const orchestrationParts = (event: SessionHooks["context"]) =>
+  event.system.map((part) => part.text).filter((text) => text.includes("<orchestration>"))
+
+it.effect("strips a leading ultrawork keyword and injects the directive into context only", () =>
   Effect.gen(function* () {
     const hooks = yield* setup("orchestration_keyword")
     const event = prompt("ultrawork fix the bug")
     yield* hooks.trigger("session", "prompt", event)
-    expect(event.prompt.text.startsWith("<orchestration>")).toBe(true)
-    expect(event.prompt.text).toContain("fix the bug")
-    expect(event.prompt.text).not.toContain("ultrawork")
+    expect(event.prompt.text).toBe("fix the bug")
+    const request = context()
+    yield* hooks.trigger("session", "context", request)
+    expect(orchestrationParts(request)).toHaveLength(1)
+    expect(request.system).toHaveLength(2)
   }),
 )
 
-it.effect("prepends the orchestration directive for a leading ulw keyword", () =>
+it.effect("strips a leading ulw keyword and injects the directive into context only", () =>
   Effect.gen(function* () {
     const hooks = yield* setup("orchestration_keyword")
     const event = prompt("ulw: do it")
     yield* hooks.trigger("session", "prompt", event)
-    expect(event.prompt.text.startsWith("<orchestration>")).toBe(true)
-    expect(event.prompt.text).toContain("do it")
-    expect(event.prompt.text).not.toContain("ulw")
+    expect(event.prompt.text).toBe("do it")
+    const request = context()
+    yield* hooks.trigger("session", "context", request)
+    expect(orchestrationParts(request)).toHaveLength(1)
   }),
 )
 
@@ -56,18 +80,46 @@ it.effect("recognizes the keyword case-insensitively", () =>
     const hooks = yield* setup("orchestration_keyword")
     const event = prompt("UltraWork do it")
     yield* hooks.trigger("session", "prompt", event)
-    expect(event.prompt.text.startsWith("<orchestration>")).toBe(true)
-    expect(event.prompt.text).toContain("do it")
-    expect(event.prompt.text).not.toContain("UltraWork")
+    expect(event.prompt.text).toBe("do it")
+    const request = context()
+    yield* hooks.trigger("session", "context", request)
+    expect(orchestrationParts(request)).toHaveLength(1)
   }),
 )
 
-it.effect("leaves a non-leading mention untouched", () =>
+it.effect("leaves a non-leading mention untouched and injects nothing", () =>
   Effect.gen(function* () {
     const hooks = yield* setup("orchestration_keyword")
     const event = prompt("explain ultrawork")
     yield* hooks.trigger("session", "prompt", event)
     expect(event.prompt.text).toBe("explain ultrawork")
+    const request = context()
+    yield* hooks.trigger("session", "context", request)
+    expect(orchestrationParts(request)).toHaveLength(0)
+  }),
+)
+
+it.effect("leaves a keyword-only prompt untouched and injects nothing", () =>
+  Effect.gen(function* () {
+    const hooks = yield* setup("orchestration_keyword")
+    const event = prompt("ultrawork")
+    yield* hooks.trigger("session", "prompt", event)
+    expect(event.prompt.text).toBe("ultrawork")
+    const request = context()
+    yield* hooks.trigger("session", "context", request)
+    expect(orchestrationParts(request)).toHaveLength(0)
+  }),
+)
+
+it.effect("stops injecting the directive after the session goes idle", () =>
+  Effect.gen(function* () {
+    const hooks = yield* setup("orchestration_keyword")
+    const event = prompt("ultrawork fix the bug")
+    yield* hooks.trigger("session", "prompt", event)
+    yield* hooks.trigger("session", "experimental.idle", idle())
+    const request = context()
+    yield* hooks.trigger("session", "context", request)
+    expect(request.system).toEqual([SystemPart.make("Agent prompt")])
   }),
 )
 
@@ -77,5 +129,8 @@ it.effect("does nothing when orchestration_keyword is off", () =>
     const event = prompt("ultrawork fix the bug")
     yield* hooks.trigger("session", "prompt", event)
     expect(event.prompt.text).toBe("ultrawork fix the bug")
+    const request = context()
+    yield* hooks.trigger("session", "context", request)
+    expect(request.system).toEqual([SystemPart.make("Agent prompt")])
   }),
 )

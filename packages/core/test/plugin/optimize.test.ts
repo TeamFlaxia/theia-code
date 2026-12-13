@@ -20,10 +20,16 @@ import PROMPT_GPT_6_2 from "../../src/plugin/system-prompt/gpt-6.2.txt"
 import PROMPT_ASTRA from "../../src/plugin/system-prompt/gpt-astra.txt"
 import PROMPT_TRINITY from "../../src/plugin/system-prompt/trinity.txt"
 import PROMPT_ANTHROPIC from "../../src/plugin/system-prompt/anthropic.txt"
+import PROMPT_GLM from "../../src/plugin/system-prompt/glm.txt"
+import PROMPT_KIMI from "../../src/plugin/system-prompt/kimi.txt"
+import PROMPT_DEEPSEEK from "../../src/plugin/system-prompt/deepseek.txt"
 
 const it = testEffect(PluginTestLayer)
 const fallback = SessionSystemPrompt.make([])
 const appended = `${fallback}\n\n${SessionSystemPrompt.render(PROMPT_ANTHROPIC, [])}`
+const glmAppended = `${fallback}\n\n${SessionSystemPrompt.render(PROMPT_GLM, [])}`
+const kimiAppended = `${fallback}\n\n${SessionSystemPrompt.render(PROMPT_KIMI, [])}`
+const deepseekAppended = `${fallback}\n\n${SessionSystemPrompt.render(PROMPT_DEEPSEEK, [])}`
 const makeHost = Effect.gen(function* () {
   const agents = yield* Agent.Service
   const plugins = yield* Plugin.Service
@@ -107,7 +113,10 @@ describe("OptimizePlugin", () => {
         ["gpt-7", PROMPT_GPT],
         ["gemini-2.5-pro", fallback],
         ["claude-sonnet-4", appended],
-        ["kimi-k2", fallback],
+        ["glm-4.6", glmAppended],
+        ["kimi-k2", kimiAppended],
+        ["moonshot-v1-128k", kimiAppended],
+        ["deepseek-v3.2", deepseekAppended],
         ["trinity", PROMPT_TRINITY],
         ["meta/muse-spark-1.1", `${fallback}\n\n${SessionSystemPrompt.render(PROMPT_META, [])}`],
         ["llama-3.3", fallback],
@@ -202,6 +211,47 @@ describe("OptimizePlugin", () => {
               Effect.sync(() => {
                 expect(event.system[0]?.text).toBe(
                   `${fallback}\n\n${SessionSystemPrompt.render(PROMPT_META, Object.keys(event.tools))}`,
+                )
+              }),
+            ),
+          )
+        },
+        { discard: true },
+      )
+    }),
+  )
+
+  it.effect("appends the GLM, Kimi, and DeepSeek prompts for their model families", () =>
+    Effect.gen(function* () {
+      const catalog = yield* Provider.Service
+      const hooks = yield* PluginHooks.Service
+      const pluginHost = yield* makeHost
+      const cases = [
+        ["glm-4.6", glmAppended],
+        ["zhipu/glm-4.5-air", glmAppended],
+        ["kimi-k2", kimiAppended],
+        ["moonshot-v1-128k", kimiAppended],
+        ["deepseek-v3.2", deepseekAppended],
+        ["deepseek/deepseek-r1", deepseekAppended],
+        ["qwen3-coder", fallback],
+        ["llama-3.3", fallback],
+      ] as const
+      yield* catalog.transform((editor) => {
+        for (const [id] of cases) editor.models.update(Provider.ID.make("test"), Model.ID.make(id), () => {})
+      })
+      yield* Effect.forEach(OptimizePlugin.Plugins, (plugin) => plugin.effect(pluginHost), {
+        discard: true,
+      })
+
+      yield* Effect.forEach(
+        cases,
+        ([id, expected]) => {
+          const event = context(id)
+          return hooks.trigger("session", "context", event).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                expect(event.system[0]?.text).toBe(
+                  SessionSystemPrompt.render(expected, Object.keys(event.tools)),
                 )
               }),
             ),

@@ -131,7 +131,7 @@ JSON では `variant` という独立したキーは**存在しません**。バ
 
 ## 既定のロスター
 
-> 実装状況: 現時点で既定として登録されているのは `build` / `plan` / `general` / `explore` / `title` / `summary` / `compaction` です。`librarian` / `architect` / `reviewer` は追加予定で、それまでは上の方法で自分で定義できます。
+> 実装状況: `build` / `plan` / `general` / `explore` / `title` / `summary` / `compaction` は常に登録されます。`librarian` / `architect` / `reviewer` は `agent_roster` フラグが有効なときに追加されます。
 
 | エージェント | mode | モデル | 権限 | 用途 |
 |---|---|---|---|---|
@@ -141,7 +141,7 @@ JSON では `variant` という独立したキーは**存在しません**。バ
 | `explore` | subagent | 継承 | 読み取り + シェル | コードベースの探索 |
 | `librarian` | subagent | 継承 | 読み取り + websearch/webfetch | 外部ドキュメントの調査 |
 | `architect` | all | 継承 | 読み取り専用 | 設計相談と難所の分析 |
-| `reviewer` | all | 継承 | 読み取り専用 | 差分と設計のレビュー |
+| `reviewer` | all | 継承 | 読み取り専用（shell は都度承認） | 差分と設計のレビュー |
 
 `mode` の意味:
 

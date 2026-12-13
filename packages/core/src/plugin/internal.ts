@@ -111,6 +111,7 @@ import BrowserPlugin from "@opencode/plugin-browser"
 import { BrowserTunnelHost } from "@opencode/plugin-browser/experimental/tunnel-host"
 import { BrowserTunnelGateway } from "../experimental/browser-tunnel.js"
 import { CommandPlugin } from "./command.js"
+import { CouncilCommandPlugin } from "./council-command.js"
 import { CouncilTool } from "../tool/plugin/council.js"
 import { DelegationPlugin } from "./delegation.js"
 import { FallbackPlugin } from "./fallback.js"
@@ -225,6 +226,7 @@ const pre = [
   HomeMemoryPlugin.Plugin,
   PlanPlugin.Plugin,
   CommandPlugin.Plugin,
+  CouncilCommandPlugin.Plugin,
   GoalPlugin.Plugin,
   TaskLinkPlugin.Plugin,
   SkillPlugin.Plugin,

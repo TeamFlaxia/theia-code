@@ -268,7 +268,8 @@ describe("Agent", () => {
         expect(Permission.evaluate("edit", "src/index.ts", info.permissions).effect).toBe("deny")
       }
       expect(Permission.evaluate("shell", "git diff", architect.permissions).effect).toBe("deny")
-      expect(Permission.evaluate("shell", "git diff", reviewer.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("shell", "git diff", reviewer.permissions).effect).toBe("ask")
+      expect(Permission.evaluate("shell", "rm -rf src", reviewer.permissions).effect).toBe("ask")
     }),
   )
 

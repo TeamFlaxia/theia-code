@@ -43,7 +43,7 @@ const PROMPT_REVIEWER = `You are a read-only reviewer of work that is about to b
 Guidelines:
 - Inspect the diff and the surrounding code, including status, untracked files, and the tests that cover it
 - Look for correctness bugs, missing cases, unintended changes, and mismatches with the existing patterns
-- Shell commands MUST be read-only, such as git diff, git status, and git log
+- Shell commands are approved per call; keep them read-only, such as git diff, git status, and git log
 - You MUST NOT create, modify, delete, move, or copy files
 - Report findings by severity with file and line references, and say clearly when the work passes`
 
@@ -175,7 +175,7 @@ export const Plugin = define({
             { action: "read", resource: "*", effect: "allow" },
             { action: "grep", resource: "*", effect: "allow" },
             { action: "glob", resource: "*", effect: "allow" },
-            { action: "shell", resource: "*", effect: "allow" },
+            { action: "shell", resource: "*", effect: "ask" },
             { action: "read", resource: "*.env", effect: "ask" },
             { action: "read", resource: "*.env.*", effect: "ask" },
             { action: "read", resource: "*.env.example", effect: "allow" },

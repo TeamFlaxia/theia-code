@@ -12,6 +12,9 @@ import PROMPT_ASTRA from "./system-prompt/gpt-astra.txt"
 import PROMPT_META from "./system-prompt/meta.txt"
 import PROMPT_TRINITY from "./system-prompt/trinity.txt"
 import PROMPT_ANTHROPIC from "./system-prompt/anthropic.txt"
+import PROMPT_GLM from "./system-prompt/glm.txt"
+import PROMPT_KIMI from "./system-prompt/kimi.txt"
+import PROMPT_DEEPSEEK from "./system-prompt/deepseek.txt"
 
 const GPT_6_2 = [
   "gpt-6.2",
@@ -50,7 +53,36 @@ export const MetaPlugin = make(
   "append",
 )
 
-export const Plugins = [OpenAIPlugin, AnthropicPlugin, ArceePlugin, MetaPlugin] as const
+export const GLMPlugin = make(
+  "opencode.prompt.glm",
+  (model) => (model.id.toLowerCase().includes("glm") ? PROMPT_GLM : undefined),
+  "append",
+)
+
+export const KimiPlugin = make(
+  "opencode.prompt.kimi",
+  (model) => {
+    const id = model.id.toLowerCase()
+    return id.includes("kimi") || id.includes("moonshot") ? PROMPT_KIMI : undefined
+  },
+  "append",
+)
+
+export const DeepSeekPlugin = make(
+  "opencode.prompt.deepseek",
+  (model) => (model.id.toLowerCase().includes("deepseek") ? PROMPT_DEEPSEEK : undefined),
+  "append",
+)
+
+export const Plugins = [
+  OpenAIPlugin,
+  AnthropicPlugin,
+  ArceePlugin,
+  MetaPlugin,
+  GLMPlugin,
+  KimiPlugin,
+  DeepSeekPlugin,
+] as const
 
 const models = new WeakMap<SessionHooks["context"], Model.Info>()
 

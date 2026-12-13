@@ -11,8 +11,8 @@
 | モデル系統別プロンプト | モデルIDから系統を判定し、専用の system prompt を使う | なし（既存） |
 | 委譲方針 | プライマリエージェントに短い判断基準を注入する | `agent_roster` |
 | 検証 | `/verify` でテストと型チェックをまとめて確認する | `verify_command` |
-| Council | 同じ質問を複数モデルに並列で投げ、回答を並べる | `council` |
-| 昇格チェーン | 失敗が続いたら次のモデルへ切り替えて再試行する | `model_fallback` |
+| Council | 同じ質問を複数モデルに並列で投げ、回答を並べる（ツールと `/council`） | `council` |
+| 昇格チェーン | 失敗が続いたリクエストだけ次のモデルで再試行する | `model_fallback` |
 | 起動キーワード | `ultrawork` / `ulw` でそのターンだけ計画的に進める | `orchestration_keyword` |
 
 フラグは `packages/schema/src/config/flag.ts` にあります。local / dev では既定で有効、リリースでは既定で無効です。
@@ -57,8 +57,13 @@ subagent の model  >  agents.<id>.model  >  親セッションのモデル
 | Claude | id に `claude` | 既定プロンプトに追記 |
 | Trinity | id に `trinity` | 専用プロンプトで置き換え |
 | Muse | id に `muse` | 既定プロンプトに追記 |
+| GLM | id に `glm` | 既定プロンプトに追記 |
+| Kimi | id に `kimi` または `moonshot` | 既定プロンプトに追記 |
+| DeepSeek | id に `deepseek` | 既定プロンプトに追記 |
 
 エージェントに `system` が設定されている場合は上書きしません。設定不要で常に有効です。
+
+GLM / Kimi / DeepSeek のプロンプトは、それぞれの弱点に合わせた短い追記です（GLM は散文でのツール呼び出し抑制、Kimi は長文脈での読みすぎ防止、DeepSeek は複数ステップ変更の事前計画と最小編集）。
 
 ## Council（複数モデルの比較）
 
@@ -72,15 +77,21 @@ subagent の model  >  agents.<id>.model  >  親セッションのモデル
 ```
 
 - **明示的に呼ばれたときだけ**動きます。常駐や自動起動はしません
-- モデルごとに1リクエスト発生します。数は2〜5に抑えてください
+- モデルは2〜5個です。スキーマで下限と上限を強制し、重複した ref は1回にまとめます
 - 1つのモデルが失敗しても、他の回答は返ります（`ok: false` で表示）
 - セッションを作らないため、履歴やツールは渡りません。質問文は自己完結させてください
+
+`/council` コマンドでも同じ処理を呼べます。こちらは**設定の `fallback` チェーンをモデル集合として使い**、質問文だけを渡します。チェーンが2件未満なら、設定例を示して終わります。
+
+```
+/council この設計の弱点は？
+```
 
 `council` フラグで gate されます。
 
 ## 昇格チェーン
 
-リクエストが失敗し続けたとき、設定した順に次のモデルへ切り替えて再試行します。
+リクエストが失敗し続けたとき、設定した順に次のモデルで**そのリクエストを再試行**します。
 
 ```jsonc
 {
@@ -94,20 +105,21 @@ subagent の model  >  agents.<id>.model  >  親セッションのモデル
 
 - 2回目の失敗（`attempt >= 2`）から動きます
 - 現在のモデルがチェーンの途中なら次へ、チェーンに無ければ先頭へ、末尾なら何もしません
-- セッションのモデルを切り替えるため、以降のリクエストも新しいモデルで動きます
-- チェーンの位置は保存しません。現在のモデルから毎回導出します
+- **セッションのモデルは変えません。** 失敗したリクエストだけを次のモデルへ切り替えます
+- 補助リクエスト（title / summary / compaction）は対象外です。隠しエージェントは昇格しません
+- セッションがアイドルになると位置をリセットします。次のターンは選択中のモデルで始まります
 
 `model_fallback` フラグで gate されます。失敗の分類（利用上限・レート制限など）は既存のリトライ処理に従います。
 
 ## 起動キーワード
 
-プロンプトの**先頭**が `ultrawork` または `ulw`（大文字小文字を問わない）のとき、そのターンだけ計画的に進める指示を先頭に差し込みます。
+プロンプトの**先頭**が `ultrawork` または `ulw`（大文字小文字を問わない）のとき、そのターンだけ計画的に進める指示を差し込みます。
 
 ```
 ultrawork 認証のリファクタをして
 ```
 
-展開後は次のようになります（キーワードは除去されます）。
+キーワードはユーザーメッセージから除去され、代わりに次の指示が**そのターンのリクエストにだけ**追加されます（履歴には残りません）。
 
 ```
 <orchestration>
@@ -115,12 +127,11 @@ Plan before acting: split the work into a task graph with taskwrite, then work t
 Delegate every independent unit to a subagent in one message, and verify each result yourself.
 Do not stop until the task graph is done. Report what changed and how you verified it.
 </orchestration>
-
-認証のリファクタをして
 ```
 
 - 先頭の1語だけが対象です。文中の `ultrawork` は反応しません
 - キーワードだけのプロンプトは何もしません
+- セッションがアイドルになると解除され、次のターンには引き継がれません
 - `orchestration_keyword` フラグで gate されます
 
 ## 使い分けの目安
@@ -146,7 +157,9 @@ Do not stop until the task graph is done. Report what changed and how you verifi
 | 委譲方針 | 実装済み | `packages/core/src/plugin/delegation.ts` |
 | `/verify` | 実装済み | `packages/core/src/plugin/verify.ts` |
 | Council | 実装済み | `packages/core/src/tool/plugin/council.ts` |
+| `/council` | 実装済み | `packages/core/src/plugin/council-command.ts` |
 | 昇格チェーン | 実装済み | `packages/core/src/plugin/fallback.ts` |
 | 起動キーワード | 実装済み | `packages/core/src/plugin/orchestration.ts` |
+| 登録の網羅性テスト | 実装済み | `packages/core/test/plugin/internal-registration.test.ts` |
 
 すべて experimental です。フラグを外すと元の挙動に戻ります。

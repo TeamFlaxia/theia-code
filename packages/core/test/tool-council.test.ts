@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { Model } from "@opencode/schema/model"
 import { Effect, Option, Schema } from "effect"
 import { CouncilTool } from "../src/tool/plugin/council.js"
 
@@ -42,6 +43,30 @@ describe("council tool", () => {
       true,
     )
     expect(added[0].description).toContain("costs one request per model")
+  })
+
+  test("the input schema accepts 2 to 5 models and rejects fewer or more", () => {
+    const decodes = (count: number) =>
+      Option.isSome(
+        Schema.decodeUnknownOption(CouncilTool.Input)({
+          prompt: "Why?",
+          models: Array.from({ length: count }, (_, index) => `test/${index}`),
+        }),
+      )
+
+    expect([decodes(2), decodes(5)]).toEqual([true, true])
+    expect([decodes(1), decodes(6)]).toEqual([false, false])
+  })
+
+  test("asks each distinct model once and drops repeats while keeping request order", async () => {
+    const { generate, calls } = stub()
+    const result = await execute(generate, { prompt: "Why?", models: ["test/a", "test/a", "test/b"] })
+
+    expect(calls.map((call) => refText(call.model))).toEqual(
+      ["test/a", "test/b"].map((model) => refText(Model.Ref.parse(model))),
+    )
+    expect(result.output.answers.map((answer) => answer.model)).toEqual(["test/a", "test/b"])
+    expect(result.metadata).toEqual({ count: 2 })
   })
 
   test("asks every model once and keeps one answer per model in request order", async () => {

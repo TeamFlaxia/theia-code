@@ -15,9 +15,11 @@ const description = [
 
 export const Input = Schema.Struct({
   prompt: Schema.String.annotate({ description: "The question to ask every model" }),
-  models: Schema.Array(Schema.String).annotate({
-    description: "2 to 5 model refs written as providerID/modelID or providerID/modelID#variant",
-  }),
+  models: Schema.Array(Schema.String)
+    .check(Schema.isMinLength(2), Schema.isMaxLength(5))
+    .annotate({
+      description: "2 to 5 model refs written as providerID/modelID or providerID/modelID#variant",
+    }),
 })
 
 export const Output = Schema.Struct({
@@ -27,7 +29,7 @@ export const Output = Schema.Struct({
       ok: Schema.Boolean.annotate({ description: "Whether the model answered" }),
       text: Schema.String.annotate({ description: "The answer, or the error message when the call failed" }),
     }),
-  ).annotate({ description: "One answer per requested model, in request order" }),
+  ).annotate({ description: "One answer per unique requested model, in request order" }),
 })
 
 type Answer = Schema.Schema.Type<typeof Output>["answers"][number]
@@ -41,7 +43,7 @@ export type TextGenerator = {
 }
 
 // One model never fails the call: an unparseable ref or a failed request becomes an answer that reports the problem.
-const ask = Effect.fnUntraced(function* (generate: TextGenerator, prompt: string, model: string) {
+const askOne = Effect.fnUntraced(function* (generate: TextGenerator, prompt: string, model: string) {
   return yield* Effect.try({
     try: () => Model.Ref.parse(model),
     catch: () => `invalid model ref: ${model}`,
@@ -59,6 +61,23 @@ const ask = Effect.fnUntraced(function* (generate: TextGenerator, prompt: string
   )
 })
 
+/**
+ * Fan one prompt out to every model and format the sectioned report both the tool and the
+ * `/council` command show. Repeated refs collapse so one model never answers twice.
+ */
+export const ask = (generate: TextGenerator, prompt: string, models: readonly string[]) =>
+  Effect.gen(function* () {
+    const answers = yield* Effect.forEach([...new Set(models)], (model) => askOne(generate, prompt, model), {
+      concurrency: "unbounded",
+    })
+    return {
+      answers,
+      text: answers
+        .map((answer) => [`## ${answer.model}`, `${answer.ok ? "ok" : "error"}: ${answer.text}`].join("\n"))
+        .join("\n\n"),
+    }
+  })
+
 export const create = (generate: TextGenerator) => ({
   name,
   options: { codemode: false },
@@ -66,25 +85,13 @@ export const create = (generate: TextGenerator) => ({
   input: Input,
   output: Output,
   execute: (input: Schema.Schema.Type<typeof Input>) =>
-    Effect.gen(function* () {
-      const answers = yield* Effect.forEach(
-        input.models,
-        (model) => ask(generate, input.prompt, model),
-        { concurrency: "unbounded" },
-      )
-      return {
-        output: { answers },
-        content: [
-          {
-            type: "text" as const,
-            text: answers
-              .map((answer) => [`## ${answer.model}`, `${answer.ok ? "ok" : "error"}: ${answer.text}`].join("\n"))
-              .join("\n\n"),
-          },
-        ],
-        metadata: { count: answers.length },
-      }
-    }),
+    ask(generate, input.prompt, input.models).pipe(
+      Effect.map((result) => ({
+        output: { answers: result.answers },
+        content: [{ type: "text" as const, text: result.text }],
+        metadata: { count: result.answers.length },
+      })),
+    ),
 })
 
 type Editor = { readonly add: (tool: ReturnType<typeof create>) => void }

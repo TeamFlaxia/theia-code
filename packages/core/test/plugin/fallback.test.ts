@@ -16,53 +16,120 @@ import { PluginTestLayer } from "./fixture"
 
 const it = testEffect(PluginTestLayer)
 
-const model = (id: string) =>
-  Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make(id) })
+const model = (id: string) => Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make(id) })
 
-const retry = (input: { sessionID: Session.ID; id: string }): SessionHooks["retry"] => ({
+const sessionID = (id: string) => Session.ID.make(`ses_fallback_${id}`)
+
+const retry = (input: {
+  sessionID: Session.ID
+  agent?: string
+  attempt?: number
+  id?: string
+}): SessionHooks["retry"] => ({
   sessionID: input.sessionID,
-  agent: Agent.ID.make("build"),
-  model: model(input.id),
+  agent: Agent.ID.make(input.agent ?? "build"),
+  model: model(input.id ?? "a"),
   error: { type: "api", message: "provider failed" },
-  attempt: 2,
+  attempt: input.attempt ?? 2,
   decision: { retry: true, delay: 1000 },
 })
 
+const resolve = (input: {
+  sessionID: Session.ID
+  kind?: SessionHooks["experimental.model.resolve"]["kind"]
+  id?: string
+}): SessionHooks["experimental.model.resolve"] => ({
+  sessionID: input.sessionID,
+  agent: Agent.ID.make("build"),
+  kind: input.kind ?? "primary",
+  model: model(input.id ?? "a"),
+})
+
 const setup = Effect.fnUntraced(function* (overrides: string, chain?: readonly string[]) {
+  const agents = yield* Agent.Service
   const hooks = yield* PluginHooks.Service
   const plugins = yield* Plugin.Service
+  yield* agents.transform((editor) => {
+    editor.update(Agent.ID.make("build"), (agent) => {
+      agent.mode = "primary"
+    })
+    // The title agent is the auxiliary work the fallback must leave alone.
+    editor.update(Agent.ID.make("title"), (agent) => {
+      agent.mode = "primary"
+      agent.hidden = true
+    })
+  })
   const document = chain === undefined ? undefined : Config.parseInline(JSON.stringify({ fallback: chain }))
   const entries = document === undefined ? [] : [Option.getOrThrow(document)]
   const ctx = yield* PluginHost.make(plugins, "test")
   yield* FallbackPlugin.Plugin.effect(ctx).pipe(Effect.provide(Flag.testLayer(entries, { overrides })))
-  return { hooks, ctx }
+  return { hooks }
 })
 
-it.effect("does not register the retry hook when model_fallback is off", () =>
+it.effect("does not register the fallback hooks when model_fallback is off", () =>
   Effect.gen(function* () {
     const { hooks } = yield* setup("-model_fallback", ["test/a", "test/b"])
     expect(yield* hooks.has("session", "retry")).toBe(false)
+    expect(yield* hooks.has("session", "experimental.model.resolve")).toBe(false)
+    expect(yield* hooks.has("session", "experimental.idle")).toBe(false)
   }),
 )
 
-it.effect("switches to the next model in the chain on a repeated retry", () =>
+it.effect("ignores a retry on a hidden agent", () =>
   Effect.gen(function* () {
-    const { hooks, ctx } = yield* setup("model_fallback", ["test/a", "test/b"])
-    const session = yield* ctx.session.create({ agent: Agent.ID.make("build"), model: model("a") })
-    const event = retry({ sessionID: session.id, id: "a" })
-    yield* hooks.trigger("session", "retry", event)
-    expect((yield* ctx.session.get({ sessionID: session.id }))?.model).toMatchObject(model("b"))
-    expect(event.decision).toEqual({ retry: true, delay: 1000 })
+    const { hooks } = yield* setup("model_fallback", ["test/a", "test/b"])
+    const id = sessionID("hidden")
+    yield* hooks.trigger("session", "retry", retry({ sessionID: id, agent: "title" }))
+    const event = resolve({ sessionID: id })
+    yield* hooks.trigger("session", "experimental.model.resolve", event)
+    expect(event.model).toEqual(model("a"))
   }),
 )
 
-it.effect("stays on the last model in the chain", () =>
+it.effect("escalates the next primary resolve after a repeated retry", () =>
   Effect.gen(function* () {
-    const { hooks, ctx } = yield* setup("model_fallback", ["test/a", "test/b"])
-    const session = yield* ctx.session.create({ agent: Agent.ID.make("build"), model: model("b") })
-    const event = retry({ sessionID: session.id, id: "b" })
-    yield* hooks.trigger("session", "retry", event)
-    expect((yield* ctx.session.get({ sessionID: session.id }))?.model).toMatchObject(model("b"))
+    const { hooks } = yield* setup("model_fallback", ["test/a", "test/b"])
+    const id = sessionID("escalate")
+    const first = retry({ sessionID: id, attempt: 1 })
+    yield* hooks.trigger("session", "retry", first)
+    const unchanged = resolve({ sessionID: id })
+    yield* hooks.trigger("session", "experimental.model.resolve", unchanged)
+    expect(unchanged.model).toEqual(model("a"))
+    expect(first.decision).toEqual({ retry: true, delay: 1000 })
+
+    const second = retry({ sessionID: id, attempt: 2 })
+    yield* hooks.trigger("session", "retry", second)
+    const changed = resolve({ sessionID: id })
+    yield* hooks.trigger("session", "experimental.model.resolve", changed)
+    expect(changed.model).toEqual(model("b"))
+    expect(second.decision).toEqual({ retry: true, delay: 1000 })
+  }),
+)
+
+it.effect("never changes an auxiliary resolve and keeps the escalation for the next primary one", () =>
+  Effect.gen(function* () {
+    const { hooks } = yield* setup("model_fallback", ["test/a", "test/b"])
+    const id = sessionID("auxiliary")
+    yield* hooks.trigger("session", "retry", retry({ sessionID: id }))
+    const auxiliary = resolve({ sessionID: id, kind: "title" })
+    yield* hooks.trigger("session", "experimental.model.resolve", auxiliary)
+    expect(auxiliary.model).toEqual(model("a"))
+
+    const primary = resolve({ sessionID: id })
+    yield* hooks.trigger("session", "experimental.model.resolve", primary)
+    expect(primary.model).toEqual(model("b"))
+  }),
+)
+
+it.effect("resets the escalation when the session goes idle", () =>
+  Effect.gen(function* () {
+    const { hooks } = yield* setup("model_fallback", ["test/a", "test/b"])
+    const id = sessionID("idle")
+    yield* hooks.trigger("session", "retry", retry({ sessionID: id }))
+    yield* hooks.trigger("session", "experimental.idle", { sessionID: id, background: [] })
+    const event = resolve({ sessionID: id })
+    yield* hooks.trigger("session", "experimental.model.resolve", event)
+    expect(event.model).toEqual(model("a"))
   }),
 )
 
