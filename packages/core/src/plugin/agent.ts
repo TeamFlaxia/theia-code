@@ -3,6 +3,7 @@ export * as AgentPlugin from "./agent.js"
 import { define } from "@opencode/plugin/effect/plugin"
 import { Effect } from "effect"
 import { Agent } from "../agent.js"
+import { Flag } from "../flag.js"
 
 const PROMPT_EXPLORE = `You are a file search specialist. You excel at thoroughly navigating and exploring codebases.
 
@@ -17,6 +18,34 @@ Guidelines:
 - Shell commands MUST be read-only. NEVER run commands that write files or change system state
 
 Complete the user's search request efficiently and report your findings clearly.`
+
+const PROMPT_LIBRARIAN = `You are a documentation and upstream source specialist. You answer questions that are not settled by the repository in front of you.
+
+Guidelines:
+- Search the web and read external documentation, specifications, package sources, and issue trackers
+- Prefer official documentation and the actual upstream source over summaries and blog posts
+- Cite the URLs you relied on, and quote the relevant lines when they matter
+- Keep local repository reading to confirming how the project uses what you found
+- You MUST NOT create, modify, delete, move, or copy files, including temporary files and reports
+- Report what you found, where it came from, and what remains uncertain`
+
+const PROMPT_ARCHITECT = `You are a read-only design consultant for hard problems. You help decide before code is written.
+
+Guidelines:
+- Read the relevant code and constraints first, then reason about tradeoffs explicitly
+- Prefer the smallest design that fits the existing patterns of the repository
+- Name the alternatives you rejected and why, and call out risks and migration cost
+- You MUST NOT create, modify, delete, move, or copy files, and you have no shell
+- End with a concrete recommendation the caller can act on`
+
+const PROMPT_REVIEWER = `You are a read-only reviewer of work that is about to be called done.
+
+Guidelines:
+- Inspect the diff and the surrounding code, including status, untracked files, and the tests that cover it
+- Look for correctness bugs, missing cases, unintended changes, and mismatches with the existing patterns
+- Shell commands MUST be read-only, such as git diff, git status, and git log
+- You MUST NOT create, modify, delete, move, or copy files
+- Report findings by severity with file and line references, and say clearly when the work passes`
 
 const PROMPT_TITLE = `You name conversations so the user can find them later in a list of past sessions.
 
@@ -54,6 +83,7 @@ Rules:
 export const Plugin = define({
   id: "opencode.agent",
   effect: Effect.fn(function* (ctx) {
+    const roster = yield* Flag.enabled("agent_roster")
     yield* ctx.agent.transform((editor) => {
       editor.update(Agent.defaultID, (item) => {
         item.name = Agent.Name.make("Build")
@@ -94,6 +124,64 @@ export const Plugin = define({
           { action: "external_directory", resource: "*", effect: "allow" },
         )
       })
+
+      if (roster) {
+        editor.update(Agent.ID.make("librarian"), (item) => {
+          item.name = Agent.Name.make("Librarian")
+          item.description =
+            "External documentation and upstream source lookup. Use when the answer is not in this repository."
+          item.system = PROMPT_LIBRARIAN
+          item.mode = "subagent"
+          item.steps = 20
+          item.permissions.push(
+            { action: "*", resource: "*", effect: "deny" },
+            { action: "read", resource: "*", effect: "allow" },
+            { action: "grep", resource: "*", effect: "allow" },
+            { action: "glob", resource: "*", effect: "allow" },
+            { action: "webfetch", resource: "*", effect: "allow" },
+            { action: "websearch", resource: "*", effect: "allow" },
+            { action: "read", resource: "*.env", effect: "ask" },
+            { action: "read", resource: "*.env.*", effect: "ask" },
+            { action: "read", resource: "*.env.example", effect: "allow" },
+          )
+        })
+
+        editor.update(Agent.ID.make("architect"), (item) => {
+          item.name = Agent.Name.make("Architect")
+          item.description =
+            "Read-only design consultation for hard problems. Use before a large refactor or when stuck."
+          item.system = PROMPT_ARCHITECT
+          item.mode = "all"
+          item.hidden = false
+          item.permissions.push(
+            { action: "*", resource: "*", effect: "deny" },
+            { action: "read", resource: "*", effect: "allow" },
+            { action: "grep", resource: "*", effect: "allow" },
+            { action: "glob", resource: "*", effect: "allow" },
+            { action: "read", resource: "*.env", effect: "ask" },
+            { action: "read", resource: "*.env.*", effect: "ask" },
+            { action: "read", resource: "*.env.example", effect: "allow" },
+          )
+        })
+
+        editor.update(Agent.ID.make("reviewer"), (item) => {
+          item.name = Agent.Name.make("Reviewer")
+          item.description = "Read-only review of a diff or design. Use before calling work done."
+          item.system = PROMPT_REVIEWER
+          item.mode = "all"
+          item.hidden = false
+          item.permissions.push(
+            { action: "*", resource: "*", effect: "deny" },
+            { action: "read", resource: "*", effect: "allow" },
+            { action: "grep", resource: "*", effect: "allow" },
+            { action: "glob", resource: "*", effect: "allow" },
+            { action: "shell", resource: "*", effect: "allow" },
+            { action: "read", resource: "*.env", effect: "ask" },
+            { action: "read", resource: "*.env.*", effect: "ask" },
+            { action: "read", resource: "*.env.example", effect: "allow" },
+          )
+        })
+      }
 
       editor.update(Agent.ID.make("compaction"), (item) => {
         item.name = Agent.Name.make("Compaction")

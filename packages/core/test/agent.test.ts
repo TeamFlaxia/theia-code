@@ -4,6 +4,7 @@ import { Effect, Exit, Fiber, Layer, Scope, Stream } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { Flag } from "@opencode/core/flag"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Location } from "@opencode/core/location"
 import { Permission } from "@opencode/core/permission"
@@ -20,10 +21,23 @@ const global = Global.make({ data: "/data", config: "/config", tmp: "/tmp/openco
 const globalLayer = Layer.succeed(Global.Service, Global.Service.of(global))
 
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([Agent.node, Bus.node, Location.node]), [
-    Global.node.replace(globalLayer),
-    Location.node.replace(locationLayer),
-  ]) as unknown as Layer.Layer<unknown, never>,
+  Layer.merge(
+    AppNodeBuilder.build(LayerNode.group([Agent.node, Bus.node, Location.node]), [
+      Global.node.replace(globalLayer),
+      Location.node.replace(locationLayer),
+    ]) as unknown as Layer.Layer<unknown, never>,
+    Flag.testLayer(),
+  ),
+)
+
+const roster = testEffect(
+  Layer.merge(
+    AppNodeBuilder.build(LayerNode.group([Agent.node, Bus.node, Location.node]), [
+      Global.node.replace(globalLayer),
+      Location.node.replace(locationLayer),
+    ]) as unknown as Layer.Layer<unknown, never>,
+    Flag.testLayer([], { overrides: "agent_roster" }),
+  ),
 )
 
 describe("Agent", () => {
@@ -221,6 +235,54 @@ describe("Agent", () => {
           expect(Permission.evaluate("subagent", "*", info.permissions).effect).toBe("deny")
         }),
       )
+    }),
+  )
+
+  roster.effect("registers the agent roster when agent_roster is enabled", () =>
+    Effect.gen(function* () {
+      const agent = yield* Agent.Service
+      yield* AgentPlugin.Plugin.effect(
+        host({
+          agent: agentHost(agent),
+        }),
+      )
+
+      const librarian = yield* agent.get(Agent.ID.make("librarian"))
+      const architect = yield* agent.get(Agent.ID.make("architect"))
+      const reviewer = yield* agent.get(Agent.ID.make("reviewer"))
+      if (!librarian || !architect || !reviewer) throw new Error("expected the agent roster")
+
+      expect(librarian.mode).toBe("subagent")
+      expect(librarian.steps).toBe(20)
+      expect(Permission.evaluate("read", "src/index.ts", librarian.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("websearch", "*", librarian.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("webfetch", "https://example.com", librarian.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("edit", "src/index.ts", librarian.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("shell", "git diff", librarian.permissions).effect).toBe("deny")
+
+      for (const info of [architect, reviewer]) {
+        expect(info.mode).toBe("all")
+        expect(info.hidden).toBe(false)
+        expect(Permission.evaluate("read", "src/index.ts", info.permissions).effect).toBe("allow")
+        expect(Permission.evaluate("read", ".env", info.permissions).effect).toBe("ask")
+        expect(Permission.evaluate("edit", "src/index.ts", info.permissions).effect).toBe("deny")
+      }
+      expect(Permission.evaluate("shell", "git diff", architect.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("shell", "git diff", reviewer.permissions).effect).toBe("allow")
+    }),
+  )
+
+  it.effect("does not register the agent roster when agent_roster is disabled", () =>
+    Effect.gen(function* () {
+      const agent = yield* Agent.Service
+      yield* AgentPlugin.Plugin.effect(
+        host({
+          agent: agentHost(agent),
+        }),
+      )
+
+      for (const id of ["librarian", "architect", "reviewer"])
+        expect(yield* agent.get(Agent.ID.make(id))).toBeUndefined()
     }),
   )
 })

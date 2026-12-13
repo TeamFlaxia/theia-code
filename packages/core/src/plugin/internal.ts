@@ -111,6 +111,9 @@ import BrowserPlugin from "@opencode/plugin-browser"
 import { BrowserTunnelHost } from "@opencode/plugin-browser/experimental/tunnel-host"
 import { BrowserTunnelGateway } from "../experimental/browser-tunnel.js"
 import { CommandPlugin } from "./command.js"
+import { CouncilTool } from "../tool/plugin/council.js"
+import { DelegationPlugin } from "./delegation.js"
+import { FallbackPlugin } from "./fallback.js"
 import { IdentityPlugin } from "./identity.js"
 import { ForkNoticePlugin } from "./fork-notice.js"
 import { HomeMemoryPlugin } from "./home-memory.js"
@@ -128,8 +131,10 @@ import { McpSkillPlugin } from "./mcp-skill.js"
 import { VcsHgPlugin } from "./vcs/hg.js"
 import { ToolInputRepairPlugin } from "./tool-input-repair.js"
 import { OptimizePlugin } from "./optimize.js"
+import { OrchestrationPlugin } from "./orchestration.js"
 import { VcsGitPlugin } from "./vcs/git.js"
 import { VerbosityPlugin } from "./verbosity.js"
+import { VerifyPlugin } from "./verify.js"
 import { WarmingPlugin } from "./warming.js"
 import { WellKnownPlugin } from "../wellknown/plugin.js"
 
@@ -231,6 +236,10 @@ const pre = [
   ...OptimizePlugin.Plugins,
   VerbosityPlugin.Plugin,
   IdentityPlugin.Plugin,
+  DelegationPlugin.Plugin,
+  FallbackPlugin.Plugin,
+  OrchestrationPlugin.Plugin,
+  VerifyPlugin.Plugin,
   EditTool.Plugin,
   GlobTool.Plugin,
   GrepTool.Plugin,
@@ -250,6 +259,7 @@ const pre = [
   ShellTool.Plugin,
   SkillTool.Plugin,
   SubagentTool.Plugin,
+  CouncilTool.Plugin,
   CodeModeAgentsPlugin.Plugin,
   TodoTool.Plugin,
   TaskWriteTool.Plugin,

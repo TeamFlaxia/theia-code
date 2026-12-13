@@ -69,7 +69,6 @@ import { DialogMcp } from "./component/dialog-mcp"
 import { DialogUsage } from "./component/usage"
 import { DialogStatus } from "./component/dialog-status"
 import { DialogConfig } from "./component/dialog-config"
-import { DialogModelRouter } from "./component/dialog-model-router"
 import { DialogDebug } from "./component/dialog-debug"
 import { DialogPair } from "./component/dialog-pair"
 import { DialogHighlights } from "./component/dialog-highlights"
@@ -77,6 +76,7 @@ import { claim } from "./util/highlights"
 import { DialogThemeList } from "./component/dialog-theme-list"
 import { DialogHelp } from "./ui/dialog-help"
 import { DialogAgent } from "./component/dialog-agent"
+import { DialogRoster } from "./component/dialog-roster"
 import { DialogSessionList } from "./component/dialog-session-list"
 import { DialogOpen, DialogOpenKey, moveOpenSession } from "./component/dialog-open"
 import { DialogSessionSearch } from "./ui/dialog-session-search"
@@ -1215,13 +1215,13 @@ function App() {
         category: "System",
       },
       {
-        name: "opencode.model_router",
-        title: "Model router",
+        name: "opencode.roster",
+        title: "Agent roster",
         suggested: true,
         category: "Agent",
-        slash: { name: "model-router", aliases: ["router"] },
+        slash: { name: "roster", aliases: ["model-router", "router"] },
         run: () => {
-          dialog.replace(() => <DialogModelRouter />)
+          dialog.replace(() => <DialogRoster />)
         },
       },
       {

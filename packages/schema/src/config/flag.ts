@@ -57,6 +57,16 @@ export const registry = {
     "Enable the diagnostics tool, which runs the nearest package's typecheck script and returns only the diagnostics that mention the given files, so the model can self-correct instead of waiting for errors to be pasted. Off by default in releases.",
   session_rewind:
     "Enable the experimental rewind route, which restores the files changed after a chosen message, drops the messages from it onward, or both.",
+  agent_roster:
+    "Add the librarian, architect, and reviewer built-in agents and tell the primary agent when to delegate to each. Off by default in releases.",
+  verify_command:
+    "Add the /verify command, which runs the affected tests and the nearest package typecheck together and reports both without creating a checkpoint. Off by default in releases.",
+  council:
+    "Add the council tool, which asks several models the same question in parallel and returns each answer for the caller to compare. Explicit only: it runs once per call and never on its own. Off by default in releases.",
+  orchestration_keyword:
+    "Recognize an orchestration keyword at the start of a prompt and prepend a plan-delegate-verify directive for that turn. Off by default in releases.",
+  model_fallback:
+    "Switch to the next model in the configured fallback chain when a request keeps failing, then retry. Off by default in releases.",
 } as const satisfies Record<string, string>
 export type Key = keyof typeof registry
 
@@ -80,4 +90,9 @@ export const forkOnly: ReadonlySet<Key> = new Set([
   "integration_review",
   "diagnostics",
   "session_rewind",
+  "agent_roster",
+  "verify_command",
+  "council",
+  "orchestration_keyword",
+  "model_fallback",
 ])

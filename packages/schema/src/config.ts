@@ -34,6 +34,10 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   model: ConfigModel.Selection.pipe(optional).annotate({
     description: "Default model to use when no session or agent model is selected",
   }),
+  fallback: Schema.Array(ConfigModel.Selection).pipe(optional).annotate({
+    description:
+      "Ordered models to escalate through when a request keeps failing. The session switches to the next entry and retries.",
+  }),
   default_agent: Schema.String.pipe(optional).annotate({
     description: "Default primary agent to use when no session agent is selected",
   }),

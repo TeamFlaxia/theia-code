@@ -1,0 +1,72 @@
+import { expect } from "bun:test"
+import { SystemPart } from "@opencode/ai/effect"
+import { Agent } from "@opencode/core/agent"
+import { Flag } from "@opencode/core/flag"
+import { DelegationPlugin } from "@opencode/core/plugin/delegation"
+import { Plugin } from "@opencode/core/plugin"
+import { PluginHooks } from "@opencode/core/plugin/hooks"
+import { PluginHost } from "@opencode/core/plugin/host"
+import { Provider } from "@opencode/core/provider"
+import { Session } from "@opencode/core/session"
+import type { SessionHooks } from "@opencode/plugin/effect/session"
+import { Model } from "@opencode/schema/model"
+import { Effect } from "effect"
+import { testEffect } from "../lib/effect"
+import { PluginTestLayer } from "./fixture"
+
+const it = testEffect(PluginTestLayer)
+
+const context = (agent: string): SessionHooks["context"] => ({
+  sessionID: Session.ID.make("ses_delegation"),
+  agent: Agent.ID.make(agent),
+  model: Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("test") }),
+  system: [SystemPart.make("Agent prompt")],
+  messages: [],
+  tools: {},
+  options: {},
+})
+
+const setup = Effect.fnUntraced(function* (overrides: string) {
+  const agents = yield* Agent.Service
+  const hooks = yield* PluginHooks.Service
+  const plugins = yield* Plugin.Service
+  yield* agents.transform((editor) => {
+    editor.update(Agent.ID.make("primary"), (agent) => {
+      agent.mode = "primary"
+    })
+    editor.update(Agent.ID.make("explore"), (agent) => {
+      agent.mode = "subagent"
+    })
+  })
+  yield* DelegationPlugin.Plugin.effect(yield* PluginHost.make(plugins, "test")).pipe(
+    Effect.provide(Flag.testLayer([], { overrides })),
+  )
+  return hooks
+})
+
+it.effect("injects the delegation policy for a primary agent", () =>
+  Effect.gen(function* () {
+    const hooks = yield* setup("agent_roster")
+    const event = context("primary")
+    yield* hooks.trigger("session", "context", event)
+    expect(event.system.map((part) => part.text).filter((text) => text.includes("<delegation>"))).toHaveLength(1)
+  }),
+)
+
+it.effect("does not inject the delegation policy for a subagent", () =>
+  Effect.gen(function* () {
+    const hooks = yield* setup("agent_roster")
+    const event = context("explore")
+    yield* hooks.trigger("session", "context", event)
+    expect(event.system).toEqual([SystemPart.make("Agent prompt")])
+  }),
+)
+
+it.effect("does not inject the delegation policy when agent_roster is off", () =>
+  Effect.gen(function* () {
+    const hooks = yield* setup("-agent_roster")
+    const event = context("primary")
+    yield* hooks.trigger("session", "context", event)
+    expect(event.system).toEqual([SystemPart.make("Agent prompt")])
+  }),
+)

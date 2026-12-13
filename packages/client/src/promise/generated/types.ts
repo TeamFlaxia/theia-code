@@ -2683,6 +2683,7 @@ export type ConfigEntry =
         $schema?: string
         shell?: string
         model?: string | { providerID: string; model: string; variant?: string }
+        fallback?: Array<string | { providerID: string; model: string; variant?: string }>
         default_agent?: string
         update?: "disable" | "notify" | "auto"
         share?: "manual" | "auto" | "disabled"
@@ -2891,6 +2892,11 @@ export type ConfigEntry =
           integration_review?: boolean
           diagnostics?: boolean
           session_rewind?: boolean
+          agent_roster?: boolean
+          verify_command?: boolean
+          council?: boolean
+          orchestration_keyword?: boolean
+          model_fallback?: boolean
           video_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
           part_rows?: boolean
           image_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
