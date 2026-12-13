@@ -1,0 +1,204 @@
+# 使い方ガイド: エージェントとモデル制御
+
+Theia Code で「仕事の種類ごとにエージェントを分ける」「モデルを使い分ける」ための実践的な手順です。設計や内部の仕組みは [agent-roster.md](agent-roster.md) と [agent-orchestration.md](agent-orchestration.md) にあります。
+
+## まず有効にする
+
+機能は experimental フラグで個別に切り替えます。local / dev ビルドでは既定で有効、リリースビルドでは既定で無効です。
+
+TUI で `/flags` を開き、次の5つを確認してください。
+
+| フラグ | 有効にすると |
+|---|---|
+| `agent_roster` | `librarian` / `architect` / `reviewer` が増え、委譲の方針が入る |
+| `verify_command` | `/verify` が使える |
+| `council` | `council` ツールと `/council` が使える |
+| `model_fallback` | `fallback` 設定に従ってモデルを切り替える |
+| `orchestration_keyword` | `ultrawork` / `ulw` で計画的に進める |
+
+環境変数でまとめて有効にする場合:
+
+```sh
+OPENCODE_FLAGS=agent_roster,verify_command,council,model_fallback,orchestration_keyword theiacode
+```
+
+`/flags` はリリースビルドでも使えます。設定ファイルに書くなら `experimental.<key>: true` です。
+
+## 何ができるようになるか
+
+| やりたいこと | 使うもの |
+|---|---|
+| 探索・レビューを別のエージェントに任せたい | `/roster` で一覧、`subagent` で委譲 |
+| 役割ごとにモデルを固定したい | `agents.<id>.model` |
+| この1回だけ別のモデルで走らせたい | `subagent` の `model` 引数 |
+| 複数のモデルの意見を並べたい | `council` ツール / `/council` |
+| 障害時に別のモデルへ逃がしたい | `fallback` |
+| 大きな作業を計画的に進めたい | `ultrawork` / `ulw` |
+| 終わる前にテストと型を確認したい | `/verify` |
+
+## エージェントを一覧する
+
+```
+/roster
+```
+
+`/model-router` と `/router` でも開けます。全エージェントが読み取り専用で並び、各行に `mode`、設定モデル（無ければ「セッションのモデルを継承」）、`steps` が出ます。フッターには Council の有効状態と、設定済みの昇格チェーンも表示されます。
+
+一覧は確認用です。ここからモデルは変更できません（次の節で設定します）。
+
+## 役割ごとにモデルを決める
+
+`opencode.json`（または `opencode.jsonc`）の `agents` に書きます。
+
+```jsonc
+{
+  "agents": {
+    "explore": {
+      "mode": "subagent",
+      "model": "anthropic/claude-haiku#low",
+      "steps": 12
+    },
+    "reviewer": {
+      "mode": "all",
+      "model": "anthropic/claude-opus#high"
+    }
+  }
+}
+```
+
+- `model` は `provider/model`、バリアントは `#variant` を付けます
+- **書かなければ親セッションのモデルを継承**します。何も設定しなければ従来どおり単一モデルで動きます
+- `agent_roster` を有効にすると、`librarian`（外部ドキュメント）/ `architect`（設計相談）/ `reviewer`（レビュー）が既定で使えます
+
+どのモデルが実際に使われるかは `/roster` で確認できます。
+
+### 見分け方の目安
+
+- **`explore`** — コードベースを探す。読み取り中心なので安いモデルで十分
+- **`general`** — 独立した実装作業を並列で。既定モデルで
+- **`librarian`** — リポジトリの外（公式ドキュメント、上流ソース）を調べる
+- **`architect`** — 設計の相談。読み取り専用で、ファイルは変更しない
+- **`reviewer`** — 差分や設計のレビュー。読み取り専用。shell は**実行のたびに承認**が必要
+
+## 一度だけ別のモデルで走らせる
+
+エージェントの説明がモデルを名指ししている場合や、ユーザーが特定のモデルを指定した場合は、`subagent` の `model` 引数で上書きできます。
+
+```
+providerID/modelID
+providerID/modelID#variant
+```
+
+指定しない場合は「エージェントの設定 → 親セッション」の順で決まります。
+
+## 複数モデルに同じ質問をする（Council）
+
+### コマンドで使う
+
+```
+/council この設計の弱点は？
+```
+
+設定の `fallback` チェーンをモデル集合として使います。チェーンが2件未満だと設定例を表示して終わります。6件以上は先頭5件だけを使います。
+
+### ツールとして使う
+
+モデルが自分で呼ぶ場合は `council` ツールを使います。
+
+```jsonc
+{
+  "prompt": "この設計の弱点は？",
+  "models": ["anthropic/claude-opus#high", "openai/gpt-6.2", "google/gemini-3-pro"]
+}
+```
+
+- モデルは2〜5個。重複は1回にまとめられます
+- 1つのモデルが失敗しても、他の回答は返ります（`ok: false` で表示）
+- 合議や投票の判定はしません。材料を並べるだけです
+- セッション履歴は渡りません。質問は自己完結させてください
+
+## 失敗したら別のモデルへ逃がす
+
+トップレベルの `fallback` に、順番に試すモデルを並べます。
+
+```jsonc
+{
+  "fallback": [
+    "anthropic/claude-opus#high",
+    "openai/gpt-6.2",
+    "google/gemini-3-pro"
+  ]
+}
+```
+
+- 同じリクエストで失敗が2回続くと、チェーンの次のモデルで再試行します
+- **セッションのモデルは変わりません。** 失敗したリクエストだけが切り替わります
+- タイトル生成や compaction などの補助処理は対象外です
+- ターンが終わると位置がリセットされ、次は選択中のモデルで始まります
+- 別プロバイダのモデルも指定できます
+
+## 大きな作業を計画的に進める
+
+プロンプトの先頭に `ultrawork` または `ulw` を付けます。
+
+```
+ultrawork 認証のリファクタをして
+```
+
+キーワードはメッセージから取り除かれ、そのターンだけ「タスクグラフに分ける → 独立単位を並列で委譲する → 自分で検証する → 終わるまで止めない」という指示が追加されます。文中の `ultrawork` には反応しません。キーワードだけのプロンプトも何もしません。
+
+## 終わる前に確認する
+
+```
+/verify
+```
+
+プロジェクトディレクトリで次を実行し、結果をセッションに返します。
+
+1. 影響テスト（`bun test --changed`）
+2. 最も近い `package.json` の `typecheck` スクリプト
+
+チェックが失敗してもコマンド自体は失敗しません。typecheck が120秒を超えると打ち切ります。チェックポイントは作成しません。
+
+## モデル系統ごとのプロンプト
+
+設定は不要です。モデルIDから系統を判定し、その系統向けの system prompt を自動で使います（GPT / Claude / GLM / Kimi / DeepSeek / Trinity / Muse など）。エージェントに `system` を設定している場合は上書きしません。
+
+## 移行: 以前のモデル自動配分から
+
+以前の既定だった `opencode-model-router` は廃止しました。手元で有効化していた場合は外してください。
+
+```jsonc
+{
+  "plugins": ["-opencode-model-router"]
+}
+```
+
+`~/.config/opencode/opencode-model-router.overrides.jsonc` と `.state.json` はもう読まれないので、不要なら削除できます。詳しくは [model-router.md](model-router.md) を参照してください。
+
+## よくあるつまずき
+
+**`/roster` に3役が出ない**
+`agent_roster` が無効です。`/flags` で有効にしてください。
+
+**`/council` が「2件必要」と言う**
+`fallback` が未設定か1件です。2件以上を設定してください。
+
+**`/verify` が `typecheck: skipped` になる**
+プロジェクトの `package.json` に `typecheck` スクリプトがありません。無い場合はテストだけを報告します。
+
+**モデルを変えたのに反映されない**
+`/roster` で継承か明示かを確認してください。`model` を書いていない役割は親セッションのモデルで動きます。
+
+**`reviewer` が shell で止まる**
+仕様です。`reviewer` の shell は実行のたびに承認を求めます。読み取り専用のコマンドだけを通してください。
+
+**`fallback` が動かない**
+`model_fallback` が無効か、チェーンが空です。`/flags` と `/roster` のフッターで確認できます。
+
+## 関連ドキュメント
+
+- [agent-roster.md](agent-roster.md) — ロスター、定義方法、委譲の作法
+- [agent-orchestration.md](agent-orchestration.md) — モデル制御の全体像と設定例
+- [feature-flags.md](feature-flags.md) — フラグの解決順と一覧
+- [model-router.md](model-router.md) — 廃止したプラグインと移行手順

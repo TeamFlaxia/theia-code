@@ -29,6 +29,7 @@ opencode v2（上流ブランチ `upstream`）を出発点に、開発体験を�
 - [upstream-sync.md](upstream-sync.md) — 上流ミラー同期ヘルパーと `v<base>-theia.N` タグ
 - [vcs-dock.md](vcs-dock.md) — バージョン管理ドックと内蔵 VCS ビュー
 - [task-graph.md](task-graph.md) — Task graph と `/divide`
+- [agent-guide.md](agent-guide.md) — エージェントとモデル制御の使い方ガイド（はじめに読む）
 - [agent-roster.md](agent-roster.md) — エージェントのロスター、役割ごとのモデル指定、委譲の方針
 - [agent-orchestration.md](agent-orchestration.md) — モデル制御、Council、昇格チェーン、起動キーワード
 - [model-router.md](model-router.md) — 廃止したモデル自動配分プラグインと移行手順
