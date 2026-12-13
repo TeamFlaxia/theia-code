@@ -192,6 +192,9 @@ ultrawork 認証のリファクタをして
 | `/council` | 実装済み | `packages/core/src/plugin/council-command.ts` |
 | 昇格チェーン | 実装済み | `packages/core/src/plugin/fallback.ts` |
 | 起動キーワード | 実装済み | `packages/core/src/plugin/orchestration.ts` |
+| プリセット切替 | 実装済み | `packages/core/src/plugin/presets.ts` |
+| 探索系の安い既定 | 実装済み | `packages/core/src/plugin/tiered.ts` |
+| エージェント別コスト | 実装済み | `packages/core/src/session/stats.ts`, `packages/tui/src/component/dashboard.tsx` |
 | 登録の網羅性テスト | 実装済み | `packages/core/test/plugin/internal-registration.test.ts` |
 
 すべて experimental です。フラグを外すと元の挙動に戻ります。
