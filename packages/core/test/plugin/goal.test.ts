@@ -153,6 +153,30 @@ describe("goal plugin", () => {
     }),
   )
 
+  it.live("accepts ulw with /divide, stripping the keyword and adding the orchestration directive", () =>
+    Effect.gen(function* () {
+      const session = yield* project()
+      const sessions = yield* Session.Service
+      const verdicts = reviewer('{"verdict":"done","reason":"Done."}')
+      yield* serve(verdicts.respond)
+
+      yield* sessions.command({ sessionID: session.id, command: "divide", text: "ulw Add a parser and tests" })
+      yield* sessions.wait(session.id)
+
+      expect(yield* goal(session.id)).toMatchObject({
+        objective: "Add a parser and tests",
+        status: "complete",
+      })
+      const notices = (yield* sessions.messages({ sessionID: session.id, order: "asc" })).filter(
+        (message) => message.type === "synthetic",
+      )
+      const kickoff = notices[0]?.type === "synthetic" ? notices[0].text : ""
+      expect(kickoff).toContain("<orchestration>")
+      expect(kickoff).toContain("A divide task is now active")
+      expect(kickoff).not.toContain("ulw Add")
+    }),
+  )
+
   it.live("asks a divide continuation to run ready tasks in parallel", () =>
     Effect.gen(function* () {
       const session = yield* project()
@@ -696,7 +720,9 @@ function project() {
 function configEntry(): Entry {
   return new Document({
     type: "document",
-    info: new Info({ experimental: new ConfigExperimental.Info({ "task-graph": true }) }),
+    info: new Info({
+      experimental: new ConfigExperimental.Info({ "task-graph": true, orchestration_keyword: true }),
+    }),
   })
 }
 

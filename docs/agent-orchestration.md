@@ -135,6 +135,14 @@ Do not stop until the task graph is done. Report what changed and how you verifi
 - セッションがアイドルになると解除され、次のターンには引き継がれません
 - `orchestration_keyword` フラグで gate されます
 
+`/divide` と組み合わせることもできます。
+
+```
+/divide ulw 認証のリファクタをして
+```
+
+`ulw` を除いた内容が分割の指示になり、オーケストレーションの指示も合わせて渡されます。`task-graph` と `orchestration_keyword` の両方が有効なときに動きます。
+
 ## 使い分けの目安
 
 `/roster` を開くと、フッターに Council の有効状態と、設定されている昇格チェーン（`fallback`）も並びます。何が有効かを TUI から確認できます。

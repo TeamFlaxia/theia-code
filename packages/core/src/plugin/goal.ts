@@ -15,6 +15,7 @@ import DIVIDE from "./goal/divide.txt"
 import JUDGE from "./goal/judge.txt"
 import KICKOFF from "./goal/kickoff.txt"
 import REMINDER from "./goal/reminder.txt"
+import { DIRECTIVE, stripKeyword } from "./orchestration.js"
 
 export const MAX_OBJECTIVE = 4_000
 export const MAX_ROUNDS = 50
@@ -460,15 +461,19 @@ export const Plugin = define({
         description: "split an instruction into a parallel task graph and work through it with subagents",
         execute: (input) =>
           Effect.gen(function* () {
-            const text = unquote(input.prompt.text.trim())
-            const control = text.toLowerCase()
-            if (text === "") return yield* Effect.fail(new Error("Usage: /divide <instruction>"))
+            const raw = unquote(input.prompt.text.trim())
+            const control = raw.toLowerCase()
+            if (raw === "") return yield* Effect.fail(new Error("Usage: /divide <instruction>"))
             if (control === "pause" || control === "resume" || control === "clear")
               return yield* Effect.fail(new Error("Use /goal pause|resume|clear to control the active goal."))
             if (!(yield* flags.enabled("task-graph")))
               return yield* Effect.fail(
                 new Error("The task graph experiment is disabled. Enable experimental.task-graph to use /divide."),
               )
+            // `/divide ulw <instruction>` behaves like the leading keyword on a normal prompt: the keyword is removed
+            // and the orchestration directive rides along with the divide kickoff.
+            const keyword = (yield* flags.enabled("orchestration_keyword")) ? stripKeyword(raw) : undefined
+            const text = keyword ?? raw
             if (text.length > MAX_OBJECTIVE)
               return yield* Effect.fail(
                 new Error(`A divide instruction is limited to ${MAX_OBJECTIVE} characters (got ${text.length}).`),
@@ -495,6 +500,7 @@ export const Plugin = define({
               objective: escape(text),
               taskGraph: DIVIDE_TASK_GRAPH_KICKOFF,
             })
+            const message = keyword === undefined ? kickoff : `${kickoff}\n\n${DIRECTIVE}`
             const metadata = { source: "divide", goalID: created.id }
             const attached = [input.prompt.files, input.prompt.agents, input.prompt.skills].some(
               (items) => items !== undefined && items.length > 0,
@@ -503,13 +509,13 @@ export const Plugin = define({
               return yield* ctx.session.prompt({
                 ...input.prompt,
                 sessionID: input.sessionID,
-                text: kickoff,
+                text: message,
                 metadata,
                 delivery: input.delivery,
               })
             yield* ctx.session.synthetic({
               sessionID: input.sessionID,
-              text: kickoff,
+              text: message,
               description: `Divide: ${truncate(text, 120)}`,
               metadata,
               delivery: input.delivery,

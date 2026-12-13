@@ -6,7 +6,7 @@ import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { Effect } from "effect"
 import { Flag } from "../flag.js"
 
-const DIRECTIVE = `<orchestration>
+export const DIRECTIVE = `<orchestration>
 Plan before acting: split the work into a task graph with taskwrite, then work through it.
 Delegate every independent unit to a subagent in one message, and verify each result yourself.
 Do not stop until the task graph is done. Report what changed and how you verified it.
@@ -14,6 +14,18 @@ Do not stop until the task graph is done. Report what changed and how you verifi
 
 // Only the leading token counts, so an incidental mention inside a sentence never triggers.
 const KEYWORD = /^(?:ultrawork|ulw)\b[:\s]*/i
+
+/**
+ * Removes a leading orchestration keyword. Returns the instruction without it, or `undefined` when the prompt does
+ * not start with one or carries nothing after it.
+ */
+export function stripKeyword(text: string) {
+  const match = KEYWORD.exec(text.trimStart())
+  if (!match) return undefined
+  const rest = text.trimStart().slice(match[0].length)
+  if (rest.trim().length === 0) return undefined
+  return rest
+}
 
 export const Plugin = define({
   id: "opencode.orchestration",
@@ -24,12 +36,9 @@ export const Plugin = define({
     const sessions = new Set<SessionHooks["prompt"]["sessionID"]>()
     yield* ctx.session.hook("prompt", (event: SessionHooks["prompt"]) =>
       Effect.sync(() => {
-        const text = event.prompt.text
-        const match = KEYWORD.exec(text.trimStart())
-        if (!match) return
-        const rest = text.trimStart().slice(match[0].length)
-        // A bare keyword carries no instruction, so leave it for the user to see and change nothing.
-        if (rest.trim().length === 0) return
+        const rest = stripKeyword(event.prompt.text)
+        // No keyword, or a bare keyword carries no instruction: leave the text for the user to see.
+        if (rest === undefined) return
         event.prompt.text = rest
         sessions.add(event.sessionID)
       }),
