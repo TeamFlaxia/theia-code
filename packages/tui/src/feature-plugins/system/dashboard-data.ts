@@ -166,6 +166,23 @@ export function dashboardModelRows(stats: SessionStatsInfo, sort: "tokens" | "co
     .sort((left, right) => right[sort] - left[sort])
 }
 
+export function dashboardAgentRows(stats: SessionStatsInfo) {
+  return stats.agents
+    .map((usage) => {
+      const tokens = TokenUsage.total(usage.tokens)
+      return {
+        agent: usage.agent,
+        label: usage.agent,
+        steps: usage.steps,
+        tokens,
+        cost: usage.cost,
+        tokensLabel: formatTokens(tokens),
+        costLabel: formatCost(usage.cost),
+      }
+    })
+    .sort((left, right) => right.cost - left.cost || right.steps - left.steps)
+}
+
 export function dashboardChartRows(stats: SessionStatsInfo) {
   const rows = dashboardModelRows(stats)
   const total = rows.reduce((sum, row) => sum + row.tokens, 0)

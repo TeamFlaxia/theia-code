@@ -105,11 +105,34 @@ permissions:
 | `hidden` | 一覧とピッカーから隠す |
 | `steps` | ステップ上限 |
 | `permissions` | 権限ルールセット |
+| `skills` | このエージェントに表示するスキル ID。省略で全て |
+| `mcps` | このエージェントが使える MCP サーバー。省略で全て |
 | `request` | プロバイダーへのリクエストオプション |
 | `color` | 表示色 |
 | `disabled` | 定義を無効化する |
 
 Markdown の frontmatter だけが追加で `variant` と `name` を受けます。
+
+### スキルと MCP の許可リスト
+
+`skills` と `mcps` は、そのエージェントのセッションで見えるスキルと MCP サーバーを絞ります。どちらも省略が既定で、省略した場合は制限しません。
+
+```jsonc
+{
+  "agents": {
+    "reviewer": {
+      "skills": ["review", "effect"],
+      "mcps": ["github", "!sentry"]
+    }
+  }
+}
+```
+
+- 省略（`undefined`）… すべて使える。
+- 空配列 … 何も使えない。`skills: []` はスキル案内を出さず、`mcps: []` は MCP ツールを1つも出しません。
+- `mcps` の `!name` … そのサーバーだけを除外します。`["!sentry"]` は sentry 以外すべて、`["github", "!sentry"]` は github のみです。
+
+`skills` はシステムプロンプトのスキル案内（`<available_skills>`）を絞ります。`mcps` は MCP ツール（`<server>_<tool>`）を一覧から外します。どちらもそのエージェントのセッションだけに効き、他のエージェントやプロセス全体の権限は変わりません。
 
 ## モデルとバリアント
 
@@ -125,23 +148,29 @@ JSON では `variant` という独立したキーは**存在しません**。バ
 
 `model` を書かなければ、子は親セッションのモデルで動きます（`packages/core/src/tool/plugin/subagent.ts` の解決順は `override ?? agent.model ?? parent.model`）。
 
-これは意図した既定です。ハーネスは「1つのモデルでセッションを読み解ける」状態を保つ方針で、役割ごとのモデル指定はその上に**任意で**重ねるものとして扱います。何も設定しなければ従来どおり単一モデルで動きます。
+ただし `agent_roster` が有効なときは、`explore` / `librarian` / `observer` だけ**セッションのプロバイダの small モデル**が既定になります（`packages/core/src/plugin/tiered.ts`）。small モデルが無いプロバイダでは選択中のモデルのままです。
+
+これは意図した既定です。ハーネスは「1つのモデルでセッションを読み解ける」状態を保ちつつ、探索系のような読み取り中心の役割だけ安いモデルに寄せます。何も設定しなければ、それ以外の役割は単一モデルで動きます。
 
 モデル名を書いた場合、そのエージェントは設定したモデルで動きます。どのモデルで何が起きたかを追うコストが増えるため、必要な役割だけに絞ってください。
 
 ## 既定のロスター
 
-> 実装状況: `build` / `plan` / `general` / `explore` / `title` / `summary` / `compaction` は常に登録されます。`librarian` / `architect` / `reviewer` は `agent_roster` フラグが有効なときに追加されます。
+> 実装状況: `build` / `plan` / `general` / `explore` / `title` / `summary` / `compaction` は常に登録されます。`librarian` / `architect` / `reviewer` / `designer` / `observer` は `agent_roster` フラグが有効なときに追加されます。
 
 | エージェント | mode | モデル | 権限 | 用途 |
 |---|---|---|---|---|
 | `build` | primary | ユーザー選択 | 既定 | オーケストレーター |
 | `plan` | primary | ユーザー選択 | 編集なし | 計画 |
 | `general` | subagent | 継承 | 既定 | 複数単位の作業を並列に実行 |
-| `explore` | subagent | 継承 | 読み取り + シェル | コードベースの探索 |
-| `librarian` | subagent | 継承 | 読み取り + websearch/webfetch | 外部ドキュメントの調査 |
+| `explore` | subagent | 継承（安いモデルが既定） | 読み取り + シェル | コードベースの探索 |
+| `librarian` | subagent | 継承（安いモデルが既定） | 読み取り + websearch/webfetch | 外部ドキュメントの調査 |
 | `architect` | all | 継承 | 読み取り専用 | 設計相談と難所の分析 |
 | `reviewer` | all | 継承 | 読み取り専用（shell は都度承認） | 差分と設計のレビュー |
+| `designer` | all | 継承 | 編集可（shell は都度承認、子は不可） | UI の実装と画面検証 |
+| `observer` | subagent | 継承（安いモデルが既定） | 読み取り専用 | 画像・スクリーンショットの観察と要約 |
+
+`explore` / `librarian` / `observer` は、エージェントに `model` を書かなければ**セッションのプロバイダの small モデル**で動きます（`agent_roster` 有効時）。明示的に `model` を書いた場合はそちらが優先されます。
 
 `mode` の意味:
 

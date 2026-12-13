@@ -426,6 +426,10 @@ export type CheckpointID = string
 
 export type SessionRewindScope = "files" | "conversation" | "both"
 
+export type ConfigPresets = {
+  [x: string]: { [x: string]: string | { providerID: string; model: string; variant?: string } }
+}
+
 export type McpProtocol = "legacy" | "auto" | "2026-07-28"
 
 export type ConfigCompactionPercent = string
@@ -526,6 +530,8 @@ export type SessionSearchMatch = { messageID?: SessionMessageID; type: string; t
 export type UsageLimitsBudgetModel = { providerID: ProviderID; modelID: string; name: string; spent?: MoneyUSD }
 
 export type SessionGenerateResponse = { data: { text: string; tokens: TokenUsageInfo; cost: MoneyUSD } }
+
+export type SessionStatsAgentUsage = { agent: AgentID; steps: number; tokens: TokenUsageInfo; cost: MoneyUSD }
 
 export type FileSystemEntry = { path: RelativePath; type: "file" | "directory" }
 
@@ -2579,6 +2585,7 @@ export type SessionStatsInfo = {
   streak: number
   activity: Array<SessionStatsActivity>
   models: Array<SessionStatsModelUsage>
+  agents: Array<SessionStatsAgentUsage>
 }
 
 export type ProviderRequest = {
@@ -2717,7 +2724,14 @@ export type ConfigEntry =
             steps?: number
             disabled?: boolean
             permissions?: PermissionRuleset
+            skills?: Array<string>
+            mcps?: Array<string>
           }
+        }
+        presets?: ConfigPresets
+        council?: {
+          models?: Array<string | { providerID: string; model: string; variant?: string }>
+          synthesizer?: string | { providerID: string; model: string; variant?: string }
         }
         snapshots?: boolean
         watcher?: { ignore?: Array<string> }
@@ -2895,6 +2909,7 @@ export type ConfigEntry =
           agent_roster?: boolean
           verify_command?: boolean
           council?: boolean
+          presets?: boolean
           orchestration_keyword?: boolean
           model_fallback?: boolean
           video_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
@@ -3035,6 +3050,8 @@ export type AgentInfo = {
   color?: AgentColor
   steps?: number
   permissions: PermissionRuleset
+  skills?: Array<string>
+  mcps?: Array<string>
 }
 
 export type SessionsResponse = {

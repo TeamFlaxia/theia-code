@@ -33,8 +33,11 @@ const editor = () => {
   return { added, editor: { add: (tool: ReturnType<typeof CouncilTool.create>) => added.push(tool) } }
 }
 
-const execute = (generate: CouncilTool.TextGenerator, input: Schema.Schema.Type<typeof CouncilTool.Input>) =>
-  Effect.runPromise(CouncilTool.create(generate).execute(input))
+const execute = (
+  generate: CouncilTool.TextGenerator,
+  input: Schema.Schema.Type<typeof CouncilTool.Input>,
+  options?: { readonly synthesizer?: string },
+) => Effect.runPromise(CouncilTool.create(generate, options).execute(input))
 
 describe("council tool", () => {
   test("registers as council and its input accepts a prompt with two model refs", () => {
@@ -43,9 +46,9 @@ describe("council tool", () => {
     CouncilTool.register(target, { enabled: true, generate })
 
     expect(added.map((tool) => tool.name)).toEqual(["council"])
-    expect(Option.isSome(Schema.decodeUnknownOption(CouncilTool.Input)({ prompt: "Why?", models: ["test/a", "test/b"] }))).toBe(
-      true,
-    )
+    expect(
+      Option.isSome(Schema.decodeUnknownOption(CouncilTool.Input)({ prompt: "Why?", models: ["test/a", "test/b"] })),
+    ).toBe(true)
     expect(added[0].description).toContain("costs one request per model")
   })
 
@@ -93,6 +96,67 @@ describe("council tool", () => {
     expect(result.output.answers.map((answer) => answer.model)).toEqual(["test/a", "test/b"])
     expect(result.output.answers[0]).toMatchObject({ ok: true })
     expect(result.output.answers[1]).toEqual({ model: "test/b", ok: false, text: "provider rejected the request" })
+  })
+
+  test("synthesize: true spends one extra call and reports a Synthesis section", async () => {
+    const { generate, calls } = stub()
+    const result = await execute(generate, { prompt: "Why?", models: ["test/c", "test/a"], synthesize: true })
+
+    expect(calls).toHaveLength(3)
+    expect(calls[2].prompt).toContain("## Answers")
+    expect(calls[2].prompt).toContain("answer from")
+    expect(result.output.synthesis).toBe("answer from " + refText(Model.Ref.parse("test/c")))
+    expect(result.output.answers).toHaveLength(2)
+    expect(result.content[0]).toMatchObject({ type: "text", text: expect.stringContaining("## Synthesis") })
+    expect(Option.isSome(Schema.decodeUnknownOption(CouncilTool.Output)(result.output))).toBe(true)
+  })
+
+  test("without synthesize the tool makes no extra call", async () => {
+    const { generate, calls } = stub()
+    const result = await execute(generate, { prompt: "Why?", models: ["test/c", "test/a"] })
+
+    expect(calls).toHaveLength(2)
+    expect(result.output.synthesis).toBeUndefined()
+    expect(result.content.some((part) => JSON.stringify(part).includes("## Synthesis"))).toBe(false)
+  })
+
+  test("synthesis is skipped when fewer than two models answer", async () => {
+    const { generate, calls } = stub()
+    const result = await execute(generate, { prompt: "Why?", models: ["test/a", "test/b"], synthesize: true })
+
+    expect(calls).toHaveLength(2)
+    expect(result.output.synthesis).toBeUndefined()
+  })
+
+  test("a configured synthesizer reconciles instead of the first model", async () => {
+    const { generate, calls } = stub()
+    const result = await execute(
+      generate,
+      { prompt: "Why?", models: ["test/c", "test/a"], synthesize: true },
+      { synthesizer: "test/s" },
+    )
+
+    expect(calls).toHaveLength(3)
+    expect(refText(calls[2].model)).toBe(refText(Model.Ref.parse("test/s")))
+    expect(result.output.synthesis).toContain(refText(Model.Ref.parse("test/s")))
+  })
+
+  test("a failed synthesis keeps the answers", async () => {
+    const failingSynthesis: CouncilTool.TextGenerator = {
+      text: (input) =>
+        refText(input.model) === refText(Model.Ref.parse("test/s"))
+          ? Effect.fail({ message: "synthesizer unavailable" })
+          : Effect.succeed("answer"),
+    }
+    const result = await execute(
+      failingSynthesis,
+      { prompt: "Why?", models: ["test/a", "test/b"], synthesize: true },
+      { synthesizer: "test/s" },
+    )
+
+    expect(result.output.answers).toHaveLength(2)
+    expect(result.output.synthesis).toBeUndefined()
+    expect(result.content.some((part) => JSON.stringify(part).includes("## Synthesis"))).toBe(false)
   })
 
   test("an unparseable model ref is reported instead of failing the call", async () => {

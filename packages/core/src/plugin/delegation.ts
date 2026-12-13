@@ -9,9 +9,10 @@ import { Flag } from "../flag.js"
 
 const POLICY = `<delegation>
 Deciding to delegate:
-- Do not delegate a lookup that one tool call can finish: starting a child session costs more than the call.
-- Delegate read-heavy work whose result is small. The child's reading stays out of your context.
-- Parallelize implementation only across independent units. Splitting dependent work costs more in handoffs.
+- Read 1 file or make 1 lookup yourself: starting a child session costs more than the call.
+- Read 3 or more files, or search widely, through explore: the child's reading stays out of your context.
+- Delegate when the work needs more than 4 tool calls. Below that, do it yourself.
+- Split implementation into parallel children only when the units touch disjoint files. Dependent work costs more in handoffs.
 - Always delegate review. Do not grade work you wrote yourself.
 
 Delegating well:

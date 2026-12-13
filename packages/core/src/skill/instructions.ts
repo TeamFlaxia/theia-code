@@ -46,8 +46,14 @@ const update = Instructions.listUpdate<Summary>({
 })
 
 export interface Interface {
-  /** Lists skills the given policy does not deny; callers pass the session's effective permission policy. */
-  readonly load: (policy: PermissionPolicy.Policy) => Effect.Effect<Instructions.List>
+  /**
+   * Lists skills the given policy does not deny; callers pass the session's effective permission policy.
+   * `allowed` narrows that list to the given ids: `undefined` means every skill, an empty array means none.
+   */
+  readonly load: (
+    policy: PermissionPolicy.Policy,
+    allowed?: ReadonlyArray<string>,
+  ) => Effect.Effect<Instructions.List>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SkillInstructions") {}
@@ -58,13 +64,14 @@ const layer = Layer.effect(
     const skills = yield* Skill.Service
 
     return Service.of({
-      load: Effect.fn("SkillInstructions.load")(function* (policy) {
+      load: Effect.fn("SkillInstructions.load")(function* (policy, allowed) {
         const available = Skill.available(yield* skills.list(), policy)
           .flatMap((skill) =>
             skill.description === undefined || skill.autoinvoke === false
               ? []
               : [{ id: skill.id, name: skill.name, description: skill.description }],
           )
+          .filter((skill) => allowed === undefined || allowed.includes(skill.id))
           .toSorted((a, b) => a.id.localeCompare(b.id))
         return Instructions.make<ReadonlyArray<Summary>>({
           key: Instructions.Key.make("core/skill-guidance"),

@@ -63,6 +63,8 @@ export const registry = {
     "Add the /verify command, which runs the affected tests and the nearest package typecheck together and reports both without creating a checkpoint. Off by default in releases.",
   council:
     "Add the council tool, which asks several models the same question in parallel and returns each answer for the caller to compare. Explicit only: it runs once per call and never on its own. Off by default in releases.",
+  presets:
+    "Switch the models named in a configured preset with /preset, per request only and for this process. Off by default in releases.",
   orchestration_keyword:
     "Recognize an orchestration keyword at the start of a prompt and prepend a plan-delegate-verify directive for that turn. Off by default in releases.",
   model_fallback:
@@ -93,6 +95,7 @@ export const forkOnly: ReadonlySet<Key> = new Set([
   "agent_roster",
   "verify_command",
   "council",
+  "presets",
   "orchestration_keyword",
   "model_fallback",
 ])

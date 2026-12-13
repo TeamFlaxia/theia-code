@@ -509,6 +509,8 @@ function agentInfo(value: Agent.Info) {
   return {
     ...value,
     model: value.model && { ...value.model },
+    skills: value.skills && [...value.skills],
+    mcps: value.mcps && [...value.mcps],
     request: {
       settings: { ...value.request.settings },
       headers: { ...value.request.headers },

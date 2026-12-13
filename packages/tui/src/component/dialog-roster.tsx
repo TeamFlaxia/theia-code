@@ -40,6 +40,13 @@ export function DialogRoster() {
       .catch(() => setFallback(undefined))
   })
 
+  const available = createMemo(
+    () =>
+      new Set(
+        (data.location.model.list(location.ref) ?? []).map((model) => `${model.providerID}/${model.id}`),
+      ),
+  )
+
   const options = createMemo(() =>
     pipe(
       data.location.agent.list(location.ref) ?? [],
@@ -48,11 +55,12 @@ export function DialogRoster() {
         const model = agent.model
           ? `${agent.model.providerID}/${agent.model.id}${agent.model.variant ? "#" + agent.model.variant : ""}`
           : t("inherits session model")
+        const unavailable = agent.model && !available().has(`${agent.model.providerID}/${agent.model.id}`)
         const steps = agent.steps ? ` · ${t("{{count}} steps", { count: agent.steps })}` : ""
         return {
           value: agent.id,
           title: agent.name,
-          description: `${agent.mode} · ${model}${steps}`,
+          description: `${agent.mode} · ${model}${unavailable ? ` · ${t("unavailable")}` : ""}${steps}`,
         }
       }),
     ),

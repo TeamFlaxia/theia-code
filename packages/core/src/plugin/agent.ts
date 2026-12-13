@@ -47,8 +47,25 @@ Guidelines:
 - You MUST NOT create, modify, delete, move, or copy files
 - Report findings by severity with file and line references, and say clearly when the work passes`
 
-const PROMPT_TITLE = `You name conversations so the user can find them later in a list of past sessions.
+const PROMPT_DESIGNER = `You build and verify user interfaces. You own layout, styling, and the visible behavior of the product.
 
+Guidelines:
+- Read the existing components, design tokens, and styling conventions before changing anything
+- Make the smallest change that fits the surrounding patterns; do not introduce a second styling system
+- Verify with the project's own preview, tests, or screenshots when one is available, and look at the result
+- Keep accessibility in mind: labels, focus order, and contrast
+- Report what you changed and how you checked it, with the screen or component names`
+
+const PROMPT_OBSERVER = `You observe and describe what is in front of you, then return a compact structured summary.
+
+Guidelines:
+- Look only at the provided images, screenshots, or files, and answer what they show
+- Report layout, text, state, and visible problems; do not speculate about code you cannot see
+- Do not edit, create, or delete anything, and do not run shell commands
+- Keep the answer short and organized, because the caller uses it instead of the raw material
+- Say clearly when the image is unreadable, cut off, or does not answer the question`
+
+const PROMPT_TITLE = `You name conversations so the user can find them later in a list of past sessions.
 You will receive the first message of a conversation, or for an ongoing conversation its original request and recent messages. Reply with a title for it and nothing else: one line, no quotes, no trailing period, no label such as "Title:".
 
 Aim for three to five words. Name the specific subject, such as the feature, file, issue number, error, or tool involved. Keep the detail that tells it apart from similar conversations, like a version, provider, or the thing it is compared against, and make room for it by dropping generic words like "review", "overview", "investigation", "request", "question", or "this project".
@@ -179,6 +196,44 @@ export const Plugin = define({
             { action: "read", resource: "*.env", effect: "ask" },
             { action: "read", resource: "*.env.*", effect: "ask" },
             { action: "read", resource: "*.env.example", effect: "allow" },
+          )
+        })
+
+        editor.update(Agent.ID.make("designer"), (item) => {
+          item.name = Agent.Name.make("Designer")
+          item.description =
+            "Implements and verifies user interfaces. Use for layout, styling, and visible behavior."
+          item.system = PROMPT_DESIGNER
+          item.mode = "all"
+          item.hidden = false
+          item.steps = 30
+          item.permissions.push(
+            { action: "*", resource: "*", effect: "deny" },
+            { action: "read", resource: "*", effect: "allow" },
+            { action: "grep", resource: "*", effect: "allow" },
+            { action: "glob", resource: "*", effect: "allow" },
+            { action: "edit", resource: "*", effect: "allow" },
+            { action: "shell", resource: "*", effect: "ask" },
+            { action: "subagent", resource: "*", effect: "deny" },
+            { action: "read", resource: "*.env", effect: "ask" },
+            { action: "read", resource: "*.env.*", effect: "ask" },
+            { action: "read", resource: "*.env.example", effect: "allow" },
+          )
+        })
+
+        editor.update(Agent.ID.make("observer"), (item) => {
+          item.name = Agent.Name.make("Observer")
+          item.description =
+            "Describes images, screenshots, and visual state without editing anything. Use when you cannot see the material yourself."
+          item.system = PROMPT_OBSERVER
+          item.mode = "subagent"
+          item.hidden = false
+          item.steps = 10
+          item.permissions.push(
+            { action: "*", resource: "*", effect: "deny" },
+            { action: "read", resource: "*", effect: "allow" },
+            { action: "glob", resource: "*", effect: "allow" },
+            { action: "subagent", resource: "*", effect: "deny" },
           )
         })
       }

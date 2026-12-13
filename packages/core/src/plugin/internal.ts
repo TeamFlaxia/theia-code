@@ -115,6 +115,8 @@ import { CouncilCommandPlugin } from "./council-command.js"
 import { CouncilTool } from "../tool/plugin/council.js"
 import { DelegationPlugin } from "./delegation.js"
 import { FallbackPlugin } from "./fallback.js"
+import { PresetsPlugin } from "./presets.js"
+import { TieredPlugin } from "./tiered.js"
 import { IdentityPlugin } from "./identity.js"
 import { ForkNoticePlugin } from "./fork-notice.js"
 import { HomeMemoryPlugin } from "./home-memory.js"
@@ -240,6 +242,9 @@ const pre = [
   IdentityPlugin.Plugin,
   DelegationPlugin.Plugin,
   FallbackPlugin.Plugin,
+  // Tiered runs before presets so an explicit preset for explore/librarian/observer wins over the small-model default.
+  TieredPlugin.Plugin,
+  PresetsPlugin.Plugin,
   OrchestrationPlugin.Plugin,
   VerifyPlugin.Plugin,
   EditTool.Plugin,

@@ -9,6 +9,7 @@ import { ConfigBudget } from "./config/budget.js"
 import { ConfigMedia } from "./config/media.js"
 import { ConfigCompaction } from "./config/compaction.js"
 import { ConfigCommand } from "./config/command.js"
+import { ConfigCouncil } from "./config/council.js"
 import { ConfigExperimental } from "./config/experimental.js"
 import { ConfigFormatter } from "./config/formatter.js"
 import { ConfigLSP } from "./config/lsp.js"
@@ -16,6 +17,7 @@ import { ConfigMCP } from "./config/mcp.js"
 import { ConfigModel } from "./config/model.js"
 import { ConfigPlugin } from "./config/plugin.js"
 import { ConfigPolicy } from "./config/policy.js"
+import { ConfigPresets } from "./config/presets.js"
 import { ConfigProvider } from "./config/provider.js"
 import { ConfigReference } from "./config/reference.js"
 import { ConfigWebSearch } from "./config/websearch.js"
@@ -72,6 +74,12 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   }),
   agents: Schema.Record(Schema.String, ConfigAgent.Info).pipe(optional).annotate({
     description: "Named built-in agent overrides and custom agent definitions",
+  }),
+  presets: ConfigPresets.Presets.annotate({
+    description: "Named per-agent model sets that /preset applies at request time",
+  }),
+  council: ConfigCouncil.Info.pipe(optional).annotate({
+    description: "Models for /council and the council tool, and an optional synthesizer",
   }),
   snapshots: Schema.Boolean.pipe(optional).annotate({
     description: "Enable snapshots used for undo and revert behavior",

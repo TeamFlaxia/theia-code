@@ -10,9 +10,13 @@ import { Generate } from "../generate.js"
 import { ask } from "../tool/plugin/council.js"
 
 const description =
-  "ask several models the same question and show every answer. Uses the configured fallback chain as the model set; set `fallback` in config, or pass models after the question."
+  "ask several models the same question and show every answer, reconciled into one recommendation when `council.synthesizer` is set. Uses `council.models` as the model set; pass models after the question to override it."
 
-const example = JSON.stringify({ fallback: ["provider/model", "provider/model#variant"] }, null, 2)
+const example = JSON.stringify(
+  { council: { models: ["provider/model", "provider/model#variant"], synthesizer: "provider/model" } },
+  null,
+  2,
+)
 
 const ref = (selection: ConfigModel.Selection) =>
   `${selection.providerID}/${selection.model}${selection.variant === undefined ? "" : `#${selection.variant}`}`
@@ -40,22 +44,28 @@ export const Plugin = define({
                 resume: false,
               })
             if (question === "") return yield* post("## Council\n\nThis command needs a question to ask every model.")
-            const chain = Config.latest(yield* config.entries(), "fallback") ?? []
-            // The tool caps a call at five models; the command uses the same cap so a long chain cannot fan out further.
-            const models = [...new Set(chain.map(ref))].slice(0, 5)
+            const entries = yield* config.entries()
+            const council = Config.latest(entries, "council")
+            const configured = (council?.models ?? []).map(ref)
+            // `council.models` is a deliberate comparison set; `fallback` is a failure chain and only stands in when
+            // no comparison set is configured, so a provider outage does not silently change who is on the council.
+            const fallback = (Config.latest(entries, "fallback") ?? []).map(ref)
+            // The tool caps a call at five models; the command uses the same cap so a long list cannot fan out further.
+            const models = [...new Set(configured.length > 0 ? configured : fallback)].slice(0, 5)
             if (models.length < 2)
               return yield* post(
                 [
                   "## Council",
                   "",
-                  "`fallback` needs at least two models before this command can ask several models the same question. Add a chain to your config:",
+                  "`council.models` needs at least two models before this command can ask several models the same question. Add a model set to your config:",
                   "",
                   "```json",
                   example,
                   "```",
                 ].join("\n"),
               )
-            const result = yield* ask(generate, question, models)
+            const synthesizer = council?.synthesizer === undefined ? undefined : ref(council.synthesizer)
+            const result = yield* ask(generate, question, models, synthesizer)
             return yield* post(["## Council", result.text].join("\n\n"))
           }).pipe(Effect.asVoid),
       })

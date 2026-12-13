@@ -330,6 +330,53 @@ describe("SessionStats", () => {
     }),
   )
 
+  it.effect("aggregates steps, tokens and cost per agent, ordered by cost", () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      yield* db
+        .insert(ProjectTable)
+        .values({ id: projectID, worktree: AbsolutePath.make("/stats"), name: "stats", sandboxes: [] })
+        .run()
+        .pipe(Effect.orDie)
+      yield* db
+        .insert(SessionTable)
+        .values({ id: sessionID, project_id: projectID, slug: "root", directory: "/stats", version: "test" })
+        .run()
+        .pipe(Effect.orDie)
+      const created = Date.UTC(2026, 0, 2, 10)
+      yield* db
+        .insert(SessionMessageTable)
+        .values([
+          messageRow(sessionID, 1, assistant("msg_stats_agent_build", created, [], "sonnet", 1, "build")),
+          messageRow(sessionID, 2, assistant("msg_stats_agent_plan_a", created + 1_000, [], "sonnet", 2, "plan")),
+          messageRow(sessionID, 3, assistant("msg_stats_agent_plan_b", created + 2_000, [], "sonnet", 3, "plan")),
+        ])
+        .run()
+        .pipe(Effect.orDie)
+
+      const stats = yield* SessionStats.get({
+        from: Date.UTC(2026, 0, 1),
+        to: Date.UTC(2026, 1, 1),
+        timezone: "UTC",
+        tools: "none",
+      })
+      expect(stats.agents).toEqual([
+        {
+          agent: Agent.ID.make("plan"),
+          steps: 2,
+          tokens: { input: 50, output: 25, reasoning: 10, cache: { read: 20, write: 5 } },
+          cost: Money.USD.make(7.5),
+        },
+        {
+          agent: Agent.ID.make("build"),
+          steps: 1,
+          tokens: { input: 10, output: 5, reasoning: 2, cache: { read: 4, write: 1 } },
+          cost: Money.USD.make(1.5),
+        },
+      ])
+    }),
+  )
+
   durableIt.effect("aggregates compaction usage across more than 100 sessions under the 100-parameter limit", () =>
     Effect.gen(function* () {
       const db = (yield* Database.Service).db
@@ -405,11 +452,12 @@ function assistant(
   content: SessionMessage.AssistantContent[],
   model = "sonnet",
   scale = 1,
+  agent = "build",
 ) {
   return SessionMessage.Assistant.make({
     id: SessionMessage.ID.make(id),
     type: "assistant",
-    agent: Agent.ID.make("build"),
+    agent: Agent.ID.make(agent),
     model: { id: Model.ID.make(model), providerID: Provider.ID.make("anthropic") },
     content,
     cost: Money.USD.make(1.5 * scale),

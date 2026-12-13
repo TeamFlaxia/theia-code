@@ -39,6 +39,11 @@ const FIXTURE_STATS: SessionStatsInfo = {
     { model: { id: "gemini", providerID: "google", variant: "think" }, steps: 24, tokens: tokens(120_000, 42_000, 8_000, 240_000, 6_000), cost: 1.12 },
     { model: { id: "haiku", providerID: "anthropic" }, steps: 12, tokens: tokens(40_000, 18_000, 2_000, 60_000, 4_000), cost: 0.12 },
   ],
+  agents: [
+    { agent: "build", steps: 118, tokens: tokens(820_000, 260_000, 60_000, 1_400_000, 30_000), cost: 8.4 },
+    { agent: "plan", steps: 44, tokens: tokens(300_000, 92_000, 20_000, 520_000, 12_000), cost: 2.55 },
+    { agent: "explore", steps: 22, tokens: tokens(120_000, 28_000, 10_000, 180_000, 3_000), cost: 0.89 },
+  ],
 }
 
 const EMPTY_STATS: SessionStatsInfo = {
@@ -54,6 +59,7 @@ const EMPTY_STATS: SessionStatsInfo = {
   streak: 0,
   activity: [],
   models: [],
+  agents: [],
 }
 
 const FIXTURE_SESSIONS: SessionInfo[] = [

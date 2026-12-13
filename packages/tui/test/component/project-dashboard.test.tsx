@@ -50,6 +50,7 @@ const stats: SessionStatsInfo = {
   streak: 1,
   activity: [],
   models: [],
+  agents: [],
 }
 
 function Providers(props: ParentProps) {

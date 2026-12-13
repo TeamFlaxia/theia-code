@@ -550,6 +550,17 @@ export type ExperimentalSessionStatsOutput = {
     }
     readonly cost: Money.USD
   }>
+  readonly agents: ReadonlyArray<{
+    readonly agent: Agent.ID
+    readonly steps: number
+    readonly tokens: {
+      readonly input: number
+      readonly output: number
+      readonly reasoning: number
+      readonly cache: { readonly read: number; readonly write: number }
+    }
+    readonly cost: Money.USD
+  }>
 }
 export type ExperimentalSessionStatsOperation<E = never> = (
   input?: ExperimentalSessionStatsInput,

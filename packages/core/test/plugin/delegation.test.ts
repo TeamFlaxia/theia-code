@@ -70,3 +70,18 @@ it.effect("does not inject the delegation policy when agent_roster is off", () =
     expect(event.system).toEqual([SystemPart.make("Agent prompt")])
   }),
 )
+
+it.effect("states numeric thresholds for reading and tool calls", () =>
+  Effect.gen(function* () {
+    const hooks = yield* setup("agent_roster")
+    const event = context("primary")
+    yield* hooks.trigger("session", "context", event)
+    const policy = event.system.map((part) => part.text).join("\n")
+    expect(policy).toContain("<delegation>")
+    expect(policy).toContain("3 or more files")
+    expect(policy).toContain("more than 4 tool calls")
+    expect(policy).toContain("DONE:")
+    expect(policy).toContain("NEED MORE:")
+    expect(policy).toContain("ESCALATE:")
+  }),
+)

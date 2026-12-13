@@ -95,6 +95,10 @@ function fixture(overrides: Partial<SessionStatsInfo> = {}): SessionStatsInfo {
       { model: { id: "sonnet", providerID: "anthropic" }, steps: 12, tokens: tokens(80, 40, 0, 10, 0), cost: 1 },
       { model: { id: "gpt", providerID: "openai" }, steps: 8, tokens: tokens(20, 10, 10, 10, 5), cost: 0.25 },
     ],
+    agents: [
+      { agent: "build", steps: 16, tokens: tokens(90, 45, 10, 15, 5), cost: 1.1 },
+      { agent: "plan", steps: 4, tokens: tokens(10, 5, 0, 5, 0), cost: 0.15 },
+    ],
     ...overrides,
   }
 }

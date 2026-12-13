@@ -13,13 +13,20 @@ import { host } from "./host"
 
 const sessionID = Session.ID.make("ses_council")
 
-const setup = (options: { readonly overrides: string; readonly chain?: readonly string[] }) =>
+const setup = (options: {
+  readonly overrides: string
+  readonly chain?: readonly string[]
+  readonly council?: { readonly models?: readonly string[]; readonly synthesizer?: string }
+}) =>
   Effect.gen(function* () {
     const definitions: CommandDefinition[] = []
     const calls: string[] = []
     const synthetic: string[] = []
-    const document =
-      options.chain === undefined ? undefined : Config.parseInline(JSON.stringify({ fallback: options.chain }))
+    const config = {
+      ...(options.chain === undefined ? {} : { fallback: options.chain }),
+      ...(options.council === undefined ? {} : { council: options.council }),
+    }
+    const document = Object.keys(config).length === 0 ? undefined : Config.parseInline(JSON.stringify(config))
     const entries = document === undefined ? [] : [Option.getOrThrow(document)]
     const layer = Flag.testLayer(entries, { overrides: options.overrides })
     const generate = Generate.Service.of({
@@ -100,22 +107,63 @@ describe("council command", () => {
     }),
   )
 
-  it.effect("explains a fallback chain shorter than two models", () =>
+  it.effect("explains that `council.models` needs at least two models", () =>
     Effect.gen(function* () {
       const { calls, synthetic, run } = yield* setup({ overrides: "council", chain: ["test/a"] })
       yield* run("Why?")
       expect(calls).toEqual([])
-      expect(synthetic[0]).toContain("fallback")
+      expect(synthetic[0]).toContain("council.models")
+      expect(synthetic[0]).toContain('"council"')
     }),
   )
 
-  it.effect("asks every model in the fallback chain and reports each answer", () =>
+  it.effect("asks every model in the fallback chain when `council.models` is absent", () =>
     Effect.gen(function* () {
       const { calls, synthetic, run } = yield* setup({ overrides: "council", chain: ["test/a", "test/b#fast"] })
       yield* run("Why?")
       expect(calls).toHaveLength(2)
       expect(synthetic[0]).toContain("test/a")
       expect(synthetic[0]).toContain("test/b#fast")
+    }),
+  )
+
+  it.effect("prefers `council.models` over the fallback chain", () =>
+    Effect.gen(function* () {
+      const { calls, synthetic, run } = yield* setup({
+        overrides: "council",
+        chain: ["test/a", "test/b"],
+        council: { models: ["test/c", "test/d"] },
+      })
+      yield* run("Why?")
+      expect(calls).toHaveLength(2)
+      expect(synthetic[0]).toContain("test/c")
+      expect(synthetic[0]).toContain("test/d")
+      expect(synthetic[0]).not.toContain("test/a")
+    }),
+  )
+
+  it.effect("returns the answers side by side when no synthesizer is configured", () =>
+    Effect.gen(function* () {
+      const { calls, synthetic, run } = yield* setup({
+        overrides: "council",
+        council: { models: ["test/a", "test/b"] },
+      })
+      yield* run("Why?")
+      expect(calls).toHaveLength(2)
+      expect(synthetic[0]).not.toContain("## Synthesis")
+    }),
+  )
+
+  it.effect("spends one extra call on the configured synthesizer", () =>
+    Effect.gen(function* () {
+      const { calls, synthetic, run } = yield* setup({
+        overrides: "council",
+        council: { models: ["test/a", "test/b"], synthesizer: "test/s" },
+      })
+      yield* run("Why?")
+      expect(calls).toHaveLength(3)
+      expect(calls[2]).toContain("test/a")
+      expect(synthetic[0]).toContain("## Synthesis")
     }),
   )
 

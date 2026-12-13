@@ -3,6 +3,7 @@ export * as SessionStats from "./stats.js"
 import { DateTime, Effect, Option, Schema, type Types } from "effect"
 import { and, eq, gte, inArray, lt, sql } from "drizzle-orm"
 import { Model } from "@opencode/schema/model"
+import { Agent } from "@opencode/schema/agent"
 import { Money } from "@opencode/schema/money"
 import { Project } from "@opencode/schema/project"
 import { Provider } from "@opencode/schema/provider"
@@ -33,6 +34,7 @@ type MessageRow = {
   providerID: string | null
   modelID: string | null
   variant: string | null
+  agent: string | null
   input: number | null
   output: number | null
   reasoning: number | null
@@ -56,6 +58,13 @@ type ToolSummaryRow = {
 
 type ModelAggregate = {
   model: Model.Ref
+  steps: number
+  tokens: Tokens
+  cost: number
+}
+
+type AgentAggregate = {
+  agent: Agent.ID
   steps: number
   tokens: Tokens
   cost: number
@@ -105,6 +114,7 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
   const subagents = new Set<string>()
   const activity = new Map<string, number>()
   const models = new Map<string, ModelAggregate>()
+  const agents = new Map<string, AgentAggregate>()
   const tools = new Map<string, ToolAggregate>()
   const totals = {
     prompts: 0,
@@ -129,6 +139,7 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
             json_extract(message.data, '$.model.providerID') AS providerID,
             json_extract(message.data, '$.model.id') AS modelID,
             json_extract(message.data, '$.model.variant') AS variant,
+            json_extract(message.data, '$.agent') AS agent,
             json_extract(message.data, '$.tokens.input') AS input,
             json_extract(message.data, '$.tokens.output') AS output,
             json_extract(message.data, '$.tokens.reasoning') AS reasoning,
@@ -162,6 +173,18 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
                 totals.cost += row.cost ?? 0
                 const day = dateKey(row.timeCreated)
                 activity.set(day, (activity.get(day) ?? 0) + 1)
+                if (row.agent) {
+                  const agent = agents.get(row.agent) ?? {
+                    agent: Agent.ID.make(row.agent),
+                    steps: 0,
+                    tokens: emptyTokens(),
+                    cost: 0,
+                  }
+                  agents.set(row.agent, agent)
+                  agent.steps++
+                  agent.cost += row.cost ?? 0
+                  addTokens(agent.tokens, tokens)
+                }
                 if (!row.providerID || !row.modelID) return
                 const key = `${row.providerID}/${row.modelID}#${row.variant ?? ""}`
                 const model = models.get(key) ?? {
@@ -379,6 +402,9 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
     models: [...models.values()]
       .sort((a, b) => TokenUsage.total(b.tokens) - TokenUsage.total(a.tokens))
       .map((model) => ({ ...model, cost: Money.USD.make(model.cost) })),
+    agents: [...agents.values()]
+      .sort((a, b) => b.cost - a.cost || b.steps - a.steps)
+      .map((agent) => ({ ...agent, cost: Money.USD.make(agent.cost) })),
   }
 })
 

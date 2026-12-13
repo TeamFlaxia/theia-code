@@ -14,6 +14,7 @@ import { useI18n } from "../i18n"
 import { useSessionTabs } from "../context/session-tabs"
 import {
   dashboardActivityBars,
+  dashboardAgentRows,
   dashboardBudgets,
   dashboardModelRows,
   dashboardProjects,
@@ -400,6 +401,7 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
   }
   const totals = createMemo(() => (props.stats ? dashboardTotals(props.stats) : undefined))
   const models = createMemo(() => (props.stats ? dashboardModelRows(props.stats).slice(0, 5) : []))
+  const agents = createMemo(() => (props.stats ? dashboardAgentRows(props.stats).slice(0, 5) : []))
   const projectName = (value: { canonical: string; name?: string }) => value.name ?? path.basename(value.canonical)
   const folderName = () => (props.currentProject ? projectName(props.currentProject) : t("This folder"))
   // The header reserves room for the range chips and refresh hint, so the name is shortened to keep one line.
@@ -711,6 +713,41 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                     )}
                   </Show>
                 </Card>
+                <Show when={agents().length > 0}>
+                  <Card title={t("Agents")} theme={props.theme}>
+                    <box flexDirection="column" gap={1}>
+                      <For each={agents()}>
+                        {(agent, index) => (
+                          <box flexDirection="row" gap={1} alignItems="flex-start">
+                            <text
+                              fg={modelShades()[index() % modelShades().length]}
+                              wrapMode="none"
+                              selectable={false}
+                              flexShrink={0}
+                            >
+                              {String(agent.steps).padStart(3)}
+                            </text>
+                            <text fg={props.theme.text.base} wrapMode="none" truncate flexGrow={1} minWidth={0}>
+                              {Locale.truncateMiddle(agent.label, Math.max(12, Math.floor(props.width * 0.3)))}
+                            </text>
+                            <text fg={props.theme.text.base} wrapMode="none" flexShrink={0}>
+                              {agent.tokensLabel.padStart(tokenWidth())}
+                            </text>
+                            <text fg={props.theme.text.base} wrapMode="none" flexShrink={0}>
+                              {agent.costLabel.padStart(costWidth())}
+                            </text>
+                            <text fg={props.theme.text.action.primary.base} wrapMode="none" flexShrink={0}>
+                              {formatPercent(agent.cost, totals()!.cost).padStart(percentWidth())}
+                            </text>
+                          </box>
+                        )}
+                      </For>
+                      <text fg={props.theme.text.faint} wrapMode="none" truncate selectable={false}>
+                        {t("steps · tokens · cost · share of cost")}
+                      </text>
+                    </box>
+                  </Card>
+                </Show>
                 <Show when={totals()!.tokens === 0 && props.sessions.length === 0}>
                   <text fg={props.theme.text.feedback.info.muted}>
                     {t("No activity in this range. Start a session or pick a longer range.")}

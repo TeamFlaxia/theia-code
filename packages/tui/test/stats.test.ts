@@ -14,6 +14,7 @@ const stats: SessionStatsInfo = {
   cost: 0,
   tools: { mode: "none" },
   models: [],
+  agents: [],
   activity: [
     { date: "2026-01-01", steps: 1 },
     { date: "2026-01-02", steps: 50 },

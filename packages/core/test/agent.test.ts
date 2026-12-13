@@ -250,7 +250,10 @@ describe("Agent", () => {
       const librarian = yield* agent.get(Agent.ID.make("librarian"))
       const architect = yield* agent.get(Agent.ID.make("architect"))
       const reviewer = yield* agent.get(Agent.ID.make("reviewer"))
-      if (!librarian || !architect || !reviewer) throw new Error("expected the agent roster")
+      const designer = yield* agent.get(Agent.ID.make("designer"))
+      const observer = yield* agent.get(Agent.ID.make("observer"))
+      if (!librarian || !architect || !reviewer || !designer || !observer)
+        throw new Error("expected the agent roster")
 
       expect(librarian.mode).toBe("subagent")
       expect(librarian.steps).toBe(20)
@@ -270,6 +273,22 @@ describe("Agent", () => {
       expect(Permission.evaluate("shell", "git diff", architect.permissions).effect).toBe("deny")
       expect(Permission.evaluate("shell", "git diff", reviewer.permissions).effect).toBe("ask")
       expect(Permission.evaluate("shell", "rm -rf src", reviewer.permissions).effect).toBe("ask")
+
+      // Designer edits UI code but never runs a shell without approval, and cannot spawn children.
+      expect(designer.mode).toBe("all")
+      expect(designer.steps).toBe(30)
+      expect(Permission.evaluate("edit", "src/ui/button.tsx", designer.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("read", "src/ui/button.tsx", designer.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("shell", "npm test", designer.permissions).effect).toBe("ask")
+      expect(Permission.evaluate("subagent", "*", designer.permissions).effect).toBe("deny")
+
+      // Observer only reads, so it can describe material without changing or fetching anything.
+      expect(observer.mode).toBe("subagent")
+      expect(observer.steps).toBe(10)
+      expect(Permission.evaluate("read", "shot.png", observer.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("edit", "shot.png", observer.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("shell", "ls", observer.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("subagent", "*", observer.permissions).effect).toBe("deny")
     }),
   )
 

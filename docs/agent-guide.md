@@ -6,20 +6,21 @@ Theia Code で「仕事の種類ごとにエージェントを分ける」「モ
 
 機能は experimental フラグで個別に切り替えます。local / dev ビルドでは既定で有効、リリースビルドでは既定で無効です。
 
-TUI で `/flags` を開き、次の5つを確認してください。
+TUI で `/flags` を開き、次の6つを確認してください。
 
 | フラグ | 有効にすると |
 |---|---|
-| `agent_roster` | `librarian` / `architect` / `reviewer` が増え、委譲の方針が入る |
+| `agent_roster` | `librarian` / `architect` / `reviewer` / `designer` / `observer` が増え、委譲の方針と探索系の安い既定が入る |
 | `verify_command` | `/verify` が使える |
 | `council` | `council` ツールと `/council` が使える |
+| `presets` | `presets` 設定と `/preset` が使える |
 | `model_fallback` | `fallback` 設定に従ってモデルを切り替える |
 | `orchestration_keyword` | `ultrawork` / `ulw` で計画的に進める |
 
 環境変数でまとめて有効にする場合:
 
 ```sh
-OPENCODE_FLAGS=agent_roster,verify_command,council,model_fallback,orchestration_keyword theiacode
+OPENCODE_FLAGS=agent_roster,verify_command,council,presets,model_fallback,orchestration_keyword theiacode
 ```
 
 `/flags` はリリースビルドでも使えます。設定ファイルに書くなら `experimental.<key>: true` です。
@@ -32,6 +33,7 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,model_fallback,orchestration_
 | 役割ごとにモデルを固定したい | `agents.<id>.model` |
 | この1回だけ別のモデルで走らせたい | `subagent` の `model` 引数 |
 | 複数のモデルの意見を並べたい | `council` ツール / `/council` |
+| モデル一式を切り替えたい | `presets` + `/preset` |
 | 障害時に別のモデルへ逃がしたい | `fallback` |
 | 大きな作業を計画的に進めたい | `ultrawork` / `ulw` |
 | 終わる前にテストと型を確認したい | `/verify` |
@@ -42,7 +44,7 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,model_fallback,orchestration_
 /roster
 ```
 
-`/model-router` と `/router` でも開けます。全エージェントが読み取り専用で並び、各行に `mode`、設定モデル（無ければ「セッションのモデルを継承」）、`steps` が出ます。フッターには Council の有効状態と、設定済みの昇格チェーンも表示されます。
+`/model-router` と `/router` でも開けます。全エージェントが読み取り専用で並び、各行に `mode`、設定モデル（無ければ「セッションのモデルを継承」）、`steps` が出ます。**設定したモデルが利用できない場合は `unavailable` と表示されます**（綴り間違いや未認証プロバイダの検出用）。フッターには Council の有効状態と、設定済みの昇格チェーンも表示されます。
 
 一覧は確認用です。ここからモデルは変更できません（次の節で設定します）。
 
@@ -74,11 +76,13 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,model_fallback,orchestration_
 
 ### 見分け方の目安
 
-- **`explore`** — コードベースを探す。読み取り中心なので安いモデルで十分
+- **`explore`** — コードベースを探す。読み取り中心なので安いモデルが既定
 - **`general`** — 独立した実装作業を並列で。既定モデルで
-- **`librarian`** — リポジトリの外（公式ドキュメント、上流ソース）を調べる
+- **`librarian`** — リポジトリの外（公式ドキュメント、上流ソース）を調べる。安いモデルが既定
 - **`architect`** — 設計の相談。読み取り専用で、ファイルは変更しない
 - **`reviewer`** — 差分や設計のレビュー。読み取り専用。shell は**実行のたびに承認**が必要
+- **`designer`** — UI の実装と画面検証。編集はできるが、shell は承認制で子エージェントは使えない
+- **`observer`** — 画像やスクリーンショットを読んで要約する。編集も shell も不可
 
 ## 一度だけ別のモデルで走らせる
 
@@ -99,7 +103,16 @@ providerID/modelID#variant
 /council この設計の弱点は？
 ```
 
-設定の `fallback` チェーンをモデル集合として使います。チェーンが2件未満だと設定例を表示して終わります。6件以上は先頭5件だけを使います。
+設定の `council.models` をモデル集合として使います（未設定のときだけ `fallback` チェーンにフォールバック）。2件未満だと設定例を表示して終わり、6件以上は先頭5件だけを使います。`council.synthesizer` を設定すると、回答を一致点・相違点・推奨する1つの回答にまとめます。
+
+```jsonc
+{
+  "council": {
+    "models": ["anthropic/claude-opus#high", "openai/gpt-6.2"],
+    "synthesizer": "anthropic/claude-opus#high"
+  }
+}
+```
 
 ### ツールとして使う
 
@@ -115,7 +128,47 @@ providerID/modelID#variant
 - モデルは2〜5個。重複は1回にまとめられます
 - 1つのモデルが失敗しても、他の回答は返ります（`ok: false` で表示）
 - 合議や投票の判定はしません。材料を並べるだけです
+- `synthesize: true` を渡すと、回答をまとめる呼び出しを1回だけ追加します。まとめ役は `council.synthesizer`、未設定なら `models` の先頭です
 - セッション履歴は渡りません。質問は自己完結させてください
+
+## モデル一式を切り替える（presets）
+
+長いセッションの途中で「ここから安く」と切り替えたいときは、プリセットを定義して `/preset` で切り替えます。
+
+```jsonc
+{
+  "presets": {
+    "cheap": {
+      "explore": "anthropic/claude-haiku#low",
+      "librarian": "anthropic/claude-haiku#low",
+      "reviewer": "anthropic/claude-sonnet#medium"
+    },
+    "deep": {
+      "build": "anthropic/claude-opus#high",
+      "reviewer": "anthropic/claude-opus#high"
+    }
+  }
+}
+```
+
+```
+/preset            # 一覧と現在のプリセット
+/preset cheap      # cheap を有効化
+/preset off        # 解除
+```
+
+- 切り替えは**リクエスト単位**で、エージェントの設定やセッション状態は書き換えません
+- プリセットに無いエージェントは、`agents.<id>.model` か継承のままです
+- 有効期間はプロセスの間だけです。再起動すると解除されます
+- `presets` フラグで gate されます
+
+## 効果を測る
+
+ダッシュボードの AGENTS に、**エージェント別の steps・トークン・コスト**が出ます。
+
+- モデルを使い分けた結果、探索やレビューにいくら使ったかを確認できます
+- 同じ作業を「全部 build」と「explore/reviewer に委譲」で比べると、階層化が効いているか判断できます
+- 数値はダッシュボードの集計範囲（既定は直近の期間）に従います
 
 ## 失敗したら別のモデルへ逃がす
 
@@ -190,7 +243,7 @@ ultrawork 認証のリファクタをして
 `agent_roster` が無効です。`/flags` で有効にしてください。
 
 **`/council` が「2件必要」と言う**
-`fallback` が未設定か1件です。2件以上を設定してください。
+`council.models`（未設定なら `fallback`）が2件未満です。`council.models` に2件以上を設定してください。
 
 **`/verify` が `typecheck: skipped` になる**
 プロジェクトの `package.json` に `typecheck` スクリプトがありません。無い場合はテストだけを報告します。

@@ -1369,6 +1369,8 @@ const ja: Record<string, string> = {
   "{{count}} steps": "{{count}} ステップ",
   "{{count}} tokens": "{{count}} トークン",
   "No model usage in this range.": "この期間にモデルの使用はありません。",
+  Agents: "エージェント",
+  "steps · tokens · cost · share of cost": "ステップ · トークン · コスト · コスト比",
   "No sessions yet in this project.": "このプロジェクトにはまだセッションがありません。",
   "No activity in this range. Start a session or pick a longer range.":
     "この期間にアクティビティはありません。セッションを開始するか、期間を長くしてください。",

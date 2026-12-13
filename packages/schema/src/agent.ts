@@ -41,6 +41,10 @@ export const Info = Schema.Struct({
   color: Color.pipe(optional),
   steps: PositiveInt.pipe(optional),
   permissions: Permission.Ruleset,
+  /** Skill ids this agent may use. Omit for all skills; an empty array enables none. */
+  skills: Schema.Array(Schema.String).pipe(optional),
+  /** MCP server names this agent may use. Omit for all servers; a `!name` entry excludes one. */
+  mcps: Schema.Array(Schema.String).pipe(optional),
 })
   .annotate({ identifier: "Agent.Info" })
   .pipe(

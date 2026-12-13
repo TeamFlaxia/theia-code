@@ -23,6 +23,7 @@ import { InstructionBuiltIns } from "../instructions/builtins.js"
 import { Location } from "../location.js"
 import { MachineInstructions } from "../machine/instructions.js"
 import { Environments } from "../environment/environments.js"
+import { Mcp } from "../mcp/index.js"
 import { McpInstructions } from "../mcp/instructions.js"
 import { McpTool } from "../tool/mcp.js"
 import { ReferenceInstructions } from "../reference/instructions.js"
@@ -103,6 +104,7 @@ const layer = Layer.effect(
     const cwdInstructions = yield* SessionCwdInstructions.Service
     const machineInstructions = yield* MachineInstructions.Service
     const mcpInstructions = yield* McpInstructions.Service
+    const mcp = yield* Mcp.Service
     const mcpTools = yield* McpTool.Service
     const models = yield* SessionRunnerModel.Service
     const request = yield* SessionModelRequest.Service
@@ -167,7 +169,18 @@ const layer = Layer.effect(
       const agent = yield* agents.select(session.agent)
       if (!agent.info) return yield* new AgentNotFoundError({ sessionID: session.id, agent: session.agent ?? agent.id })
       // Session permissions narrow discovery the same way they narrow the tool snapshot.
-      const policy = Permission.Policy.fromRules(agent.info.permissions, session.permissions ?? [])
+      const base = Permission.Policy.fromRules(agent.info.permissions, session.permissions ?? [])
+      // A per-agent `mcps` allowlist narrows MCP tools for this selection; absent means every server.
+      const policy =
+        agent.info.mcps === undefined
+          ? base
+          : Permission.Policy.override(
+              base,
+              mcpDenyRules(
+                agent.info.mcps,
+                (yield* mcp.servers()).map((server) => server.name),
+              ),
+            )
       const [selected, hasWebSearch, fullCodeMode, opencodeApi, codeModeAgents] = yield* Effect.all(
         [
           models.select(session, model.available).pipe(Effect.orElseSucceed(() => undefined)),
@@ -201,7 +214,7 @@ const layer = Layer.effect(
           builtins: builtins.load({ cwd: cwd && SessionCwd.describe(cwd, environment.id) }),
           cwd: cwdInstructions.load(cwd, session.id),
           discovery: discovery.load(),
-          skills: skillInstructions.load(policy),
+          skills: skillInstructions.load(policy, agent.info.skills),
           references: referenceInstructions.load(),
           mcp: mcpInstructions.load(tools),
           machines: machineInstructions.load(),
@@ -255,6 +268,22 @@ const layer = Layer.effect(
   }),
 )
 
+/**
+ * Deny rules narrowing the MCP servers an agent may use. Entries without `!` allow only those servers, so an
+ * empty list denies every server; `!name` entries exclude one server from an otherwise unrestricted list.
+ */
+export function mcpDenyRules(mcps: ReadonlyArray<string>, servers: ReadonlyArray<string>) {
+  const allowed = mcps.filter((entry) => !entry.startsWith("!"))
+  const excluded = mcps.flatMap((entry) => (entry.startsWith("!") ? [entry.slice(1)] : []))
+  const denied = (server: string) =>
+    allowed.length === 0
+      ? mcps.length === 0 || excluded.includes(server)
+      : !allowed.includes(server) || excluded.includes(server)
+  return servers
+    .filter(denied)
+    .map((server) => ({ action: `${McpTool.namespace(server)}_*`, resource: "*", effect: "deny" as const }))
+}
+
 /** Variant IDs that minimize reasoning output, in preference order. */
 const MINIMAL_REASONING_VARIANTS = ["none", "minimal", "low"].map((id) => Model.VariantID.make(id))
 
@@ -290,6 +319,7 @@ export const node = makeLocationNode({
     Location.node,
     MachineInstructions.node,
     Environments.node,
+    Mcp.node,
     McpInstructions.node,
     McpTool.node,
     ReferenceInstructions.node,
