@@ -15,7 +15,8 @@ import DIVIDE from "./goal/divide.txt"
 import JUDGE from "./goal/judge.txt"
 import KICKOFF from "./goal/kickoff.txt"
 import REMINDER from "./goal/reminder.txt"
-import { DIRECTIVE, stripKeyword } from "./orchestration.js"
+import { OrchestrationPrompt } from "./orchestration-prompt.js"
+import { stripKeyword } from "./orchestration.js"
 
 export const MAX_OBJECTIVE = 4_000
 export const MAX_ROUNDS = 50
@@ -474,8 +475,7 @@ export const Plugin = define({
             // also an ultrawork run. A leading `ulw`/`ultrawork` is still stripped so it never reaches the objective.
             const orchestration = yield* flags.enabled("orchestration_keyword")
             const text = orchestration ? (stripKeyword(raw) ?? raw) : raw
-            if (text.length > MAX_OBJECTIVE)
-              return yield* Effect.fail(
+            if (text.length > MAX_OBJECTIVE)              return yield* Effect.fail(
                 new Error(`A divide instruction is limited to ${MAX_OBJECTIVE} characters (got ${text.length}).`),
               )
             const created: State = {
@@ -496,11 +496,14 @@ export const Plugin = define({
               })
             )
               yield* ctx.session.update({ sessionID: input.sessionID, title: truncate(text, 60) })
-            const kickoff = render(DIVIDE, {
-              objective: escape(text),
-              taskGraph: DIVIDE_TASK_GRAPH_KICKOFF,
-            })
-            const message = orchestration ? `${kickoff}\n\n${DIRECTIVE}` : kickoff
+            const contract = orchestration
+              ? OrchestrationPrompt.divide({
+                  taskGraph: true,
+                  workspaces: yield* flags.enabled("agent_workspaces"),
+                  verify: yield* flags.enabled("verify_command"),
+                })
+              : DIVIDE_TASK_GRAPH_KICKOFF
+            const message = render(DIVIDE, { objective: escape(text), contract })
             const metadata = { source: "divide", goalID: created.id }
             const attached = [input.prompt.files, input.prompt.agents, input.prompt.skills].some(
               (items) => items !== undefined && items.length > 0,

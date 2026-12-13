@@ -146,12 +146,13 @@ describe("goal plugin", () => {
       })
       const kickoff = notices[0]?.type === "synthetic" ? notices[0].text : ""
       expect(kickoff).toContain("A divide task is now active")
-      expect(kickoff).toContain("split the objective into a task graph with the `taskwrite` tool")
-      expect(kickoff).toContain("Shape the graph for parallelism")
-      expect(kickoff).toContain("parallelizing everything the dependencies allow")
-      expect(kickoff).toContain("dispatch one `subagent` call per independent task in the same message")
-      // `orchestration_keyword` is on for this fixture, so /divide also carries the ultrawork directive.
-      expect(kickoff).toContain("<orchestration>")
+      expect(kickoff).toContain("Record the work with taskwrite")
+      expect(kickoff).toContain("one task is one independently verifiable unit")
+      expect(kickoff).toContain("Add a dependency only when a task needs another task's output")
+      expect(kickoff).toContain("send one subagent call each")
+      expect(kickoff).toContain("so they run concurrently")
+      expect(kickoff).toContain("Done means verified, not reported")
+      expect(kickoff).toContain("After two failures, do it yourself")
     }),
   )
 
@@ -173,9 +174,10 @@ describe("goal plugin", () => {
         (message) => message.type === "synthetic",
       )
       const kickoff = notices[0]?.type === "synthetic" ? notices[0].text : ""
-      expect(kickoff).toContain("<orchestration>")
+      expect(kickoff).toContain("Record the work with taskwrite")
       expect(kickoff).toContain("A divide task is now active")
       expect(kickoff).not.toContain("ulw Add")
+      expect(kickoff).not.toContain("<orchestration>")
     }),
   )
 

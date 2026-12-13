@@ -1,0 +1,87 @@
+export * as OrchestrationPrompt from "./orchestration-prompt.js"
+
+/**
+ * The execution contract an orchestrated turn receives. Kept in one place so `/divide`, the `/goal` task graph and the
+ * `ulw` keyword do not each restate the same rules.
+ *
+ * The taskwrite tool's own description already documents its fields, statuses, jj bookmarks and that every call
+ * replaces the graph. This contract therefore carries only what an orchestrated turn needs beyond that: how to shape
+ * the graph for parallelism, how to dispatch it, what counts as evidence, and when to stop.
+ */
+export interface Options {
+  /** Whether the `task-graph` flag is on, so `taskwrite` exists and the contract can ask for a graph. */
+  readonly taskGraph: boolean
+  /** Whether the `agent_workspaces` flag is on, so a child can run in its own worktree. */
+  readonly workspaces: boolean
+  /** Whether the `verify_command` flag is on, so the final check can point at `/verify`. */
+  readonly verify: boolean
+}
+
+const GRAPH = `Plan first. Record the work with taskwrite before the first substantive step, and keep it current.
+- Treat the graph as a plan, not a checklist: one task is one independently verifiable unit.
+- Add a dependency only when a task needs another task's output or edits the same files. Unrelated tasks share
+  none, so they land in the same layer and can run at the same time.
+- Do not invent a design, implement, test chain when those can overlap.`
+
+const PLAIN = `Plan first, in a few lines, before the first substantive step. List the units of work, what each one
+produces, and which units can run at the same time.`
+
+const DISPATCH = `Execute in dependency order.
+- Start every task whose dependencies are done in one step: mark them active, then send one subagent call each in
+  the same message so they run concurrently.
+- Never run two children that edit the same files. Serialize those, and keep integration work, shared files and
+  tasks that need your full context in the parent.
+- Give each child absolute paths, the pattern to follow, what done means, and the exact verification command.
+- While children run, continue with non-overlapping ready work. Do not poll them or repeat their work.
+- When a child returns, check its claim yourself, then finish the task or send it back.`
+
+const EVIDENCE = `Done means verified, not reported.
+- Verify each task with its command, a test, a typecheck, or the diff, and keep the output you relied on.
+- A child saying it finished is a claim, not evidence.
+- End with what changed and the evidence for each task.`
+
+const FAILURE = `When something fails:
+- NEED MORE: supply the missing context and continue the same child.
+- ESCALATE: hand the task to a different agent. After two failures, do it yourself.
+- If a dependency is blocked, mark the dependent task blocked with the reason instead of starting it.`
+
+const STOP = `Stop only when every task is done or blocked, and do not repeat finished work. If a decision, credential or
+manual step is the only way forward, ask for it and say exactly what you need.`
+
+function extras(options: Options, short: boolean) {
+  return [
+    options.workspaces
+      ? short
+        ? "- A task with no shared files can run in its own worktree: pass workspace: { taskID }."
+        : "- A task with no shared files can run in its own worktree: pass workspace: { taskID } so the child is named after the task's bookmark."
+      : undefined,
+    options.verify
+      ? short
+        ? "- Before the final report, run /verify."
+        : "- Before the final report, run /verify (or the affected tests and the package typecheck)."
+      : undefined,
+  ].filter((part): part is string => part !== undefined)
+}
+
+/** The contract for `/divide`: plan, dispatch, evidence, failure and stop rules. */
+export function divide(options: Options) {
+  return [options.taskGraph ? GRAPH : PLAIN, DISPATCH, EVIDENCE, ...extras(options, false), FAILURE, STOP].join(
+    "\n\n",
+  )
+}
+
+/** The contract injected for a `ulw` turn on an ordinary prompt. */
+export function directive(options: Options) {
+  return [
+    "<orchestration>",
+    options.taskGraph ? GRAPH : PLAIN,
+    "",
+    DISPATCH,
+    "",
+    EVIDENCE,
+    ...extras(options, true),
+    FAILURE,
+    STOP,
+    "</orchestration>",
+  ].join("\n")
+}

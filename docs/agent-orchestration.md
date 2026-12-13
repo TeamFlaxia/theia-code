@@ -120,22 +120,22 @@ GLM / Kimi / DeepSeek のプロンプトは、それぞれの弱点に合わせ�
 ultrawork 認証のリファクタをして
 ```
 
-キーワードはユーザーメッセージから除去され、代わりに次の指示が**そのターンのリクエストにだけ**追加されます（履歴には残りません）。
+キーワードはユーザーメッセージから除去され、代わりに次の契約が**そのターンのリクエストにだけ**追加されます（履歴には残りません）。内容は `orchestration-prompt.ts` が生成し、有効なフラグに合わせて変わります。
 
-```
-<orchestration>
-Plan before acting: split the work into a task graph with taskwrite, then work through it.
-Delegate every independent unit to a subagent in one message, and verify each result yourself.
-Do not stop until the task graph is done. Report what changed and how you verified it.
-</orchestration>
-```
+- **Plan** — taskwrite で作業を記録し、検証可能な単位に分ける。並列にできる単位は依存を付けない。taskwrite 自体のフィールド規則（全体置換、ID、status、jj bookmark）はツール説明に任せ、ここでは繰り返さない
+- **Dispatch** — 依存順に実行、同じメッセージで並列に委譲、同じファイルを触る子は直列化、子に渡す情報
+- **Evidence** — done は検証済みのみ。子の報告は証拠ではない
+- **Failure** — NEED MORE / ESCALATE、2回失敗したら自分で直す、依存先が blocked なら伝播
+- **Stop** — 全タスクが done か blocked のときだけ止まる
+
+`task-graph` が無効なら taskwrite を使わない短い Plan に、`agent_workspaces` が有効なら worktree の行が、`verify_command` が有効なら `/verify` の行が加わります。無効な機能は指示に現れません。
 
 - 先頭の1語だけが対象です。文中の `ultrawork` は反応しません
 - キーワードだけのプロンプトは何もしません
 - セッションがアイドルになると解除され、次のターンには引き継がれません
 - `orchestration_keyword` フラグで gate されます
 
-`/divide` は、`orchestration_keyword` が有効ならキーワード無しでも**常に**この指示を内包します。つまり `/divide <instruction>` はそのままウルトラワークとして動きます。先頭の `ulw` / `ultrawork` は取り除かれるだけです。
+`/divide` は、`orchestration_keyword` が有効ならキーワード無しでも**常に**同じ契約を内包します。つまり `/divide <instruction>` はそのままウルトラワークとして動きます。先頭の `ulw` / `ultrawork` は取り除かれるだけです。`/divide` では契約がキックオフ本文に直接入り、`<orchestration>` タグは付きません。
 
 ## 使い分けの目安
 

@@ -5,12 +5,7 @@ import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { Effect } from "effect"
 import { Flag } from "../flag.js"
-
-export const DIRECTIVE = `<orchestration>
-Plan before acting: split the work into a task graph with taskwrite, then work through it.
-Delegate every independent unit to a subagent in one message, and verify each result yourself.
-Do not stop until the task graph is done. Report what changed and how you verified it.
-</orchestration>`
+import { OrchestrationPrompt } from "./orchestration-prompt.js"
 
 // Only the leading token counts, so an incidental mention inside a sentence never triggers.
 const KEYWORD = /^(?:ultrawork|ulw)\b[:\s]*/i
@@ -31,6 +26,12 @@ export const Plugin = define({
   id: "opencode.orchestration",
   effect: Effect.fn("OrchestrationPlugin")(function* (ctx) {
     if (!(yield* Flag.enabled("orchestration_keyword"))) return
+    // The contract follows the flags so it never tells the model to use a feature this build has off.
+    const directive = OrchestrationPrompt.directive({
+      taskGraph: yield* Flag.enabled("task-graph"),
+      workspaces: yield* Flag.enabled("agent_workspaces"),
+      verify: yield* Flag.enabled("verify_command"),
+    })
     // Turns that started with the keyword. The directive is added to their context requests only,
     // never to the persisted prompt text, and `experimental.idle` clears the Session again.
     const sessions = new Set<SessionHooks["prompt"]["sessionID"]>()
@@ -46,7 +47,7 @@ export const Plugin = define({
     yield* ctx.session.hook("context", (event: SessionHooks["context"]) =>
       Effect.sync(() => {
         if (!sessions.has(event.sessionID)) return
-        event.system.push(SystemPart.make(DIRECTIVE))
+        event.system.push(SystemPart.make(directive))
       }),
     )
     yield* ctx.session.hook("experimental.idle", (event: SessionHooks["experimental.idle"]) =>
