@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect } from "bun:test"
 import { Agent } from "@opencode/core/agent"
 import { Config } from "@opencode/core/config"
 import { Flag } from "@opencode/core/flag"
@@ -106,6 +106,27 @@ it.effect("escalates the next primary resolve after a repeated retry", () =>
   }),
 )
 
+it.effect("walks a three-entry chain on successive repeated retries", () =>
+  Effect.gen(function* () {
+    const { hooks } = yield* setup("model_fallback", ["test/a", "test/b", "test/c"])
+    const id = sessionID("three")
+    const escalate = (attempt: number) => hooks.trigger("session", "retry", retry({ sessionID: id, attempt }))
+    const nextModel = Effect.fnUntraced(function* () {
+      const event = resolve({ sessionID: id })
+      yield* hooks.trigger("session", "experimental.model.resolve", event)
+      return event.model
+    })
+
+    yield* escalate(2)
+    expect(yield* nextModel()).toEqual(model("b"))
+    // The runner passes the Session's model, not the previous fallback, so the chain must be indexed, not stepped.
+    yield* escalate(2)
+    expect(yield* nextModel()).toEqual(model("c"))
+    yield* escalate(2)
+    expect(yield* nextModel()).toEqual(model("c"))
+  }),
+)
+
 it.effect("never changes an auxiliary resolve and keeps the escalation for the next primary one", () =>
   Effect.gen(function* () {
     const { hooks } = yield* setup("model_fallback", ["test/a", "test/b"])
@@ -132,16 +153,3 @@ it.effect("resets the escalation when the session goes idle", () =>
     expect(event.model).toEqual(model("a"))
   }),
 )
-
-test("next picks the first entry for a model that is not in the chain", () => {
-  const chain = [
-    { providerID: Provider.ID.make("test"), model: Model.ID.make("a") },
-    { providerID: Provider.ID.make("test"), model: Model.ID.make("b") },
-  ]
-  expect(FallbackPlugin.next(chain, model("unlisted"))).toEqual(model("a"))
-})
-
-test("next returns undefined for the last entry", () => {
-  const chain = [{ providerID: Provider.ID.make("test"), model: Model.ID.make("a") }]
-  expect(FallbackPlugin.next(chain, model("a"))).toBeUndefined()
-})

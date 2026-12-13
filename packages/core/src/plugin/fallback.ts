@@ -2,25 +2,12 @@ export * as FallbackPlugin from "./fallback.js"
 
 import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
-import { ConfigModel } from "@opencode/schema/config/model"
 import { Model } from "@opencode/schema/model"
 import type { Session } from "@opencode/schema/session"
 import { Effect } from "effect"
 import { Agent } from "../agent.js"
 import { Config } from "../config.js"
 import { Flag } from "../flag.js"
-
-/** The entry after `current`, or the first entry when `current` is not in the chain. */
-export function next(chain: readonly ConfigModel.Selection[], current: Model.Ref): Model.Ref | undefined {
-  const entry =
-    chain[chain.findIndex((item) => item.providerID === current.providerID && item.model === current.id) + 1]
-  if (entry === undefined) return undefined
-  return Model.Ref.make({
-    providerID: entry.providerID,
-    id: entry.model,
-    ...(entry.variant === undefined ? {} : { variant: entry.variant }),
-  })
-}
 
 export const Plugin = define({
   id: "opencode.fallback",
@@ -49,10 +36,15 @@ export const Plugin = define({
         if (event.kind !== "primary") return
         const escalation = escalations.get(event.sessionID)
         if (escalation === undefined || escalation === 0) return
-        const model = next(chain, event.model)
-        if (model === undefined) return
-        event.model = model
-        escalations.set(event.sessionID, Math.min(escalation + 1, highest))
+        // The runner always passes the Session's selected model here, so index the chain directly instead of
+        // stepping from the current model; otherwise a chain longer than two would never reach its later entries.
+        const entry = chain[Math.min(escalation, highest)]
+        if (entry === undefined) return
+        event.model = Model.Ref.make({
+          providerID: entry.providerID,
+          id: entry.model,
+          ...(entry.variant === undefined ? {} : { variant: entry.variant }),
+        })
       }).pipe(Effect.catch(() => Effect.void)),
     )
     yield* ctx.session.hook("experimental.idle", (event: SessionHooks["experimental.idle"]) =>

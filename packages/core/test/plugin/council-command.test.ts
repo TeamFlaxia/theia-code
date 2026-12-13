@@ -118,4 +118,15 @@ describe("council command", () => {
       expect(synthetic[0]).toContain("test/b#fast")
     }),
   )
+
+  it.effect("caps a long chain at five models and drops repeats", () =>
+    Effect.gen(function* () {
+      const { calls, run } = yield* setup({
+        overrides: "council",
+        chain: ["test/a", "test/b", "test/c", "test/d", "test/e", "test/f", "test/a"],
+      })
+      yield* run("Why?")
+      expect(calls).toHaveLength(5)
+    }),
+  )
 })

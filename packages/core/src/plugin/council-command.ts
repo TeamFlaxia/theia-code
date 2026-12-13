@@ -41,7 +41,9 @@ export const Plugin = define({
               })
             if (question === "") return yield* post("## Council\n\nThis command needs a question to ask every model.")
             const chain = Config.latest(yield* config.entries(), "fallback") ?? []
-            if (chain.length < 2)
+            // The tool caps a call at five models; the command uses the same cap so a long chain cannot fan out further.
+            const models = [...new Set(chain.map(ref))].slice(0, 5)
+            if (models.length < 2)
               return yield* post(
                 [
                   "## Council",
@@ -53,7 +55,7 @@ export const Plugin = define({
                   "```",
                 ].join("\n"),
               )
-            const result = yield* ask(generate, question, chain.map(ref))
+            const result = yield* ask(generate, question, models)
             return yield* post(["## Council", result.text].join("\n\n"))
           }).pipe(Effect.asVoid),
       })

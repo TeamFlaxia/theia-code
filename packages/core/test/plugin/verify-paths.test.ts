@@ -121,6 +121,17 @@ describe("VerifyPlugin.typecheck", () => {
     expect(result.status).toBe("failed")
     expect(result.output).toContain("bad")
   })
+
+  test("kills a hung typecheck and reports the timeout", async () => {
+    await using tmp = await tmpdir()
+    await fs.writeFile(
+      path.join(tmp.path, "package.json"),
+      JSON.stringify({ scripts: { typecheck: "node -e \"setTimeout(() => {}, 60000)\"" } }),
+    )
+    const result = await Effect.runPromise(VerifyPlugin.typecheck(tmp.path, 200))
+    expect(result.status).toBe("failed")
+    expect(result.output).toContain("timed out after 0.2s")
+  })
 })
 
 describe("VerifyPlugin.combine", () => {

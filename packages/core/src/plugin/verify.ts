@@ -62,19 +62,31 @@ export const findTypecheckDirectory = (directory: string) =>
     }
   })
 
-export const typecheck = (directory: string) =>
+const TYPECHECK_TIMEOUT_MS = 120_000
+
+export const typecheck = (directory: string, timeoutMs = TYPECHECK_TIMEOUT_MS) =>
   Effect.promise(async () => {
     const child = Bun.spawn([process.execPath, "run", "typecheck"], {
       cwd: directory,
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
+      // A hung typecheck must not hold the command open forever; the timeout kills it and reports a failure.
+      signal: AbortSignal.timeout(timeoutMs),
     })
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
       child.exited,
     ])
+    if (child.signalCode !== null)
+      return {
+        status: "failed" as const,
+        output: clip(
+          `${[stdout, stderr].filter((part) => part.trim().length > 0).join("\n")}\n` +
+            `typecheck timed out after ${timeoutMs / 1000}s`,
+        ),
+      }
     return combine(stdout, stderr, exitCode)
   })
 
