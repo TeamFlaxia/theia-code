@@ -153,7 +153,7 @@ ultrawork 認証のリファクタをして
 /divide ulw 認証のリファクタをして
 ```
 
-`ulw` を除いた内容が分割の指示になり、オーケストレーションの指示も合わせて渡されます。`task-graph` と `orchestration_keyword` の両方が有効なときに動きます。
+`/divide` は、`orchestration_keyword` が有効ならキーワード無しでも**常に**オーケストレーションの指示を内包します。つまり `/divide <instruction>` はそのままウルトラワークとして動きます。先頭に `ulw` / `ultrawork` を付けても構いませんが、キーワードが取り除かれるだけで指示は同じです。
 
 ## 終わる前に確認する
 

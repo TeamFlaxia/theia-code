@@ -470,10 +470,10 @@ export const Plugin = define({
               return yield* Effect.fail(
                 new Error("The task graph experiment is disabled. Enable experimental.task-graph to use /divide."),
               )
-            // `/divide ulw <instruction>` behaves like the leading keyword on a normal prompt: the keyword is removed
-            // and the orchestration directive rides along with the divide kickoff.
-            const keyword = (yield* flags.enabled("orchestration_keyword")) ? stripKeyword(raw) : undefined
-            const text = keyword ?? raw
+            // `/divide` always carries the orchestration directive when that experiment is on, so a divide run is
+            // also an ultrawork run. A leading `ulw`/`ultrawork` is still stripped so it never reaches the objective.
+            const orchestration = yield* flags.enabled("orchestration_keyword")
+            const text = orchestration ? (stripKeyword(raw) ?? raw) : raw
             if (text.length > MAX_OBJECTIVE)
               return yield* Effect.fail(
                 new Error(`A divide instruction is limited to ${MAX_OBJECTIVE} characters (got ${text.length}).`),
@@ -500,7 +500,7 @@ export const Plugin = define({
               objective: escape(text),
               taskGraph: DIVIDE_TASK_GRAPH_KICKOFF,
             })
-            const message = keyword === undefined ? kickoff : `${kickoff}\n\n${DIRECTIVE}`
+            const message = orchestration ? `${kickoff}\n\n${DIRECTIVE}` : kickoff
             const metadata = { source: "divide", goalID: created.id }
             const attached = [input.prompt.files, input.prompt.agents, input.prompt.skills].some(
               (items) => items !== undefined && items.length > 0,

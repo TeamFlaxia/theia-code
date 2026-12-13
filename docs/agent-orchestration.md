@@ -135,13 +135,7 @@ Do not stop until the task graph is done. Report what changed and how you verifi
 - セッションがアイドルになると解除され、次のターンには引き継がれません
 - `orchestration_keyword` フラグで gate されます
 
-`/divide` と組み合わせることもできます。
-
-```
-/divide ulw 認証のリファクタをして
-```
-
-`ulw` を除いた内容が分割の指示になり、オーケストレーションの指示も合わせて渡されます。`task-graph` と `orchestration_keyword` の両方が有効なときに動きます。
+`/divide` は、`orchestration_keyword` が有効ならキーワード無しでも**常に**この指示を内包します。つまり `/divide <instruction>` はそのままウルトラワークとして動きます。先頭の `ulw` / `ultrawork` は取り除かれるだけです。
 
 ## 使い分けの目安
 

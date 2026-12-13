@@ -150,6 +150,8 @@ describe("goal plugin", () => {
       expect(kickoff).toContain("Shape the graph for parallelism")
       expect(kickoff).toContain("parallelizing everything the dependencies allow")
       expect(kickoff).toContain("dispatch one `subagent` call per independent task in the same message")
+      // `orchestration_keyword` is on for this fixture, so /divide also carries the ultrawork directive.
+      expect(kickoff).toContain("<orchestration>")
     }),
   )
 
