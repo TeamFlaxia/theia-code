@@ -99,3 +99,46 @@ test("counts only missing models and disabled providers in the summary", () => {
   )
   expect(text.split("\n").at(-1)).toBe("4 references, 2 problems")
 })
+
+test("renders every live check with its outcome and the counts", () => {
+  const text = HealthPlugin.liveReport([
+    { model: "provider/first", ok: true },
+    { model: "provider/second", ok: false, message: "request failed" },
+  ])
+  expect(text).toContain("## Live")
+  expect(text).toContain("- provider/first: ok")
+  expect(text).toContain("- provider/second: failed: request failed")
+  expect(text.split("\n").at(-1)).toBe("2 live checks, 1 failed")
+})
+
+it.effect("calls each distinct usable model once and skips the rest", () =>
+  Effect.gen(function* () {
+    const calls: string[] = []
+    const results = yield* HealthPlugin.liveChecks(
+      {
+        text: (input) => {
+          const model = `${input.model.providerID}/${input.model.id}`
+          calls.push(model)
+          if (model === "provider/third") return Effect.fail({ message: "request failed" })
+          return Effect.succeed("ok")
+        },
+      },
+      [
+        { where: "agents.build.model", value: "provider/first" },
+        { where: "council.models[0]", value: "provider/first" },
+        { where: "agents.explore.model", value: "provider/missing" },
+        { where: "presets.cheap.explore", value: "@small" },
+        { where: "council.models[1]", value: "off/first" },
+        { where: "agents.other.model", value: "provider/second" },
+        { where: "fallback[0]", value: "provider/third" },
+      ],
+      catalog({ available: ["provider/first", "provider/second", "provider/third"], activation: { off: "disabled" } }),
+    )
+    expect(calls.toSorted()).toEqual(["provider/first", "provider/second", "provider/third"])
+    expect(results.map((result) => [result.model, result.ok])).toEqual([
+      ["provider/first", true],
+      ["provider/second", true],
+      ["provider/third", false],
+    ])
+  }),
+)

@@ -4,14 +4,15 @@ import { define } from "@opencode/plugin/effect/plugin"
 import type { Document, Entry } from "@opencode/schema/config"
 import { ConfigModel } from "@opencode/schema/config/model"
 import { SessionMessage } from "@opencode/schema/session-message"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import { Config } from "../config.js"
 import { Flag } from "../flag.js"
+import { Generate } from "../generate.js"
 import { Model } from "../model.js"
 import { Provider } from "../provider.js"
 
 const description =
-  "resolve every configured model reference — agents, presets, council and fallback — against the models this installation can use"
+  "resolve every configured model reference — agents, presets, council and fallback — against the models this installation can use. Pass `live` to also call each usable model once."
 
 export interface Reference {
   readonly where: string
@@ -87,12 +88,82 @@ export function report(references: readonly Reference[], catalog: Catalog) {
   ].join("\n")
 }
 
+/** The one-shot text call a live check makes; `Generate.Interface` satisfies it, as it does for the council tool. */
+export type TextGenerator = {
+  readonly text: (input: {
+    readonly prompt: string
+    readonly model: Model.Ref
+  }) => Effect.Effect<string, { readonly message: string }>
+}
+
+export type LiveResult =
+  | { readonly model: string; readonly ok: true }
+  | { readonly model: string; readonly ok: false; readonly message: string }
+
+const livePrompt = "Reply with the single word: ok"
+const liveTimeout = "15 seconds"
+
+/** Formats the live report from plain data, mirroring `report`, so its shape is testable without the services. */
+export function liveReport(results: readonly LiveResult[]) {
+  const failed = results.filter((result) => !result.ok).length
+  return [
+    "## Live",
+    "",
+    ...(results.length === 0
+      ? ["No usable models to call."]
+      : results.map((result) => `- ${result.model}: ${result.ok ? "ok" : `failed: ${result.message}`}`)),
+    "",
+    `${results.length} live checks, ${failed} failed`,
+  ].join("\n")
+}
+
+/** A failed or timed-out call is a result, never an error, so one bad model cannot stop the others. */
+const checkLive = (generate: TextGenerator, value: string): Effect.Effect<LiveResult> =>
+  Effect.try({
+    try: () => Model.Ref.parse(value),
+    catch: () => `invalid model ref: ${value}`,
+  }).pipe(
+    Effect.matchEffect({
+      onFailure: (message) => Effect.succeed({ model: value, ok: false, message } as const),
+      onSuccess: (model) =>
+        generate.text({ prompt: livePrompt, model }).pipe(
+          Effect.timeoutOption(liveTimeout),
+          Effect.match({
+            onFailure: (error) => ({ model: value, ok: false, message: error.message }) as const,
+            onSuccess: (result) =>
+              Option.match(result, {
+                onNone: () => ({ model: value, ok: false, message: `timed out after ${liveTimeout}` }) as const,
+                onSome: () => ({ model: value, ok: true }) as const,
+              }),
+          }),
+        ),
+    }),
+  )
+
+/**
+ * One minimal request per distinct model the static check already resolved. Selectors, missing models and disabled
+ * providers are skipped because the catalog cannot call them; repeats share the first where they appear.
+ */
+export function liveChecks(
+  generate: TextGenerator,
+  references: readonly Reference[],
+  catalog: Catalog,
+): Effect.Effect<LiveResult[]> {
+  const targets = [
+    ...new Set(
+      references.flatMap((reference) => (status(reference.value, catalog) === "ok" ? [reference.value] : [])),
+    ),
+  ]
+  return Effect.forEach(targets, (value) => checkLive(generate, value), { concurrency: 4 })
+}
+
 export const Plugin = define({
   id: "opencode.health",
   effect: Effect.fn("HealthPlugin")(function* (ctx) {
     if (!(yield* Flag.enabled("health_check"))) return
     // Commands run outside the plugin's service scope, so capture what execute needs at construction.
     const config = yield* Config.Service
+    const generate = yield* Generate.Service
     const models = yield* Model.Service
     const providers = yield* Provider.Service
     yield* ctx.command.transform((editor) => {
@@ -104,16 +175,22 @@ export const Plugin = define({
             const entries = yield* config.entries()
             const available = yield* models.available()
             const all = yield* providers.all()
-            const activation = new Map<string, Provider.Info["activation"]>(
-              all.map((provider) => [provider.id, provider.activation]),
-            )
+            const catalog = {
+              available: new Set(available.map((model) => `${model.providerID}/${model.id}`)),
+              activation: new Map<string, Provider.Info["activation"]>(
+                all.map((provider) => [provider.id, provider.activation]),
+              ),
+            }
+            const references = collect(entries)
+            // `live` costs one request per model, so it is opt-in wherever the arguments place it.
+            const live = input.prompt.text
+              .split(/\s+/)
+              .some((argument) => argument.toLowerCase() === "live")
+            const results = live ? yield* liveChecks(generate, references, catalog) : []
             yield* ctx.session.synthetic({
               sessionID: input.sessionID,
               id: SessionMessage.ID.make(`msg_check_${input.sessionID}_${Date.now()}`),
-              text: report(collect(entries), {
-                available: new Set(available.map((model) => `${model.providerID}/${model.id}`)),
-                activation,
-              }),
+              text: [report(references, catalog), ...(live ? [liveReport(results)] : [])].join("\n\n"),
               description: "Check",
               resume: false,
             })

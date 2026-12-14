@@ -17,14 +17,17 @@ TUI で `/flags` を開き、次の7つを確認してください。
 | `council` | `council` ツールと `/council` が使える |
 | `presets` | `presets` 設定と `/preset` が使える |
 | `setup_command` | `/setup` で設定の雛形を生成・書き込みできる |
-| `health_check` | `/check` で設定したモデル参照を一括点検できる |
+| `health_check` | `/check` で設定したモデル参照を一括点検できる（`--live` で疎通も） |
+| `spec_command` | `/spec` で仕様のインタビューを始められる |
+| `lsp_tool` | `lsp` ツールで型診断を取れる |
+| `ast_tool` | `ast` ツールで構造検索ができる（要 ast-grep） |
 | `model_fallback` | `fallback` 設定に従ってモデルを切り替える |
 | `orchestration_keyword` | `ultrawork` / `ulw` で計画的に進める |
 
 環境変数でまとめて有効にする場合:
 
 ```sh
-OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,model_fallback,orchestration_keyword theiacode
+OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_check,spec_command,lsp_tool,ast_tool,model_fallback,orchestration_keyword theiacode
 ```
 
 `/flags` はリリースビルドでも使えます。設定ファイルに書くなら `experimental.<key>: true` です。
@@ -86,9 +89,104 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,model_f
 
 結果は `ok` / `missing` / `provider disabled` / `selector` のいずれかで、最後に「N 件中 M 件に問題」と出ます。`tier` はセッションのプロバイダ次第で決まるため `selector` として扱い、問題には数えません。
 
-プロバイダが無効になっている場合もここで分かります。起動して失敗する前に確認してください。
+### 実際に呼べるか確かめる
 
-## エージェントを一覧する
+```
+/check --live
+```
+
+使える参照それぞれに**最小のリクエストを1回ずつ**送り、`ok` か `failed: <理由>` を返します。認証切れやレート制限はここで分かります。
+
+- モデルの数だけリクエストが飛ぶので、常用せず必要なときだけ
+- `tier` と、すでに `missing` / `provider disabled` の参照は対象外
+- 1つ失敗しても他は続行します
+
+## 編集のずれを防ぐ（アンカー）
+
+ファイルを読んでから編集するまでに中身が変わると、意図しない場所を書き換えることがあります。アンカーを使うと**古い編集を適用せずに止められます**。
+
+```
+read: { "path": "src/auth.ts", "anchors": true }
+```
+
+各行の先頭に短いハッシュが付きます。
+
+```
+3f9a1c2b| export function login(input: string) {
+```
+
+編集するときにそのハッシュを渡します。
+
+```
+edit: { "path": "src/auth.ts", "anchor": "3f9a1c2b", "oldString": "...", "newString": "..." }
+```
+
+- 行の中身が変わっていればハッシュが変わるので、**編集は適用されず**「読み直してください」と返ります
+- インデントや行末の空白は無視されるので、整形だけの変更では誤検知しません
+- `anchor` を付けなければ、これまでどおりの編集です
+
+## 型の診断を取る（lsp）
+
+`lsp` ツールは、そのファイルの拡張子に合う言語サーバーを起動し、**診断（エラー・警告）だけ**を返します。編集はしません。
+
+```jsonc
+{
+  "lsp": {
+    "typescript": {
+      "command": ["typescript-language-server", "--stdio"],
+      "extensions": [".ts", ".tsx"]
+    }
+  }
+}
+```
+
+```
+lsp: { "path": "src/auth.ts" }
+```
+
+- 設定された言語サーバーが無い場合は「未設定」と返すだけで、失敗しません
+- 起動・初期化・ファイルを開く・診断の収集だけを行い、5秒で打ち切ります
+- 返るのは診断のみで、定義ジャンプやホバーは今のところ対象外です
+
+## 構造検索（ast）
+
+`ast` ツールは、**構文を理解した検索**を行います。文字列一致ではないので、変数名が違っても同じ形を探せます。
+
+```
+ast: { "pattern": "console.log($ARG)", "path": "src", "glob": "**/*.ts" }
+```
+
+`$ARG` のようなメタ変数が使えます。結果は `ファイル:行:桁` で返ります。
+
+- **`ast-grep` が必要**です（`npm i -g @ast-grep/cli`）
+- 無い場合は「入れてください」と返すだけで、失敗しません
+- 読み取り専用で、置換は行いません
+
+## 仕様を作る（/spec）
+
+```
+/spec 認証をトークン方式に移行したい
+```
+
+仕様が曖昧なまま実装に入るのを避けるための流れです。
+
+1. 実装が変わる質問だけを、**1問ずつ最大5問**します
+2. 残りの質問が設計を変えないなら、そこで質問を止めます
+3. 合意内容を `SPEC.md` に書き出します
+
+`SPEC.md` の構成は固定です。
+
+```
+# Goal
+## Non-goals
+## Requirements
+## Acceptance
+## Open questions
+```
+
+80行以内で、他のファイルは変更しません。完了するとパスと1行の要約が返ります。
+
+## モデル系統ごとのプロンプト
 ```
 /roster
 ```

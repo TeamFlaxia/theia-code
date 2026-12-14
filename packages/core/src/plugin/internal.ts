@@ -113,10 +113,13 @@ import { BrowserTunnelGateway } from "../experimental/browser-tunnel.js"
 import { CommandPlugin } from "./command.js"
 import { CouncilCommandPlugin } from "./council-command.js"
 import { CouncilTool } from "../tool/plugin/council.js"
+import { AstTool } from "../tool/plugin/ast.js"
+import { LSPTool } from "../tool/plugin/lsp.js"
 import { DelegationPlugin } from "./delegation.js"
 import { FallbackPlugin } from "./fallback.js"
 import { RolesPlugin } from "./roles.js"
 import { SetupPlugin } from "./setup.js"
+import { SpecPlugin } from "./spec.js"
 import { IdentityPlugin } from "./identity.js"
 import { ForkNoticePlugin } from "./fork-notice.js"
 import { HomeMemoryPlugin } from "./home-memory.js"
@@ -231,6 +234,7 @@ const pre = [
   CommandPlugin.Plugin,
   CouncilCommandPlugin.Plugin,
   SetupPlugin.Plugin,
+  SpecPlugin.Plugin,
   HealthPlugin.Plugin,
   GoalPlugin.Plugin,
   TaskLinkPlugin.Plugin,
@@ -269,6 +273,8 @@ const pre = [
   SkillTool.Plugin,
   SubagentTool.Plugin,
   CouncilTool.Plugin,
+  AstTool.Plugin,
+  LSPTool.Plugin,
   CodeModeAgentsPlugin.Plugin,
   TodoTool.Plugin,
   TaskWriteTool.Plugin,

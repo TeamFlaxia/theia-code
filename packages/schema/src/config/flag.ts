@@ -73,6 +73,12 @@ export const registry = {
     "Switch to the next model in the configured fallback chain when a request keeps failing, then retry. Off by default in releases.",
   setup_command:
     "Add the /setup command, which previews a starter agent, preset, fallback and council configuration from the models this installation can use, and can write it to a config document. Off by default in releases.",
+  spec_command:
+    "Add the /spec command, which runs a short structured interview with the question tool and writes the agreed requirements to SPEC.md. Off by default in releases.",
+  lsp_tool:
+    "Add the lsp tool, which starts the language server configured for a file's extension and returns its diagnostics. Off by default in releases.",
+  ast_tool:
+    "Add the ast tool, which runs a structural ast-grep search when the ast-grep binary is installed. Off by default in releases.",
 } as const satisfies Record<string, string>
 export type Key = keyof typeof registry
 
@@ -104,4 +110,7 @@ export const forkOnly: ReadonlySet<Key> = new Set([
   "orchestration_keyword",
   "model_fallback",
   "setup_command",
+  "spec_command",
+  "lsp_tool",
+  "ast_tool",
 ])

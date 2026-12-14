@@ -14,6 +14,7 @@ import { toolFailure } from "../runtime.js"
 import { FileMutation } from "../../file-mutation.js"
 import { FileWrite } from "../../file-write.js"
 import { Permission } from "../../permission.js"
+import { anchorOf } from "../line-anchor.js"
 import { fileDiff } from "./file-diff.js"
 
 export const name = "edit"
@@ -27,6 +28,10 @@ export const Input = Schema.Struct({
   replaceAll: Schema.optionalKey(Schema.Boolean).annotate({
     description:
       "Whether to replace every occurrence of oldString. When false, oldString must match exactly once. Defaults to false.",
+  }),
+  anchor: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Content anchor of the line where oldString starts, from a read with anchors: true. When present and stale, the edit is refused instead of applying to the wrong place.",
   }),
 })
 
@@ -270,13 +275,13 @@ export const Plugin = {
                 codemode: {
                   pinned: true,
                   description:
-                    "Edit a file by replacing `oldString` with `newString` (must differ). Preserve exact indentation without line-number prefixes. Use `\\n` for line breaks; existing LF/CRLF endings are preserved unless `oldString` and `newString` differ only in `\\r`. `oldString` must match once unless `replaceAll` is true; add context to disambiguate.",
+                    "Edit a file by replacing `oldString` with `newString` (must differ). Preserve exact indentation without line-number or anchor prefixes. Use `\\n` for line breaks; existing LF/CRLF endings are preserved unless `oldString` and `newString` differ only in `\\r`. `oldString` must match once unless `replaceAll` is true; add context to disambiguate. Pass `anchor` from a read with `anchors: true` to fail early when that line changed since it was read.",
                 },
                 permission: "edit",
               }
             : { codemode: false, permission: "edit" },
           description:
-            "Edit the contents of a file by finding and replacing exact text. When editing text from Read output, preserve the exact indentation (tabs or spaces) and omit the line-number prefix, such as `1: `. Never include the prefix in oldString or newString. Write line breaks as \\n; the file's existing CRLF or LF line endings are matched and preserved. To change line endings themselves, make oldString and newString differ only in \\r; that edit applies to the exact bytes. If there is no exact match, the edit retries while ignoring typographic quote, dash, and space variants, then trailing whitespace on each line. The edit fails if oldString is not found. By default, oldString must identify a UNIQUE location. Multiple matches FAIL unless replaceAll is true. Add more surrounding context to disambiguate, or set replaceAll to true to replace every occurrence. Use replaceAll when the change should apply to every occurrence, such as renaming a variable.",
+            "Edit the contents of a file by finding and replacing exact text. When editing text from Read output, preserve the exact indentation (tabs or spaces) and omit the line-number or anchor prefix, such as `1: ` or `a1b2c3d4| `. Never include the prefix in oldString or newString. Write line breaks as \\n; the file's existing CRLF or LF line endings are matched and preserved. To change line endings themselves, make oldString and newString differ only in \\r; that edit applies to the exact bytes. If there is no exact match, the edit retries while ignoring typographic quote, dash, and space variants, then trailing whitespace on each line. The edit fails if oldString is not found. By default, oldString must identify a UNIQUE location. Multiple matches FAIL unless replaceAll is true. Add more surrounding context to disambiguate, or set replaceAll to true to replace every occurrence. Use replaceAll when the change should apply to every occurrence, such as renaming a variable. Pass `anchor` from a read with `anchors: true` to make the edit fail early, without changing the file, when that line changed since it was read.",
           input: Input,
           output: Output,
           execute: (input, context) => {
@@ -340,6 +345,19 @@ export const Plugin = {
                 return yield* new ToolFailure({
                   message: `Could not find oldString in ${input.path}. It must match exactly, including whitespace and indentation.${hint ? `\n\n${hint}` : ""}`,
                 })
+              }
+              if (input.anchor !== undefined && matches.length > 0) {
+                const start = matches[0]!.start
+                const lineStart = start === 0 ? 0 : source.lastIndexOf("\n", start - 1) + 1
+                const lineEnd = source.indexOf("\n", start)
+                const line = source.slice(lineStart, lineEnd === -1 ? undefined : lineEnd)
+                // A stale anchor means the file changed under the model, so refusing is safer than editing the
+                // wrong line. A missing oldString keeps its own, clearer failure and ignores the anchor.
+                if (anchorOf(line) !== input.anchor.trim()) {
+                  return yield* new ToolFailure({
+                    message: `${input.path} changed since it was read, so this edit was not applied. Re-read the file with anchors: true and edit again with the anchor of the line where oldString starts.`,
+                  })
+                }
               }
               if (replacements > 1 && input.replaceAll !== true) {
                 return yield* new ToolFailure({

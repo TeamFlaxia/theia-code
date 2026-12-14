@@ -13,6 +13,7 @@ import { SessionInstructions } from "../../session/instructions.js"
 import { AbsolutePath } from "../../schema.js"
 import { Skill } from "../../skill.js"
 import { ReadToolFileSystem } from "../read-filesystem.js"
+import { anchorOf } from "../line-anchor.js"
 import { Environment } from "../../environment/index.js"
 
 export const name = "read"
@@ -24,6 +25,10 @@ const LocationInput = Schema.Struct({
   limit: ReadToolFileSystem.PageInput.fields.limit.annotate({
     description: "The maximum number of lines or directory entries to read (defaults to and capped at 2000)",
   }),
+  anchors: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Whether to prefix each text line with a short content anchor as <8 hex>| <content> instead of its line number. Pass an anchor to edit so a stale edit fails early. Defaults to false.",
+  }),
 })
 export const Input = LocationInput
 type Missing = { input: string; requested: FileAccess.Target; context: FileAccess.Invocation }
@@ -34,11 +39,13 @@ const description = (codemode: boolean) =>
         "Read a file or directory: text, images, and PDFs.",
         "An image or PDF is attached to the execute result even if the program doesn't return it.",
         `A call returns one page, at most ${ReadToolFileSystem.MAX_READ_LINES} lines or ${ReadToolFileSystem.MAX_READ_BYTES / 1024} KB, and \`next\` is where the following page starts.`,
+        "Set `anchors: true` to prefix each text line with a short content anchor as <8 hex>| <content> instead of its line number; pass that anchor to edit so a stale edit fails early.",
         "Use `Bun.file` to read files without these limits.",
       ].join(" ")
     : [
         "Read the contents of a file or directory. Supports text files, images, and PDFs.",
         "Each text line is prefixed by its 1-based line number as <line>: <content>. The prefix is for reference and is not part of the file content. Directory entries are returned one per line.",
+        "With `anchors: true` each text line is prefixed by a short content anchor as <8 hex>| <content> instead of its line number; pass that anchor to edit so a stale edit fails early.",
         "Use offset and limit to read large files or directories in sections. Prefer one larger read over many small slices, and use grep to find specific content in large files.",
       ].join(" ")
 
@@ -180,7 +187,7 @@ export const Plugin = {
                   return Effect.fail(new ToolFailure({ message: tooLarge(page.oversized, page.next) }))
                 return Effect.succeed({
                   output: toOutput(result.output),
-                  content: toModelContent(result.path, input.offset, result.output),
+                  content: toModelContent(result.path, input.offset, result.output, input.anchors === true),
                   metadata: {
                     truncated:
                       result.output.type !== "media" && (result.output.next !== undefined || !!page?.oversized),
@@ -377,6 +384,7 @@ export const toModelContent = (
   path: string,
   offset: number | undefined,
   output: ReadToolFileSystem.TextPage | ReadToolFileSystem.DirectoryContent | ReadToolFileSystem.Media,
+  anchors = false,
 ) => {
   if (output.type === "media")
     return [
@@ -425,7 +433,9 @@ export const toModelContent = (
     (lines.length === 0 ? `Read file ${path}, 0 lines` : `Read file ${path}, lines ${start}-${total}`) +
       (pastEnd ? ` (offset ${offset} is past the end; the file has ${total} ${total === 1 ? "line" : "lines"})` : ""),
   ]
-  lines.forEach((line, index) => content.push(`${start + index}: ${line}`))
+  lines.forEach((line, index) =>
+    content.push(anchors ? `${anchorOf(line)}| ${line}` : `${start + index}: ${line}`),
+  )
   if (output.next !== undefined) content.push(`[Output truncated. Continue reading with offset: ${output.next}]`)
   return content.join("\n")
 }
