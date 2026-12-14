@@ -279,9 +279,17 @@ W8 は各段階の後に随時
 | W5 | `/check --live` v2 | 実装済み（応答時間、キャッシュ、`--probe tools`） |
 | W6 | AST v2 | 実装済み（`rule`、`rewrite` プレビュー、`apply`） |
 | W7 | 役割とモデルの仕上げ | 実装済み（`security`、tier 連動プロンプト、`/roster` の tier 変更） |
-| W8 | 計測とドキュメント | 一部（ツール使用量は既存の `bun run metrics` が拾う。LSP 固有の冷起動・付与率の常設計測は未実装） |
+| W8 | 計測とドキュメント | 実装済み（LSP の冷起動・呼び出し成否・編集後診断の付与率を `metrics/lsp.jsonl` に記録し、`bun run metrics` が §4 として表示する） |
 
-W8 の残りは、LSP の起動回数・成功率・編集後診断の付与率をイベントとして記録し、`bun run metrics` に列を足す作業です。計測点を増やすと保存量が増えるため、`/check --live` の応答時間と既存のツール指標で代替している間は保留にしています。
+W8 の計測は、`packages/core/src/metrics/lsp.ts` が JSONL に追記する形です。サーバー起動（成功・失敗と所要ms）、モード呼び出し（成否と所要ms）、編集後診断（付与の有無と件数）を記録し、`cd packages/core && bun run metrics` の §4 に
+
+```
+starts: 4 (1 failed); cold start median 200ms, p90 300ms
+calls: 2 (1 failed)
+edit diagnostics: 1/4 attached (25%)
+```
+
+として出ます。書き込み先は `$OPENCODE_METRICS_DIR/lsp.jsonl`、既定は `<data>/opencode/metrics/lsp.jsonl` です。テストは `OPENCODE_TEST_HOME` が設定されていると書き込まないため、実データを汚しません。計測はツールの成否に影響しません（失敗は握りつぶします）。
 
 ## 決定事項
 

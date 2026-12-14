@@ -14,6 +14,7 @@ import { FileMutation } from "../../file-mutation.js"
 import { FileWrite } from "../../file-write.js"
 import { Config } from "../../config.js"
 import { Flag } from "../../flag.js"
+import { record } from "../../metrics/lsp.js"
 import { anchorOf } from "../line-anchor.js"
 import { toolFailure } from "../runtime.js"
 import { fileDiff } from "./file-diff.js"
@@ -102,6 +103,7 @@ export const Plugin = {
                 Effect.timeoutOption("2 seconds"),
                 Effect.map(Option.getOrElse(() => [])),
               )
+              record({ type: "edit", attached: diagnostics.length > 0, count: diagnostics.length })
               const base = `${written.existed ? "Wrote" : "Created"} file successfully: ${written.resource}`
               return {
                 output: diagnostics.length

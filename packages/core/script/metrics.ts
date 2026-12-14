@@ -52,12 +52,14 @@ import fs from "fs/promises"
 import os from "os"
 import path from "path"
 import { parseArgs } from "util"
+import { read, render, summarize, type Summary } from "../src/metrics/lsp.js"
 
 const root = path.resolve(import.meta.dirname, "../../..")
 const args = parseArgs({
   args: process.argv.slice(2),
   options: {
     db: { type: "string" },
+    lsp: { type: "string" },
     json: { type: "boolean" },
     limit: { type: "string" },
     help: { type: "boolean" },
@@ -82,6 +84,7 @@ const limit = parseLimit(args.values.limit)
 
 if (!(await Bun.file(filename).exists())) {
   printNoData(`no data: database not found at ${filename}`)
+  await printLspOnly(filename, args.values.lsp)
   process.exit(0)
 }
 
@@ -91,13 +94,15 @@ db.exec("PRAGMA query_only = ON")
 try {
   if (!hasTable("session_v2") || !hasTable("session_message") || !hasTable("session_part")) {
     printNoData(`no data: ${filename} does not contain the session_v2/session_message/session_part tables`)
+    await printLspOnly(filename, args.values.lsp)
     process.exit(0)
   }
 
   const sessions = loadSessions()
   const messages = loadMessages()
   const tools = loadToolCalls()
-  const report = buildReport(sessions, messages, tools)
+  const lspFile = args.values.lsp ?? path.join(path.dirname(filename), "metrics", "lsp.jsonl")
+  const report: Report = { ...buildReport(sessions, messages, tools), lsp: summarize(await read(lspFile)) }
 
   printReport(report)
 
@@ -203,6 +208,7 @@ interface Report {
   search: { grep: ToolMetrics; glob: ToolMetrics; combined: ToolMetrics }
   testRuns: { total: number; bySession: Array<{ id: string; title: string; calls: number; tokens: number; cost: number }> }
   sessionSummary: SessionSummary[]
+  lsp?: Summary
 }
 
 function loadSessions() {
@@ -390,6 +396,16 @@ function printReport(report: Report) {
   printSearch(report.search)
   printTestRuns(report.testRuns)
   printSessionSummary(report)
+  if (report.lsp) {
+    console.log("")
+    console.log(render(report.lsp))
+  }
+}
+
+async function printLspOnly(filename: string, override: string | undefined) {
+  const file = override ?? path.join(path.dirname(filename), "metrics", "lsp.jsonl")
+  console.log("")
+  console.log(render(summarize(await read(file))))
 }
 
 function printSearch(search: Report["search"]) {

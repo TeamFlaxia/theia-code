@@ -11,6 +11,7 @@ import { ToolFailure } from "@opencode/ai/effect"
 import { Effect, Option, Schema } from "effect"
 import { Config } from "../../config.js"
 import { Flag } from "../../flag.js"
+import { record } from "../../metrics/lsp.js"
 import { toolFailure } from "../runtime.js"
 import { FileMutation } from "../../file-mutation.js"
 import { FileWrite } from "../../file-write.js"
@@ -382,6 +383,7 @@ export const Plugin = {
                 Effect.timeoutOption("2 seconds"),
                 Effect.map(Option.getOrElse(() => [])),
               )
+              record({ type: "edit", attached: diagnostics.length > 0, count: diagnostics.length })
               const base = `Edited ${result.resource} (${replacements} replacement${replacements === 1 ? "" : "s"})`
               return {
                 output: diagnostics.length

@@ -2,6 +2,7 @@ export * as Pool from "./pool.js"
 
 import { open } from "./client.js"
 import type { Client } from "./client.js"
+import { record } from "../../metrics/lsp.js"
 
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000
 const FAILURE_TTL_MS = 30_000
@@ -67,7 +68,9 @@ export async function get(server: Server, root: string): Promise<Result> {
     })
     starting.set(key, started)
   }
+  const beforeStart = performance.now()
   const client = await started
+  record({ type: "start", ok: client !== undefined, ms: Math.round(performance.now() - beforeStart) })
   if (starting.get(key) === started) starting.delete(key)
   if (client === undefined) {
     failures.set(key, Date.now())

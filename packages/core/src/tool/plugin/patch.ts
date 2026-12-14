@@ -7,6 +7,7 @@ import { Effect, Option, Result, Schema } from "effect"
 import { Bom } from "@opencode/util/bom"
 import { Config } from "../../config.js"
 import { Flag } from "../../flag.js"
+import { record } from "../../metrics/lsp.js"
 import { toolFailure } from "../runtime.js"
 import { Environment } from "../../environment/index.js"
 import { Formatter } from "../../formatter.js"
@@ -326,6 +327,7 @@ export const Plugin = {
                 items.length ? [LSPTool.format(items, target.resource)] : [],
               )
               const diagnosticCount = diagnostics.reduce((count, { items }) => count + items.length, 0)
+              record({ type: "edit", attached: diagnosticCount > 0, count: diagnosticCount })
               const content = [
                 "Success. Updated the following files:",
                 ...files.map(

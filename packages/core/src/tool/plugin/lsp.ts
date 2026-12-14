@@ -9,6 +9,7 @@ import { pathToFileURL } from "url"
 import { Config } from "../../config.js"
 import { Environment } from "../../environment/index.js"
 import { Flag } from "../../flag.js"
+import { record } from "../../metrics/lsp.js"
 import { Permission } from "../../permission.js"
 import type { Client } from "../lsp/client.js"
 import { flattenSymbols, flattenWorkspaceSymbols, hoverText, normalizeLocations, position } from "../lsp/convert.js"
@@ -540,8 +541,10 @@ export const Plugin = {
           description,
           input: Input,
           output: Output,
-          execute: (input, context) =>
-            Effect.gen(function* () {
+          execute: (input, context) => {
+            const measuredAt = performance.now()
+            const measuredMode = input.mode ?? "diagnostics"
+            return Effect.gen(function* () {
               const mode = input.mode ?? "diagnostics"
               const directory = (yield* workingDirectory).absolute
               const info = Config.latest(yield* config.entries(), "lsp")
@@ -645,7 +648,19 @@ export const Plugin = {
                 content: [{ type: "text" as const, text: result.text }],
                 metadata: { count: result.locations.length },
               }
-            }),
+            }).pipe(
+              Effect.tap(() =>
+                Effect.sync(() =>
+                  record({ type: "call", mode: measuredMode, ok: true, ms: Math.round(performance.now() - measuredAt) }),
+                ),
+              ),
+              Effect.tapError(() =>
+                Effect.sync(() =>
+                  record({ type: "call", mode: measuredMode, ok: false, ms: Math.round(performance.now() - measuredAt) }),
+                ),
+              ),
+            )
+          },
         }),
       )
       .pipe(Effect.orDie)
