@@ -32,6 +32,7 @@ opencode v2（上流ブランチ `upstream`）を出発点に、開発体験を�
 - [agent-guide.md](agent-guide.md) — エージェントとモデル制御の使い方ガイド（はじめに読む）
 - [agent-roster.md](agent-roster.md) — エージェントのロスター、役割ごとのモデル指定、委譲の方針
 - [agent-orchestration.md](agent-orchestration.md) — モデル制御、Council、昇格チェーン、起動キーワード
+- [agent-extension-plan.md](agent-extension-plan.md) — エージェント基盤の大規模拡張計画（LSP・アンカー・仕様・点検）
 - [model-router.md](model-router.md) — 廃止したモデル自動配分プラグインと移行手順
 - [feature-flags.md](feature-flags.md) — 実験的フラグの一覧、既定値、opt-in / local-only、切替方法
 - [harness-improvements.md](harness-improvements.md) — Command Code との比較から決めたハーネス改良（引数エイリアス修復、読み取り専用シェル高速路）
