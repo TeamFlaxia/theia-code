@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import path from "path"
-import { append, read, render, summarize, type Event } from "@opencode/core/metrics/lsp"
+import { append, metricsFile, read, render, summarize, type Event } from "@opencode/core/metrics/lsp"
 import { tmpdir } from "./fixture/tmpdir"
 
 const at = 1_000
@@ -65,6 +65,34 @@ describe("metrics/lsp summarize", () => {
 })
 
 describe("metrics/lsp storage", () => {
+  test("does not write into the real data dir during tests", () => {
+    const previousTest = process.env.OPENCODE_TEST_HOME
+    const previousDir = process.env.OPENCODE_METRICS_DIR
+    process.env.OPENCODE_TEST_HOME = "/tmp/opencode-test-home"
+    delete process.env.OPENCODE_METRICS_DIR
+    try {
+      expect(metricsFile()).toBeUndefined()
+    } finally {
+      process.env.OPENCODE_TEST_HOME = previousTest
+      if (previousDir === undefined) delete process.env.OPENCODE_METRICS_DIR
+      else process.env.OPENCODE_METRICS_DIR = previousDir
+    }
+  })
+
+  test("an explicit metrics dir wins over the test guard", async () => {
+    await using tmp = await tmpdir()
+    const previousTest = process.env.OPENCODE_TEST_HOME
+    const previousDir = process.env.OPENCODE_METRICS_DIR
+    process.env.OPENCODE_TEST_HOME = "/tmp/opencode-test-home"
+    process.env.OPENCODE_METRICS_DIR = tmp.path
+    try {
+      expect(metricsFile()).toBe(path.join(tmp.path, "lsp.jsonl"))
+    } finally {
+      process.env.OPENCODE_TEST_HOME = previousTest
+      if (previousDir === undefined) delete process.env.OPENCODE_METRICS_DIR
+      else process.env.OPENCODE_METRICS_DIR = previousDir
+    }
+  })
   test("appends events and reads them back, ignoring malformed lines", async () => {
     await using tmp = await tmpdir()
     const file = path.join(tmp.path, "lsp.jsonl")
