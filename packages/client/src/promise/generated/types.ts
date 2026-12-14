@@ -2762,6 +2762,8 @@ export type ConfigEntry =
                     disabled?: boolean
                     env?: { [x: string]: string }
                     initialization?: { [x: string]: JsonValue }
+                    idleTimeoutMs?: number
+                    requestTimeoutMs?: number
                   }
             }
         media?: {
@@ -2920,6 +2922,10 @@ export type ConfigEntry =
           orchestration_keyword?: boolean
           model_fallback?: boolean
           setup_command?: boolean
+          spec_command?: boolean
+          lsp_tool?: boolean
+          ast_tool?: boolean
+          hash_anchors?: boolean
           video_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
           part_rows?: boolean
           image_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }

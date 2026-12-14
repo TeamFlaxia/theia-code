@@ -8,9 +8,18 @@ import { useI18n } from "../i18n"
 import { useTheme } from "../context/theme"
 import { DialogSelect } from "../ui/dialog-select"
 import { useDialog } from "../ui/dialog"
+import { useToast } from "../ui/toast"
 
 const modelRef = (model: NonNullable<Extract<ConfigEntry, { type: "document" }>["info"]["fallback"]>[number]) =>
   typeof model === "string" ? model : `${model.providerID}/${model.model}${model.variant ? "#" + model.variant : ""}`
+
+const TIERS = ["inherit", "small", "medium", "strong"] as const
+export type TierChoice = (typeof TIERS)[number]
+
+/** Config patch for one agent's tier. Inherit omits the field so the agent falls back to its provider. */
+export function tierPatch(id: string, tier: TierChoice) {
+  return { agents: { [id]: tier === "inherit" ? {} : { tier } } }
+}
 
 export function DialogRoster() {
   const client = useClient()
@@ -82,7 +91,12 @@ export function DialogRoster() {
       searchInTitle
       titlePlaceholder={t("Search agents")}
       options={options()}
-      onSelect={() => dialog.clear()}
+      onSelect={(option) => {
+        const info = (data.location.agent.list(location.ref) ?? []).find((agent) => agent.id === option.value)
+        dialog.replace(() => (
+          <DialogRosterTier id={option.value} name={info?.name ?? option.value} current={info?.tier} />
+        ))
+      }}
       footer={
         <box>
           <text fg={theme.text.muted}>{t("Edit agents in opencode.json")}</text>
@@ -99,6 +113,50 @@ export function DialogRoster() {
           </Show>
         </box>
       }
+    />
+  )
+}
+
+function DialogRosterTier(props: {
+  id: string
+  name: string
+  current?: "small" | "medium" | "strong"
+}) {
+  const client = useClient()
+  const data = useData()
+  const location = useLocation()
+  const dialog = useDialog()
+  const toast = useToast()
+  const { t } = useI18n()
+  const [saving, setSaving] = createSignal(false)
+
+  const options: { value: TierChoice; title: string }[] = TIERS.map((tier) => ({ value: tier, title: t(tier) }))
+
+  async function choose(tier: TierChoice) {
+    if (saving()) return
+    setSaving(true)
+    try {
+      await client.api.experimental.config.update({
+        location: { directory: location.current?.directory ?? data.location.default().directory },
+        ...tierPatch(props.id, tier),
+      })
+      toast.show({ variant: "success", message: t("Tier updated") })
+      dialog.clear()
+    } catch {
+      toast.show({ variant: "error", message: t("Failed to update tier") })
+      setSaving(false)
+    }
+  }
+
+  return (
+    <DialogSelect
+      title={`${t("Model tier")} · ${props.name}`}
+      options={options}
+      current={props.current ?? "inherit"}
+      onSelect={(option) => {
+        const tier = TIERS.find((value) => value === option.value)
+        if (tier) void choose(tier)
+      }}
     />
   )
 }

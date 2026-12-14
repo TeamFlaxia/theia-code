@@ -3,8 +3,9 @@ export * as PatchTool from "./patch.js"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { ToolFailure } from "@opencode/ai/effect"
 import { FileDiff } from "@opencode/schema/file-diff"
-import { Effect, Result, Schema } from "effect"
+import { Effect, Option, Result, Schema } from "effect"
 import { Bom } from "@opencode/util/bom"
+import { Config } from "../../config.js"
 import { Flag } from "../../flag.js"
 import { toolFailure } from "../runtime.js"
 import { Environment } from "../../environment/index.js"
@@ -12,16 +13,22 @@ import { Formatter } from "../../formatter.js"
 import { FileMutation } from "../../file-mutation.js"
 import { FileAccess } from "../../file-access.js"
 import { Patch } from "@opencode/util/patch"
+import { anchorOf } from "../line-anchor.js"
 import { Permission } from "../../permission.js"
 import DESCRIPTION from "../patch.txt"
 import GRAMMAR from "../patch-grammar.txt"
 import { fileDiff } from "./file-diff.js"
+import { LSPTool } from "./lsp.js"
 
 export const name = "patch"
 
 export const Input = Schema.Struct({
   patchText: Schema.String.annotate({
     description: "The full patch text describing add, update, and delete operations",
+  }),
+  anchor: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Content anchor of the line where the first update hunk's context begins, from a read with anchors: true. When present and stale, the patch is refused before anything is written.",
   }),
 })
 
@@ -55,6 +62,7 @@ export const Plugin = {
     const formatter = yield* Formatter.Service
     const permission = yield* Permission.Service
     const flags = yield* Flag.Service
+    const config = yield* Config.Service
 
     yield* ctx.tool
       .transform((editor) =>
@@ -100,6 +108,7 @@ export const Plugin = {
               }
               const prepared: Prepared[] = []
               const updates = new Map<string, { target: FileAccess.Target; content: string | null }>()
+              let anchorChecked = false
               const resolveTarget = Effect.fnUntraced(function* (value: string) {
                 const target = yield* access.resolve({ path: value, kind: "file" })
                 if (!target.externalDirectory) return target
@@ -169,6 +178,21 @@ export const Plugin = {
                       return Bom.join(content.text, content.bom)
                     }))
                   const before = Bom.split(original).text
+                  // Verify the line where the first update hunk's context begins before deriving anything, so a stale
+                  // anchor fails the whole patch rather than one file after others were prepared.
+                  if (input.anchor !== undefined && !anchorChecked) {
+                    anchorChecked = true
+                    const chunk = hunk.chunks[0]
+                    const line = chunk?.oldLines[0] ?? chunk?.changeContext
+                    if (line !== undefined) {
+                      const anchor = anchorOf(line)
+                      if (anchor !== input.anchor.trim()) {
+                        return yield* new ToolFailure({
+                          message: `patch verification failed: ${target.resource} changed since it was read, so this patch was not applied. current anchor: ${anchor}`,
+                        })
+                      }
+                    }
+                  }
                   const update = yield* Effect.try({
                     try: () => Patch.derive(hunk.path, hunk.chunks, original),
                     catch: (error) => new ToolFailure({ message: `patch verification failed: ${errorMessage(error)}` }),
@@ -282,16 +306,39 @@ export const Plugin = {
                 const target = change.type === "update" && change.moveTarget ? change.moveTarget : change.target
                 return patchFile(change, formatted.get(FileAccess.key(target)))
               })
+              const allowCold = yield* flags.enabled("lsp_after_edit")
+              const diagnostics = yield* Effect.forEach(
+                prepared.flatMap((change) => {
+                  if (change.type === "delete") return []
+                  const target = change.type === "update" && change.moveTarget ? change.moveTarget : change.target
+                  return [target]
+                }),
+                (target) =>
+                  LSPTool.diagnosticsFor(target.absolute, { allowCold }).pipe(
+                    Effect.provideService(Config.Service, config),
+                    Effect.catch(() => Effect.succeed([])),
+                    Effect.timeoutOption("2 seconds"),
+                    Effect.map(Option.getOrElse(() => [])),
+                    Effect.map((items) => ({ target, items })),
+                  ),
+              )
+              const diagnosticLines = diagnostics.flatMap(({ target, items }) =>
+                items.length ? [LSPTool.format(items, target.resource)] : [],
+              )
+              const diagnosticCount = diagnostics.reduce((count, { items }) => count + items.length, 0)
+              const content = [
+                "Success. Updated the following files:",
+                ...files.map(
+                  (file) => `${file.status === "added" ? "A" : file.status === "deleted" ? "D" : "M"} ${file.file}`,
+                ),
+              ].join("\n")
               return {
                 // The multi-file patch contract intentionally leaves structured output empty.
                 output: {},
-                content: [
-                  "Success. Updated the following files:",
-                  ...files.map(
-                    (file) => `${file.status === "added" ? "A" : file.status === "deleted" ? "D" : "M"} ${file.file}`,
-                  ),
-                ].join("\n"),
-                metadata: { files },
+                content: diagnosticCount
+                  ? `${content}\n\nDiagnostics:\n${diagnosticLines.join("\n")}`
+                  : content,
+                metadata: { files, ...(diagnosticCount ? { diagnostics: diagnosticCount } : {}) },
               }
             }).pipe(fileMutation.withLock(lockTargets), Effect.mapError(toolFailure("Unable to apply patch")))
           },

@@ -4,6 +4,7 @@ import { define, type Context } from "@opencode/plugin/effect/plugin"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { Model } from "@opencode/schema/model"
 import { Effect } from "effect"
+import { Agent } from "../agent.js"
 import { SessionSystemPrompt } from "../session/system-prompt.js"
 
 import PROMPT_GPT from "./system-prompt/gpt.txt"
@@ -86,6 +87,9 @@ export const Plugins = [
 
 const models = new WeakMap<SessionHooks["context"], Model.Info>()
 
+export const SMALL_TIER_NOTE =
+  "This role is read-heavy; keep answers short and do not speculate beyond what the files show."
+
 export const resolveModel = (ctx: Context, event: SessionHooks["context"]) =>
   Effect.gen(function* () {
     const cached = models.get(event)
@@ -106,17 +110,25 @@ function make(
   return define({
     id,
     effect: Effect.fn(`OptimizePlugin.${id}`)(function* (ctx) {
+      const agents = yield* Agent.Service
       const hook = (event: SessionHooks["context"]) =>
         Effect.gen(function* () {
           const model = yield* resolveModel(ctx, event)
           const template = optimize(model)
-          if (!template) return
-          if ((yield* ctx.agent.get({ agentID: event.agent })).data.system) return
           const system = event.system[0]
           if (!system) return
+          // A missing agent changes nothing; only resolve the tier for the note below.
+          const agent = yield* agents.get(event.agent).pipe(Effect.catch(() => Effect.succeed(undefined)))
+          if (agent?.system) return
+          const note = agent?.tier === "small" ? SMALL_TIER_NOTE : undefined
+          if (!template) {
+            if (!note) return
+            event.system[0] = { ...system, text: `${system.text}\n\n${note}` }
+            return
+          }
           const rendered = SessionSystemPrompt.render(template, Object.keys(event.tools))
           const text = mode === "append" ? `${system.text}\n\n${rendered}` : rendered
-          event.system[0] = { ...system, text }
+          event.system[0] = { ...system, text: note ? `${text}\n\n${note}` : text }
         }).pipe(Effect.catch(() => Effect.void))
       yield* ctx.session.hook("context", hook)
       yield* ctx.session.hook("compaction", hook)

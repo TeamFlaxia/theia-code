@@ -18,7 +18,7 @@ import { Session } from "@opencode/core/session"
 import { Tool } from "@opencode/core/tool"
 import { EditTool } from "@opencode/core/tool/plugin/edit"
 import { toModelContent } from "@opencode/core/tool/plugin/read"
-import { anchorOf } from "@opencode/core/tool/line-anchor"
+import { anchorOf, anchorOfBlock } from "@opencode/core/tool/line-anchor"
 import { transformEnvironmentFiles } from "./fixture/environment"
 import { location } from "./fixture/location"
 import { withTempDir } from "./fixture/tmpdir"
@@ -140,6 +140,15 @@ describe("anchorOf", () => {
       expect(anchorOf("alpha")).toMatch(/^[0-9a-f]{8}$/)
       expect(anchorOf("alpha  \r")).toBe(anchorOf("alpha"))
       expect(anchorOf("alpha")).not.toBe(anchorOf("beta"))
+    }),
+  )
+
+  it.live("hashes a block over every line, so a one-line block matches the line anchor", () =>
+    Effect.sync(() => {
+      expect(anchorOfBlock("alpha")).toBe(anchorOf("alpha"))
+      expect(anchorOfBlock("alpha\nbeta\n")).toMatch(/^[0-9a-f]{8}$/)
+      expect(anchorOfBlock("alpha\nbeta\n")).not.toBe(anchorOfBlock("alpha\nchanged\n"))
+      expect(anchorOfBlock("alpha  \nbeta\n")).toBe(anchorOfBlock("alpha\nbeta\n"))
     }),
   )
 })
@@ -268,6 +277,62 @@ describe("EditTool anchors", () => {
               expect(settled.status).not.toBe("completed")
               expect(settledText(settled)).toContain("Could not find oldString")
               expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("before\nrest\n")
+            }),
+          ),
+        ),
+      )
+    }),
+  )
+
+  it.live("applies a multi-line edit whose block anchor matches every line", () =>
+    withTempDir((tmp) => {
+      const edit = makeEditFixture()
+      const target = path.join(tmp.path, "block.txt")
+      const original = "alpha\nbeta\ngamma\n"
+      return Effect.promise(() => fs.writeFile(target, original)).pipe(
+        Effect.andThen(
+          withTool(tmp.path, edit, (registry) =>
+            Effect.gen(function* () {
+              const settled = yield* executeTool(
+                registry,
+                call({
+                  path: "block.txt",
+                  oldString: "alpha\nbeta\ngamma",
+                  newString: "alpha\nbeta\ndelta",
+                  anchor: anchorOfBlock("alpha\nbeta\ngamma"),
+                }),
+              )
+              expect(settled.status).toBe("completed")
+              expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("alpha\nbeta\ndelta\n")
+            }),
+          ),
+        ),
+      )
+    }),
+  )
+
+  it.live("rejects a multi-line edit when a middle line changed since the anchor, reporting the current anchor", () =>
+    withTempDir((tmp) => {
+      const edit = makeEditFixture()
+      const target = path.join(tmp.path, "block-stale.txt")
+      // The file's middle line already changed, so the caller's anchor from the original block is stale.
+      return Effect.promise(() => fs.writeFile(target, "alpha\nchanged\ngamma\n")).pipe(
+        Effect.andThen(
+          withTool(tmp.path, edit, (registry) =>
+            Effect.gen(function* () {
+              const settled = yield* executeTool(
+                registry,
+                call({
+                  path: "block-stale.txt",
+                  oldString: "alpha\nchanged\ngamma",
+                  newString: "alpha\nchanged\ndelta",
+                  anchor: anchorOfBlock("alpha\nbeta\ngamma"),
+                }),
+              )
+              expect(settled.status).not.toBe("completed")
+              expect(settledText(settled)).toContain("current anchor: ")
+              expect(settledText(settled)).toContain(anchorOfBlock("alpha\nchanged\ngamma"))
+              expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("alpha\nchanged\ngamma\n")
             }),
           ),
         ),

@@ -16,6 +16,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { Tool } from "@opencode/core/tool"
 import { PatchTool } from "@opencode/core/tool/plugin/patch"
+import { anchorOf } from "@opencode/core/tool/line-anchor"
 import { transformEnvironmentFiles } from "./fixture/environment"
 import { location } from "./fixture/location"
 import { tmpdir, withTempDir } from "./fixture/tmpdir"
@@ -133,10 +134,10 @@ const withTool = <A, E, R>(
   )
 }
 
-const call = (patchText: string, id = "call-patch") => ({
+const call = (patchText: string, id = "call-patch", anchor?: string) => ({
   sessionID,
   ...toolIdentity,
-  call: { type: "tool-call" as const, id, name: "patch", input: { patchText } },
+  call: { type: "tool-call" as const, id, name: "patch", input: { patchText, ...(anchor === undefined ? {} : { anchor }) } },
 })
 
 const exists = (target: string) =>
@@ -1258,6 +1259,50 @@ describe("PatchTool", () => {
               expect(yield* exists(second)).toBe(true)
             }),
           ),
+        ),
+      )
+    }),
+  )
+
+  it.live("refuses a stale first-hunk anchor and leaves the file unchanged", () =>
+    withTempDir((tmp) => {
+      reset()
+      const target = path.join(tmp.path, "anchored.txt")
+      const patch =
+        "*** Begin Patch\n*** Update File: anchored.txt\n@@\n alpha\n-beta\n+gamma\n*** End Patch"
+      return Effect.promise(() => fs.writeFile(target, "alpha\nbeta\n")).pipe(
+        Effect.andThen(
+          withTool(tmp.path, (registry) =>
+            executeTool(registry, call(patch, "call-patch-stale-anchor", anchorOf("something else"))),
+          ),
+        ),
+        Effect.andThen((settled) =>
+          Effect.gen(function* () {
+            expect(settled.status).not.toBe("completed")
+            expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("alpha\nbeta\n")
+          }),
+        ),
+      )
+    }),
+  )
+
+  it.live("applies a patch whose first-hunk anchor matches", () =>
+    withTempDir((tmp) => {
+      reset()
+      const target = path.join(tmp.path, "anchored.txt")
+      const patch =
+        "*** Begin Patch\n*** Update File: anchored.txt\n@@\n alpha\n-beta\n+gamma\n*** End Patch"
+      return Effect.promise(() => fs.writeFile(target, "alpha\nbeta\n")).pipe(
+        Effect.andThen(
+          withTool(tmp.path, (registry) =>
+            executeTool(registry, call(patch, "call-patch-matching-anchor", anchorOf("alpha"))),
+          ),
+        ),
+        Effect.andThen((settled) =>
+          Effect.gen(function* () {
+            expect(settled.status).toBe("completed")
+            expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("alpha\ngamma\n")
+          }),
         ),
       )
     }),

@@ -77,8 +77,12 @@ export const registry = {
     "Add the /spec command, which runs a short structured interview with the question tool and writes the agreed requirements to SPEC.md. Off by default in releases.",
   lsp_tool:
     "Add the lsp tool, which starts the language server configured for a file's extension and returns its diagnostics. Off by default in releases.",
+  lsp_after_edit:
+    "Attach language-server diagnostics to edit, write and patch results, starting the server if needed. Off by default in releases.",
   ast_tool:
     "Add the ast tool, which runs a structural ast-grep search when the ast-grep binary is installed. Off by default in releases.",
+  hash_anchors:
+    "Make read emit per-line anchors by default and let edit, write, and patch verify them.",
 } as const satisfies Record<string, string>
 export type Key = keyof typeof registry
 
@@ -112,5 +116,7 @@ export const forkOnly: ReadonlySet<Key> = new Set([
   "setup_command",
   "spec_command",
   "lsp_tool",
+  "lsp_after_edit",
   "ast_tool",
+  "hash_anchors",
 ])

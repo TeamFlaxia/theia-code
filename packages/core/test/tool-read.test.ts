@@ -22,6 +22,7 @@ import { location } from "./fixture/location"
 import { withTempDir } from "./fixture/tmpdir"
 import { Tool } from "@opencode/core/tool"
 import { ReadTool } from "@opencode/core/tool/plugin/read"
+import { anchorOf } from "@opencode/core/tool/line-anchor"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { SessionInstructions } from "@opencode/core/session/instructions"
 import { Environment } from "@opencode/core/environment/index"
@@ -145,6 +146,12 @@ const readLayer = (imageLayer: Layer.Layer<Image.Service>) =>
 const noFlagOverrides = Layer.succeed(Flag.Overrides, undefined)
 const it = testEffect(readLayer(imageLayer).pipe(Layer.provide(noFlagOverrides)))
 const codeModeIt = testEffect(readLayer(imageLayer).pipe(Layer.provide(Layer.succeed(Flag.Overrides, "full_codemode"))))
+const hashAnchorsIt = testEffect(
+  readLayer(imageLayer).pipe(Layer.provide(Layer.succeed(Flag.Overrides, "hash_anchors"))),
+)
+const noHashAnchorsIt = testEffect(
+  readLayer(imageLayer).pipe(Layer.provide(Layer.succeed(Flag.Overrides, "-hash_anchors"))),
+)
 // Real-file tests provide their own layer per temp folder.
 const live = testEffect(noFlagOverrides)
 // Reads through the real filesystem with the location at `directory`.
@@ -221,6 +228,36 @@ describe("ReadTool", () => {
       expect(assertions).toMatchObject([{ sessionID, action: "read", resources: ["README.md"], save: ["*"] }])
       expect(readPaths()).toEqual([AbsolutePath.make(path.join(process.cwd(), "README.md"))])
       expect(listCalls).toEqual([])
+    }),
+  )
+
+  hashAnchorsIt.effect("defaults to anchors when the hash_anchors flag is on", () =>
+    Effect.gen(function* () {
+      const registry = yield* Tool.Service
+      const execution = yield* executeTool(registry, {
+        sessionID,
+        ...toolIdentity,
+        call: { type: "tool-call", id: "call-read-anchors", name: "read", input: { path: "README.md" } },
+      })
+      expect(execution.status).toBe("completed")
+      if (execution.status !== "completed") return
+      expect(execution.content).toEqual([
+        { type: "text", text: `Read file README.md, lines 1-1\n${anchorOf("hello")}| hello` },
+      ])
+    }),
+  )
+
+  noHashAnchorsIt.effect("keeps numbered output when the hash_anchors flag is off", () =>
+    Effect.gen(function* () {
+      const registry = yield* Tool.Service
+      const execution = yield* executeTool(registry, {
+        sessionID,
+        ...toolIdentity,
+        call: { type: "tool-call", id: "call-read-numbered", name: "read", input: { path: "README.md" } },
+      })
+      expect(execution.status).toBe("completed")
+      if (execution.status !== "completed") return
+      expect(execution.content).toEqual([{ type: "text", text: "Read file README.md, lines 1-1\n1: hello" }])
     }),
   )
 

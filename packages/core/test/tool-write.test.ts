@@ -17,6 +17,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { Tool } from "@opencode/core/tool"
 import { WriteTool } from "@opencode/core/tool/plugin/write"
+import { anchorOf } from "@opencode/core/tool/line-anchor"
 import { transformEnvironmentFiles } from "./fixture/environment"
 import { location } from "./fixture/location"
 import { tmpdir, withTempDir } from "./fixture/tmpdir"
@@ -28,7 +29,7 @@ import { toolIdentity, executeTool, registerToolPlugin, toolDefinitions } from "
 const writeToolNode = makeLocationNode({
   name: "test/write-tool-plugin",
   layer: Layer.effectDiscard(registerToolPlugin(WriteTool.Plugin)),
-  deps: [Tool.node, FileWrite.node, Config.node, Flag.node],
+  deps: [Tool.node, FileWrite.node, FileMutation.node, Config.node, Flag.node],
 })
 
 const sessionID = Session.ID.make("ses_write_tool_test")
@@ -437,4 +438,52 @@ describe("WriteTool", () => {
       ).pipe(Effect.provideService(Tracer.Tracer, tracer))
     })
   })
+
+  it.live("refuses a stale anchor and leaves the file unchanged", () =>
+    withTempDir((tmp) => {
+      const fixture = makeWriteFixture()
+      const target = path.join(tmp.path, "stale-write.txt")
+      return Effect.promise(() => fs.writeFile(target, "original\n")).pipe(
+        Effect.andThen(
+          withTool(tmp.path, fixture, (registry) =>
+            executeTool(
+              registry,
+              call({ path: "stale-write.txt", content: "replacement", anchor: anchorOf("something else") }),
+            ),
+          ),
+        ),
+        Effect.andThen((settled) =>
+          Effect.gen(function* () {
+            expect(settled.status).not.toBe("completed")
+            expect(JSON.stringify(settled)).toContain("changed since it was read")
+            expect(fixture.writes).toEqual([])
+            expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("original\n")
+          }),
+        ),
+      )
+    }),
+  )
+
+  it.live("writes when the anchor matches the current first line", () =>
+    withTempDir((tmp) => {
+      const fixture = makeWriteFixture()
+      const target = path.join(tmp.path, "anchored-write.txt")
+      return Effect.promise(() => fs.writeFile(target, "original\nrest\n")).pipe(
+        Effect.andThen(
+          withTool(tmp.path, fixture, (registry) =>
+            executeTool(
+              registry,
+              call({ path: "anchored-write.txt", content: "replacement", anchor: anchorOf("original") }),
+            ),
+          ),
+        ),
+        Effect.andThen((settled) =>
+          Effect.gen(function* () {
+            expect(settled).toMatchObject({ status: "completed" })
+            expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("replacement")
+          }),
+        ),
+      )
+    }),
+  )
 })

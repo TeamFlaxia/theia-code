@@ -47,6 +47,15 @@ Guidelines:
 - You MUST NOT create, modify, delete, move, or copy files
 - Report findings by severity with file and line references, and say clearly when the work passes`
 
+const PROMPT_SECURITY = `You audit a codebase for security risks without changing it.
+
+Guidelines:
+- Review dependency manifests and lockfiles, permission and policy configuration, and code that handles secrets
+- Trace where credentials and environment values can leak, such as logs, fixtures, error output, and committed .env files
+- Report each finding with severity, the file and line, the concrete risk, and the smallest fix
+- You MUST NOT create, modify, delete, move, or copy files, and you must not run shell commands
+- Say clearly what you checked and what you could not verify from the files alone`
+
 const PROMPT_DESIGNER = `You build and verify user interfaces. You own layout, styling, and the visible behavior of the product.
 
 Guidelines:
@@ -196,6 +205,26 @@ export const Plugin = define({
             { action: "read", resource: "*.env", effect: "ask" },
             { action: "read", resource: "*.env.*", effect: "ask" },
             { action: "read", resource: "*.env.example", effect: "allow" },
+          )
+        })
+
+        editor.update(Agent.ID.make("security"), (item) => {
+          item.name = Agent.Name.make("Security")
+          item.description =
+            "Read-only audit for dependencies, permissions and secret leakage. Use before shipping."
+          item.system = PROMPT_SECURITY
+          item.mode = "all"
+          item.hidden = false
+          item.steps = 20
+          item.permissions.push(
+            { action: "*", resource: "*", effect: "deny" },
+            { action: "read", resource: "*", effect: "allow" },
+            { action: "grep", resource: "*", effect: "allow" },
+            { action: "glob", resource: "*", effect: "allow" },
+            { action: "read", resource: "*.env", effect: "ask" },
+            { action: "read", resource: "*.env.*", effect: "ask" },
+            { action: "read", resource: "*.env.example", effect: "allow" },
+            { action: "subagent", resource: "*", effect: "deny" },
           )
         })
 

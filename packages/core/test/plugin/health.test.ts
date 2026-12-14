@@ -100,15 +100,20 @@ test("counts only missing models and disabled providers in the summary", () => {
   expect(text.split("\n").at(-1)).toBe("4 references, 2 problems")
 })
 
-test("renders every live check with its outcome and the counts", () => {
+test("renders every live check with its elapsed time, outcome and the counts", () => {
   const text = HealthPlugin.liveReport([
-    { model: "provider/first", ok: true },
+    { model: "provider/first", ok: true, elapsed: 1234 },
     { model: "provider/second", ok: false, message: "request failed" },
   ])
   expect(text).toContain("## Live")
-  expect(text).toContain("- provider/first: ok")
+  expect(text).toContain("- provider/first: ok (1234ms)")
   expect(text).toContain("- provider/second: failed: request failed")
   expect(text.split("\n").at(-1)).toBe("2 live checks, 1 failed")
+})
+
+test("marks a cached live result without changing its outcome", () => {
+  const text = HealthPlugin.liveReport([{ model: "provider/first", ok: true, elapsed: 12, cached: true }])
+  expect(text).toContain("- provider/first: ok (12ms) (cached)")
 })
 
 it.effect("calls each distinct usable model once and skips the rest", () =>
@@ -140,5 +145,57 @@ it.effect("calls each distinct usable model once and skips the rest", () =>
       ["provider/second", true],
       ["provider/third", false],
     ])
+  }),
+)
+
+it.effect("probes tools with one request per model and reports an empty answer as failed", () =>
+  Effect.gen(function* () {
+    const prompts: string[] = []
+    const results = yield* HealthPlugin.liveChecks(
+      {
+        text: (input) => {
+          prompts.push(input.prompt)
+          return Effect.succeed(`${input.model.providerID}/${input.model.id}` === "provider/empty" ? "" : '{"tools": true}')
+        },
+      },
+      [
+        { where: "agents.build.model", value: "provider/first" },
+        { where: "agents.explore.model", value: "provider/empty" },
+      ],
+      catalog({ available: ["provider/first", "provider/empty"] }),
+      { probe: "tools" },
+    )
+    expect(prompts).toHaveLength(2)
+    expect(prompts.every((prompt) => prompt.includes('{"tools": true}'))).toBe(true)
+    expect(results.map((result) => [result.model, result.ok])).toEqual([
+      ["provider/first", true],
+      ["provider/empty", false],
+    ])
+    const text = HealthPlugin.liveReport(results, true)
+    expect(text).toContain("- provider/first: tools: ok (")
+    expect(text).toContain("- provider/empty: tools: failed: empty response")
+  }),
+)
+
+it.effect("reuses a cached live result without a second request", () =>
+  Effect.gen(function* () {
+    const calls: string[] = []
+    const cache = new Map<string, { at: number; result: HealthPlugin.LiveResult }>()
+    const generate: HealthPlugin.TextGenerator = {
+      text: (input) => {
+        calls.push(`${input.model.providerID}/${input.model.id}`)
+        return Effect.succeed("ok")
+      },
+    }
+    const references = [{ where: "agents.build.model", value: "provider/first" }]
+    const first = yield* HealthPlugin.liveChecks(generate, references, catalog({ available: ["provider/first"] }), {
+      cache,
+    })
+    const second = yield* HealthPlugin.liveChecks(generate, references, catalog({ available: ["provider/first"] }), {
+      cache,
+    })
+    expect(calls).toEqual(["provider/first"])
+    expect(first[0]?.cached).toBeUndefined()
+    expect(second[0]?.cached).toBe(true)
   }),
 )

@@ -8,14 +8,16 @@ export * as EditTool from "./edit.js"
 
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { ToolFailure } from "@opencode/ai/effect"
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
+import { Config } from "../../config.js"
 import { Flag } from "../../flag.js"
 import { toolFailure } from "../runtime.js"
 import { FileMutation } from "../../file-mutation.js"
 import { FileWrite } from "../../file-write.js"
 import { Permission } from "../../permission.js"
-import { anchorOf } from "../line-anchor.js"
+import { anchorOfBlock } from "../line-anchor.js"
 import { fileDiff } from "./file-diff.js"
+import { LSPTool } from "./lsp.js"
 
 export const name = "edit"
 
@@ -31,7 +33,7 @@ export const Input = Schema.Struct({
   }),
   anchor: Schema.optionalKey(Schema.String).annotate({
     description:
-      "Content anchor of the line where oldString starts, from a read with anchors: true. When present and stale, the edit is refused instead of applying to the wrong place.",
+      "Content anchor of the whole oldString block, from a read with anchors: true. When present and stale, the edit is refused instead of applying to the wrong place; a mismatch reports the block's current anchor.",
   }),
 })
 
@@ -265,6 +267,7 @@ export const Plugin = {
     const fileWrite = yield* FileWrite.Service
     const permission = yield* Permission.Service
     const flags = yield* Flag.Service
+    const config = yield* Config.Service
 
     yield* ctx.tool
       .transform((editor) =>
@@ -347,15 +350,13 @@ export const Plugin = {
                 })
               }
               if (input.anchor !== undefined && matches.length > 0) {
-                const start = matches[0]!.start
-                const lineStart = start === 0 ? 0 : source.lastIndexOf("\n", start - 1) + 1
-                const lineEnd = source.indexOf("\n", start)
-                const line = source.slice(lineStart, lineEnd === -1 ? undefined : lineEnd)
-                // A stale anchor means the file changed under the model, so refusing is safer than editing the
-                // wrong line. A missing oldString keeps its own, clearer failure and ignores the anchor.
-                if (anchorOf(line) !== input.anchor.trim()) {
+                // Verify the whole matched block, not just its first line, so a change anywhere in oldString makes
+                // the anchor stale. A missing oldString keeps its own, clearer failure and ignores the anchor.
+                const block = source.slice(matches[0]!.start, matches[0]!.end)
+                const current = anchorOfBlock(block)
+                if (current !== input.anchor.trim()) {
                   return yield* new ToolFailure({
-                    message: `${input.path} changed since it was read, so this edit was not applied. Re-read the file with anchors: true and edit again with the anchor of the line where oldString starts.`,
+                    message: `${input.path} changed since it was read, so this edit was not applied. Re-read the file with anchors: true and edit again with the anchor of the whole oldString block. current anchor: ${current}`,
                   })
                 }
               }
@@ -374,9 +375,22 @@ export const Plugin = {
               const result = yield* fileWrite.commit(target, replaced)
               const formatted =
                 result.formatted ?? (yield* FileMutation.readText(target.environment.files, target.absolute)).text
+              const allowCold = yield* flags.enabled("lsp_after_edit")
+              const diagnostics = yield* LSPTool.diagnosticsFor(target.absolute, { allowCold }).pipe(
+                Effect.provideService(Config.Service, config),
+                Effect.catch(() => Effect.succeed([])),
+                Effect.timeoutOption("2 seconds"),
+                Effect.map(Option.getOrElse(() => [])),
+              )
+              const base = `Edited ${result.resource} (${replacements} replacement${replacements === 1 ? "" : "s"})`
               return {
-                output: `Edited ${result.resource} (${replacements} replacement${replacements === 1 ? "" : "s"})`,
-                metadata: { files: [fileDiff(result.resource, source, formatted)] },
+                output: diagnostics.length
+                  ? `${base}\n\nDiagnostics:\n${LSPTool.format(diagnostics, result.resource)}`
+                  : base,
+                metadata: {
+                  files: [fileDiff(result.resource, source, formatted)],
+                  ...(diagnostics.length ? { diagnostics: diagnostics.length } : {}),
+                },
               }
             }).pipe(fileMutation.withLock([input.path]), Effect.mapError(toolFailure(`Unable to edit ${input.path}`)))
           },

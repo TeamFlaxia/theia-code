@@ -1,7 +1,39 @@
 import { expect, test } from "bun:test"
-import { DialogRoster } from "../../src/component/dialog-roster"
+import { DialogRoster, tierPatch } from "../../src/component/dialog-roster"
 import { agent, model, renderLocal } from "../fixture/local"
 import { directory, json } from "../fixture/tui-client"
+
+test("tierPatch omits the tier to inherit", () => {
+  expect(tierPatch("build", "small")).toEqual({ agents: { build: { tier: "small" } } })
+  expect(tierPatch("build", "medium")).toEqual({ agents: { build: { tier: "medium" } } })
+  expect(tierPatch("build", "strong")).toEqual({ agents: { build: { tier: "strong" } } })
+  expect(tierPatch("build", "inherit")).toEqual({ agents: { build: {} } })
+})
+
+test("posts the selected tier for an agent", async () => {
+  let posted: unknown
+  await using setup = await renderLocal({
+    agents: [agent("build")],
+    models: [model("first")],
+    fetch: async (url, request) => {
+      if (url.pathname === "/api/experimental/config" && request.method === "PATCH") {
+        posted = await request.json()
+        return new Response(null, { status: 204 })
+      }
+    },
+  })
+
+  setup.dialog.replace(() => <DialogRoster />)
+  await setup.waitForFrame((frame) => frame.includes("Agent roster") && frame.includes("build"))
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => frame.includes("Model tier"))
+  setup.mockInput.pressArrow("down")
+  await setup.renderOnce()
+  setup.mockInput.pressEnter()
+  await setup.waitFor(() => posted !== undefined)
+
+  expect(posted).toEqual({ agents: { build: { tier: "small" } } })
+})
 
 test("lists every agent and shows council and fallback state", async () => {
   await using setup = await renderLocal({

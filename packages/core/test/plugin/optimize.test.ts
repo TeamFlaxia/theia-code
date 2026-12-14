@@ -37,9 +37,9 @@ const makeHost = Effect.gen(function* () {
   return yield* PluginHost.make(plugins, "test")
 })
 
-const context = (id: string, system = fallback): SessionHooks["context"] => ({
+const context = (id: string, system = fallback, agent = "build"): SessionHooks["context"] => ({
   sessionID: Session.ID.make("ses_model_optimization"),
-  agent: Agent.ID.make("build"),
+  agent: Agent.ID.make(agent),
   model: Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make(id) }),
   system: [SystemPart.make(system)],
   messages: [],
@@ -378,6 +378,52 @@ describe("OptimizePlugin", () => {
         SessionSystemPrompt.render(PROMPT_GPT, Object.keys(unknown.tools)),
         IdentityPlugin.identity({ name: "unknown-gpt-5", ref: unknown.model }),
       ])
+    }),
+  )
+
+  it.effect("adds a concise-answer note for a small-tier agent", () =>
+    Effect.gen(function* () {
+      const catalog = yield* Provider.Service
+      const hooks = yield* PluginHooks.Service
+      const agents = yield* Agent.Service
+      const pluginHost = yield* makeHost
+      yield* agents.transform((editor) =>
+        editor.update(Agent.ID.make("scout"), (item) => {
+          item.tier = "small"
+        }),
+      )
+      yield* catalog.transform((editor) =>
+        editor.models.update(Provider.ID.make("test"), Model.ID.make("o3"), () => {}),
+      )
+      yield* OptimizePlugin.OpenAIPlugin.effect(pluginHost)
+
+      const event = context("o3", fallback, "scout")
+      yield* hooks.trigger("session", "context", event)
+
+      expect(event.system[0]?.text).toBe(`${fallback}\n\n${OptimizePlugin.SMALL_TIER_NOTE}`)
+    }),
+  )
+
+  it.effect("leaves a strong-tier agent without the concise-answer note", () =>
+    Effect.gen(function* () {
+      const catalog = yield* Provider.Service
+      const hooks = yield* PluginHooks.Service
+      const agents = yield* Agent.Service
+      const pluginHost = yield* makeHost
+      yield* agents.transform((editor) =>
+        editor.update(Agent.ID.make("planner"), (item) => {
+          item.tier = "strong"
+        }),
+      )
+      yield* catalog.transform((editor) =>
+        editor.models.update(Provider.ID.make("test"), Model.ID.make("o3"), () => {}),
+      )
+      yield* OptimizePlugin.OpenAIPlugin.effect(pluginHost)
+
+      const event = context("o3", fallback, "planner")
+      yield* hooks.trigger("session", "context", event)
+
+      expect(event.system[0]?.text).toBe(fallback)
     }),
   )
 })

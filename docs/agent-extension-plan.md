@@ -268,10 +268,30 @@ W8 は各段階の後に随時
 5. 測定指標が取れる（W8 以降）
 6. 撤退条件を満たした場合の手順が書かれている
 
-## 未決事項
+## 実装状況
 
-1. `workspace-symbols` を M2 に入れるか、M4 に回すか
-2. `lsp_after_edit` の既定（local/dev で on か、明示 opt-in か）
-3. `@ast-grep/napi` を依存に追加するか（バイナリ不要になるが供給網が増える）
-4. `/roster` からの `tier` 変更を許すか（config を壊すリスクとの比較）
-5. LSP サーバーを worktree 間で共有するか、ルートごとに分けるか
+| WS | 内容 | 状態 |
+|---|---|---|
+| W1 | LSP サーバープールとモード追加 | 実装済み（`diagnostics` / `definition` / `references` / `hover` / `symbols` / `workspace-symbols`） |
+| W2 | アンカー v2 | 実装済み（複数行、`write`/`patch`、`hash_anchors`） |
+| W3 | 編集 → 診断の自動連携 | 実装済み（`lsp_after_edit`） |
+| W4 | `/spec` v2 | 実装済み（`/spec done`、`/spec from`、`/divide` 導線） |
+| W5 | `/check --live` v2 | 実装済み（応答時間、キャッシュ、`--probe tools`） |
+| W6 | AST v2 | 実装済み（`rule`、`rewrite` プレビュー、`apply`） |
+| W7 | 役割とモデルの仕上げ | 実装済み（`security`、tier 連動プロンプト、`/roster` の tier 変更） |
+| W8 | 計測とドキュメント | 一部（ツール使用量は既存の `bun run metrics` が拾う。LSP 固有の冷起動・付与率の常設計測は未実装） |
+
+W8 の残りは、LSP の起動回数・成功率・編集後診断の付与率をイベントとして記録し、`bun run metrics` に列を足す作業です。計測点を増やすと保存量が増えるため、`/check --live` の応答時間と既存のツール指標で代替している間は保留にしています。
+
+## 決定事項
+
+1. **`workspace-symbols` は M2 に含める**（`symbols` と同じ段階で入れる）
+2. **`lsp_after_edit` は local/dev で既定 on**。ただし診断の添付は「サーバーが起動済み」のときだけで、フラグは未起動時の起動を許可する
+3. **`@ast-grep/napi` は依存に追加しない**。`ast` は ast-grep バイナリがある場合のみ動く（供給網を増やさない）
+4. **`/roster` からの `tier` 変更を許す**。`config.update` の `agents` パッチ経由で書き込み、`/check` での確認を案内する
+5. **LSP サーバーはルートごとに分ける**。worktree 間で共有しない
+
+## 残る未決事項
+
+- なし（上記で確定）
+

@@ -4,7 +4,7 @@ import { define } from "@opencode/plugin/effect/plugin"
 import type { Document, Entry } from "@opencode/schema/config"
 import { ConfigModel } from "@opencode/schema/config/model"
 import { SessionMessage } from "@opencode/schema/session-message"
-import { Effect, Option } from "effect"
+import { Clock, Effect, Option } from "effect"
 import { Config } from "../config.js"
 import { Flag } from "../flag.js"
 import { Generate } from "../generate.js"
@@ -97,28 +97,46 @@ export type TextGenerator = {
 }
 
 export type LiveResult =
-  | { readonly model: string; readonly ok: true }
-  | { readonly model: string; readonly ok: false; readonly message: string }
+  | { readonly model: string; readonly ok: true; readonly elapsed: number; readonly cached?: boolean }
+  | { readonly model: string; readonly ok: false; readonly message: string; readonly cached?: boolean }
+
+export const LIVE_CACHE_TTL = 10 * 60 * 1000
+
+export type LiveCache = Map<string, { readonly at: number; readonly result: LiveResult }>
+
+export interface LiveOptions {
+  /** Ask the model to answer with JSON instead of calling tools, and accept any non-empty answer. */
+  readonly probe?: "tools"
+  readonly cache?: LiveCache
+}
 
 const livePrompt = "Reply with the single word: ok"
+const probePrompt = 'Call no tools. Reply with only this JSON object: {"tools": true}'
 const liveTimeout = "15 seconds"
 
+const liveLabel = (result: LiveResult, probe: boolean) => {
+  const prefix = probe ? "tools: " : ""
+  const suffix = result.cached ? " (cached)" : ""
+  if (result.ok) return `${prefix}ok (${Math.round(result.elapsed)}ms)${suffix}`
+  return `${prefix}failed: ${result.message}${suffix}`
+}
+
 /** Formats the live report from plain data, mirroring `report`, so its shape is testable without the services. */
-export function liveReport(results: readonly LiveResult[]) {
+export function liveReport(results: readonly LiveResult[], probe = false) {
   const failed = results.filter((result) => !result.ok).length
   return [
     "## Live",
     "",
     ...(results.length === 0
       ? ["No usable models to call."]
-      : results.map((result) => `- ${result.model}: ${result.ok ? "ok" : `failed: ${result.message}`}`)),
+      : results.map((result) => `- ${result.model}: ${liveLabel(result, probe)}`)),
     "",
     `${results.length} live checks, ${failed} failed`,
   ].join("\n")
 }
 
 /** A failed or timed-out call is a result, never an error, so one bad model cannot stop the others. */
-const checkLive = (generate: TextGenerator, value: string): Effect.Effect<LiveResult> =>
+const checkLive = (generate: TextGenerator, value: string, probe?: "tools"): Effect.Effect<LiveResult> =>
   Effect.try({
     try: () => Model.Ref.parse(value),
     catch: () => `invalid model ref: ${value}`,
@@ -126,17 +144,27 @@ const checkLive = (generate: TextGenerator, value: string): Effect.Effect<LiveRe
     Effect.matchEffect({
       onFailure: (message) => Effect.succeed({ model: value, ok: false, message } as const),
       onSuccess: (model) =>
-        generate.text({ prompt: livePrompt, model }).pipe(
-          Effect.timeoutOption(liveTimeout),
-          Effect.match({
-            onFailure: (error) => ({ model: value, ok: false, message: error.message }) as const,
-            onSuccess: (result) =>
-              Option.match(result, {
-                onNone: () => ({ model: value, ok: false, message: `timed out after ${liveTimeout}` }) as const,
-                onSome: () => ({ model: value, ok: true }) as const,
-              }),
-          }),
-        ),
+        Effect.gen(function* () {
+          const started = yield* Clock.currentTimeMillis
+          const outcome = yield* generate.text({ prompt: probe === "tools" ? probePrompt : livePrompt, model }).pipe(
+            Effect.timeoutOption(liveTimeout),
+            Effect.match({
+              onFailure: (error) => ({ ok: false, message: error.message }) as const,
+              onSuccess: (result) =>
+                Option.match(result, {
+                  onNone: () => ({ ok: false, message: `timed out after ${liveTimeout}` }) as const,
+                  onSome: (text) =>
+                    probe === "tools" && text.trim() === ""
+                      ? ({ ok: false, message: "empty response" }) as const
+                      : ({ ok: true }) as const,
+                }),
+            }),
+          )
+          const elapsed = Math.round((yield* Clock.currentTimeMillis) - started)
+          return outcome.ok
+            ? ({ model: value, ok: true, elapsed } as const)
+            : ({ model: value, ok: false, message: outcome.message } as const)
+        }),
     }),
   )
 
@@ -148,13 +176,25 @@ export function liveChecks(
   generate: TextGenerator,
   references: readonly Reference[],
   catalog: Catalog,
+  options: LiveOptions = {},
 ): Effect.Effect<LiveResult[]> {
   const targets = [
     ...new Set(
       references.flatMap((reference) => (status(reference.value, catalog) === "ok" ? [reference.value] : [])),
     ),
   ]
-  return Effect.forEach(targets, (value) => checkLive(generate, value), { concurrency: 4 })
+  return Effect.forEach(
+    targets,
+    (value) => {
+      const cached = options.cache?.get(value)
+      if (cached !== undefined && Date.now() - cached.at < LIVE_CACHE_TTL)
+        return Effect.succeed({ ...cached.result, cached: true } as LiveResult)
+      return checkLive(generate, value, options.probe).pipe(
+        Effect.tap((result) => Effect.sync(() => options.cache?.set(value, { at: Date.now(), result }))),
+      )
+    },
+    { concurrency: 4 },
+  )
 }
 
 export const Plugin = define({
@@ -166,6 +206,7 @@ export const Plugin = define({
     const generate = yield* Generate.Service
     const models = yield* Model.Service
     const providers = yield* Provider.Service
+    const cache: LiveCache = new Map()
     yield* ctx.command.transform((editor) => {
       editor.add({
         name: "check",
@@ -183,14 +224,23 @@ export const Plugin = define({
             }
             const references = collect(entries)
             // `live` costs one request per model, so it is opt-in wherever the arguments place it.
-            const live = input.prompt.text
+            const tokens = input.prompt.text
+              .toLowerCase()
               .split(/\s+/)
-              .some((argument) => argument.toLowerCase() === "live")
-            const results = live ? yield* liveChecks(generate, references, catalog) : []
+              .filter((token) => token !== "")
+            const live = tokens.includes("live")
+            const probe =
+              tokens.includes("--probe") && tokens[tokens.indexOf("--probe") + 1] === "tools"
+                ? ("tools" as const)
+                : undefined
+            const results = live ? yield* liveChecks(generate, references, catalog, { probe, cache }) : []
             yield* ctx.session.synthetic({
               sessionID: input.sessionID,
               id: SessionMessage.ID.make(`msg_check_${input.sessionID}_${Date.now()}`),
-              text: [report(references, catalog), ...(live ? [liveReport(results)] : [])].join("\n\n"),
+              text: [
+                report(references, catalog),
+                ...(live ? [liveReport(results, probe === "tools")] : []),
+              ].join("\n\n"),
               description: "Check",
               resume: false,
             })

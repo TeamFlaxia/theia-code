@@ -252,7 +252,8 @@ describe("Agent", () => {
       const reviewer = yield* agent.get(Agent.ID.make("reviewer"))
       const designer = yield* agent.get(Agent.ID.make("designer"))
       const observer = yield* agent.get(Agent.ID.make("observer"))
-      if (!librarian || !architect || !reviewer || !designer || !observer)
+      const security = yield* agent.get(Agent.ID.make("security"))
+      if (!librarian || !architect || !reviewer || !designer || !observer || !security)
         throw new Error("expected the agent roster")
 
       expect(librarian.mode).toBe("subagent")
@@ -289,6 +290,21 @@ describe("Agent", () => {
       expect(Permission.evaluate("edit", "shot.png", observer.permissions).effect).toBe("deny")
       expect(Permission.evaluate("shell", "ls", observer.permissions).effect).toBe("deny")
       expect(Permission.evaluate("subagent", "*", observer.permissions).effect).toBe("deny")
+
+      // Security audits dependencies, permissions and secret leakage without touching the tree.
+      expect(String(security.name)).toBe("Security")
+      expect(security.mode).toBe("all")
+      expect(security.steps).toBe(20)
+      expect(security.system).toContain("MUST NOT create, modify, delete, move, or copy files")
+      expect(Permission.evaluate("read", "src/index.ts", security.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("grep", "secret", security.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("glob", "**/package.json", security.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("read", ".env", security.permissions).effect).toBe("ask")
+      expect(Permission.evaluate("read", ".env.local", security.permissions).effect).toBe("ask")
+      expect(Permission.evaluate("read", ".env.example", security.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("edit", "src/index.ts", security.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("shell", "cat .env", security.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("subagent", "*", security.permissions).effect).toBe("deny")
     }),
   )
 

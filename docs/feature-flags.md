@@ -74,6 +74,8 @@ environment list wins over `all`, as in `all,-media_blob`.
 | `spec_command`       | local/dev                | Add `/spec`, a short structured interview that writes `SPEC.md` with Goal, Non-goals, Requirements, Acceptance and Open questions.                                                                        |
 | `lsp_tool`           | local/dev                | Add the `lsp` tool, which starts the language server configured for a file's extension and returns its diagnostics.                                                                                        |
 | `ast_tool`           | local/dev                | Add the `ast` tool, which runs a structural ast-grep search when the ast-grep binary is installed.                                                                                                          |
+| `hash_anchors`       | local/dev                | Make `read` emit per-line hashes by default and let `edit`/`write`/`patch` verify them, so a stale edit is refused instead of applied.                                                                     |
+| `lsp_after_edit`     | local/dev                | Attach language-server diagnostics to `edit`/`write`/`patch` results, starting the server if needed. Warm servers are used either way; this flag allows a cold start.                                       |
 ## Shell read-only fast path
 
 With `shell_readonly` enabled, a shell command the portable scanner proves read-only

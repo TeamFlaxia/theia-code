@@ -27,7 +27,7 @@ const LocationInput = Schema.Struct({
   }),
   anchors: Schema.optionalKey(Schema.Boolean).annotate({
     description:
-      "Whether to prefix each text line with a short content anchor as <8 hex>| <content> instead of its line number. Pass an anchor to edit so a stale edit fails early. Defaults to false.",
+      "Whether to prefix each text line with a short content anchor as <8 hex>| <content> instead of its line number. Pass an anchor to edit so a stale edit fails early. Defaults to the hash_anchors flag, which is on in local and dev builds.",
   }),
 })
 export const Input = LocationInput
@@ -180,20 +180,24 @@ export const Plugin = {
                 )
               return { output: result.content, path: result.path }
             }).pipe(
-              Effect.flatMap((result) => {
-                const page = result.output.type === "text" ? result.output : undefined
-                // A script gets exact file text, so a line too large for a page fails its read instead.
-                if (page?.oversized && context.codemode)
-                  return Effect.fail(new ToolFailure({ message: tooLarge(page.oversized, page.next) }))
-                return Effect.succeed({
-                  output: toOutput(result.output),
-                  content: toModelContent(result.path, input.offset, result.output, input.anchors === true),
-                  metadata: {
-                    truncated:
-                      result.output.type !== "media" && (result.output.next !== undefined || !!page?.oversized),
-                  },
-                })
-              }),
+              Effect.flatMap((result) =>
+                Effect.gen(function* () {
+                  // An explicit `anchors` wins; otherwise the flag decides, so local and dev builds default to anchors.
+                  const anchors = input.anchors ?? (yield* flags.enabled("hash_anchors"))
+                  const page = result.output.type === "text" ? result.output : undefined
+                  // A script gets exact file text, so a line too large for a page fails its read instead.
+                  if (page?.oversized && context.codemode)
+                    return yield* new ToolFailure({ message: tooLarge(page.oversized, page.next) })
+                  return {
+                    output: toOutput(result.output),
+                    content: toModelContent(result.path, input.offset, result.output, anchors),
+                    metadata: {
+                      truncated:
+                        result.output.type !== "media" && (result.output.next !== undefined || !!page?.oversized),
+                    },
+                  }
+                }),
+              ),
               Effect.mapError((error) => {
                 if (error instanceof ToolFailure) return error
                 const message =

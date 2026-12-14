@@ -10,6 +10,11 @@ import { Config } from "../../config.js"
 import { Environment } from "../../environment/index.js"
 import { Flag } from "../../flag.js"
 import { Permission } from "../../permission.js"
+import type { Client } from "../lsp/client.js"
+import { flattenSymbols, flattenWorkspaceSymbols, hoverText, normalizeLocations, position } from "../lsp/convert.js"
+import { Pool } from "../lsp/pool.js"
+
+export { frame, parseFrames } from "../lsp/client.js"
 
 export const name = "lsp"
 
@@ -29,25 +34,54 @@ const DiagnosticSchema = Schema.Struct({
   source: Schema.optionalKey(Schema.String),
 })
 
+const modes = ["diagnostics", "definition", "references", "hover", "symbols", "workspace-symbols"] as const
+
 const Input = Schema.Struct({
-  path: Schema.String.annotate({ description: "File to report diagnostics for" }),
+  mode: Schema.optionalKey(Schema.Literals(modes)).annotate({
+    description:
+      'Navigation mode: "diagnostics" (default), "definition", "references", "hover", "symbols", or "workspace-symbols"',
+  }),
+  path: Schema.optionalKey(Schema.String).annotate({
+    description: "File to inspect. Required for every mode except workspace-symbols",
+  }),
   line: Schema.optionalKey(Schema.Number).annotate({
-    description: "Accepted for future navigation but ignored: diagnostics are returned for the whole file",
+    description: "1-based line. Required for definition, references, and hover",
   }),
   character: Schema.optionalKey(Schema.Number).annotate({
-    description: "Accepted for future navigation but ignored: diagnostics are returned for the whole file",
+    description: "1-based character. Required for definition, references, and hover",
   }),
+  query: Schema.optionalKey(Schema.String).annotate({
+    description: "Symbol query. Required for workspace-symbols",
+  }),
+})
+
+const LocationSchema = Schema.Struct({
+  path: Schema.String,
+  line: Schema.Number,
+  character: Schema.Number,
+})
+
+const SymbolSchema = Schema.Struct({
+  name: Schema.String,
+  kind: Schema.String,
+  line: Schema.Number,
+  container: Schema.optionalKey(Schema.String),
+  path: Schema.optionalKey(Schema.String),
 })
 
 const Output = Schema.Struct({
-  diagnostics: Schema.Array(DiagnosticSchema),
+  mode: Schema.String,
+  diagnostics: Schema.optionalKey(Schema.Array(DiagnosticSchema)),
+  locations: Schema.optionalKey(Schema.Array(LocationSchema)),
+  symbols: Schema.optionalKey(Schema.Array(SymbolSchema)),
+  hover: Schema.optionalKey(Schema.String),
 })
 
 const description = [
-  "Report diagnostics for a file from the language server configured for its extension.",
-  "It starts the configured server, speaks the minimal Language Server Protocol handshake over stdio, opens the file, and waits for the server's published diagnostics.",
-  "It returns an empty list when the server cannot start, exits early, or does not report within the timeout.",
-  "The line and character inputs are accepted for future navigation but ignored today.",
+  "Query the language server configured for a file's extension.",
+  'The default "diagnostics" mode starts the server, opens the file, and returns its published diagnostics.',
+  'The navigation modes are "definition", "references", "hover", "symbols", and "workspace-symbols".',
+  "Modes report an empty result with an explanation when the server cannot start, exits early, misses the timeout, or does not advertise the matching capability.",
   "Experimental: available only when the lsp_tool flag is enabled, and it may change without compatibility guarantees.",
 ].join(" ")
 
@@ -92,31 +126,15 @@ export function pickServer(
   return undefined
 }
 
-/** Encodes one JSON-RPC message with a `Content-Length` header. */
-export function frame(message: unknown): string {
-  const body = JSON.stringify(message)
-  return `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`
-}
-
-/** Splits a `Content-Length` framed buffer into complete messages and the partial remainder. */
-export function parseFrames(buffer: string): { messages: unknown[]; rest: string } {
-  const messages: unknown[] = []
-  let rest = buffer
-  for (;;) {
-    const headerEnd = rest.indexOf("\r\n\r\n")
-    if (headerEnd === -1) return { messages, rest }
-    const header = rest.slice(0, headerEnd)
-    const length = /Content-Length:\s*(\d+)/i.exec(header)
-    if (length === null) {
-      rest = rest.slice(headerEnd + 4)
-      continue
-    }
-    const bytes = Buffer.from(rest.slice(headerEnd + 4))
-    const size = Number(length[1])
-    if (bytes.byteLength < size) return { messages, rest }
-    messages.push(JSON.parse(bytes.subarray(0, size).toString()))
-    rest = bytes.subarray(size).toString()
-  }
+/** The first enabled server without an extension filter, falling back to the first enabled server. */
+function pickWorkspaceServer(
+  info: Schema.Schema.Type<typeof ConfigLSP.Info> | undefined,
+): ConfigLSP.Server | undefined {
+  if (info === undefined || typeof info === "boolean") return undefined
+  const servers = Object.values(info).filter(
+    (entry): entry is ConfigLSP.Server => "command" in entry && entry.disabled !== true,
+  )
+  return servers.find((entry) => entry.extensions === undefined) ?? servers[0]
 }
 
 /** One line per diagnostic: `<path>:<line>:<character> <severity> <message>`. */
@@ -125,9 +143,6 @@ export function format(diagnostics: readonly Diagnostic[], path: string): string
     .map((entry) => `${path}:${entry.line}:${entry.character} ${entry.severity} ${entry.message}`)
     .join("\n")
 }
-
-/** The stdin sink of a spawned subprocess when its stdio is piped. */
-type Stdin = Exclude<Bun.Subprocess["stdin"], number | undefined>
 
 const Notification = Schema.Struct({
   method: Schema.String,
@@ -159,20 +174,160 @@ const severity = (value: number | undefined): Diagnostic["severity"] => {
   }
 }
 
-export interface DiagnoseInput {
+export interface ServerInput {
   command: readonly string[]
   root: string
+  env?: Record<string, string>
+  initialization?: Record<string, unknown>
+  idleTimeoutMs?: number
+  requestTimeoutMs?: number
+}
+
+export interface DiagnoseInput extends ServerInput {
   path: string
   text: string
   languageId: string
-  env?: Record<string, string>
-  initialization?: Record<string, unknown>
   timeoutMs?: number
 }
 
+export interface NavigateInput extends DiagnoseInput {
+  line: number
+  character: number
+}
+
+export interface WorkspaceInput extends ServerInput {
+  query: string
+}
+
+export interface LocationEntry {
+  path: string
+  line: number
+  character: number
+}
+
+export interface LocationsResult {
+  locations: LocationEntry[]
+  text: string
+}
+
+export interface HoverResult {
+  text: string
+  contents: string
+}
+
+export interface SymbolResult {
+  name: string
+  kind: string
+  line: number
+  container?: string
+  path?: string
+}
+
+export interface SymbolsResult {
+  symbols: SymbolResult[]
+  text: string
+}
+
+const DIAGNOSTICS_TIMEOUT_MS = 3_000
+
+const documents = new WeakMap<Client, Map<string, number>>()
+
+/** The shared client for `input`, started on demand, or undefined when the server cannot start. */
+async function connect(input: ServerInput): Promise<Client | undefined> {
+  const result = await Pool.get(
+    {
+      command: input.command,
+      env: input.env,
+      initialization: input.initialization,
+      idleTimeoutMs: input.idleTimeoutMs,
+      requestTimeoutMs: input.requestTimeoutMs,
+    },
+    input.root,
+  )
+  return "failure" in result ? undefined : result.client
+}
+
+/** True when the initialize response advertised a capability as a boolean or an options object. */
+function supports(client: Client, capability: string): boolean {
+  const value = client.capabilities[capability]
+  return value !== undefined && value !== null && value !== false
+}
+
+/** Opens `path` on first use and sends `didChange` afterwards, so every mode shares one document version. */
+async function sync(client: Client, path: string, text: string, languageId: string, root: string): Promise<void> {
+  void root
+  const uri = pathToFileURL(path).href
+  const versions = documents.get(client) ?? new Map<string, number>()
+  documents.set(client, versions)
+  const version = versions.get(uri)
+  if (version === undefined) {
+    versions.set(uri, 1)
+    await client.notify("textDocument/didOpen", {
+      textDocument: { uri, languageId, version: 1, text },
+    })
+    return
+  }
+  versions.set(uri, version + 1)
+  await client.notify("textDocument/didChange", {
+    textDocument: { uri, version: version + 1 },
+    contentChanges: [{ text }],
+  })
+}
+
 /**
- * Runs one diagnostics round trip with the given server command. Resolves to the diagnostics the server publishes for
- * `path`, and to an empty list when the server cannot start, exits early, or misses the timeout. It never rejects.
+ * Runs one diagnostics round trip on an already-acquired client. Resolves to the diagnostics the server publishes
+ * for `path`, or to an empty list when it never publishes within the timeout.
+ */
+async function collect(
+  client: Client,
+  path: string,
+  text: string,
+  languageId: string,
+  root: string,
+  timeoutMs: number = DIAGNOSTICS_TIMEOUT_MS,
+): Promise<Diagnostic[]> {
+  const uri = pathToFileURL(path).href
+  const diagnostics: Diagnostic[] = []
+  let unsubscribe = () => {}
+  const received = new Promise<void>((resolve) => {
+    const remove = client.onNotification((notification) => {
+      const parsed = Schema.decodeUnknownOption(Notification)(notification)
+      if (Option.isNone(parsed)) return
+      if (parsed.value.method !== "textDocument/publishDiagnostics") return
+      if (parsed.value.params.uri !== uri) return
+      for (const entry of parsed.value.params.diagnostics) {
+        diagnostics.push({
+          line: entry.range.start.line,
+          character: entry.range.start.character,
+          severity: severity(entry.severity),
+          message: entry.message,
+          ...(entry.source === undefined ? {} : { source: entry.source }),
+        })
+      }
+      remove()
+      resolve()
+    })
+    unsubscribe = remove
+  })
+
+  await sync(client, path, text, languageId, root)
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([
+    received,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, timeoutMs)
+    }),
+  ])
+  clearTimeout(timer)
+  unsubscribe()
+  return diagnostics
+}
+
+/**
+ * Runs one diagnostics round trip through the pooled language server for `input.root` and `input.command`. Resolves to
+ * the diagnostics the server publishes for `path`, and to an empty list when the server cannot start, exits early, or
+ * misses the timeout. It never rejects.
  */
 export async function diagnose(input: DiagnoseInput): Promise<Diagnostic[]> {
   try {
@@ -183,115 +338,190 @@ export async function diagnose(input: DiagnoseInput): Promise<Diagnostic[]> {
 }
 
 async function run(input: DiagnoseInput): Promise<Diagnostic[]> {
-  const uri = pathToFileURL(input.path).href
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+  const client = await connect(input)
+  if (client === undefined) return []
+  return collect(client, input.path, input.text, input.languageId, input.root, input.timeoutMs)
+}
+
+async function locations(
+  input: NavigateInput,
+  options: {
+    method: string
+    capability: string
+    label: string
+    limit: number
+    extra?: Record<string, unknown>
+  },
+): Promise<LocationsResult> {
+  const client = await connect(input)
+  if (client === undefined) return { locations: [], text: `Unable to start the language server for ${options.label}.` }
+  if (!supports(client, options.capability))
+    return { locations: [], text: `The language server does not support ${options.label}.` }
+
+  await sync(client, input.path, input.text, input.languageId, input.root)
+  const result = await client.request(options.method, {
+    textDocument: { uri: pathToFileURL(input.path).href },
+    position: position(input.line, input.character),
+    ...options.extra,
+  })
+  if (result === undefined)
+    return { locations: [], text: `The language server did not respond to ${options.label}.` }
+
+  const located = normalizeLocations(result, options.limit)
+  return {
+    locations: located.map((entry) => ({
+      path: entry.path,
+      line: entry.range.start.line + 1,
+      character: entry.range.start.character + 1,
+    })),
+    text:
+      located
+        .map((entry) => `${entry.path}:${entry.range.start.line + 1}:${entry.range.start.character + 1}`)
+        .join("\n") || "No locations.",
+  }
+}
+
+/** Resolves definitions for the 1-based `line`/`character`, at most 20 locations. */
+export function definition(input: NavigateInput): Promise<LocationsResult> {
+  return locations(input, {
+    method: "textDocument/definition",
+    capability: "definitionProvider",
+    label: "go-to-definition",
+    limit: 20,
+  })
+}
+
+/** Resolves references for the 1-based `line`/`character`, at most 50 locations, including the declaration. */
+export function references(input: NavigateInput): Promise<LocationsResult> {
+  return locations(input, {
+    method: "textDocument/references",
+    capability: "referencesProvider",
+    label: "references",
+    limit: 50,
+    extra: { context: { includeDeclaration: true } },
+  })
+}
+
+/** Renders the hover contents for the 1-based `line`/`character` as plain text. */
+export async function hover(input: NavigateInput): Promise<HoverResult> {
+  const client = await connect(input)
+  if (client === undefined) return { text: "Unable to start the language server for hover.", contents: "" }
+  if (!supports(client, "hoverProvider")) return { text: "The language server does not support hover.", contents: "" }
+
+  await sync(client, input.path, input.text, input.languageId, input.root)
+  const result = await client.request("textDocument/hover", {
+    textDocument: { uri: pathToFileURL(input.path).href },
+    position: position(input.line, input.character),
+  })
+  if (result === undefined) return { text: "The language server did not respond to hover.", contents: "" }
+
+  const contents = hoverText(
+    typeof result === "object" && result !== null && "contents" in result
+      ? (result as { contents: unknown }).contents
+      : undefined,
   )
-  const child = Bun.spawn([...input.command], {
-    cwd: input.root,
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-    env: { ...env, ...input.env },
+  return contents.trim().length === 0
+    ? { text: "No hover.", contents: "" }
+    : { text: contents, contents }
+}
+
+/** Flattens document symbols, descending into nested children, at most 200 entries. */
+export async function symbols(input: DiagnoseInput): Promise<SymbolsResult> {
+  const client = await connect(input)
+  if (client === undefined)
+    return { symbols: [], text: "Unable to start the language server for document symbols." }
+  if (!supports(client, "documentSymbolProvider"))
+    return { symbols: [], text: "The language server does not support document symbols." }
+
+  await sync(client, input.path, input.text, input.languageId, input.root)
+  const result = await client.request("textDocument/documentSymbol", {
+    textDocument: { uri: pathToFileURL(input.path).href },
   })
-  const stdin = child.stdin
-  const stdout = child.stdout
-  try {
-    if (typeof stdin === "number" || stdin === undefined || typeof stdout === "number" || stdout === undefined) {
-      child.kill()
-      return []
-    }
-    return await exchange(stdin, stdout, input, uri)
-  } finally {
-    terminate(child, typeof stdin === "number" ? undefined : stdin)
+  if (result === undefined)
+    return { symbols: [], text: "The language server did not respond to document symbols." }
+
+  const flattened = flattenSymbols(result).slice(0, 200)
+  return {
+    symbols: flattened,
+    text:
+      flattened
+        .map(
+          (entry) =>
+            `${input.path}:${entry.line} ${entry.kind} ${entry.container === undefined ? "" : entry.container + "."}${entry.name}`,
+        )
+        .join("\n") || "No symbols.",
   }
 }
 
-async function exchange(
-  stdin: Stdin,
-  stdout: ReadableStream<Uint8Array>,
-  input: DiagnoseInput,
-  uri: string,
-): Promise<Diagnostic[]> {
-  const diagnostics: Diagnostic[] = []
-  const send = (message: unknown) => {
-    stdin.write(frame(message))
-  }
-  send({
-    jsonrpc: "2.0",
-    id: 1,
-    method: "initialize",
-    params: {
-      processId: process.pid,
-      rootUri: pathToFileURL(input.root).href,
-      capabilities: {},
-      ...input.initialization,
-    },
-  })
-  send({ jsonrpc: "2.0", method: "initialized", params: {} })
-  send({
-    jsonrpc: "2.0",
-    method: "textDocument/didOpen",
-    params: { textDocument: { uri, languageId: input.languageId, version: 1, text: input.text } },
-  })
-  void stdin.flush()
+/** Queries workspace symbols for `input.query`, at most 50 entries. */
+export async function workspaceSymbols(input: WorkspaceInput): Promise<SymbolsResult> {
+  const client = await connect(input)
+  if (client === undefined)
+    return { symbols: [], text: "Unable to start the language server for workspace symbols." }
+  if (!supports(client, "workspaceSymbolProvider"))
+    return { symbols: [], text: "The language server does not support workspace symbols." }
 
-  let timer: ReturnType<typeof setTimeout> | undefined
-  await Promise.race([
-    collect(stdout, uri, diagnostics).catch(() => undefined),
-    new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, input.timeoutMs ?? 5_000)
-    }),
-  ])
-  clearTimeout(timer)
-  return diagnostics
-}
+  const result = await client.request("workspace/symbol", { query: input.query })
+  if (result === undefined)
+    return { symbols: [], text: "The language server did not respond to workspace symbols." }
 
-const collect = async (stdout: ReadableStream<Uint8Array>, uri: string, diagnostics: Diagnostic[]) => {
-  const decoder = new TextDecoder()
-  const reader = stdout.getReader()
-  let buffer = ""
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) return
-    buffer += decoder.decode(value, { stream: true })
-    let parsed: { messages: unknown[]; rest: string }
-    try {
-      parsed = parseFrames(buffer)
-    } catch {
-      continue
-    }
-    buffer = parsed.rest
-    for (const message of parsed.messages) {
-      const notification = Schema.decodeUnknownOption(Notification)(message)
-      if (Option.isNone(notification)) continue
-      if (notification.value.method !== "textDocument/publishDiagnostics") continue
-      if (notification.value.params.uri !== uri) continue
-      for (const entry of notification.value.params.diagnostics) {
-        diagnostics.push({
-          line: entry.range.start.line,
-          character: entry.range.start.character,
-          severity: severity(entry.severity),
-          message: entry.message,
-          ...(entry.source === undefined ? {} : { source: entry.source }),
-        })
-      }
-    }
+  const symbols = flattenWorkspaceSymbols(result).slice(0, 50)
+  return {
+    symbols,
+    text: symbols.map((entry) => `${entry.path}:${entry.line} ${entry.kind} ${entry.name}`).join("\n") || "No symbols.",
   }
 }
 
-const terminate = (child: Bun.Subprocess, stdin: Stdin | undefined) => {
-  if (stdin !== undefined)
-    try {
-      stdin.write(frame({ jsonrpc: "2.0", id: 2, method: "shutdown" }))
-      stdin.write(frame({ jsonrpc: "2.0", method: "exit" }))
-      void stdin.flush()
-    } catch {
-      // The server already closed its stdin or exited; nothing left to ask it politely.
+const readText = (path: string): Effect.Effect<string> =>
+  Effect.promise(() => Bun.file(path).text()).pipe(Effect.orElseSucceed(() => ""))
+
+/**
+ * Diagnostics for `path` for use by other tools. With `allowCold: false` it returns an empty list unless a client for
+ * the path's server and root is already warm in the pool; otherwise it behaves like `diagnose`.
+ */
+export function diagnosticsFor(path: string, options?: { allowCold?: boolean }): Effect.Effect<Diagnostic[]> {
+  return Effect.gen(function* () {
+    const config = yield* Effect.serviceOption(Config.Service)
+    if (Option.isNone(config)) return []
+    const server = pickServer(Config.latest(yield* config.value.entries(), "lsp"), path)
+    const language = languageId(path)
+    if (server === undefined || language === undefined) return []
+
+    const absolute = isAbsolute(path) ? path : join(process.cwd(), path)
+    const root = dirname(absolute)
+    const serverConfig = {
+      command: server.command,
+      env: server.env,
+      initialization: server.initialization,
+      idleTimeoutMs: server.idleTimeoutMs,
+      requestTimeoutMs: server.requestTimeoutMs,
     }
-  const timer = setTimeout(() => child.kill(), 1_000)
-  timer.unref()
-  void child.exited.catch(() => undefined)
+
+    if (options?.allowCold === false) {
+      const client = Pool.peek(serverConfig, root)
+      if (client === undefined) return []
+      const text = yield* readText(absolute)
+      return yield* Effect.promise(() => collect(client, absolute, text, language, root))
+    }
+
+    const text = yield* readText(absolute)
+    return yield* Effect.promise(() =>
+      diagnose({ ...serverConfig, root, path: absolute, text, languageId: language }),
+    )
+  })
+}
+
+const textResult = (mode: string, text: string) => ({
+  output: { mode },
+  content: [{ type: "text" as const, text }],
+  metadata: { count: 0 },
+})
+
+const noServerMessage = (input: string, path: string) => {
+  const extension = extname(path)
+  return extension
+    ? `No language server is configured for ${extension} files.`
+    : `No language server is configured for ${input}.`
 }
 
 export const Plugin = {
@@ -312,25 +542,40 @@ export const Plugin = {
           output: Output,
           execute: (input, context) =>
             Effect.gen(function* () {
+              const mode = input.mode ?? "diagnostics"
               const directory = (yield* workingDirectory).absolute
-              const path = isAbsolute(input.path) ? input.path : join(directory, input.path)
-              const language = languageId(path)
-              const server = pickServer(Config.latest(yield* config.entries(), "lsp"), path)
-              if (server === undefined || language === undefined) {
-                const extension = extname(path)
+              const info = Config.latest(yield* config.entries(), "lsp")
+
+              if (mode === "workspace-symbols") {
+                const query = input.query
+                if (query === undefined) return textResult(mode, "The workspace-symbols mode requires a query.")
+                const server = pickWorkspaceServer(info)
+                if (server === undefined) return textResult(mode, "No enabled language server is configured.")
+                const result = yield* Effect.promise(() =>
+                  workspaceSymbols({
+                    command: server.command,
+                    root: directory,
+                    query,
+                    env: server.env,
+                    initialization: server.initialization,
+                    idleTimeoutMs: server.idleTimeoutMs,
+                    requestTimeoutMs: server.requestTimeoutMs,
+                  }),
+                )
                 return {
-                  output: { diagnostics: [] },
-                  content: [
-                    {
-                      type: "text" as const,
-                      text: extension
-                        ? `No language server is configured for ${extension} files.`
-                        : `No language server is configured for ${input.path}.`,
-                    },
-                  ],
-                  metadata: { count: 0 },
+                  output: { mode, symbols: result.symbols },
+                  content: [{ type: "text" as const, text: result.text }],
+                  metadata: { count: result.symbols.length },
                 }
               }
+
+              if (input.path === undefined) return textResult(mode, `The ${mode} mode requires a path.`)
+              const path = isAbsolute(input.path) ? input.path : join(directory, input.path)
+              const language = languageId(path)
+              const server = pickServer(info, path)
+              if (server === undefined || language === undefined)
+                return textResult(mode, noServerMessage(input.path, path))
+
               yield* permission
                 .assert({
                   action: "read",
@@ -339,29 +584,66 @@ export const Plugin = {
                   ...Permission.invocation(context),
                 })
                 .pipe(Effect.mapError((error) => new ToolFailure({ message: `Unable to read ${input.path}`, error })))
+
               const text = yield* Effect.tryPromise(() => Bun.file(path).text()).pipe(
                 Effect.mapError(() => new ToolFailure({ message: `File not found: ${input.path}` })),
               )
-              const diagnostics = yield* Effect.promise(() =>
-                diagnose({
-                  command: server.command,
-                  root: dirname(path),
-                  path,
-                  text,
-                  languageId: language,
-                  env: server.env,
-                  initialization: server.initialization,
-                }),
+              const common = {
+                command: server.command,
+                root: dirname(path),
+                path,
+                text,
+                languageId: language,
+                env: server.env,
+                initialization: server.initialization,
+                idleTimeoutMs: server.idleTimeoutMs,
+                requestTimeoutMs: server.requestTimeoutMs,
+              }
+
+              if (mode === "diagnostics") {
+                const diagnostics = yield* Effect.promise(() => diagnose(common))
+                return {
+                  output: { mode, diagnostics },
+                  content: [
+                    {
+                      type: "text" as const,
+                      text: format(diagnostics, path) || `No diagnostics in ${input.path}.`,
+                    },
+                  ],
+                  metadata: { count: diagnostics.length },
+                }
+              }
+
+              if (mode === "symbols") {
+                const result = yield* Effect.promise(() => symbols(common))
+                return {
+                  output: { mode, symbols: result.symbols },
+                  content: [{ type: "text" as const, text: result.text }],
+                  metadata: { count: result.symbols.length },
+                }
+              }
+
+              if (input.line === undefined || input.character === undefined)
+                return textResult(mode, `The ${mode} mode requires line and character.`)
+
+              const navigate = { ...common, line: input.line, character: input.character }
+
+              if (mode === "hover") {
+                const result = yield* Effect.promise(() => hover(navigate))
+                return {
+                  output: { mode, hover: result.contents },
+                  content: [{ type: "text" as const, text: result.text }],
+                  metadata: { count: result.contents.length === 0 ? 0 : 1 },
+                }
+              }
+
+              const result = yield* Effect.promise(() =>
+                mode === "definition" ? definition(navigate) : references(navigate),
               )
               return {
-                output: { diagnostics },
-                content: [
-                  {
-                    type: "text" as const,
-                    text: format(diagnostics, path) || `No diagnostics in ${input.path}.`,
-                  },
-                ],
-                metadata: { count: diagnostics.length },
+                output: { mode, locations: result.locations },
+                content: [{ type: "text" as const, text: result.text }],
+                metadata: { count: result.locations.length },
               }
             }),
         }),
