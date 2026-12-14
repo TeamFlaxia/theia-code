@@ -427,7 +427,12 @@ export type CheckpointID = string
 export type SessionRewindScope = "files" | "conversation" | "both"
 
 export type ConfigPresets = {
-  [x: string]: { [x: string]: string | { providerID: string; model: string; variant?: string } }
+  [x: string]: {
+    [x: string]: {
+      model?: string | { providerID: string; model: string; variant?: string }
+      tier?: "small" | "medium" | "strong"
+    }
+  }
 }
 
 export type McpProtocol = "legacy" | "auto" | "2026-07-28"
@@ -2724,6 +2729,7 @@ export type ConfigEntry =
             steps?: number
             disabled?: boolean
             permissions?: PermissionRuleset
+            tier?: "small" | "medium" | "strong"
             skills?: Array<string>
             mcps?: Array<string>
           }
@@ -2908,10 +2914,12 @@ export type ConfigEntry =
           session_rewind?: boolean
           agent_roster?: boolean
           verify_command?: boolean
+          health_check?: boolean
           council?: boolean
           presets?: boolean
           orchestration_keyword?: boolean
           model_fallback?: boolean
+          setup_command?: boolean
           video_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
           part_rows?: boolean
           image_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }
@@ -3052,6 +3060,7 @@ export type AgentInfo = {
   permissions: PermissionRuleset
   skills?: Array<string>
   mcps?: Array<string>
+  tier?: "small" | "medium" | "strong"
 }
 
 export type SessionsResponse = {
@@ -5500,6 +5509,70 @@ export type ExperimentalConfigUpdateInput = {
         }
         readonly fanout?: { readonly max_children?: number; readonly max_tree_tokens?: number }
       }
+    | null
+    | null
+    | undefined
+  readonly agents?:
+    | {
+        readonly [x: string]: {
+          readonly model?:
+            | string
+            | { readonly providerID: string; readonly model: string; readonly variant?: string | null }
+            | null
+          readonly request?: {
+            readonly headers?: { readonly [x: string]: string }
+            readonly body?: { readonly [x: string]: JsonValue }
+          }
+          readonly system?: string
+          readonly description?: string
+          readonly mode?: "subagent" | "primary" | "all"
+          readonly hidden?: boolean
+          readonly color?: string
+          readonly steps?: number
+          readonly disabled?: boolean
+          readonly permissions?: ReadonlyArray<{
+            readonly action: string
+            readonly resource: string
+            readonly effect: "allow" | "deny" | "ask"
+          }>
+          readonly tier?: "small" | "medium" | "strong"
+          readonly skills?: ReadonlyArray<string>
+          readonly mcps?: ReadonlyArray<string>
+        }
+      }
+    | null
+    | null
+    | undefined
+  readonly presets?:
+    | {
+        readonly [x: string]: {
+          readonly [x: string]: {
+            readonly model?:
+              | string
+              | { readonly providerID: string; readonly model: string; readonly variant?: string | null }
+              | null
+            readonly tier?: "small" | "medium" | "strong" | null
+          }
+        }
+      }
+    | null
+    | null
+    | undefined
+  readonly council?:
+    | {
+        readonly models?: ReadonlyArray<
+          string | { readonly providerID: string; readonly model: string; readonly variant?: string | null }
+        > | null
+        readonly synthesizer?:
+          | string
+          | { readonly providerID: string; readonly model: string; readonly variant?: string | null }
+          | null
+      }
+    | null
+    | null
+    | undefined
+  readonly fallback?:
+    | ReadonlyArray<string | { readonly providerID: string; readonly model: string; readonly variant?: string | null }>
     | null
     | null
     | undefined

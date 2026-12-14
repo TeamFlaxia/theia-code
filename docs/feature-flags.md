@@ -69,7 +69,8 @@ environment list wins over `all`, as in `all,-media_blob`.
 | `council`            | local/dev                | Add the `council` tool and the `/council` command, which ask several models the same question in parallel and return each answer. Explicit only; they never run on their own. `/council` uses `council.models` as its model set and reconciles the answers when `council.synthesizer` is set. See [agent-orchestration.md](agent-orchestration.md). |
 | `orchestration_keyword` | local/dev             | Recognize `ultrawork` or `ulw` as the first token of a prompt and prepend a plan-delegate-verify directive for that turn.                                                                                      |
 | `model_fallback`     | local/dev                | Switch to the next model in the configured `fallback` chain when a request keeps failing, then retry.                                                                                                          |
-| `setup_command`      | local/dev                | Add `/setup`, which previews a starter agent, preset, fallback and council configuration from the models this installation can use, and can write it with `/setup apply`.                                      |
+| `setup_command`      | local/dev                | Add `/setup`, which previews a starter agent, preset, fallback and council configuration from the models this installation can use, and can write it with `/setup apply` (`--pinned` writes concrete ids).       |
+| `health_check`       | local/dev                | Add `/check`, which resolves every configured model reference (agents, presets, council, fallback) against the available models and reports missing models and disabled providers.                           |
 ## Shell read-only fast path
 
 With `shell_readonly` enabled, a shell command the portable scanner proves read-only

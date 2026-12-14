@@ -3289,6 +3289,68 @@ export type ExperimentalConfigUpdateInput = {
       }
     | null
     | undefined
+  readonly agents?:
+    | {
+        readonly [x: string]: {
+          readonly model?:
+            | string
+            | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined }
+            | undefined
+          readonly request?:
+            | {
+                readonly headers?: { readonly [x: string]: string } | undefined
+                readonly body?: { readonly [x: string]: Schema.Json } | undefined
+              }
+            | undefined
+          readonly system?: string | undefined
+          readonly description?: string | undefined
+          readonly mode?: "subagent" | "primary" | "all" | undefined
+          readonly hidden?: boolean | undefined
+          readonly color?: string | undefined
+          readonly steps?: number | undefined
+          readonly disabled?: boolean | undefined
+          readonly permissions?: Permission.Ruleset | undefined
+          readonly tier?: "small" | "medium" | "strong" | undefined
+          readonly skills?: ReadonlyArray<string> | undefined
+          readonly mcps?: ReadonlyArray<string> | undefined
+        }
+      }
+    | null
+    | undefined
+  readonly presets?:
+    | {
+        readonly [x: string]: {
+          readonly [x: string]: {
+            readonly model?:
+              | string
+              | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined }
+              | undefined
+            readonly tier?: "small" | "medium" | "strong" | undefined
+          }
+        }
+      }
+    | null
+    | undefined
+  readonly council?:
+    | {
+        readonly models?:
+          | ReadonlyArray<
+              string | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined }
+            >
+          | undefined
+        readonly synthesizer?:
+          | string
+          | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined }
+          | undefined
+      }
+    | null
+    | undefined
+  readonly fallback?:
+    | ReadonlyArray<
+        string | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined }
+      >
+    | null
+    | undefined
 }
 export type ExperimentalConfigUpdateOutput = void
 export type ExperimentalConfigUpdateOperation<E = never> = (

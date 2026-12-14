@@ -2371,7 +2371,15 @@ const EndpointExperimentalConfigUpdate = (raw: RawClient["server.config"]) => (i
   preserveEffect<ExperimentalConfigUpdateOutput>()(
     raw["config.update"]({
       query: { location: input?.["location"], scope: input?.["scope"] },
-      payload: { shell: input?.["shell"], experimental: input?.["experimental"], budget: input?.["budget"] },
+      payload: {
+        shell: input?.["shell"],
+        experimental: input?.["experimental"],
+        budget: input?.["budget"],
+        agents: input?.["agents"],
+        presets: input?.["presets"],
+        council: input?.["council"],
+        fallback: input?.["fallback"],
+      },
     }).pipe(Effect.mapError(mapClientError)),
   )
 

@@ -115,14 +115,14 @@ import { CouncilCommandPlugin } from "./council-command.js"
 import { CouncilTool } from "../tool/plugin/council.js"
 import { DelegationPlugin } from "./delegation.js"
 import { FallbackPlugin } from "./fallback.js"
-import { PresetsPlugin } from "./presets.js"
+import { RolesPlugin } from "./roles.js"
 import { SetupPlugin } from "./setup.js"
-import { TieredPlugin } from "./tiered.js"
 import { IdentityPlugin } from "./identity.js"
 import { ForkNoticePlugin } from "./fork-notice.js"
 import { HomeMemoryPlugin } from "./home-memory.js"
 import { PlanPlugin } from "./plan.js"
 import { GoalPlugin } from "./goal.js"
+import { HealthPlugin } from "./health.js"
 import { TaskLinkPlugin } from "./tasklinks.js"
 import { ModelsDevPlugin } from "./models-dev.js"
 import { McpCodeModeDefaultsPlugin } from "./mcp-codemode-defaults.js"
@@ -231,6 +231,7 @@ const pre = [
   CommandPlugin.Plugin,
   CouncilCommandPlugin.Plugin,
   SetupPlugin.Plugin,
+  HealthPlugin.Plugin,
   GoalPlugin.Plugin,
   TaskLinkPlugin.Plugin,
   SkillPlugin.Plugin,
@@ -245,8 +246,7 @@ const pre = [
   DelegationPlugin.Plugin,
   FallbackPlugin.Plugin,
   // Tiered runs before presets so an explicit preset for explore/librarian/observer wins over the small-model default.
-  TieredPlugin.Plugin,
-  PresetsPlugin.Plugin,
+  RolesPlugin.Plugin,
   OrchestrationPlugin.Plugin,
   VerifyPlugin.Plugin,
   EditTool.Plugin,

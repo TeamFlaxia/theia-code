@@ -8,19 +8,29 @@ const models = [
   { providerID: "anthropic", id: "other", name: "Other", cost: 5 },
 ]
 
+const refOf = (entry: string | { providerID: string; model: string; variant?: string }) =>
+  typeof entry === "string"
+    ? entry
+    : `${entry.providerID}/${entry.model}${entry.variant === undefined ? "" : `#${entry.variant}`}`
+
 describe("SetupPlugin.plan", () => {
   test("picks the cheapest available model for read-heavy roles", () => {
     const plan = SetupPlugin.plan(models, "openai")
     expect(plan.small?.id).toBe("small")
-    for (const role of ["explore", "librarian", "observer"])
-      expect(plan.agents[role]).toEqual({ model: { providerID: "openai", model: "small" } })
+    for (const role of ["explore", "librarian", "observer"]) expect(plan.agents[role]).toEqual({ tier: "small" })
   })
 
   test("picks the priciest same-provider model for the strong roles", () => {
     const plan = SetupPlugin.plan(models, "openai")
     expect(plan.strong?.id).toBe("big")
     for (const role of ["build", "plan", "reviewer", "architect", "designer"])
-      expect(plan.agents[role]).toEqual({ model: { providerID: "openai", model: "big" } })
+      expect(plan.agents[role]).toEqual({ tier: "strong" })
+  })
+
+  test("pins concrete ids when asked", () => {
+    const plan = SetupPlugin.plan(models, "openai", true)
+    expect(plan.agents.explore).toEqual({ model: { providerID: "openai", model: "small" } })
+    expect(plan.agents.reviewer).toEqual({ model: { providerID: "openai", model: "big" } })
   })
 
   test("prefers the session provider and falls back to all models", () => {
@@ -46,29 +56,33 @@ describe("SetupPlugin.plan", () => {
 describe("SetupPlugin.starterConfig", () => {
   test("produces a patch that decodes as Config.Patch", () => {
     const patch = SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai"))
-    expect(patch.agents?.explore?.model && `${patch.agents.explore.model.providerID}/${patch.agents.explore.model.model}`).toBe(
-      "openai/small",
-    )
-    expect(patch.presets?.cheap?.explore && `${patch.presets.cheap.explore.providerID}/${patch.presets.cheap.explore.model}`).toBe(
-      "openai/small",
-    )
-    expect(patch.council?.models?.map((entry) => `${entry.providerID}/${entry.model}`)).toEqual([
-      "openai/big",
-      "openai/small",
-    ])
-    expect(patch.fallback?.map((entry) => `${entry.providerID}/${entry.model}`)).toEqual([
-      "openai/big",
-      "openai/mid",
-    ])
+    expect(patch.agents?.explore?.tier).toBe("small")
+    expect(patch.agents?.reviewer?.tier).toBe("strong")
+    expect(patch.presets?.cheap?.explore).toEqual({ tier: "small" })
+    expect(patch.presets?.strong?.reviewer).toEqual({ tier: "strong" })
+    expect(patch.council?.models?.map(refOf)).toEqual(["openai/big", "openai/small"])
+    expect(patch.fallback?.map(refOf)).toEqual(["openai/big", "openai/mid"])
+  })
+
+  test("decodes pinned ids into model choices", () => {
+    const patch = SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai", true))
+    expect(patch.agents?.explore?.model && refOf(patch.agents.explore.model)).toBe("openai/small")
+    expect(patch.presets?.cheap?.explore?.model && refOf(patch.presets.cheap.explore.model)).toBe("openai/small")
   })
 })
 
 describe("SetupPlugin.render", () => {
-  test("previews without applying and points at the apply command", () => {
+  test("previews tiers and points at the apply command", () => {
     const text = SetupPlugin.render(SetupPlugin.plan(models, "openai"), models, undefined)
     expect(text).toContain("Preview only")
+    expect(text).toContain("@small")
+    expect(text).toContain("@strong")
+  })
+
+  test("explains a pinned configuration", () => {
+    const text = SetupPlugin.render(SetupPlugin.plan(models, "openai", true), models, undefined)
+    expect(text).toContain("Pinned")
     expect(text).toContain("openai/small")
-    expect(text).toContain("openai/big")
   })
 
   test("says which document an applied run wrote", () => {

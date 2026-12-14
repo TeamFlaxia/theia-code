@@ -61,6 +61,8 @@ export const registry = {
     "Add the librarian, architect, and reviewer built-in agents and tell the primary agent when to delegate to each. Off by default in releases.",
   verify_command:
     "Add the /verify command, which runs the affected tests and the nearest package typecheck together and reports both without creating a checkpoint. Off by default in releases.",
+  health_check:
+    "Add the /check command, which resolves every configured model reference against the available models and reports what would fail. Off by default in releases.",
   council:
     "Add the council tool, which asks several models the same question in parallel and returns each answer for the caller to compare. Explicit only: it runs once per call and never on its own. Off by default in releases.",
   presets:
@@ -96,6 +98,7 @@ export const forkOnly: ReadonlySet<Key> = new Set([
   "session_rewind",
   "agent_roster",
   "verify_command",
+  "health_check",
   "council",
   "presets",
   "orchestration_keyword",

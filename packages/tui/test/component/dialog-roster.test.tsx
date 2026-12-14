@@ -71,6 +71,59 @@ test("leaves an inheriting agent unchanged", async () => {
   expect(frame.includes("unavailable")).toBe(false)
 })
 
+test("marks a fallback entry that is unavailable but not one that is available", async () => {
+  await using setup = await renderLocal({
+    models: [model("first")],
+    fetch: (url) => {
+      if (url.pathname === "/api/config")
+        return json([{ type: "document", info: { fallback: ["provider/first", "provider/x"] } }])
+    },
+  })
+
+  setup.dialog.replace(() => <DialogRoster />)
+  const frame = await frameContaining(setup, "provider/x · unavailable")
+  expect(frame.includes("provider/x · unavailable")).toBe(true)
+  expect(frame.includes("provider/first · unavailable")).toBe(false)
+})
+
+test("marks a council model that is unavailable", async () => {
+  await using setup = await renderLocal({
+    models: [model("first")],
+    fetch: (url) => {
+      if (url.pathname === "/api/experimental/flag/list")
+        return json({
+          location: { directory },
+          data: { channel: "dev", flags: { council: { enabled: true, source: "default" } } },
+        })
+      if (url.pathname === "/api/config")
+        return json([{ type: "document", info: { council: { models: ["provider/x"] } } }])
+    },
+  })
+
+  setup.dialog.replace(() => <DialogRoster />)
+  const frame = await frameContaining(setup, "provider/x · unavailable")
+  expect(frame.includes("council") && frame.includes("provider/x · unavailable")).toBe(true)
+})
+
+test("marks a council synthesizer that is unavailable", async () => {
+  await using setup = await renderLocal({
+    models: [model("first")],
+    fetch: (url) => {
+      if (url.pathname === "/api/experimental/flag/list")
+        return json({
+          location: { directory },
+          data: { channel: "dev", flags: { council: { enabled: true, source: "default" } } },
+        })
+      if (url.pathname === "/api/config")
+        return json([{ type: "document", info: { council: { synthesizer: "provider/x" } } }])
+    },
+  })
+
+  setup.dialog.replace(() => <DialogRoster />)
+  const frame = await frameContaining(setup, "provider/x · unavailable")
+  expect(frame.includes("provider/x · unavailable")).toBe(true)
+})
+
 async function frameContaining(setup: Awaited<ReturnType<typeof renderLocal>>, text: string) {
   let frame = ""
   await setup.waitForFrame((rendered) => {

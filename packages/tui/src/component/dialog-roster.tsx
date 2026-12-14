@@ -21,6 +21,7 @@ export function DialogRoster() {
   const { t } = useI18n()
 
   const [council, setCouncil] = createSignal<boolean>()
+  const [councilModels, setCouncilModels] = createSignal<string[]>()
   const [fallback, setFallback] = createSignal<string[]>()
 
   onMount(() => {
@@ -31,11 +32,15 @@ export function DialogRoster() {
     void client.api.config
       .get({ location: { directory: location.current?.directory ?? data.location.default().directory } })
       .then((entries) => {
-        const chain = entries
-          .flatMap((entry) => (entry.type === "document" ? [entry.info.fallback] : []))
-          .filter((value): value is NonNullable<typeof value> => value !== undefined)
-          .at(-1)
+        const documents = entries.flatMap((entry) => (entry.type === "document" ? [entry.info] : []))
+        const chain = documents.flatMap((info) => (info.fallback === undefined ? [] : [info.fallback])).at(-1)
         setFallback(chain?.map(modelRef))
+        // The council's models and synthesizer are config references too, so the roster checks them like agent models.
+        const council = documents.flatMap((info) => (info.council === undefined ? [] : [info.council])).at(-1)
+        setCouncilModels([
+          ...(council?.models ?? []).map(modelRef),
+          ...(council?.synthesizer === undefined ? [] : [modelRef(council.synthesizer)]),
+        ])
       })
       .catch(() => setFallback(undefined))
   })
@@ -47,6 +52,9 @@ export function DialogRoster() {
       ),
   )
 
+  const withAvailability = (ref: string) =>
+    available().has(ref.replace(/#.*$/u, "")) ? ref : `${ref} · ${t("unavailable")}`
+
   const options = createMemo(() =>
     pipe(
       data.location.agent.list(location.ref) ?? [],
@@ -54,7 +62,9 @@ export function DialogRoster() {
       map((agent) => {
         const model = agent.model
           ? `${agent.model.providerID}/${agent.model.id}${agent.model.variant ? "#" + agent.model.variant : ""}`
-          : t("inherits session model")
+          : agent.tier
+            ? `@${agent.tier}`
+            : t("inherits session model")
         const unavailable = agent.model && !available().has(`${agent.model.providerID}/${agent.model.id}`)
         const steps = agent.steps ? ` · ${t("{{count}} steps", { count: agent.steps })}` : ""
         return {
@@ -79,11 +89,12 @@ export function DialogRoster() {
           <Show when={council() !== undefined}>
             <text fg={theme.text.muted}>
               {t("council")}: {council() ? t("on") : t("off")}
+              {councilModels()?.length ? ` · ${councilModels()!.map(withAvailability).join(", ")}` : ""}
             </text>
           </Show>
           <Show when={fallback() !== undefined}>
             <text fg={theme.text.muted}>
-              {t("fallback")}: {fallback()?.length ? fallback()!.join(" → ") : t("none")}
+              {t("fallback")}: {fallback()?.length ? fallback()!.map(withAvailability).join(" → ") : t("none")}
             </text>
           </Show>
         </box>

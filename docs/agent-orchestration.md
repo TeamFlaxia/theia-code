@@ -97,8 +97,8 @@ GLM / Kimi / DeepSeek のプロンプトは、それぞれの弱点に合わせ�
 ```jsonc
 {
   "presets": {
-    "cheap": { "explore": "provider/small", "librarian": "provider/small" },
-    "deep": { "build": "provider/large#high", "reviewer": "provider/large#high" }
+    "cheap": { "explore": { "tier": "small" }, "librarian": { "tier": "small" } },
+    "deep":  { "build": { "tier": "strong" }, "reviewer": { "tier": "strong" } }
   }
 }
 ```
@@ -108,13 +108,28 @@ GLM / Kimi / DeepSeek のプロンプトは、それぞれの弱点に合わせ�
 - `/preset` は一覧、`/preset off` は解除です
 - `presets` フラグで gate されます
 
-## 階層化の既定
+## 階層化の既定と解決順
 
-`agent_roster` が有効なとき、`explore` / `librarian` / `observer` は**セッションのプロバイダの small モデル**で動きます（`packages/core/src/plugin/tiered.ts`）。
+`roles.ts` が、プリセット・エージェントの `tier`・役割の既定を**1箇所**で解決します。順位は上からです。
 
-- エージェントに `model` を書いた場合はそちらが優先されます
-- small モデルが無いプロバイダでは、選択中のモデルのままです
-- これにより、何も設定しなくても探索系だけ安いモデルになります
+1. 呼び出し時の上書き（`subagent` の `model`）
+2. 有効なプリセットの `model` / `tier`
+3. エージェントの `model` / `tier`
+4. 役割の既定（`explore` / `librarian` / `observer` は `small`）
+5. セッションのモデル
+
+`tier` はセッションのプロバイダで解決します（`Model.tier`）。DeepSeek・GLM・Kimi・Qwen・Mistral・xAI・Muse・Beam などを family で判定し、未知の family はコスト順にフォールバックします。解決できないときは次の順位へ進むため、設定が原因で失敗しません。
+
+## ヘルスチェック
+
+`/check` は設定上の**すべてのモデル参照**を点検します。
+
+- `agents` の `model` と `tier`
+- `presets` の各エージェント
+- `council.models` と `council.synthesizer`
+- `fallback`
+
+結果は `ok` / `missing` / `provider disabled` / `selector`。`tier` はセッション依存なので `selector` として扱い、問題には数えません。`/roster` も利用できない参照に ` · unavailable` を付けます。
 
 ## 昇格チェーン
 
@@ -192,8 +207,9 @@ ultrawork 認証のリファクタをして
 | `/council` | 実装済み | `packages/core/src/plugin/council-command.ts` |
 | 昇格チェーン | 実装済み | `packages/core/src/plugin/fallback.ts` |
 | 起動キーワード | 実装済み | `packages/core/src/plugin/orchestration.ts` |
-| プリセット切替 | 実装済み | `packages/core/src/plugin/presets.ts` |
-| 探索系の安い既定 | 実装済み | `packages/core/src/plugin/tiered.ts` |
+| プリセット切替 | 実装済み | `packages/core/src/plugin/roles.ts` |
+| 階層の解決と既定 | 実装済み | `packages/core/src/plugin/roles.ts`, `packages/core/src/model.ts` |
+| ヘルスチェック | 実装済み | `packages/core/src/plugin/health.ts`, `packages/tui/src/component/dialog-roster.tsx` |
 | エージェント別コスト | 実装済み | `packages/core/src/session/stats.ts`, `packages/tui/src/component/dashboard.tsx` |
 | 登録の網羅性テスト | 実装済み | `packages/core/test/plugin/internal-registration.test.ts` |
 

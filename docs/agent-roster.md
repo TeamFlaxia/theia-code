@@ -99,6 +99,7 @@ permissions:
 | キー | 内容 |
 |---|---|
 | `model` | `provider/model` または `provider/model#variant` |
+| `tier` | `small` / `medium` / `strong`。セッションのプロバイダで該当クラスを選ぶ（`model` を書けばそちらが優先） |
 | `system` | システムプロンプト |
 | `description` | 一覧に表示される説明。委譲先を選ぶ材料になるので具体的に書く |
 | `mode` | `primary` / `subagent` / `all` |
@@ -146,13 +147,19 @@ JSON では `variant` という独立したキーは**存在しません**。バ
 
 ### 既定は継承
 
-`model` を書かなければ、子は親セッションのモデルで動きます（`packages/core/src/tool/plugin/subagent.ts` の解決順は `override ?? agent.model ?? parent.model`）。
+`model` も `tier` も書かなければ、子は親セッションのモデルで動きます（`packages/core/src/tool/plugin/subagent.ts` の解決順は `override ?? agent.model ?? parent.model`）。
 
-ただし `agent_roster` が有効なときは、`explore` / `librarian` / `observer` だけ**セッションのプロバイダの small モデル**が既定になります（`packages/core/src/plugin/tiered.ts`）。small モデルが無いプロバイダでは選択中のモデルのままです。
+ただし `agent_roster` が有効なときは、`explore` / `librarian` / `observer` だけ**セッションのプロバイダの small モデル**が既定になります（`packages/core/src/plugin/roles.ts` の `tier: "small"`）。small モデルが無いプロバイダでは選択中のモデルのままです。
 
-これは意図した既定です。ハーネスは「1つのモデルでセッションを読み解ける」状態を保ちつつ、探索系のような読み取り中心の役割だけ安いモデルに寄せます。何も設定しなければ、それ以外の役割は単一モデルで動きます。
+解決の順位は `roles.ts` の `choose()` に集約されています。
 
-モデル名を書いた場合、そのエージェントは設定したモデルで動きます。どのモデルで何が起きたかを追うコストが増えるため、必要な役割だけに絞ってください。
+1. 呼び出し時の上書き
+2. 有効なプリセット
+3. エージェントの `model` / `tier`
+4. 役割の既定
+5. セッションのモデル
+
+`tier` を解決できないときは次の順位へ進むため、設定が原因でリクエストが失敗することはありません。
 
 ## 既定のロスター
 

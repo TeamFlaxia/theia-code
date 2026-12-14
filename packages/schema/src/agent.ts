@@ -45,6 +45,8 @@ export const Info = Schema.Struct({
   skills: Schema.Array(Schema.String).pipe(optional),
   /** MCP server names this agent may use. Omit for all servers; a `!name` entry excludes one. */
   mcps: Schema.Array(Schema.String).pipe(optional),
+  /** A provider-relative size class, resolved per request from the session model's provider. */
+  tier: Model.Tier.pipe(optional),
 })
   .annotate({ identifier: "Agent.Info" })
   .pipe(

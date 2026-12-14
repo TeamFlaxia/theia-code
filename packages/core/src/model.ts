@@ -81,6 +81,9 @@ export interface Interface extends State.Transformable<Editor> {
   /** Enabled models of the given types, chat when none are given. Only chat models are offered for sessions. */
   readonly available: (types?: readonly Model.Type[]) => Effect.Effect<readonly Info[]>
   readonly default: () => Effect.Effect<Info | undefined>
+  /** Resolves a capability tier from the provider's active text models. */
+  readonly tier: (providerID: Provider.ID, tier: Tier) => Effect.Effect<Info | undefined>
+  /** The cheapest active text model, equivalent to `tier(providerID, "small")`. */
   readonly small: (providerID: Provider.ID) => Effect.Effect<Info | undefined>
 }
 
@@ -289,6 +292,17 @@ const layer = Layer.effect(
       Stream.runForEach(() => notify),
       Effect.forkScoped({ startImmediately: true }),
     )
+    const tier = Effect.fn("Model.tier")(function* (providerID: Provider.ID, tier: Tier) {
+      const value = yield* read()
+      const models = value.available.filter(
+        (model) =>
+          model.providerID === providerID &&
+          model.status === "active" &&
+          model.capabilities.input.some((item) => item.startsWith("text")) &&
+          model.capabilities.output.some((item) => item.startsWith("text")),
+      )
+      return pickTier(models, tier)
+    })
     return Service.of({
       transform: (update) => prepare.pipe(Effect.andThen(state.transform(update))),
       reload,
@@ -313,18 +327,9 @@ const layer = Layer.effect(
         const model = requested && value.byProvider.get(requested.providerID)?.get(requested.modelID)
         return model?.enabled ? model : value.available.find(supportsText)
       }),
+      tier,
       small: Effect.fn("Model.small")(function* (providerID) {
-        const value = yield* read()
-        const models = value.available.filter(
-          (model) =>
-            model.providerID === providerID &&
-            model.status === "active" &&
-            model.capabilities.input.some((item) => item.startsWith("text")) &&
-            model.capabilities.output.some((item) => item.startsWith("text")),
-        )
-        return ["gpt-luna", "gemini-flash-lite", "gemini-flash", "claude-haiku"].flatMap(
-          (family) => models.find((model) => model.family === family) ?? [],
-        )[0]
+        return yield* tier(providerID, "small")
       }),
     })
   }),
@@ -334,11 +339,7 @@ export const node = makeLocationNode({ service: Service, layer, deps: [Provider.
 
 // Signed out, only free OpenCode models are enabled. Clients default to the first available model, so keep
 // these free models ahead of each new free launch instead of letting release order pick the default.
-const PREFERRED_FREE = [
-  "big-pickle",
-  "deepseek-v4.1-flash-free",
-  "muse-spark-1.3-contributor-free",
-]
+const PREFERRED_FREE = ["big-pickle", "deepseek-v4.1-flash-free", "muse-spark-1.3-contributor-free"]
 
 function preferFree(models: Info[]) {
   const freeOnly = models.every(
@@ -347,6 +348,111 @@ function preferFree(models: Info[]) {
   if (!freeOnly) return models
   const picks = PREFERRED_FREE.flatMap((id) => models.find((model) => model.id === id) ?? [])
   return [...picks, ...models.filter((model) => !picks.includes(model))]
+}
+
+export type Tier = "small" | "medium" | "strong"
+
+/** Preferred families per tier, most preferred first, as they appear in the models.dev snapshot. */
+export const TIER_FAMILIES: Record<Tier, readonly string[]> = {
+  small: [
+    "gpt-luna",
+    "gpt-nano",
+    "gpt-mini",
+    "o-mini",
+    "gemini-flash-lite",
+    "gemini-flash",
+    "claude-haiku",
+    "deepseek-flash",
+    "glm-flash",
+    "glm-air",
+    "kimi-free",
+    "qwen-flash",
+    "qwen-turbo",
+    "mistral-small",
+    "ministral",
+    "muse-ember",
+    "muse-spark-free",
+    "beam-free",
+    "nemotron-nano",
+    "nemotron-lightning",
+    "step-flash",
+    "mimo-flash",
+    "ling-flash",
+    "nova-lite",
+    "gemma",
+    "llama",
+  ],
+  medium: [
+    "gpt",
+    "gpt-oss",
+    "o",
+    "gemini",
+    "claude-sonnet",
+    "deepseek",
+    "glm",
+    "glm-turbo",
+    "kimi",
+    "kimi-code",
+    "qwen-plus",
+    "qwen",
+    "qwen-coder",
+    "mistral-medium",
+    "grok-code",
+    "muse-glimmer",
+    "muse-spark",
+    "nemotron-super",
+    "step",
+    "mimo",
+    "inkling",
+    "seed",
+    "codestral",
+  ],
+  strong: [
+    "gpt-pro",
+    "gpt-sol",
+    "gpt-terra",
+    "gpt-astra",
+    "gpt-codex",
+    "claude-opus",
+    "claude-fable",
+    "gemini-pro",
+    "deepseek-pro",
+    "deepseek-r",
+    "glm-turbo",
+    "glm",
+    "kimi-pro",
+    "qwen-max",
+    "qwen-coder-plus",
+    "mistral-large",
+    "grok",
+    "grok-build",
+    "muse-wonder",
+    "beam",
+    "nemotron-ultra",
+    "fugu-ultra",
+    "hy",
+    "jev",
+    "auto",
+  ],
+}
+
+/**
+ * Picks a model for a capability tier: the first preferred family wins, otherwise cost decides, from cheapest to most
+ * expensive with medium in the middle.
+ */
+export function pickTier(models: readonly Info[], tier: Tier): Info | undefined {
+  const preferred = TIER_FAMILIES[tier].flatMap((family) => models.find((model) => model.family === family) ?? [])[0]
+  if (preferred) return preferred
+  if (models.length === 0) return undefined
+  const sorted = [...models].sort((left, right) => modelCost(left) - modelCost(right))
+  if (tier === "small") return sorted[0]
+  if (tier === "strong") return sorted[sorted.length - 1]
+  return sorted[Math.floor((sorted.length - 1) / 2)]
+}
+
+function modelCost(model: Info) {
+  const cost = model.cost.at(0)
+  return cost ? cost.input + cost.output : 0
 }
 
 export function supportsText(model: Pick<Info, "capabilities">) {

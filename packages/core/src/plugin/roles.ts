@@ -1,47 +1,74 @@
-export * as PresetsPlugin from "./presets.js"
+export * as RolesPlugin from "./roles.js"
 
 import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { ConfigModel } from "@opencode/schema/config/model"
 import { ConfigPresets } from "@opencode/schema/config/presets"
-import { Model } from "@opencode/schema/model"
+import type { Tier } from "@opencode/schema/model"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Effect } from "effect"
 import { Agent } from "../agent.js"
 import { Config } from "../config.js"
 import { Flag } from "../flag.js"
+import { Model } from "../model.js"
+
+/** Roles that default to the provider's smallest model when nothing configures them. */
+const CHEAP = new Set(["explore", "librarian", "observer"])
+
+export type Decision = { readonly model: ConfigModel.Selection } | { readonly tier: Tier } | undefined
+
+const sameModel = (left: Model.Ref, right: Model.Ref) =>
+  left.providerID === right.providerID && left.id === right.id && left.variant === right.variant
 
 /**
- * The model a preset selects for an agent, or `undefined` when the preset does not name that agent.
+ * Decides which model a primary request should use. Precedence, first match wins:
  *
- * A request already using the preset's model is left alone, so the runner keeps its own model identity.
- * Pure on purpose: `/preset` changes only which preset this returns for, never the agent registry.
+ * 1. a per-call or session override (`pinned`) is left alone
+ * 2. the active preset's `model` for the agent
+ * 3. the active preset's `tier`
+ * 4. the agent's own `tier`
+ * 5. the role default (`small` for read-heavy roles)
+ * 6. otherwise the session model, unchanged
+ *
+ * An agent's explicit `model` needs no branch: the runner already resolved it, so returning `undefined` keeps it.
+ * Pure on purpose: `/preset` only changes which preset this sees.
  */
-export function apply(
-  preset: ConfigPresets.Info[string] | undefined,
-  agentID: Agent.ID,
-  model: Model.Ref,
-): Model.Ref | undefined {
-  const selection = preset?.[agentID]
-  if (selection === undefined) return undefined
-  if (selection.providerID === model.providerID && selection.model === model.id && selection.variant === model.variant)
-    return undefined
-  return Model.Ref.make({
+export function choose(input: {
+  readonly pinned: boolean
+  readonly agentModel: Model.Ref | undefined
+  readonly agentTier: Tier | undefined
+  readonly preset: ConfigModel.Choice | undefined
+  readonly cheap: boolean
+}): Decision {
+  if (input.pinned) return undefined
+  if (input.preset?.model !== undefined) return { model: input.preset.model }
+  if (input.preset?.tier !== undefined) return { tier: input.preset.tier }
+  if (input.agentModel !== undefined) return undefined
+  if (input.agentTier !== undefined) return { tier: input.agentTier }
+  if (input.cheap) return { tier: "small" }
+  return undefined
+}
+
+const refOf = (selection: ConfigModel.Selection) =>
+  Model.Ref.make({
     providerID: selection.providerID,
     id: selection.model,
     ...(selection.variant === undefined ? {} : { variant: selection.variant }),
   })
-}
 
 const description =
   "list the configured model presets, or make one active for this process with `/preset <name>`; `/preset off` clears it."
 
 export const Plugin = define({
-  id: "opencode.presets",
-  effect: Effect.fn("PresetsPlugin")(function* (ctx) {
-    if (!(yield* Flag.enabled("presets"))) return
-    // Commands run outside the plugin's service scope, so capture the service at construction.
+  id: "opencode.roles",
+  effect: Effect.fn("RolesPlugin")(function* (ctx) {
+    const presetsEnabled = yield* Flag.enabled("presets")
+    const rosterEnabled = yield* Flag.enabled("agent_roster")
+    if (!presetsEnabled && !rosterEnabled) return
+    // Commands run outside the plugin's service scope, so capture the services at construction.
     const config = yield* Config.Service
+    const agents = yield* Agent.Service
+    const models = yield* Model.Service
     const presets = Effect.fnUntraced(function* () {
       return Config.latest(yield* config.entries(), "presets") ?? {}
     })
@@ -52,13 +79,26 @@ export const Plugin = define({
       Effect.gen(function* () {
         // Auxiliary work (title, summary, compaction) keeps the selected model.
         if (event.kind !== "primary") return
-        if (active === undefined) return
-        const override = apply((yield* presets())[active], event.agent, event.model)
-        if (override === undefined) return
-        event.model = override
+        const agent = yield* agents.get(event.agent)
+        const decision = choose({
+          // A model that differs from the agent's configured one is a per-call or session override; respect it.
+          pinned: agent?.model !== undefined && !sameModel(agent.model, event.model),
+          agentModel: agent?.model,
+          agentTier: agent?.tier,
+          preset: active === undefined ? undefined : (yield* presets())[active]?.[event.agent],
+          cheap: rosterEnabled && CHEAP.has(event.agent),
+        })
+        if (decision === undefined) return
+        if ("model" in decision) {
+          event.model = refOf(decision.model)
+          return
+        }
+        const resolved = yield* models.tier(event.model.providerID, decision.tier)
+        if (resolved !== undefined) event.model = Model.Ref.make({ providerID: resolved.providerID, id: resolved.id })
       }).pipe(Effect.catch(() => Effect.void)),
     )
 
+    if (!presetsEnabled) return
     yield* ctx.command.transform((editor) => {
       editor.add({
         name: "preset",
@@ -79,7 +119,7 @@ export const Plugin = define({
             if (argument === "") return yield* post(summary(names, active))
             if (argument === "off") {
               active = undefined
-              return yield* post(["## Preset", "", "Cleared. Agents use their configured models again."].join("\n"))
+              return yield* post(["## Preset", "", "Cleared. Agents use their configured models and tiers again."].join("\n"))
             }
             const preset = available[argument]
             if (preset === undefined) return yield* post(unknown(argument, names))
@@ -91,10 +131,6 @@ export const Plugin = define({
   }),
 })
 
-function ref(selection: ConfigModel.Selection) {
-  return `${selection.providerID}/${selection.model}${selection.variant === undefined ? "" : `#${selection.variant}`}`
-}
-
 function summary(names: readonly string[], active: string | undefined) {
   if (names.length === 0)
     return [
@@ -103,7 +139,7 @@ function summary(names: readonly string[], active: string | undefined) {
       "No presets are configured. Add `presets` to your config:",
       "",
       "```json",
-      JSON.stringify({ presets: { cheap: { explore: "provider/model" } } }, null, 2),
+      JSON.stringify({ presets: { cheap: { explore: { tier: "small" } } } }, null, 2),
       "```",
     ].join("\n")
   return [
@@ -128,6 +164,6 @@ function applied(name: string, preset: ConfigPresets.Info[string]) {
     "",
     ...Object.entries(preset)
       .sort(([left], [right]) => left.localeCompare(right))
-      .map(([agent, selection]) => `- \`${agent}\` → \`${ref(selection)}\``),
+      .map(([agent, choice]) => `- \`${agent}\` → \`${ConfigModel.describe(choice)}\``),
   ].join("\n")
 }

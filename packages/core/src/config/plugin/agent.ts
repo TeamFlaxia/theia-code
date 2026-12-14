@@ -98,6 +98,7 @@ export const Plugin = define({
             if (item.hidden !== undefined) agent.hidden = item.hidden
             if (item.color !== undefined) agent.color = item.color
             if (item.steps !== undefined) agent.steps = item.steps
+            if (item.tier !== undefined) agent.tier = item.tier
             if (item.skills !== undefined) agent.skills = [...item.skills]
             if (item.mcps !== undefined) agent.mcps = [...item.mcps]
             if (item.permissions !== undefined) {

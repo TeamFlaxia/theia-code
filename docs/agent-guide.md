@@ -17,6 +17,7 @@ TUI で `/flags` を開き、次の7つを確認してください。
 | `council` | `council` ツールと `/council` が使える |
 | `presets` | `presets` 設定と `/preset` が使える |
 | `setup_command` | `/setup` で設定の雛形を生成・書き込みできる |
+| `health_check` | `/check` で設定したモデル参照を一括点検できる |
 | `model_fallback` | `fallback` 設定に従ってモデルを切り替える |
 | `orchestration_keyword` | `ultrawork` / `ulw` で計画的に進める |
 
@@ -50,22 +51,42 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,model_f
 
 この環境で**実際に使えるモデル**を調べ、次のような出発点を提示します。
 
-- 読み取り中心の役割（`explore` / `librarian` / `observer`）には**最も安いモデル**
-- それ以外の役割（`build` / `plan` / `reviewer` / `architect` / `designer`）には**同じプロバイダで最も高いモデル**
-- `fallback` は同プロバイダの残りのモデルから最大3件
+- 読み取り中心の役割（`explore` / `librarian` / `observer`）には **`tier: "small"`**
+- それ以外の役割（`build` / `plan` / `reviewer` / `architect` / `designer`）には **`tier: "strong"`**
+- `fallback` は同プロバイダのモデルから最大3件
 - `council` は強いモデルと安いモデルの2件
 - 関連する experimental フラグをまとめて有効化
 
 モデルIDを手で書く必要はありません。プレビューだけなので、まず内容を確認してください。
 
 ```
-/setup apply          # グローバル設定に書き込む
-/setup apply project  # プロジェクトの設定に書き込む
+/setup apply             # グローバル設定に書き込む
+/setup apply project     # プロジェクトの設定に書き込む
+/setup apply --pinned    # 具体IDで書き込む（プロバイダを変える予定が無い場合）
 ```
+
+既定は `tier` で書くため、プロバイダやモデルを変えても追随します。`--pinned` を付けると、いま選ばれる具体的なモデルIDを書き込みます。
 
 `agents` は**IDごとにマージ**するので、すでに手で書いたエージェントを消しません。その他のキー（`presets` / `fallback` / `council`）は置き換えます。書き込み後は `/roster` で結果を確認できます。
 
 利用できるモデルが無い場合は、`theiacode auth login` でプロバイダに接続するよう案内します。
+
+## 設定を点検する
+
+```
+/check
+```
+
+設定に書いた**すべてのモデル参照**を、この環境で使えるモデルと突き合わせます。
+
+- `agents` のモデルと tier
+- `presets` の各エージェント
+- `council.models` と `council.synthesizer`
+- `fallback` の各モデル
+
+結果は `ok` / `missing` / `provider disabled` / `selector` のいずれかで、最後に「N 件中 M 件に問題」と出ます。`tier` はセッションのプロバイダ次第で決まるため `selector` として扱い、問題には数えません。
+
+プロバイダが無効になっている場合もここで分かります。起動して失敗する前に確認してください。
 
 ## エージェントを一覧する
 ```
@@ -78,29 +99,40 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,model_f
 
 ## 役割ごとにモデルを決める
 
-`opencode.json`（または `opencode.jsonc`）の `agents` に書きます。
+`opencode.json`（または `opencode.jsonc`）の `agents` に書きます。指定方法は2つです。
 
 ```jsonc
 {
   "agents": {
-    "explore": {
-      "mode": "subagent",
-      "model": "anthropic/claude-haiku#low",
-      "steps": 12
-    },
-    "reviewer": {
-      "mode": "all",
-      "model": "anthropic/claude-opus#high"
-    }
+    "explore":  { "mode": "subagent", "tier": "small",  "steps": 12 },
+    "general":  { "mode": "subagent", "tier": "medium" },
+    "reviewer": { "mode": "all",      "model": "anthropic/claude-opus#high" }
   }
 }
 ```
 
-- `model` は `provider/model`、バリアントは `#variant` を付けます
-- **書かなければ親セッションのモデルを継承**します。何も設定しなければ従来どおり単一モデルで動きます
-- `agent_roster` を有効にすると、`librarian`（外部ドキュメント）/ `architect`（設計相談）/ `reviewer`（レビュー）が既定で使えます
+| 書き方 | 意味 |
+|---|---|
+| `tier: "small"` | セッションのプロバイダで**一番安いモデル**を使う |
+| `tier: "medium"` | 中くらい |
+| `tier: "strong"` | 一番高い |
+| `model: "provider/model#variant"` | そのモデルに**固定**する |
 
-どのモデルが実際に使われるかは `/roster` で確認できます。
+`tier` はプロバイダを変えても自動で追随します。DeepSeek・GLM・Kimi・Qwen・Mistral・xAI・Muse・Beam などにも対応しています。`model` を書いた場合は固定で、`tier` より優先されます。
+
+### どのモデルが選ばれるか
+
+上から順に決まります。
+
+1. 呼び出し時の指定（`subagent` の `model`）
+2. 有効なプリセットの指定
+3. エージェントの `model` または `tier`
+4. 役割の既定（`explore` / `librarian` / `observer` は `small`）
+5. セッションのモデル
+
+`tier` を解決できないとき（そのプロバイダに該当モデルが無い等）は**次の順位へ進む**ので、失敗はしません。
+
+どのモデルが実際に使われるかは `/roster` で確認できます（`tier` は `@small` のように表示されます）。
 
 ### 見分け方の目安
 

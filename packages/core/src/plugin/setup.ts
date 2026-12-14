@@ -9,7 +9,7 @@ import { Flag } from "../flag.js"
 import { Model } from "../model.js"
 
 const description =
-  "preview a starter agent and model configuration from the models this installation can use. `/setup apply` writes it; `/setup apply project` writes the project document"
+  "preview a starter agent and model configuration from the models this installation can use. `/setup apply` writes it, `/setup apply project` writes the project document, and `--pinned` writes concrete model ids instead of tiers"
 
 const CHEAP = ["explore", "librarian", "observer"] as const
 const STRONG = ["build", "plan", "reviewer", "architect", "designer"] as const
@@ -21,40 +21,45 @@ export interface Available {
   readonly cost?: number
 }
 
+/** A config choice: a provider-relative tier, or a concrete selection when the user asks for pinned ids. */
+export type Choice = { readonly tier: "small" | "strong" } | { readonly model: { providerID: string; model: string } }
+
 export interface Plan {
   readonly small: Available | undefined
   readonly strong: Available | undefined
-  readonly agents: Record<string, { model: { providerID: string; model: string } }>
-  readonly presets: Record<string, Record<string, { providerID: string; model: string }>>
+  readonly agents: Record<string, Choice>
+  readonly presets: Record<string, Record<string, Choice>>
   readonly fallback: string[]
   readonly council: { models: string[] } | undefined
+  readonly pinned: boolean
 }
 
 const ref = (model: Available) => `${model.providerID}/${model.id}`
-const selection = (model: Available) => ({ providerID: model.providerID, model: model.id })
 const byCost = (models: readonly Available[]) => [...models].sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0))
+const choice = (tier: "small" | "strong", model: Available | undefined, pinned: boolean): Choice =>
+  pinned ? { model: { providerID: model!.providerID, model: model!.id } } : { tier }
 
 /**
- * Builds a starter configuration from the models that are actually available. The cheapest model becomes the
- * read-heavy default and the priciest becomes the strong default, so the result needs no hand-edited model ids.
+ * Builds a starter configuration from the models that are actually available. By default it names tiers, so the
+ * configuration keeps working after a provider or model change; `--pinned` writes the concrete ids instead.
  */
-export function plan(models: readonly Available[], providerID: string | undefined): Plan {
+export function plan(models: readonly Available[], providerID: string | undefined, pinned = false): Plan {
   const sameProvider = providerID === undefined ? models : models.filter((model) => model.providerID === providerID)
   const pool = sameProvider.length > 0 ? sameProvider : models
   const sorted = byCost(pool)
   const small = sorted[0]
   const strong = sorted.at(-1)
-  const agents: Plan["agents"] = {}
-  const presets: Plan["presets"] = { cheap: {}, strong: {} }
+  const agents: Record<string, Choice> = {}
+  const presets: Record<string, Record<string, Choice>> = { cheap: {}, strong: {} }
   if (small)
     for (const role of CHEAP) {
-      agents[role] = { model: selection(small) }
-      presets.cheap[role] = selection(small)
+      agents[role] = choice("small", small, pinned)
+      presets.cheap[role] = choice("small", small, pinned)
     }
   if (strong) {
     for (const role of STRONG) {
-      agents[role] = { model: selection(strong) }
-      presets.strong[role] = selection(strong)
+      agents[role] = choice("strong", strong, pinned)
+      presets.strong[role] = choice("strong", strong, pinned)
     }
   }
   const chain = pool
@@ -68,6 +73,7 @@ export function plan(models: readonly Available[], providerID: string | undefine
     presets,
     fallback: chain,
     council: small && strong && small.id !== strong.id ? { models: [ref(strong), ref(small)] } : undefined,
+    pinned,
   }
 }
 
@@ -92,11 +98,13 @@ export function render(plan: Plan, available: readonly Available[], applied: str
     "## Setup",
     "",
     plan.small && plan.strong
-      ? `Using \`${ref(plan.small)}\` for read-heavy roles and \`${ref(plan.strong)}\` for the rest.`
+      ? plan.pinned
+        ? `Pinned \`${ref(plan.small)}\` for read-heavy roles and \`${ref(plan.strong)}\` for the rest.`
+        : "Using `@small` for read-heavy roles and `@strong` for the rest, resolved against whichever provider the session uses."
       : "This installation reports no usable models, so the configuration below sets no models.",
     "",
     applied === undefined
-      ? "Preview only. Run `/setup apply` to merge this into your global config, or `/setup apply project` for the project document."
+      ? "Preview only. Run `/setup apply` to merge this into your global config, `/setup apply project` for the project document, or add `--pinned` to write concrete model ids."
       : `Merged into the ${applied} configuration document.`,
     "",
     "```json",
@@ -121,9 +129,10 @@ export const Plugin = define({
         description,
         execute: (input) =>
           Effect.gen(function* () {
-            const word = input.prompt.text.trim().split(/\s+/u)[0]?.toLowerCase()
-            const scope = word === "project" ? ("project" as const) : ("global" as const)
-            const apply = input.prompt.text.trim().toLowerCase().startsWith("apply")
+            const words = input.prompt.text.trim().toLowerCase().split(/\s+/u)
+            const apply = words.includes("apply")
+            const pinned = words.includes("--pinned") || words.includes("pinned")
+            const scope = words.includes("project") ? ("project" as const) : ("global" as const)
             const available = (yield* models.available()).map((model) => ({
               providerID: model.providerID,
               id: model.modelID,
@@ -131,7 +140,7 @@ export const Plugin = define({
               cost: model.cost.at(0)?.input ?? 0,
             }))
             const providerID = Config.latest(yield* configService.entries(), "model")?.providerID
-            const starter = plan(available, providerID)
+            const starter = plan(available, providerID, pinned)
             if (apply && starter.small !== undefined && configService.update !== undefined)
               yield* configService.update(starterConfig(starter), { scope })
             yield* ctx.session.synthetic({

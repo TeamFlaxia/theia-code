@@ -17,6 +17,10 @@ export const Event = { Updated, Definitions: inventory(Updated) }
 export const VariantID = Schema.String.pipe(Schema.brand("Model.VariantID"))
 export type VariantID = typeof VariantID.Type
 
+/** A provider-relative size class, resolved against the models that provider actually offers. */
+export const Tier = Schema.Literals(["small", "medium", "strong"])
+export type Tier = typeof Tier.Type
+
 export const Ref = Schema.Struct({
   id: ID,
   providerID: Provider.ID,

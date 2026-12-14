@@ -23,6 +23,8 @@ export class Info extends Schema.Class<Info>("Config.Agent")({
   steps: PositiveInt.pipe(optional),
   disabled: Schema.Boolean.pipe(optional),
   permissions: Permission.Ruleset.pipe(optional),
+  /** A provider-relative size class. Resolved per request from the session model's provider. */
+  tier: ConfigModel.Tier.pipe(optional),
   /** Skill ids this agent may use. Omit for all skills; an empty array enables none. */
   skills: Schema.Array(Schema.String).pipe(optional),
   /** MCP server names this agent may use. Omit for all servers; a `!name` entry excludes one. */
