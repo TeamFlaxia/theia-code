@@ -40,7 +40,7 @@ bun typecheck
 bun run test:fast
 ```
 
-`test:fast` runs test files in parallel with Bun's `--parallel=4 --no-isolate` (roughly 2–3x faster locally). CI keeps using the serial `test` script. Use `bun test --changed` inside a package to run only the tests affected by edited files, or `bun run test:affected` from the repository root for affected packages.
+`test:fast` runs test files in parallel with Bun's `--parallel=4 --no-isolate` (roughly 2–3x faster locally), and `test:affected` from the repository root uses the same runner parallelism. CI runs affected tests with `bun turbo test --affected --concurrency=2 -- --parallel=2 --no-isolate` (turbo concurrency 2, two test workers per package). Use `bun test --changed` inside a package to run only the tests affected by edited files, or `bun run test:affected` from the repository root for affected packages. The root `test` script intentionally exits 1; run tests from the package directory.
 
 Tests must run from the package directory. Running `bun test` from the repository root is blocked on purpose.
 

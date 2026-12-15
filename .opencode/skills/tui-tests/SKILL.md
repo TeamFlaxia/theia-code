@@ -6,11 +6,12 @@ description: Use when writing, fixing, or reviewing tests that render OpenTUI (t
 # TUI tests
 
 packages/tui runs about 170 test files in one `bun test` process. Locally use `bun run test:fast`
-(`--parallel=4 --no-isolate`): 158s → 50s on 12 cores. CI keeps the serial `test` script and runs it
-next to one other suite on a 4-vCPU Linux runner, each with two workers
-(`bun turbo test --affected --concurrency=2 -- --parallel=2 --no-isolate` in
-`.github/workflows/pr-check.yml`). The 136-146s Linux and 147-171s Windows figures from upstream CI
-remain a useful budget reference.
+(`--parallel=4 --no-isolate`): 158s → 50s on 12 cores. `test:affected` from the repository root also
+uses runner `--parallel=4 --no-isolate`. CI runs affected tests with turbo concurrency 2 and two test
+workers per package (`bun turbo test --affected --concurrency=2 -- --parallel=2 --no-isolate` in
+`.github/workflows/pr-check.yml`), so two suites share a 4-vCPU Linux runner with two workers each.
+The root `test` script intentionally exits 1. The 136-146s Linux and 147-171s Windows figures from
+upstream CI remain a useful budget reference.
 Most of that is idle on frame pacing, production timers and sleeps. Most flakes come from waiting on the wrong signal and then running out of frames on a busy runner.
 
 Read the root `AGENTS.md` Testing section (no `globalThis` mocks, run from the package directory) and its TUI Stories section. To drive the real TUI, use the `opencode-dev` skill. For CLI subprocesses, service deadlines, Effect `TestClock` and turbo test tasks, use the `unit-tests` skill.

@@ -92,7 +92,7 @@ bun run test:fast      # テストファイルを並列実行（直列より約 
 bun run script/test.ts test/session-runner.test.ts   # 1ファイルだけ
 ```
 
-`test:fast` は Bun の `--parallel=4 --no-isolate` でテストファイルを並列実行する。CI は従来どおり直列の `test` を使うため、並列化はローカル専用の高速パスとして扱う。複数パッケージをまとめて回す場合は、リポジトリルートで `bun run test:affected` を使う（`bun turbo test --affected --concurrency=2 -- --parallel=4 --no-isolate`）。
+`test:fast` は Bun の `--parallel=4 --no-isolate` でテストファイルを並列実行する。`test:affected` もリポジトリルートで同じテストランナー並列度（`--parallel=4 --no-isolate`）を使う（`bun turbo test --affected --concurrency=2 -- --parallel=4 --no-isolate`）。CI は `bun turbo test --affected --concurrency=2 -- --parallel=2 --no-isolate` を実行し、turbo の同時実行数 2、パッケージごとにテストランナー 2 並列で動かす。ルートの `test` は意図的に終了コード 1 で終了する（ルートからは実行しない）。
 
 変更したファイルに関係するテストだけを回す場合は、パッケージディレクトリで `bun test --changed` を使う。1ファイルを監視する場合は `bun test example.test.ts --watch`、テスト名で絞る場合は `-t <pattern>` を使う。
 

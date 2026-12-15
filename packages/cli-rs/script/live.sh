@@ -6,8 +6,8 @@
 set -eu
 
 rs=$(cd "$(dirname "$0")/.." && pwd)
-server=$(opencode service status)
-OPENCODE_PASSWORD=$(opencode service get password)
+server=$(theiacode service status)
+OPENCODE_PASSWORD=$(theiacode service get password)
 OPENCODE_TUI_CHANNEL=dev
 export OPENCODE_PASSWORD OPENCODE_TUI_CHANNEL
 # Builds from the workspace so cargo reads .cargo/config.toml, then runs in the caller's directory.

@@ -17,7 +17,8 @@ Sibling skill: `tui-tests` (OpenTUI renderer tests in tui and cli). This skill o
 ## Fast local runs
 
 The main packages expose `test:fast`, which adds `--parallel=4 --no-isolate` to the package's
-normal test command. Use it during iteration; CI keeps the serial `test` script.
+normal test command. Use it during iteration; CI runs affected tests with turbo concurrency 2 and
+runner `--parallel=2 --no-isolate` (`bun turbo test --affected --concurrency=2 -- --parallel=2 --no-isolate`).
 
 - `packages/core`: `bun run test:fast` (measured 140s → 50s on 12 cores)
 - `packages/tui`: `bun run test:fast` (158s → 50s)
@@ -26,9 +27,10 @@ normal test command. Use it during iteration; CI keeps the serial `test` script.
 To run only the tests affected by edited files, use `bun test --changed` inside a package (core:
 `bun run script/test.ts --changed`). A single file is fastest: `bun test test/session-runner.test.ts`
 (core: `bun run script/test.ts <file>`).
-The repository root exposes `bun run test:affected` for the affected-package variant. When adding a
-test, make sure it passes under `test:fast` as well; `--no-isolate` shares one module registry per
-worker, so file-level state leaks surface there.
+The repository root exposes `bun run test:affected` for the affected-package variant, using runner
+`--parallel=4 --no-isolate`. Its `test` script intentionally exits 1 (tests must run from a package
+directory). When adding a test, make sure it passes under `test:fast` as well; `--no-isolate` shares
+one module registry per worker, so file-level state leaks surface there.
 
 ## Know the budget
 
@@ -126,7 +128,7 @@ To avoid adding more:
   - In Effect packages, provide the dependency through a test layer. In ui, drive the real module and entry point, and inject only through a parameter the product already has.
 - Never add `--isolate` or bare `--parallel` (which implies `--isolate`) to a test script: ai went from 7.6s to 26.3s with `--parallel=2`.
   - `--parallel=N --no-isolate` keeps the shared registry and measured 0.47-0.68x serial wall time at about the same CPU in core. It also exposed load-sensitive tests (browser-idle and integration's `eventually`, both since fixed).
-  - Adopting it is a runner decision for maintainers once CI passes on both OSes, not a fix for one slow test.
+  - CI now uses `--parallel=2 --no-isolate` on its 4-vCPU Linux runner; parallel mode is a runner decision for maintainers, not a fix for one slow test.
 
 ## Turbo test tasks
 
@@ -151,7 +153,7 @@ Run from the package directory with the flags from its `test` script. In core us
 - [ ] `bun test <file> --rerun-each 10` passes every time. Add `--randomize` for order dependence; reproduce a failure with `--seed=<n>`.
 - [ ] Per-test durations: `--reporter=junit --reporter-outfile=<abs path>` (works through `script/test.ts`). Any test over about 1s does real work you can name.
 - [ ] Windows: count spawns. `GIT_TRACE=<abs file>` logs roughly one `trace: built-in:` or `trace: exec:` line per git process; a logging `git` shim first on PATH also works. At about 40ms per spawn, compare with the package timeout.
-- [ ] Rerun the file while the full package suite runs in another terminal; CI runs three suites on four vCPUs.
+- [ ] Rerun the file while the full package suite runs in another terminal; CI runs two suites at a time on four vCPUs.
 - [ ] Grep the diff for `Bun.sleep(`, `setTimeout(`, `Date.now() +`, `performance.now()`, `Effect.runPromise(` in product code, `mock.module`, `git config`, and literal port numbers.
 - [ ] After CI: with `--only-failures`, the `unit (windows)` log hides passing durations. Compare your package's `Ran N tests across M files. [Xs]` line with a recent dev run's.
 - [ ] New package suite: `bun turbo test --dry=json` lists `@opencode/<pkg>#test`.
