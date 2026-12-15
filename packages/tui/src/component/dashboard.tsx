@@ -876,7 +876,7 @@ export function ProjectDashboard(props: {
       range={range()}
       width={dimensions().width}
       loading={stats.loading || sessions.loading || projects.loading || configEntries.loading}
-      error={stats.error ?? sessions.error ?? configEntries.error}
+      error={stats.error ?? sessions.error ?? projects.error ?? configEntries.error}
       projects={projects() ?? []}
       project={project()}
       currentProject={folderProject()}

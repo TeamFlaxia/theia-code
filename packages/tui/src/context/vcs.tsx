@@ -65,6 +65,73 @@ function run(command: string, args: readonly string[], cwd: string, input?: stri
   })
 }
 
+export function createVcsRefresh(input: {
+  enabled: () => boolean
+  canonical: () => string | undefined
+  locate: () => { location: LocationRef; canonical: string } | undefined
+  detect: (canonical: string) => { kind: VcsKind; git: boolean }
+  collect: (kind: VcsKind, location: LocationRef, canonical: string, git: boolean) => Promise<VcsSummary>
+  setSummary: (summary: VcsSummary | undefined) => void
+}) {
+  let generation = 0
+  let running = false
+  let queued = false
+  let summaryTarget: string | undefined
+
+  const clearSummary = () => {
+    summaryTarget = undefined
+    input.setSummary(undefined)
+  }
+
+  const invalidate = () => {
+    generation++
+    clearSummary()
+  }
+
+  const refresh = async () => {
+    if (!input.enabled()) return
+    if (running) {
+      // Invalidate the in-flight attempt for the same target too: the queued refresh will
+      // rerun from the latest state, so the older result must not win.
+      generation++
+      queued = true
+      return
+    }
+    const target = input.locate()
+    if (!target) return
+    const targetKey = target.canonical
+    running = true
+    const attempt = ++generation
+    const currentAttempt = () => attempt === generation && input.canonical() === targetKey
+    try {
+      const detected = input.detect(targetKey)
+      const kind = detected.kind
+      if (kind === "none") {
+        if (currentAttempt()) clearSummary()
+        return
+      }
+      const next = await input.collect(kind, target.location, targetKey, detected.git).catch(() => undefined)
+      if (!currentAttempt()) return
+      if (next === undefined) {
+        // Keep the existing summary on a failed same-target refresh, but never carry a
+        // different repository's summary across a target switch.
+        if (summaryTarget !== targetKey) clearSummary()
+        return
+      }
+      summaryTarget = targetKey
+      input.setSummary(next)
+    } finally {
+      running = false
+      if (queued) {
+        queued = false
+        void refresh()
+      }
+    }
+  }
+
+  return { refresh, invalidate }
+}
+
 export const { use: useVcs, provider: VcsProvider } = createSimpleContext({
   name: "Vcs",
   init: () => {
@@ -99,46 +166,6 @@ export const { use: useVcs, provider: VcsProvider } = createSimpleContext({
       if (!current) return
       return resolveVcsTool(current.kind, config.data.vcs.tool)
     })
-    let generation = 0
-    let running = false
-    let queued = false
-
-    const refresh = async () => {
-      if (!enabled()) return
-      if (running) {
-        queued = true
-        return
-      }
-      const target = ref()
-      const current = info()
-      if (!target || !current) return
-      running = true
-      const attempt = ++generation
-      try {
-        // jj owns its colocated Git repository, so render only the preferred kind instead of
-        // listing the same files, bookmarks, and history twice.
-        const detected = detectVcs(current.project.canonical)
-        const kind = detected.kind
-        if (kind === "none") {
-          if (attempt === generation) setSummary(undefined)
-          return
-        }
-        const next = await (kind === "jj"
-          ? collectJj(current.project.canonical, detected.git)
-          : kind === "git"
-            ? collectGit(target, current.project.canonical)
-            : collectApi(kind, target, detected.git)
-        ).catch(() => undefined)
-        if (attempt === generation) setSummary((previous) => next ?? previous)
-      } finally {
-        running = false
-        if (queued) {
-          queued = false
-          void refresh()
-        }
-      }
-    }
-
     const collectApi = async (kind: VcsKind, target: LocationRef, git: boolean): Promise<VcsSummary> => {
       const [info, status] = await Promise.all([
         client.api.vcs.get({ location: target }).then(
@@ -196,6 +223,28 @@ export const { use: useVcs, provider: VcsProvider } = createSimpleContext({
       ])
       return { ...summarizeJj(log.stdout, diff.stdout), ...(git ? { git: true } : {}) }
     }
+
+    // jj owns its colocated Git repository, so render only the preferred kind instead of
+    // listing the same files, bookmarks, and history twice.
+    const refreshController = createVcsRefresh({
+      enabled,
+      canonical,
+      locate: () => {
+        const target = ref()
+        const current = info()
+        if (!target || !current) return
+        return { location: target, canonical: current.project.canonical }
+      },
+      detect: detectVcs,
+      collect: (kind, target, directory, git) =>
+        kind === "jj"
+          ? collectJj(directory, git)
+          : kind === "git"
+            ? collectGit(target, directory)
+            : collectApi(kind, target, git),
+      setSummary,
+    })
+    const refresh = refreshController.refresh
 
     const launch = async (title: string, command: string, args: string[] = []) => {
       const id = sessionID()
@@ -663,15 +712,11 @@ export const { use: useVcs, provider: VcsProvider } = createSimpleContext({
     }
 
     createEffect(() => {
-      if (!enabled()) {
-        setSummary(undefined)
-        return
-      }
-      if (!canonical()) {
-        setSummary(undefined)
-        return
-      }
-      setSummary(undefined)
+      // The target can change while a refresh is in flight. Invalidate it immediately so its
+      // result can never be applied after the switch.
+      refreshController.invalidate()
+      if (!enabled()) return
+      if (!canonical()) return
       let disposed = false
       void refresh()
       const interval = setInterval(() => {
