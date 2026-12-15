@@ -181,6 +181,92 @@ describe("goal plugin", () => {
     }),
   )
 
+  it.live("arms an enforced goal for a leading ulw keyword and waits for the task graph to finish", () =>
+    Effect.gen(function* () {
+      const session = yield* project()
+      const sessions = yield* Session.Service
+      const verdicts = reviewer(
+        '{"verdict":"done","reason":"The parser is fixed."}',
+        '{"verdict":"done","reason":"The parser is fixed and verified."}',
+      )
+      let graph = 0
+      yield* serve((request) => {
+        if (isReview(request)) return verdicts.respond(request)
+        const last = JSON.stringify(request.messages.at(-1))
+        if (last.includes("tool") && !last.includes("untrusted_objective")) return TestLLM.text("Done.", "work")
+        graph++
+        return TestLLM.toolCall(`call-taskwrite-${graph}`, "taskwrite", {
+          tasks: [
+            {
+              id: "parser",
+              title: "Fix the parser",
+              status: graph === 1 ? "pending" : "done",
+              dependsOn: [],
+            },
+          ],
+        })
+      })
+
+      yield* sessions.prompt({ sessionID: session.id, text: "ulw Fix the parser" })
+      yield* sessions.wait(session.id)
+
+      expect(verdicts.asked()).toBe(2)
+      expect(yield* goal(session.id)).toMatchObject({
+        objective: "Fix the parser",
+        status: "complete",
+        reason: "The parser is fixed and verified.",
+        rounds: 1,
+        orchestration: true,
+      })
+      const messages = yield* sessions.messages({ sessionID: session.id, order: "asc" })
+      expect(messages.find((message) => message.type === "user")).toMatchObject({ text: "Fix the parser" })
+      const continuations = messages.flatMap((message) =>
+        message.type === "synthetic" && message.metadata?.source === "goal" ? [message.text] : [],
+      )
+      expect(continuations).toHaveLength(1)
+      expect(continuations[0]).toContain("The task graph still has unfinished tasks: parser (pending).")
+      expect(continuations[0]).toContain("<orchestration>")
+    }),
+  )
+
+  it.live("leaves an ordinary prompt without the keyword as a normal turn", () =>
+    Effect.gen(function* () {
+      const session = yield* project()
+      const sessions = yield* Session.Service
+      const verdicts = reviewer('{"verdict":"done","reason":"Should not run."}')
+      yield* serve(verdicts.respond)
+
+      yield* sessions.prompt({ sessionID: session.id, text: "Fix the parser" })
+      yield* sessions.wait(session.id)
+
+      expect(verdicts.asked()).toBe(0)
+      expect(yield* goal(session.id)).toBeUndefined()
+      const messages = yield* sessions.messages({ sessionID: session.id, order: "asc" })
+      expect(messages.find((message) => message.type === "user")).toMatchObject({ text: "Fix the parser" })
+    }),
+  )
+
+  it.live("pauses an orchestrated goal that never declares a task graph", () =>
+    Effect.gen(function* () {
+      const session = yield* project()
+      const sessions = yield* Session.Service
+      const verdicts = reviewer(...Array<string>(4).fill('{"verdict":"done","reason":"Looks done."}'))
+      yield* serve(verdicts.respond)
+
+      yield* sessions.prompt({ sessionID: session.id, text: "ultrawork Ship the feature" })
+      yield* sessions.wait(session.id)
+
+      expect(verdicts.asked()).toBe(4)
+      expect(yield* goal(session.id)).toMatchObject({
+        objective: "Ship the feature",
+        status: "paused",
+        reason: "Not making progress: No task graph has been declared yet.",
+        rounds: 3,
+        orchestration: true,
+      })
+    }),
+  )
+
   it.live("asks a divide continuation to run ready tasks in parallel", () =>
     Effect.gen(function* () {
       const session = yield* project()

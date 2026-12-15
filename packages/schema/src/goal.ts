@@ -22,6 +22,8 @@ export const State = Schema.Struct({
   stalls: optional(Schema.Number),
   /** The server process that armed the goal. */
   boot: Schema.String,
+  /** True when a leading ultrawork/ulw keyword armed the goal, so the orchestration contract and task graph gate apply. */
+  orchestration: optional(Schema.Boolean),
   updatedAt: Schema.Number,
 }).annotate({ identifier: "Goal.State" })
 

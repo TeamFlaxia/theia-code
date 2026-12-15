@@ -2,7 +2,9 @@ import { expect } from "bun:test"
 import { SystemPart } from "@opencode/ai/effect"
 import { Agent } from "@opencode/core/agent"
 import { Flag } from "@opencode/core/flag"
+import { KV } from "@opencode/core/kv"
 import { Plugin } from "@opencode/core/plugin"
+import { GoalPlugin } from "@opencode/core/plugin/goal"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { OrchestrationPlugin } from "@opencode/core/plugin/orchestration"
@@ -132,5 +134,19 @@ it.effect("does nothing when orchestration_keyword is off", () =>
     const request = context()
     yield* hooks.trigger("session", "context", request)
     expect(request.system).toEqual([SystemPart.make("Agent prompt")])
+  }),
+)
+
+it.effect("does not arm an orchestration goal when orchestration_keyword is off", () =>
+  Effect.gen(function* () {
+    const hooks = yield* PluginHooks.Service
+    const plugins = yield* Plugin.Service
+    yield* GoalPlugin.Plugin.effect(yield* PluginHost.make(plugins, GoalPlugin.Plugin.id)).pipe(
+      Effect.provide(Flag.testLayer([], { overrides: "-orchestration_keyword" })),
+    )
+    const event = prompt("ultrawork fix the bug")
+    yield* hooks.trigger("session", "prompt", event)
+    const storage = PluginHost.storage(yield* KV.Service, GoalPlugin.Plugin.id)
+    expect(yield* storage.get(`session:${sessionID}`)).toBeUndefined()
   }),
 )

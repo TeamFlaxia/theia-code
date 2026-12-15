@@ -22,7 +22,7 @@ TUI で `/flags` を開き、次の7つを確認してください。
 | `lsp_tool` | `lsp` ツールで型診断を取れる |
 | `ast_tool` | `ast` ツールで構造検索ができる（要 ast-grep） |
 | `model_fallback` | `fallback` 設定に従ってモデルを切り替える |
-| `orchestration_keyword` | `ultrawork` / `ulw` で計画的に進める |
+| `orchestration_keyword` | `ultrawork` / `ulw` で Core の Goal ループを起動し計画的に進める |
 
 環境変数でまとめて有効にする場合:
 
@@ -411,7 +411,13 @@ providerID/modelID#variant
 ultrawork 認証のリファクタをして
 ```
 
-キーワードはメッセージから取り除かれ、そのターンだけ「タスクグラフに分ける → 独立単位を並列で委譲する → 自分で検証する → 終わるまで止めない」という指示が追加されます。文中の `ultrawork` には反応しません。キーワードだけのプロンプトも何もしません。
+キーワードはメッセージから取り除かれ、残りが objective になります。同時に Core の Goal が `orchestration: true` で永続的に作られ、ターンごとの「タスクグラフに分ける → 独立単位を並列で委譲する → 自分で検証する → 終わるまで止めない」という指示に加えて、GoalPlugin がアイドル時に reviewer / judge で継続を判定します。文中の `ultrawork` には反応しません。キーワードだけのプロンプトも何もしません。
+
+Goal の継続は `/goal` と同じ `MAX_ROUNDS` / `MAX_STALLS` / 待機上限と、`/goal pause`・`/goal resume`・`/goal clear` の停止・再開セマンティクスを使います。`task-graph` が有効なら、reviewer が `done` と判定しても、タスクグラフが宣言済みで pending / active のタスクが無い場合を除いて `continue` に変換されます（blocked / cancelled は完了を妨げません）。`task-graph` が無効なら Goal の reviewer ループだけが継続を判定します。
+
+`orchestration_keyword` フラグで gate されます。`verify_command` が有効なときは reviewer のプロンプトと継続の契約で検証の確認を促しますが、`/verify` メッセージを必須にするハードゲートではありません。完全なマルチエージェントスケジューラは持たず、並列委譲はモデルの判断に任せます。
+
+キーワード無しの通常のプロンプトと、明示的な `/goal`・`/divide` は従来どおり動きます。
 
 `/divide` でも同じキーワードが使えます。
 

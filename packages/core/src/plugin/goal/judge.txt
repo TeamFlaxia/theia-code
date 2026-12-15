@@ -6,6 +6,8 @@ Decide whether the goal below has been met, using only evidence in the conversat
 ${objective}
 </untrusted_objective>
 
+${enforcement}
+
 ${background}
 
 Reply with exactly one line of JSON and nothing else, in one of these shapes:

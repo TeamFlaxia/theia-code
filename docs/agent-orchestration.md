@@ -13,7 +13,7 @@
 | 検証 | `/verify` でテストと型チェックをまとめて確認する | `verify_command` |
 | Council | 同じ質問を複数モデルに並列で投げ、回答を並べる（ツールと `/council`） | `council` |
 | 昇格チェーン | 失敗が続いたリクエストだけ次のモデルで再試行する | `model_fallback` |
-| 起動キーワード | `ultrawork` / `ulw` でそのターンだけ計画的に進める | `orchestration_keyword` |
+| 起動キーワード | `ultrawork` / `ulw` で Core の Goal を起動し、reviewer / judge で計画的に進める | `orchestration_keyword` |
 
 フラグは `packages/schema/src/config/flag.ts` にあります。local / dev では既定で有効、リリースでは既定で無効です。
 
@@ -160,13 +160,13 @@ GLM / Kimi / DeepSeek のプロンプトは、それぞれの弱点に合わせ�
 
 ## 起動キーワード
 
-プロンプトの**先頭**が `ultrawork` または `ulw`（大文字小文字を問わない）のとき、そのターンだけ計画的に進める指示を差し込みます。
+プロンプトの**先頭**が `ultrawork` または `ulw`（大文字小文字を問わない）のとき、キーワードを除いた指示を objective とする Core の Goal を `orchestration: true` で永続的に起動します（`MAX_OBJECTIVE` を超える objective は切り詰めます）。
 
 ```
 ultrawork 認証のリファクタをして
 ```
 
-キーワードはユーザーメッセージから除去され、代わりに次の契約が**そのターンのリクエストにだけ**追加されます（履歴には残りません）。内容は `orchestration-prompt.ts` が生成し、有効なフラグに合わせて変わります。
+キーワードはユーザーメッセージと objective から除去されます。あわせて、次の契約がそのターンと Goal の継続プロンプトに追加されます。内容は `orchestration-prompt.ts` が生成し、有効なフラグに合わせて変わります。
 
 - **Plan** — taskwrite で作業を記録し、検証可能な単位に分ける。並列にできる単位は依存を付けない。taskwrite 自体のフィールド規則（全体置換、ID、status、jj bookmark）はツール説明に任せ、ここでは繰り返さない
 - **Dispatch** — 依存順に実行、同じメッセージで並列に委譲、同じファイルを触る子は直列化、子に渡す情報
@@ -178,8 +178,16 @@ ultrawork 認証のリファクタをして
 
 - 先頭の1語だけが対象です。文中の `ultrawork` は反応しません
 - キーワードだけのプロンプトは何もしません
-- セッションがアイドルになると解除され、次のターンには引き継がれません
-- `orchestration_keyword` フラグで gate されます
+- 継続は GoalPlugin がアイドル時に reviewer / judge で判定します。`/goal` と同じ `MAX_ROUNDS` / `MAX_STALLS` / 待機上限と、`/goal pause`・`/goal resume`・`/goal clear` のセマンティクスを使います
+- `task-graph` が有効なとき、`done` 判定はタスクグラフが宣言済みで pending / active のタスクが無い場合にだけ受け入れられます。グラフが未宣言なら継続し、未完了タスクがあれば `continue` に変換します。`blocked` / `cancelled` のタスクは完了を妨げません
+- `task-graph` が無効なときはタスクグラフによる完了ゲートを適用せず、Goal の reviewer ループに戻ります
+- `orchestration_keyword` フラグで gate されます。フラグが無効なら Goal の起動も指示の追加も行いません
+- キーワード無しの通常プロンプトと、明示的な `/goal`・`/divide` は従来どおり動きます
+
+既知の制約:
+
+- 検証と証拠は reviewer のプロンプトと継続の契約で確認を促しますが、`/verify` メッセージを必須にするハードゲートではありません
+- 完全なマルチエージェントスケジューラは持ちません。並列委譲はモデルの判断に任せます
 
 `/divide` は、`orchestration_keyword` が有効ならキーワード無しでも**常に**同じ契約を内包します。つまり `/divide <instruction>` はそのままウルトラワークとして動きます。先頭の `ulw` / `ultrawork` は取り除かれるだけです。`/divide` では契約がキックオフ本文に直接入り、`<orchestration>` タグは付きません。
 
@@ -210,7 +218,7 @@ ultrawork 認証のリファクタをして
 | Council | 実装済み | `packages/core/src/tool/plugin/council.ts` |
 | `/council` | 実装済み | `packages/core/src/plugin/council-command.ts` |
 | 昇格チェーン | 実装済み | `packages/core/src/plugin/fallback.ts` |
-| 起動キーワード | 実装済み | `packages/core/src/plugin/orchestration.ts` |
+| 起動キーワード | 実装済み（Core Goal + reviewer / judge、`task-graph` 完了ゲート） | `packages/core/src/plugin/orchestration.ts`, `packages/core/src/plugin/goal.ts` |
 | プリセット切替 | 実装済み | `packages/core/src/plugin/roles.ts` |
 | 階層の解決と既定 | 実装済み | `packages/core/src/plugin/roles.ts`, `packages/core/src/model.ts` |
 | ヘルスチェック | 実装済み | `packages/core/src/plugin/health.ts`, `packages/tui/src/component/dialog-roster.tsx` |

@@ -298,8 +298,13 @@ edit diagnostics: 1/4 attached (25%)
 3. **`@ast-grep/napi` は依存に追加しない**。`ast` は ast-grep バイナリがある場合のみ動く（供給網を増やさない）
 4. **`/roster` からの `tier` 変更を許す**。`config.update` の `agents` パッチ経由で書き込み、`/check` での確認を案内する
 5. **LSP サーバーはルートごとに分ける**。worktree 間で共有しない
+6. **`ultrawork` / `ulw` は Core の Goal ループを起動する**。先頭キーワードで `orchestration: true` の永続 Goal を作り、objective はキーワードを除いた指示にする。継続は GoalPlugin がアイドル時に reviewer / judge で判定し、`MAX_ROUNDS` / `MAX_STALLS` / 待機上限と `/goal` の停止・再開セマンティクスを共有する。`task-graph` 有効時は、タスクグラフが宣言済みで pending / active が無い場合を除き `done` を `continue` に変換する（blocked / cancelled は妨げない）。`task-graph` 無効時は Goal の reviewer ループにフォールバックし、通常プロンプトと明示的な `/goal`・`/divide` は変えない
 
 ## 残る未決事項
 
 - なし（上記で確定）
 
+## 既知の制約
+
+- ultrawork の検証・証拠は reviewer のプロンプトと継続の契約で確認を促しており、`/verify` メッセージを必須にするハードゲートではない
+- 完全なマルチエージェントスケジューラは持たない。並列委譲はモデルの判断と subagent / task graph に任せる
