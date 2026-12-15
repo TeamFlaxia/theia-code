@@ -13,7 +13,8 @@ import { Flag } from "../flag.js"
 import { Model } from "../model.js"
 
 /** Roles that default to the provider's smallest model when nothing configures them. */
-const CHEAP = new Set(["explore", "librarian", "observer"])
+export const CHEAP_ROLES = ["explore", "librarian", "observer"] as const
+const CHEAP = new Set<string>(CHEAP_ROLES)
 
 export type Decision = { readonly model: ConfigModel.Selection } | { readonly tier: Tier } | undefined
 

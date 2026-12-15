@@ -6,6 +6,7 @@ import { FallbackPlugin } from "@opencode/core/plugin/fallback"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginHost } from "@opencode/core/plugin/host"
+import { SetupPlugin } from "@opencode/core/plugin/setup"
 import { Provider } from "@opencode/core/provider"
 import { Session } from "@opencode/core/session"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
@@ -68,16 +69,27 @@ const setup = Effect.fnUntraced(function* (overrides: string, chain?: readonly s
 
 it.effect("does not register the fallback hooks when model_fallback is off", () =>
   Effect.gen(function* () {
-    const { hooks } = yield* setup("-model_fallback", ["test/a", "test/b"])
+    const { hooks } = yield* setup("-model_fallback", ["test/b"])
     expect(yield* hooks.has("session", "retry")).toBe(false)
     expect(yield* hooks.has("session", "experimental.model.resolve")).toBe(false)
     expect(yield* hooks.has("session", "experimental.idle")).toBe(false)
   }),
 )
 
+it.effect("does not register the fallback hooks for an undefined or empty chain", () =>
+  Effect.gen(function* () {
+    for (const chain of [undefined, []]) {
+      const { hooks } = yield* setup("model_fallback", chain)
+      expect(yield* hooks.has("session", "retry")).toBe(false)
+      expect(yield* hooks.has("session", "experimental.model.resolve")).toBe(false)
+      expect(yield* hooks.has("session", "experimental.idle")).toBe(false)
+    }
+  }),
+)
+
 it.effect("ignores a retry on a hidden agent", () =>
   Effect.gen(function* () {
-    const { hooks } = yield* setup("model_fallback", ["test/a", "test/b"])
+    const { hooks } = yield* setup("model_fallback", ["test/b"])
     const id = sessionID("hidden")
     yield* hooks.trigger("session", "retry", retry({ sessionID: id, agent: "title" }))
     const event = resolve({ sessionID: id })
@@ -88,7 +100,7 @@ it.effect("ignores a retry on a hidden agent", () =>
 
 it.effect("escalates the next primary resolve after a repeated retry", () =>
   Effect.gen(function* () {
-    const { hooks } = yield* setup("model_fallback", ["test/a", "test/b"])
+    const { hooks } = yield* setup("model_fallback", ["test/b"])
     const id = sessionID("escalate")
     const first = retry({ sessionID: id, attempt: 1 })
     yield* hooks.trigger("session", "retry", first)
@@ -106,9 +118,26 @@ it.effect("escalates the next primary resolve after a repeated retry", () =>
   }),
 )
 
+it.effect("keeps a single-entry chain at its only candidate even on further retries", () =>
+  Effect.gen(function* () {
+    const { hooks } = yield* setup("model_fallback", ["test/b"])
+    const id = sessionID("single")
+    const nextModel = Effect.fnUntraced(function* () {
+      const event = resolve({ sessionID: id })
+      yield* hooks.trigger("session", "experimental.model.resolve", event)
+      return event.model
+    })
+
+    yield* hooks.trigger("session", "retry", retry({ sessionID: id, attempt: 2 }))
+    expect(yield* nextModel()).toEqual(model("b"))
+    yield* hooks.trigger("session", "retry", retry({ sessionID: id, attempt: 2 }))
+    expect(yield* nextModel()).toEqual(model("b"))
+  }),
+)
+
 it.effect("walks a three-entry chain on successive repeated retries", () =>
   Effect.gen(function* () {
-    const { hooks } = yield* setup("model_fallback", ["test/a", "test/b", "test/c"])
+    const { hooks } = yield* setup("model_fallback", ["test/b", "test/c", "test/d"])
     const id = sessionID("three")
     const escalate = (attempt: number) => hooks.trigger("session", "retry", retry({ sessionID: id, attempt }))
     const nextModel = Effect.fnUntraced(function* () {
@@ -123,13 +152,45 @@ it.effect("walks a three-entry chain on successive repeated retries", () =>
     yield* escalate(2)
     expect(yield* nextModel()).toEqual(model("c"))
     yield* escalate(2)
+    expect(yield* nextModel()).toEqual(model("d"))
+    yield* escalate(2)
+    expect(yield* nextModel()).toEqual(model("d"))
+  }),
+)
+
+it.effect("skips entries matching the current model and removes duplicate candidates", () =>
+  Effect.gen(function* () {
+    const { hooks } = yield* setup("model_fallback", ["test/a", "test/b", "test/b", "test/c"])
+    const id = sessionID("dedupe")
+    const nextModel = Effect.fnUntraced(function* () {
+      const event = resolve({ sessionID: id, id: "a" })
+      yield* hooks.trigger("session", "experimental.model.resolve", event)
+      return event.model
+    })
+
+    yield* hooks.trigger("session", "retry", retry({ sessionID: id, attempt: 2 }))
+    expect(yield* nextModel()).toEqual(model("b"))
+    yield* hooks.trigger("session", "retry", retry({ sessionID: id, attempt: 2 }))
     expect(yield* nextModel()).toEqual(model("c"))
+    yield* hooks.trigger("session", "retry", retry({ sessionID: id, attempt: 2 }))
+    expect(yield* nextModel()).toEqual(model("c"))
+  }),
+)
+
+it.effect("leaves the current model alone when the only candidate repeats it", () =>
+  Effect.gen(function* () {
+    const { hooks } = yield* setup("model_fallback", ["test/a"])
+    const id = sessionID("same")
+    yield* hooks.trigger("session", "retry", retry({ sessionID: id, attempt: 2 }))
+    const event = resolve({ sessionID: id, id: "a" })
+    yield* hooks.trigger("session", "experimental.model.resolve", event)
+    expect(event.model).toEqual(model("a"))
   }),
 )
 
 it.effect("never changes an auxiliary resolve and keeps the escalation for the next primary one", () =>
   Effect.gen(function* () {
-    const { hooks } = yield* setup("model_fallback", ["test/a", "test/b"])
+    const { hooks } = yield* setup("model_fallback", ["test/b"])
     const id = sessionID("auxiliary")
     yield* hooks.trigger("session", "retry", retry({ sessionID: id }))
     const auxiliary = resolve({ sessionID: id, kind: "title" })
@@ -144,12 +205,32 @@ it.effect("never changes an auxiliary resolve and keeps the escalation for the n
 
 it.effect("resets the escalation when the session goes idle", () =>
   Effect.gen(function* () {
-    const { hooks } = yield* setup("model_fallback", ["test/a", "test/b"])
+    const { hooks } = yield* setup("model_fallback", ["test/b"])
     const id = sessionID("idle")
     yield* hooks.trigger("session", "retry", retry({ sessionID: id }))
     yield* hooks.trigger("session", "experimental.idle", { sessionID: id, background: [] })
     const event = resolve({ sessionID: id })
     yield* hooks.trigger("session", "experimental.model.resolve", event)
     expect(event.model).toEqual(model("a"))
+  }),
+)
+
+it.effect("resolves the fallback chain generated by setup", () =>
+  Effect.gen(function* () {
+    const plan = SetupPlugin.plan(
+      [
+        { providerID: "test", id: "small", name: "Small", cost: 1 },
+        { providerID: "test", id: "big", name: "Big", cost: 30 },
+        { providerID: "test", id: "mid", name: "Mid", cost: 10 },
+      ],
+      "test",
+    )
+    expect(plan.fallback).toEqual(["test/big", "test/mid"])
+    const { hooks } = yield* setup("model_fallback", plan.fallback)
+    const id = sessionID("setup")
+    yield* hooks.trigger("session", "retry", retry({ sessionID: id, attempt: 2 }))
+    const event = resolve({ sessionID: id, id: "small" })
+    yield* hooks.trigger("session", "experimental.model.resolve", event)
+    expect(event.model).toEqual(model("big"))
   }),
 )

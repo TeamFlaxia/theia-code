@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
+import { Config } from "@opencode/core/config"
 import { SetupPlugin } from "@opencode/core/plugin/setup"
+import { Option } from "effect"
 
 const models = [
   { providerID: "openai", id: "big", name: "Big", cost: 30 },
@@ -7,6 +9,21 @@ const models = [
   { providerID: "openai", id: "mid", name: "Mid", cost: 10 },
   { providerID: "anthropic", id: "other", name: "Other", cost: 5 },
 ]
+
+const available = (input: Partial<SetupPlugin.Available> & { readonly id: string }): SetupPlugin.Available => ({
+  providerID: "openai",
+  name: input.id,
+  ...input,
+})
+
+const chat = (input: Partial<SetupPlugin.Available> & { readonly id: string }): SetupPlugin.Available =>
+  available({
+    type: "chat",
+    status: "active",
+    cost: 10,
+    capabilities: { tools: true, input: ["text"], output: ["text"] },
+    ...input,
+  })
 
 const refOf = (entry: string | { providerID: string; model: string; variant?: string }) =>
   typeof entry === "string"
@@ -38,10 +55,114 @@ describe("SetupPlugin.plan", () => {
     expect(SetupPlugin.plan(models, "missing").small?.id).toBe("small")
   })
 
-  test("builds a fallback chain from the same provider without the small model and a council pair", () => {
+  test("falls back to another provider when the preferred provider only has unusable models", () => {
+    const plan = SetupPlugin.plan(
+      [
+        chat({ providerID: "openai", id: "embed", type: "embedding", cost: 0 }),
+        chat({ providerID: "anthropic", id: "mini", family: "claude-haiku", cost: 5 }),
+        chat({ providerID: "anthropic", id: "opus", family: "claude-opus", cost: 30 }),
+      ],
+      "openai",
+    )
+    expect(plan.small?.providerID).toBe("anthropic")
+    expect(plan.small?.id).toBe("mini")
+    expect(plan.strong?.id).toBe("opus")
+  })
+
+  test("prefers tier families over input cost", () => {
+    const plan = SetupPlugin.plan(
+      [
+        chat({ id: "cheap", cost: 1 }),
+        chat({ id: "mini", family: "gpt-mini", cost: 20 }),
+        chat({ id: "pro", family: "gpt-pro", cost: 30 }),
+      ],
+      "openai",
+    )
+    expect(plan.small?.id).toBe("mini")
+    expect(plan.strong?.id).toBe("pro")
+  })
+
+  test("uses cost only when no preferred family matches and never treats a missing cost as free", () => {
+    const plan = SetupPlugin.plan(
+      [
+        chat({ id: "unknown", cost: undefined }),
+        chat({ id: "paid", cost: 10 }),
+        chat({ id: "unknown-two", cost: undefined }),
+      ],
+      "openai",
+    )
+    expect(plan.small?.id).toBe("paid")
+    expect(plan.strong?.id).toBe("unknown-two")
+  })
+
+  test("keeps small and strong distinct with equal costs", () => {
+    const plan = SetupPlugin.plan(
+      [chat({ id: "a", cost: 1 }), chat({ id: "b", cost: 1 }), chat({ id: "c", cost: 1 })],
+      "openai",
+    )
+    expect(plan.small?.id).toBe("a")
+    expect(plan.strong?.id).toBe("c")
+    expect(plan.small?.id).not.toBe(plan.strong?.id)
+  })
+
+  test("handles a single usable model without duplicating the council pair", () => {
+    const plan = SetupPlugin.plan([chat({ id: "only", cost: 1 })], "openai")
+    expect(plan.small?.id).toBe("only")
+    expect(plan.strong?.id).toBe("only")
+    expect(plan.council).toBeUndefined()
+    expect(plan.fallback).toEqual([])
+  })
+
+  test("filters non-chat, deprecated, tool-less, and non-text models", () => {
+    const plan = SetupPlugin.plan(
+      [
+        chat({ id: "embed", type: "embedding", cost: 0 }),
+        chat({ id: "image", type: "image", cost: 0 }),
+        chat({ id: "old", status: "deprecated", cost: 0 }),
+        chat({ id: "no-tools", capabilities: { tools: false, input: ["text"], output: ["text"] }, cost: 0 }),
+        chat({ id: "no-text", capabilities: { tools: true, input: ["image"], output: ["image"] }, cost: 0 }),
+        chat({ id: "mini", family: "gpt-mini", cost: 20 }),
+        chat({ id: "pro", family: "gpt-pro", cost: 30 }),
+      ],
+      "openai",
+    )
+    expect(plan.small?.id).toBe("mini")
+    expect(plan.strong?.id).toBe("pro")
+    expect(plan.fallback).toEqual(["openai/pro"])
+  })
+
+  test("prefers active models over alpha or beta when active models exist", () => {
+    const plan = SetupPlugin.plan(
+      [
+        chat({ id: "beta", status: "beta", family: "gpt-mini", cost: 0 }),
+        chat({ id: "active-cheap", cost: 10 }),
+        chat({ id: "active-expensive", cost: 20 }),
+      ],
+      "openai",
+    )
+    expect(plan.small?.id).toBe("active-cheap")
+    expect(plan.strong?.id).toBe("active-expensive")
+  })
+
+  test("builds a fallback chain from the same usable provider pool without the small model and a council pair", () => {
     const plan = SetupPlugin.plan(models, "openai")
     expect(plan.fallback).toEqual(["openai/big", "openai/mid"])
     expect(plan.council).toEqual({ models: ["openai/big", "openai/small"] })
+  })
+
+  test("limits the fallback chain to three models and omits the small model", () => {
+    const plan = SetupPlugin.plan(
+      [
+        chat({ id: "small", cost: 1 }),
+        chat({ id: "m1", cost: 2 }),
+        chat({ id: "m2", cost: 3 }),
+        chat({ id: "m3", cost: 4 }),
+        chat({ id: "m4", cost: 5 }),
+      ],
+      "openai",
+    )
+    expect(plan.small?.id).toBe("small")
+    expect(plan.fallback).toEqual(["openai/m1", "openai/m2", "openai/m3"])
   })
 
   test("handles an installation with no models", () => {
@@ -50,6 +171,13 @@ describe("SetupPlugin.plan", () => {
     expect(plan.agents).toEqual({})
     expect(plan.fallback).toEqual([])
     expect(plan.council).toBeUndefined()
+  })
+
+  test("handles an installation with only unusable models", () => {
+    const plan = SetupPlugin.plan([chat({ id: "embed", type: "embedding", cost: 0 })], "openai")
+    expect(plan.small).toBeUndefined()
+    expect(plan.strong).toBeUndefined()
+    expect(plan.fallback).toEqual([])
   })
 })
 
@@ -68,6 +196,21 @@ describe("SetupPlugin.starterConfig", () => {
     const patch = SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai", true))
     expect(patch.agents?.explore?.model && refOf(patch.agents.explore.model)).toBe("openai/small")
     expect(patch.presets?.cheap?.explore?.model && refOf(patch.presets.cheap.explore.model)).toBe("openai/small")
+  })
+
+  test("generated configuration resolves through Config decoding", () => {
+    const patch = SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai"))
+    const document = Config.parseInline(JSON.stringify({
+      agents: patch.agents,
+      presets: patch.presets,
+      fallback: patch.fallback,
+      council: patch.council,
+      experimental: patch.experimental,
+    }))
+    expect(Option.isSome(document)).toBe(true)
+    const entries = [Option.getOrThrow(document)]
+    const fallback = Config.latest(entries, "fallback")
+    expect(fallback?.map((entry) => `${entry.providerID}/${entry.model}`)).toEqual(["openai/big", "openai/mid"])
   })
 })
 

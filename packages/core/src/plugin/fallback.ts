@@ -16,10 +16,21 @@ export const Plugin = define({
     const config = yield* Config.Service
     const chain = Config.latest(yield* config.entries(), "fallback")
     if (chain === undefined || chain.length === 0) return
+    // Fallback entries are candidates only: the session's selected model is not the first entry. Drop repeated
+    // entries here so escalation advances through each distinct candidate once.
+    const entries = chain.filter(
+      (entry, index) =>
+        chain.findIndex(
+          (other) =>
+            other.providerID === entry.providerID &&
+            other.model === entry.model &&
+            other.variant === entry.variant,
+        ) === index,
+    )
     const agents = yield* Agent.Service
     // Escalation position per Session. It only steers the next request: the Session keeps its own model.
     const escalations = new Map<Session.ID, number>()
-    const highest = chain.length - 1
+    const highest = entries.length
     // Hidden agents are auxiliary work (title, summary, compaction), which should not leave the selected model.
     const isHidden = Effect.fnUntraced(function* (id: Agent.ID) {
       return (yield* agents.get(id))?.hidden === true
@@ -36,9 +47,19 @@ export const Plugin = define({
         if (event.kind !== "primary") return
         const escalation = escalations.get(event.sessionID)
         if (escalation === undefined || escalation === 0) return
-        // The runner always passes the Session's selected model here, so index the chain directly instead of
+        // The runner always passes the Session's selected model here, so index the candidates directly instead of
         // stepping from the current model; otherwise a chain longer than two would never reach its later entries.
-        const entry = chain[Math.min(escalation, highest)]
+        // An entry that repeats the current model would be a no-op, so skip it as well.
+        const candidates = entries.filter(
+          (entry) =>
+            !(
+              entry.providerID === event.model.providerID &&
+              entry.model === event.model.id &&
+              (entry.variant ?? undefined) === event.model.variant
+            ),
+        )
+        if (candidates.length === 0) return
+        const entry = candidates[Math.min(escalation - 1, candidates.length - 1)]
         if (entry === undefined) return
         event.model = Model.Ref.make({
           providerID: entry.providerID,

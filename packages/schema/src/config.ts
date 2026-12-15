@@ -38,7 +38,7 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   }),
   fallback: Schema.Array(ConfigModel.Selection).pipe(optional).annotate({
     description:
-      "Ordered models to escalate through when a request keeps failing. The session switches to the next entry and retries.",
+      "Fallback candidates to escalate through when a request keeps failing. The session keeps its own model and the failed request retries on the next candidate; entries matching the current model are skipped.",
   }),
   default_agent: Schema.String.pipe(optional).annotate({
     description: "Default primary agent to use when no session agent is selected",

@@ -7,11 +7,11 @@ import { Effect, Schema } from "effect"
 import { Config } from "../config.js"
 import { Flag } from "../flag.js"
 import { Model } from "../model.js"
+import { CHEAP_ROLES } from "./roles.js"
 
 const description =
   "preview a starter agent and model configuration from the models this installation can use. `/setup apply` writes it, `/setup apply project` writes the project document, and `--pinned` writes concrete model ids instead of tiers"
 
-const CHEAP = ["explore", "librarian", "observer"] as const
 const STRONG = ["build", "plan", "reviewer", "architect", "designer"] as const
 
 export interface Available {
@@ -19,6 +19,14 @@ export interface Available {
   readonly id: string
   readonly name: string
   readonly cost?: number
+  readonly type?: string
+  readonly family?: string
+  readonly status?: "alpha" | "beta" | "deprecated" | "active"
+  readonly capabilities?: {
+    readonly tools: boolean
+    readonly input: readonly string[]
+    readonly output: readonly string[]
+  }
 }
 
 /** A config choice: a provider-relative tier, or a concrete selection when the user asks for pinned ids. */
@@ -35,24 +43,65 @@ export interface Plan {
 }
 
 const ref = (model: Available) => `${model.providerID}/${model.id}`
-const byCost = (models: readonly Available[]) => [...models].sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0))
 const choice = (tier: "small" | "strong", model: Available | undefined, pinned: boolean): Choice =>
   pinned ? { model: { providerID: model!.providerID, model: model!.id } } : { tier }
+
+const supportsText = (model: Available) => {
+  const input = model.capabilities?.input ?? []
+  const output = model.capabilities?.output ?? []
+  return (
+    (input.length === 0 || input.some((item) => item.startsWith("text"))) &&
+    (output.length === 0 || output.some((item) => item.startsWith("text")))
+  )
+}
+
+// Only chat models that can call tools and exchange text fit an agent session. Prefer active models, but keep
+// alpha/beta models when they are all that remains; deprecated and non-chat models are never chosen.
+const usable = (models: readonly Available[]) => {
+  const candidates = models.filter(
+    (model) =>
+      (model.type ?? "chat") === "chat" &&
+      model.status !== "deprecated" &&
+      model.capabilities?.tools !== false &&
+      supportsText(model),
+  )
+  const active = candidates.filter((model) => (model.status ?? "active") === "active")
+  return active.length > 0 ? active : candidates
+}
+
+const byCost = (models: readonly Available[], tier: "small" | "strong") => {
+  const known = models
+    .filter((model): model is Available & { readonly cost: number } => model.cost !== undefined)
+    .sort((left, right) => left.cost - right.cost)
+  const unknown = models.filter((model) => model.cost === undefined)
+  return tier === "small" ? (known[0] ?? unknown[0]) : (known.at(-1) ?? unknown.at(-1))
+}
+
+// Mirrors Model.pickTier: a preferred family wins, otherwise input cost breaks the tie. Missing costs never make a
+// model look free; they are only considered after models with known costs.
+function pickTier(models: readonly Available[], tier: "small" | "strong"): Available | undefined {
+  const preferred = Model.TIER_FAMILIES[tier].flatMap((family) => models.find((model) => model.family === family) ?? [])[0]
+  if (preferred) return preferred
+  return byCost(models, tier)
+}
 
 /**
  * Builds a starter configuration from the models that are actually available. By default it names tiers, so the
  * configuration keeps working after a provider or model change; `--pinned` writes the concrete ids instead.
  */
 export function plan(models: readonly Available[], providerID: string | undefined, pinned = false): Plan {
-  const sameProvider = providerID === undefined ? models : models.filter((model) => model.providerID === providerID)
-  const pool = sameProvider.length > 0 ? sameProvider : models
-  const sorted = byCost(pool)
-  const small = sorted[0]
-  const strong = sorted.at(-1)
+  const candidates = usable(models)
+  const sameProvider =
+    providerID === undefined ? candidates : candidates.filter((model) => model.providerID === providerID)
+  const pool = sameProvider.length > 0 ? sameProvider : candidates
+  const small = pickTier(pool, "small")
+  // Keep small and strong distinct whenever there are at least two usable candidates.
+  const strongPool = pool.length > 1 && small !== undefined ? pool.filter((model) => model !== small) : pool
+  const strong = pickTier(strongPool, "strong")
   const agents: Record<string, Choice> = {}
   const presets: Record<string, Record<string, Choice>> = { cheap: {}, strong: {} }
   if (small)
-    for (const role of CHEAP) {
+    for (const role of CHEAP_ROLES) {
       agents[role] = choice("small", small, pinned)
       presets.cheap[role] = choice("small", small, pinned)
     }
@@ -63,8 +112,9 @@ export function plan(models: readonly Available[], providerID: string | undefine
     }
   }
   const chain = pool
-    .filter((model) => model.providerID !== small?.providerID || model.id !== small?.id)
+    .filter((model) => small === undefined || model !== small)
     .map(ref)
+    .filter((entry, index, entries) => entries.indexOf(entry) === index)
     .slice(0, 3)
   return {
     small,
@@ -72,7 +122,7 @@ export function plan(models: readonly Available[], providerID: string | undefine
     agents,
     presets,
     fallback: chain,
-    council: small && strong && small.id !== strong.id ? { models: [ref(strong), ref(small)] } : undefined,
+    council: small && strong && ref(small) !== ref(strong) ? { models: [ref(strong), ref(small)] } : undefined,
     pinned,
   }
 }
@@ -137,7 +187,11 @@ export const Plugin = define({
               providerID: model.providerID,
               id: model.modelID,
               name: model.name,
-              cost: model.cost.at(0)?.input ?? 0,
+              cost: model.cost.at(0)?.input,
+              type: model.type,
+              family: model.family,
+              status: model.status,
+              capabilities: model.capabilities,
             }))
             const providerID = Config.latest(yield* configService.entries(), "model")?.providerID
             const starter = plan(available, providerID, pinned)
