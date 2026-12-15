@@ -30,6 +30,7 @@ const imageProvider = (requests: ImageRequest[]) =>
     Generate.Service,
     Generate.Service.of({
       text: () => Effect.succeed(""),
+      toolCall: () => Effect.die("unused"),
       image: (input) => {
         const result: ImageResult = { images: [{ type: "image", data: PNG, mime: "image/png" }] }
         return Effect.sync(() => void requests.push(input)).pipe(Effect.as(result))
@@ -49,6 +50,7 @@ const videoProvider = (starts: Generate.VideoInput[]) =>
     Generate.Service,
     Generate.Service.of({
       text: () => Effect.succeed(""),
+      toolCall: () => Effect.die("unused"),
       image: () => Effect.die("unused"),
       decisions: () => Effect.die("unused"),
       video: {

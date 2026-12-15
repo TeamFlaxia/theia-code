@@ -10,13 +10,19 @@ import { Generate } from "../../generate.js"
 export const name = "council"
 
 const description = [
-  "Ask several models the same question in parallel and return each answer. Call this only when the user explicitly asks for multiple opinions, a second opinion, or a vote; it costs one request per model.",
+  "Ask several models the same question in parallel and return each independent answer. This does not vote or decide; the caller compares the answers. Call this only when the user explicitly asks for multiple opinions or a second opinion; it costs one request per model.",
   "Set `synthesize: true` to add one reconciling call that names where the answers agree, where they conflict, and a single recommended answer.",
+  "Pass `context` with relevant files, diffs, or history snippets to append to every model prompt; the tool does not load session history.",
   "Experimental: available only when the council flag is enabled.",
 ].join(" ")
 
+export const MAX_CONTEXT = 20_000
+
 export const Input = Schema.Struct({
   prompt: Schema.String.annotate({ description: "The question to ask every model" }),
+  context: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(MAX_CONTEXT))).annotate({
+    description: `Optional bounded context (relevant files, diffs, or history snippets, up to ${MAX_CONTEXT} characters) appended to every model prompt and the synthesis prompt. The tool does not load session history.`,
+  }),
   models: Schema.Array(Schema.String).check(Schema.isMinLength(2), Schema.isMaxLength(5)).annotate({
     description: "2 to 5 model refs written as providerID/modelID or providerID/modelID#variant",
   }),
@@ -68,32 +74,51 @@ const askOne = Effect.fnUntraced(function* (generate: TextGenerator, prompt: str
   )
 })
 
-const synthesisPrompt = (prompt: string, answers: readonly Answer[]) =>
-  [
+const trimmedContext = (context?: string) => {
+  const trimmed = context?.trim()
+  return trimmed === undefined || trimmed === "" ? undefined : trimmed
+}
+
+const withContext = (prompt: string, context?: string) => {
+  const trimmed = trimmedContext(context)
+  return trimmed === undefined ? prompt : [prompt, "", "## Context", trimmed].join("\n")
+}
+
+const synthesisPrompt = (prompt: string, answers: readonly Answer[], context?: string) => {
+  const trimmed = trimmedContext(context)
+  return [
     "Several models answered the same question. Reconcile their answers for the reader:",
     "1. State where they agree.",
     "2. State where they conflict, naming the models involved.",
     "3. Give one recommended answer.",
     "",
+    ...(trimmed === undefined ? [] : ["## Context", trimmed, ""]),
     "## Question",
     prompt,
     "",
     "## Answers",
     answers.map((answer) => [`### ${answer.model}`, answer.text].join("\n")).join("\n\n"),
   ].join("\n")
+}
 
 /**
  * Reconcile the answers with one extra request. A council without two successful answers has nothing to reconcile,
  * and a failed reconciling call returns the answers alone rather than failing the tool.
  */
-export const synthesize = (generate: TextGenerator, prompt: string, answers: readonly Answer[], model: string) => {
+export const synthesize = (
+  generate: TextGenerator,
+  prompt: string,
+  answers: readonly Answer[],
+  model: string,
+  context?: string,
+) => {
   const answered = answers.filter((answer) => answer.ok)
   if (answered.length < 2) return Effect.succeed("")
   return Effect.try({
     try: () => Model.Ref.parse(model),
     catch: () => ({ message: `invalid model ref: ${model}` }),
   }).pipe(
-    Effect.flatMap((ref) => generate.text({ prompt: synthesisPrompt(prompt, answered), model: ref })),
+    Effect.flatMap((ref) => generate.text({ prompt: synthesisPrompt(prompt, answered, context), model: ref })),
     Effect.match({ onFailure: () => "", onSuccess: (text) => text }),
   )
 }
@@ -103,12 +128,20 @@ export const synthesize = (generate: TextGenerator, prompt: string, answers: rea
  * `/council` command show. Repeated refs collapse so one model never answers twice.
  * An optional synthesizer ref adds one reconciling call under a `## Synthesis` heading.
  */
-export const ask = (generate: TextGenerator, prompt: string, models: readonly string[], synthesizer?: string) =>
+export const ask = (
+  generate: TextGenerator,
+  prompt: string,
+  models: readonly string[],
+  synthesizer?: string,
+  context?: string,
+) =>
   Effect.gen(function* () {
-    const answers = yield* Effect.forEach([...new Set(models)], (model) => askOne(generate, prompt, model), {
+    const modelPrompt = withContext(prompt, context)
+    const answers = yield* Effect.forEach([...new Set(models)], (model) => askOne(generate, modelPrompt, model), {
       concurrency: "unbounded",
     })
-    const synthesis = synthesizer === undefined ? "" : yield* synthesize(generate, prompt, answers, synthesizer)
+    const synthesis =
+      synthesizer === undefined ? "" : yield* synthesize(generate, prompt, answers, synthesizer, context)
     return {
       answers,
       synthesis,
@@ -129,7 +162,7 @@ export const create = (generate: TextGenerator, options: { readonly synthesizer?
   output: Output,
   execute: (input: Schema.Schema.Type<typeof Input>) => {
     const synthesizer = input.synthesize === true ? (options.synthesizer ?? input.models[0]) : undefined
-    return ask(generate, input.prompt, input.models, synthesizer).pipe(
+    return ask(generate, input.prompt, input.models, synthesizer, input.context).pipe(
       Effect.map((result) => ({
         output: {
           answers: result.answers,

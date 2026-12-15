@@ -34,6 +34,7 @@ const setup = (options: {
         calls.push(input.prompt)
         return Effect.succeed("answer")
       },
+      toolCall: () => Effect.die("unused"),
       image: () => Effect.die("unused"),
       decisions: () => Effect.die("unused"),
       video: {

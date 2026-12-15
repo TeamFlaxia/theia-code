@@ -50,6 +50,24 @@ describe("council tool", () => {
       Option.isSome(Schema.decodeUnknownOption(CouncilTool.Input)({ prompt: "Why?", models: ["test/a", "test/b"] })),
     ).toBe(true)
     expect(added[0].description).toContain("costs one request per model")
+    expect(added[0].description).not.toContain("or a vote")
+    expect(added[0].description).toContain("does not vote")
+    expect(added[0].description).toContain("context")
+  })
+
+  test("the input schema bounds optional context length", () => {
+    const accepts = (context: string) =>
+      Option.isSome(
+        Schema.decodeUnknownOption(CouncilTool.Input)({
+          prompt: "Why?",
+          context,
+          models: ["test/a", "test/b"],
+        }),
+      )
+
+    expect(accepts("x")).toBe(true)
+    expect(accepts("x".repeat(CouncilTool.MAX_CONTEXT))).toBe(true)
+    expect(accepts("x".repeat(CouncilTool.MAX_CONTEXT + 1))).toBe(false)
   })
 
   test("the input schema accepts 2 to 5 models and rejects fewer or more", () => {
@@ -96,6 +114,35 @@ describe("council tool", () => {
     expect(result.output.answers.map((answer) => answer.model)).toEqual(["test/a", "test/b"])
     expect(result.output.answers[0]).toMatchObject({ ok: true })
     expect(result.output.answers[1]).toEqual({ model: "test/b", ok: false, text: "provider rejected the request" })
+  })
+
+  test("appends context to every model prompt and the synthesis prompt", async () => {
+    const { generate, calls } = stub()
+    const result = await execute(generate, {
+      prompt: "Why?",
+      context: "diff:\n+const x = 1",
+      models: ["test/c", "test/a"],
+      synthesize: true,
+    })
+
+    expect(calls).toHaveLength(3)
+    for (const call of calls.slice(0, 2)) {
+      expect(call.prompt).toContain("Why?")
+      expect(call.prompt).toContain("## Context")
+      expect(call.prompt).toContain("+const x = 1")
+    }
+    expect(calls[2].prompt).toContain("## Context")
+    expect(calls[2].prompt).toContain("+const x = 1")
+    expect(calls[2].prompt).toContain("## Question")
+    expect(result.output.answers).toHaveLength(2)
+    expect(result.output.synthesis).toBeDefined()
+  })
+
+  test("ignores an empty or whitespace-only context", async () => {
+    const { generate, calls } = stub()
+    await execute(generate, { prompt: "Why?", context: "  \n ", models: ["test/c", "test/a"] })
+
+    expect(calls.map((call) => call.prompt)).toEqual(["Why?", "Why?"])
   })
 
   test("synthesize: true spends one extra call and reports a Synthesis section", async () => {

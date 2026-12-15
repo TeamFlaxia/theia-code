@@ -12,6 +12,7 @@ import { ConfigEntryObserver } from "./entry-observer.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import { ConfigAgentV1 } from "../../v1/config/agent.js"
 import { ConfigMigrateV1 } from "../../v1/config/migrate.js"
+import { ConfigAgentFields } from "../agent-fields.js"
 import { Global } from "@opencode/util/global"
 import { Permission } from "../../permission.js"
 import type { FileAccess } from "../../file-access.js"
@@ -29,9 +30,6 @@ const decodeAgent = SchemaParser.decodeUnknownResult(ConfigAgent.Info)
 const decodeLegacyAgent = SchemaParser.decodeUnknownResult(ConfigAgentV1.Info)
 const formatIssue = SchemaIssue.makeFormatterDefault()
 type PathAction = FileAccess.ExternalDirectoryAuthorization["action"] | typeof ReadTool.name | typeof EditTool.name
-const agentKeys = new Set(["name", "variant", ...Object.keys(ConfigAgent.Info.fields)])
-// Fields only V2 understands. A file that uses any of them is read as V2, whatever else it contains.
-const nativeKeys = ["permissions", "request", "system", "disabled"]
 
 export const Plugin = define({
   id: "opencode.config.agent",
@@ -165,18 +163,31 @@ const decode = Effect.fnUntraced(function* (
           .replace(/^(agent|agents|mode|modes)\//, "")
           .replace(/\.md$/, "")
   const body = markdown.content.trim()
-  const keys = Object.keys(markdown.data)
-  const unsupported = keys.filter((key) => !agentKeys.has(key))
-  const legacy = unsupported.length > 0 && !keys.some((key) => nativeKeys.includes(key))
-  if (!legacy && unsupported.length > 0)
-    yield* Effect.logWarning("ignored unsupported agent fields", { path: file.filepath, fields: unsupported })
+  const classification = ConfigAgentFields.classify(markdown.data, name, { markdown: true })
+  yield* Effect.forEach(classification.issues, (issue) =>
+    Effect.logWarning(issue.message, { agent: name, field: issue.field, path: file.filepath }),
+  )
   // Native files join a legacy model + variant without sending request/permissions through migration.
-  const decoded = legacy
-    ? Result.map(
-        decodeLegacyAgent({ name, ...markdown.data, prompt: body }, { errors: "all" }),
-        ConfigMigrateV1.migrateAgent,
-      )
-    : decodeAgent({ ...ConfigMarkdown.joinLegacyVariant(markdown.data), system: body }, { errors: "all" })
+  const decoded =
+    classification.format === "legacy"
+      ? Result.map(
+          decodeLegacyAgent(
+            {
+              ...classification.data,
+              name,
+              ...(body.length > 0 ? { prompt: body } : {}),
+            },
+            { errors: "all" },
+          ),
+          ConfigMigrateV1.migrateAgent,
+        )
+      : decodeAgent(
+          {
+            ...ConfigMarkdown.joinLegacyVariant(classification.data),
+            ...(body.length > 0 ? { system: body } : {}),
+          },
+          { errors: "all" },
+        )
   if (Result.isFailure(decoded)) {
     yield* Effect.logWarning("agent file skipped", {
       filepath: file.filepath,

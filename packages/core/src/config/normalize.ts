@@ -19,6 +19,8 @@ import { ConfigReference } from "@opencode/schema/config/reference"
 import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { Permission } from "@opencode/schema/permission"
 import { ConfigAgentV1 } from "../v1/config/agent.js"
+import { ConfigAgentFields } from "./agent-fields.js"
+import { ConfigMarkdown } from "./markdown.js"
 import { ConfigCommandV1 } from "../v1/config/command.js"
 import { ConfigMCPV1 } from "../v1/config/mcp.js"
 import { ConfigPermissionV1 } from "../v1/config/permission.js"
@@ -130,10 +132,7 @@ export function normalize(input: unknown): Result {
     diagnostics,
   )
 
-  const legacyAgents = mapValues(
-    decodeMap(input.agent, ConfigAgentV1.Info, ["agent"], diagnostics, decodeValue),
-    (value) => canonical(ConfigAgent.Info, ConfigMigrateV1.migrateAgent(value)),
-  )
+  const legacyAgents = normalizeAgentMap(input.agent, ["agent"], diagnostics, { legacyNamespace: true })
   const legacySmallModel = own(input, "small_model")
     ? decodeValue(Schema.String, input.small_model, ["small_model"], diagnostics)
     : undefined
@@ -147,27 +146,16 @@ export function normalize(input: unknown): Result {
   if (migratedSmallModel)
     legacyAgents.title = {
       model: migratedSmallModel,
-      ...legacyAgents.title,
+      ...(isRecord(legacyAgents.title) ? legacyAgents.title : {}),
     }
-  const modeAgents = mapValues(decodeMap(input.mode, ConfigAgentV1.Info, ["mode"], diagnostics, decodeValue), (value) =>
-    canonical(ConfigAgent.Info, ConfigMigrateV1.migrateAgent({ ...value, mode: "primary" })),
-  )
+  const modeAgents = normalizeAgentMap(input.mode, ["mode"], diagnostics, {
+    forcePrimary: true,
+    legacyNamespace: true,
+  })
   const migratedAgents = mergeMaps(legacyAgents, modeAgents, ["agents"], diagnostics)
-  const nativeAgents = decodeMap(
-    isRecord(input.agents)
-      ? mapValues(input.agents, (agent) =>
-          isRecord(agent) && agent.permissions !== undefined
-            ? { ...agent, permissions: renameTools(agent.permissions) }
-            : agent,
-        )
-      : input.agents,
-    ConfigAgent.Info,
-    ["agents"],
-    diagnostics,
-    decodeEncoded,
-  )
-  diagnoseAgentUnsupported(input.agent, ["agent"], diagnostics)
-  diagnoseAgentUnsupported(input.mode, ["mode"], diagnostics)
+  const nativeAgents = normalizeAgentMap(input.agents, ["agents"], diagnostics)
+  diagnoseAgentSelection(input.agent, ["agent"], diagnostics)
+  diagnoseAgentSelection(input.mode, ["mode"], diagnostics)
   mergeMap(
     encoded,
     "agents",
@@ -558,6 +546,50 @@ function normalizeSelection(
   if (isRecord(value) && (!Object.keys(value).length || Object.keys(entries).length)) encoded[key] = entries
 }
 
+function normalizeAgentMap(
+  value: unknown,
+  path: string[],
+  diagnostics: Diagnostic[],
+  options?: { readonly forcePrimary?: boolean; readonly legacyNamespace?: boolean },
+): Record<string, unknown> {
+  if (value === undefined) return {}
+  if (!isRecord(value)) {
+    invalid(path, diagnostics)
+    return {}
+  }
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([id, raw]): [string, unknown][] => {
+      if (!isRecord(raw)) {
+        invalid([...path, id], diagnostics)
+        return []
+      }
+      const classification = ConfigAgentFields.classify(raw, id, {
+        legacyNamespace: options?.legacyNamespace,
+      })
+      classification.issues.forEach((issue) =>
+        diagnostics.push({
+          kind: issue.reason === "legacy" ? "conflict" : "unsupported",
+          path: [...path, id, issue.field],
+          message: issue.message,
+        }),
+      )
+      const data = options?.forcePrimary
+        ? { ...classification.data, mode: "primary" as const }
+        : classification.data
+      if (classification.format === "legacy") {
+        const legacy = decodeValue(ConfigAgentV1.Info, data, [...path, id], diagnostics)
+        if (legacy === undefined) return []
+        return [[id, canonical(ConfigAgent.Info, ConfigMigrateV1.migrateAgent(legacy))]]
+      }
+      const joined = ConfigMarkdown.joinLegacyVariant(data)
+      const prepared =
+        joined.permissions !== undefined ? { ...joined, permissions: renameTools(joined.permissions) } : joined
+      const decoded = decodeEncoded(ConfigAgent.Info, prepared, [...path, id], diagnostics)
+      return decoded === undefined ? [] : [[id, decoded]]
+    }),
+  )
+}
+
 function migrateTools(value: unknown, diagnostics: Diagnostic[]) {
   if (value === undefined) return []
   if (!isRecord(value)) {
@@ -665,11 +697,10 @@ function diagnoseProviderUnsupported(value: unknown, path: string[], diagnostics
   })
 }
 
-function diagnoseAgentUnsupported(value: unknown, path: string[], diagnostics: Diagnostic[]) {
+function diagnoseAgentSelection(value: unknown, path: string[], diagnostics: Diagnostic[]) {
   if (!isRecord(value)) return
   Object.entries(value).forEach(([name, agent]) => {
     if (!isRecord(agent)) return
-    unsupportedIfPresent(agent, "name", [...path, name, "name"], diagnostics)
     diagnoseSelection(agent, [...path, name], diagnostics)
   })
 }

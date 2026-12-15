@@ -12,7 +12,7 @@ import { Model } from "../model.js"
 import { Provider } from "../provider.js"
 
 const description =
-  "resolve every configured model reference — agents, presets, council and fallback — against the models this installation can use. Pass `live` to also call each usable model once."
+  "resolve every configured model reference — agents, presets, council and fallback — against the models this installation can use. Pass `live` to also call each usable model once; add `--probe tools` to require a real tool call from each model."
 
 export interface Reference {
   readonly where: string
@@ -96,6 +96,13 @@ export type TextGenerator = {
   }) => Effect.Effect<string, { readonly message: string }>
 }
 
+/** The tool-call probe a `--probe tools` live check makes; `Generate.Interface` satisfies it. */
+export type Generator = TextGenerator & {
+  readonly toolCall: (
+    input: Generate.ToolCallInput,
+  ) => Effect.Effect<Generate.ToolCallResult, { readonly message: string }>
+}
+
 export type LiveResult =
   | { readonly model: string; readonly ok: true; readonly elapsed: number; readonly cached?: boolean }
   | { readonly model: string; readonly ok: false; readonly message: string; readonly cached?: boolean }
@@ -105,13 +112,18 @@ export const LIVE_CACHE_TTL = 10 * 60 * 1000
 export type LiveCache = Map<string, { readonly at: number; readonly result: LiveResult }>
 
 export interface LiveOptions {
-  /** Ask the model to answer with JSON instead of calling tools, and accept any non-empty answer. */
+  /** With `"tools"`, force a harmless probe tool and require the model to call it instead of answering with text. */
   readonly probe?: "tools"
   readonly cache?: LiveCache
 }
 
 const livePrompt = "Reply with the single word: ok"
-const probePrompt = 'Call no tools. Reply with only this JSON object: {"tools": true}'
+const probePrompt = "Call the `health_probe` tool with no arguments to confirm tool calling works. Do not answer with text."
+const probeTool: Generate.ToolDefinition = {
+  name: "health_probe",
+  description: "Harmless probe tool. Call it to confirm tool calling works; it has no side effects.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+}
 const liveTimeout = "15 seconds"
 
 const liveLabel = (result: LiveResult, probe: boolean) => {
@@ -135,8 +147,25 @@ export function liveReport(results: readonly LiveResult[], probe = false) {
   ].join("\n")
 }
 
+type CallOutcome = { readonly ok: true } | { readonly ok: false; readonly message: string }
+
+const invokeLive = (generate: Generator, model: Model.Ref, probe?: "tools"): Effect.Effect<CallOutcome, { readonly message: string }> =>
+  probe === "tools"
+    ? generate.toolCall({ model, prompt: probePrompt, tool: probeTool }).pipe(
+        Effect.map((result): CallOutcome => {
+          if (result.called) return { ok: true }
+          if (result.text.trim() === "") return { ok: false, message: "empty response" }
+          return { ok: false, message: "no tool call returned" }
+        }),
+      )
+    : generate.text({ prompt: livePrompt, model }).pipe(
+        Effect.map((text): CallOutcome =>
+          text.trim() === "" ? { ok: false, message: "empty response" } : { ok: true },
+        ),
+      )
+
 /** A failed or timed-out call is a result, never an error, so one bad model cannot stop the others. */
-const checkLive = (generate: TextGenerator, value: string, probe?: "tools"): Effect.Effect<LiveResult> =>
+const checkLive = (generate: Generator, value: string, probe?: "tools"): Effect.Effect<LiveResult> =>
   Effect.try({
     try: () => Model.Ref.parse(value),
     catch: () => `invalid model ref: ${value}`,
@@ -146,17 +175,14 @@ const checkLive = (generate: TextGenerator, value: string, probe?: "tools"): Eff
       onSuccess: (model) =>
         Effect.gen(function* () {
           const started = yield* Clock.currentTimeMillis
-          const outcome = yield* generate.text({ prompt: probe === "tools" ? probePrompt : livePrompt, model }).pipe(
+          const outcome = yield* invokeLive(generate, model, probe).pipe(
             Effect.timeoutOption(liveTimeout),
             Effect.match({
               onFailure: (error) => ({ ok: false, message: error.message }) as const,
               onSuccess: (result) =>
                 Option.match(result, {
                   onNone: () => ({ ok: false, message: `timed out after ${liveTimeout}` }) as const,
-                  onSome: (text) =>
-                    probe === "tools" && text.trim() === ""
-                      ? ({ ok: false, message: "empty response" }) as const
-                      : ({ ok: true }) as const,
+                  onSome: (outcome) => outcome,
                 }),
             }),
           )
@@ -173,7 +199,7 @@ const checkLive = (generate: TextGenerator, value: string, probe?: "tools"): Eff
  * providers are skipped because the catalog cannot call them; repeats share the first where they appear.
  */
 export function liveChecks(
-  generate: TextGenerator,
+  generate: Generator,
   references: readonly Reference[],
   catalog: Catalog,
   options: LiveOptions = {},

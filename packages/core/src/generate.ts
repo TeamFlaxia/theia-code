@@ -7,6 +7,8 @@ import {
   LLMClient,
   Media,
   Message,
+  ToolChoice,
+  tool,
   type VideoAspectRatio,
   type VideoModel,
   type VideoStatus,
@@ -20,7 +22,7 @@ import type {
 } from "@opencode/schema/generate"
 import { Money } from "@opencode/schema/money"
 import { SessionID } from "@opencode/schema/session-id"
-import { absurd, Context, Effect, Layer, Schema, Stream } from "effect"
+import { absurd, Context, Effect, type JsonSchema, Layer, Schema, Stream } from "effect"
 import { RequestExecutor } from "@opencode/ai/route"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { llmClient, requestExecutor } from "./effect/app-node-platform.js"
@@ -32,6 +34,23 @@ import { ModelRetry } from "./model-retry.js"
 export interface TextInput {
   readonly prompt: string
   readonly model?: Model.Ref
+}
+
+export interface ToolDefinition {
+  readonly name: string
+  readonly description: string
+  readonly inputSchema: JsonSchema.JsonSchema
+}
+
+export interface ToolCallInput {
+  readonly model: Model.Ref
+  readonly prompt: string
+  readonly tool: ToolDefinition
+}
+
+export interface ToolCallResult {
+  readonly called: boolean
+  readonly text: string
 }
 
 export interface VideoInput {
@@ -118,6 +137,8 @@ export type Error =
 
 export interface Interface {
   readonly text: (input: TextInput) => Effect.Effect<string, Error>
+  /** One-shot request with a single tool definition; reports whether the model called it, without running it. */
+  readonly toolCall: (input: ToolCallInput) => Effect.Effect<ToolCallResult, Error>
   readonly image: (input: ImageRequest) => Effect.Effect<ImageResult, Error>
   readonly decisions: (input: DecisionRequest) => Effect.Effect<DecisionResult, Error>
   /**
@@ -166,6 +187,37 @@ export const layer = Layer.effect(
           Effect.mapError((error) => providerError(resolved.ref, error)),
         )
       return Message.text(response.message)
+    })
+
+    const runToolCall = Effect.fn("Generate.toolCall")(function* (input: ToolCallInput) {
+      const resolved = yield* resolver
+        .resolve(input.model)
+        .pipe(Effect.mapError((error) => resolutionError(input.model, "chat", error)))
+      if (!resolved) return yield* missing(input.model, "chat")
+      const response = yield* llm
+        .generate(
+          ai.request({
+            model: resolved.model,
+            prompt: input.prompt,
+            tools: [
+              tool({
+                name: input.tool.name,
+                description: input.tool.description,
+                input: input.tool.inputSchema,
+              }),
+            ],
+            toolChoice: ToolChoice.named(input.tool.name),
+            http: { headers: { "x-opencode-session": SessionID.create() } },
+          }),
+        )
+        .pipe(
+          ModelRetry.retryOneShot,
+          Effect.mapError((error) => providerError(resolved.ref, error)),
+        )
+      return {
+        called: Message.toolCalls(response.message).some((call) => call.name === input.tool.name),
+        text: Message.text(response.message),
+      }
     })
 
     // A ref no model of this type has: another type's model (422) or no model at all (404).
@@ -304,6 +356,7 @@ export const layer = Layer.effect(
 
     return Service.of({
       text: (input) => credentials(runText(input)),
+      toolCall: (input) => credentials(runToolCall(input)),
       image: (input) => credentials(image(input)),
       decisions: (input) => credentials(decisions(input)),
       video: {

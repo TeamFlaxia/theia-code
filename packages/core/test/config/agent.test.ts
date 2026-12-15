@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
-import { Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { Effect, Fiber, Layer, Logger, Schema, Stream } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
@@ -724,6 +724,135 @@ Mixed fields.`,
       ),
     ),
   )
+
+  it.live("normalizes legacy agent aliases identically from JSON and Markdown", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const fs = yield* FSUtil.Service
+      yield* fs.makeDirectory(path.join(tmp.path, "agents"))
+      yield* fs.writeFileString(
+        path.join(tmp.path, "agents", "markdown.md"),
+        `---
+model: example/chat
+variant: high
+description: Reviews changes
+maxSteps: 7
+permission:
+  read: allow
+  bash: ask
+---
+Review carefully.`,
+      )
+      const agents = yield* Agent.Service
+      const entries = [
+        new Document({
+          type: "document",
+          info: decode(
+            migrateV1({
+              agents: {
+                json: {
+                  model: "example/chat",
+                  variant: "high",
+                  description: "Reviews changes",
+                  maxSteps: 7,
+                  permission: { read: "allow", bash: "ask" },
+                  prompt: "Review carefully.",
+                },
+              },
+            }),
+          ),
+        }),
+        directoryEntry(tmp.path),
+      ]
+      yield* ConfigAgentPlugin.Plugin.effect(host({ agent: agentHost(agents) })).pipe(
+        Effect.provide(Config.testLayer(entries)),
+      )
+      const json = yield* agents.get(Agent.ID.make("json"))
+      const markdown = yield* agents.get(Agent.ID.make("markdown"))
+      if (!json || !markdown) throw new Error("expected configured JSON and Markdown agents")
+      expect(json).toMatchObject({
+        model: { providerID: "example", id: "chat", variant: "high" },
+        system: "Review carefully.",
+        description: "Reviews changes",
+        steps: 7,
+        request: { settings: {}, headers: {}, body: {} },
+      })
+      expect(markdown).toMatchObject({
+        model: { providerID: "example", id: "chat", variant: "high" },
+        system: "Review carefully.",
+        description: "Reviews changes",
+        steps: 7,
+        request: { settings: {}, headers: {}, body: {} },
+      })
+      expect(json.permissions).toEqual(markdown.permissions)
+      expect(json.permissions).toEqual(
+        expect.arrayContaining([
+          { action: "read", resource: "*", effect: "allow" },
+          { action: "shell", resource: "*", effect: "ask" },
+        ]),
+      )
+    }),
+  )
+
+  it.effect("warns with the shared shape for unsupported Markdown agent fields", () => {
+    const output: Array<{ message: string; details: Record<string, unknown> }> = []
+    const logger = Logger.map(Logger.formatStructured, (entry) => {
+      if (!Array.isArray(entry.message) || typeof entry.message[0] !== "string") return
+      const details = entry.message[1]
+      if (typeof details !== "object" || details === null) return
+      if (!entry.message[0].startsWith("ignored unsupported agent field")) return
+      output.push({ message: entry.message[0], details: details as Record<string, unknown> })
+    })
+    return loadMarkdownAgent(
+      `description: Reviews changes
+permissions:
+  - action: read
+    resource: "*"
+    effect: allow
+unexpected: true`,
+    ).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          expect(output).toEqual([
+            {
+              message: 'ignored unsupported agent field "unexpected" for agent "reviewer"',
+              details: expect.objectContaining({
+                agent: "reviewer",
+                field: "unexpected",
+                path: expect.stringContaining("reviewer.md"),
+              }),
+            },
+          ])
+        }),
+      ),
+      Effect.provide(Logger.layer([logger])),
+    )
+  })
+
+  it.live("warns on a legacy alias when a native Markdown field takes precedence", () => {
+    const output: string[] = []
+    const logger = Logger.map(Logger.formatStructured, (entry) => {
+      if (!Array.isArray(entry.message) || typeof entry.message[0] !== "string") return
+      if (entry.message[0].startsWith("ignored legacy agent field")) output.push(entry.message[0])
+    })
+    return loadMarkdownAgent(
+      `permissions:
+  - action: read
+    resource: "*"
+    effect: allow
+permission:
+  read: deny`,
+    ).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          expect(output).toEqual([
+            'ignored legacy agent field "permission" for agent "reviewer" because native fields take precedence',
+          ])
+        }),
+      ),
+      Effect.provide(Logger.layer([logger])),
+    )
+  })
 })
 
 function loadMarkdownAgent(frontmatter: string) {

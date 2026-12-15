@@ -3,7 +3,8 @@ import { Flag } from "@opencode/core/flag"
 import { HealthPlugin } from "@opencode/core/plugin/health"
 import { Provider } from "@opencode/core/provider"
 import type { CommandDefinition } from "@opencode/plugin/effect/command"
-import { Effect } from "effect"
+import { Effect, Fiber } from "effect"
+import { TestClock } from "effect/testing"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
 import { host } from "./host"
@@ -127,6 +128,7 @@ it.effect("calls each distinct usable model once and skips the rest", () =>
           if (model === "provider/third") return Effect.fail({ message: "request failed" })
           return Effect.succeed("ok")
         },
+        toolCall: () => Effect.succeed({ called: false, text: "" }),
       },
       [
         { where: "agents.build.model", value: "provider/first" },
@@ -148,32 +150,62 @@ it.effect("calls each distinct usable model once and skips the rest", () =>
   }),
 )
 
-it.effect("probes tools with one request per model and reports an empty answer as failed", () =>
+it.effect("probes tools with one request per model and requires a real tool call", () =>
   Effect.gen(function* () {
     const prompts: string[] = []
     const results = yield* HealthPlugin.liveChecks(
       {
-        text: (input) => {
+        text: () => Effect.succeed("ok"),
+        toolCall: (input) => {
           prompts.push(input.prompt)
-          return Effect.succeed(`${input.model.providerID}/${input.model.id}` === "provider/empty" ? "" : '{"tools": true}')
+          expect(input.tool.name).toBe("health_probe")
+          const model = `${input.model.providerID}/${input.model.id}`
+          if (model === "provider/calls") return Effect.succeed({ called: true, text: "" })
+          if (model === "provider/text") return Effect.succeed({ called: false, text: '{"tools": true}' })
+          if (model === "provider/empty") return Effect.succeed({ called: false, text: "" })
+          return Effect.fail({ message: "request failed" })
         },
       },
       [
-        { where: "agents.build.model", value: "provider/first" },
+        { where: "agents.build.model", value: "provider/calls" },
+        { where: "agents.text.model", value: "provider/text" },
         { where: "agents.explore.model", value: "provider/empty" },
+        { where: "fallback[0]", value: "provider/error" },
       ],
-      catalog({ available: ["provider/first", "provider/empty"] }),
+      catalog({ available: ["provider/calls", "provider/text", "provider/empty", "provider/error"] }),
       { probe: "tools" },
     )
-    expect(prompts).toHaveLength(2)
-    expect(prompts.every((prompt) => prompt.includes('{"tools": true}'))).toBe(true)
-    expect(results.map((result) => [result.model, result.ok])).toEqual([
-      ["provider/first", true],
-      ["provider/empty", false],
+    expect(prompts).toHaveLength(4)
+    expect(prompts.every((prompt) => prompt.includes("health_probe"))).toBe(true)
+    expect(results.map((result) => [result.model, result.ok, result.ok ? undefined : result.message])).toEqual([
+      ["provider/calls", true, undefined],
+      ["provider/text", false, "no tool call returned"],
+      ["provider/empty", false, "empty response"],
+      ["provider/error", false, "request failed"],
     ])
     const text = HealthPlugin.liveReport(results, true)
-    expect(text).toContain("- provider/first: tools: ok (")
+    expect(text).toContain("- provider/calls: tools: ok (")
+    expect(text).toContain("- provider/text: tools: failed: no tool call returned")
     expect(text).toContain("- provider/empty: tools: failed: empty response")
+    expect(text).toContain("- provider/error: tools: failed: request failed")
+  }),
+)
+
+it.effect("reports a tool probe timeout as failed", () =>
+  Effect.gen(function* () {
+    const fiber = yield* HealthPlugin.liveChecks(
+      {
+        text: () => Effect.succeed("ok"),
+        toolCall: () => Effect.never,
+      },
+      [{ where: "agents.build.model", value: "provider/slow" }],
+      catalog({ available: ["provider/slow"] }),
+      { probe: "tools" },
+    ).pipe(Effect.forkChild)
+    yield* TestClock.adjust("15 seconds")
+    yield* Effect.yieldNow
+    const results = yield* Fiber.join(fiber)
+    expect(results).toEqual([{ model: "provider/slow", ok: false, message: "timed out after 15 seconds" }])
   }),
 )
 
@@ -181,11 +213,12 @@ it.effect("reuses a cached live result without a second request", () =>
   Effect.gen(function* () {
     const calls: string[] = []
     const cache = new Map<string, { at: number; result: HealthPlugin.LiveResult }>()
-    const generate: HealthPlugin.TextGenerator = {
+    const generate: HealthPlugin.Generator = {
       text: (input) => {
         calls.push(`${input.model.providerID}/${input.model.id}`)
         return Effect.succeed("ok")
       },
+      toolCall: () => Effect.succeed({ called: true, text: "" }),
     }
     const references = [{ where: "agents.build.model", value: "provider/first" }]
     const first = yield* HealthPlugin.liveChecks(generate, references, catalog({ available: ["provider/first"] }), {

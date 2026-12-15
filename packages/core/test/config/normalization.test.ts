@@ -893,3 +893,98 @@ describe("ConfigNormalize", () => {
     expect(result.encoded.share).toBeUndefined()
   })
 })
+
+describe("ConfigNormalize agent fields", () => {
+  test("warns about unknown agent keys and keeps valid fields", () => {
+    const result = normalized({
+      agents: { reviewer: { description: "Reviews changes", unexpected: true } },
+    })
+    expect(result.diagnostics).toEqual([
+      {
+        kind: "unsupported",
+        path: ["agents", "reviewer", "unexpected"],
+        message: 'ignored unsupported agent field "unexpected" for agent "reviewer"',
+      },
+    ])
+    expect(decoded({ agents: { reviewer: { description: "Reviews changes", unexpected: true } } }).agents?.reviewer).toMatchObject({
+      description: "Reviews changes",
+    })
+  })
+
+  test("normalizes legacy agent aliases in JSON agent entries", () => {
+    const result = decoded({
+      agents: {
+        reviewer: {
+          model: "example/chat",
+          variant: "high",
+          prompt: "Review carefully.",
+          description: "Reviews changes",
+          maxSteps: 7,
+          permission: { read: "allow", bash: "ask" },
+        },
+      },
+    })
+    const reviewer = result.agents?.reviewer
+    if (!reviewer) throw new Error("expected reviewer agent")
+    expect(reviewer.system).toBe("Review carefully.")
+    expect(reviewer.description).toBe("Reviews changes")
+    expect(reviewer.steps).toBe(7)
+    expect(reviewer.permissions).toEqual([
+      { action: "read", resource: "*", effect: "allow" },
+      { action: "shell", resource: "*", effect: "ask" },
+    ])
+    expect(`${reviewer.model?.providerID}/${reviewer.model?.model}#${reviewer.model?.variant}`).toBe(
+      "example/chat#high",
+    )
+  })
+
+  test("prefers native agent fields over legacy aliases and warns about conflicts", () => {
+    const input = {
+      agents: {
+        reviewer: {
+          permissions: [{ action: "read", resource: "*", effect: "allow" }],
+          permission: { read: "deny" },
+          steps: 10,
+          maxSteps: 20,
+        },
+      },
+    }
+    const result = normalized(input)
+    expect(result.diagnostics).toEqual([
+      {
+        kind: "conflict",
+        path: ["agents", "reviewer", "permission"],
+        message:
+          'ignored legacy agent field "permission" for agent "reviewer" because native fields take precedence',
+      },
+      {
+        kind: "conflict",
+        path: ["agents", "reviewer", "maxSteps"],
+        message: 'ignored legacy agent field "maxSteps" for agent "reviewer" because native fields take precedence',
+      },
+    ])
+    const reviewer = decoded(input).agents?.reviewer
+    if (!reviewer) throw new Error("expected reviewer agent")
+    expect(reviewer.steps).toBe(10)
+    expect(reviewer.permissions).toEqual([{ action: "read", resource: "*", effect: "allow" }])
+  })
+
+  test("warns about unknown keys in legacy JSON agent entries without dropping recognized aliases", () => {
+    const result = normalized({
+      agent: { reviewer: { permission: { read: "allow" }, custom: "value" } },
+    })
+    expect(result.diagnostics).toEqual([
+      {
+        kind: "unsupported",
+        path: ["agent", "reviewer", "custom"],
+        message: 'ignored unsupported agent field "custom" for agent "reviewer"',
+      },
+    ])
+    const reviewer = decoded({
+      agent: { reviewer: { permission: { read: "allow" }, custom: "value" } },
+    }).agents?.reviewer
+    if (!reviewer) throw new Error("expected reviewer agent")
+    expect(reviewer.permissions).toEqual([{ action: "read", resource: "*", effect: "allow" }])
+    expect(reviewer.request?.body).toBeUndefined()
+  })
+})

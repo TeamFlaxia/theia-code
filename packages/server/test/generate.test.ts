@@ -26,6 +26,7 @@ const generate = makeLocationNode({
           ),
         image: () => Effect.die("unused"),
         decisions: () => Effect.die("unused"),
+        toolCall: () => Effect.die("unused"),
         video: {
           start: () => Effect.die("unused"),
           status: () => Effect.die("unused"),

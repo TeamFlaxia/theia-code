@@ -178,17 +178,15 @@ export const layer = (options?: Options) =>
           return
         }
         const result = ConfigNormalize.normalize(input)
-        // Every reload repeats routine notes. Rejected configs and dropped malformed or removed settings need a warning.
-        yield* Effect.forEach(result.diagnostics, (diagnostic) => {
-          const warn = result.type === "rejected" || diagnostic.kind === "invalid" || diagnostic.kind === "removed"
-          const log = warn ? Effect.logWarning : Effect.logDebug
-          return log("configuration normalization diagnostic", {
+        // Every reload repeats routine notes. Rejected configs and dropped, conflicting, or unsupported settings warn.
+        yield* Effect.forEach(result.diagnostics, (diagnostic) =>
+          Effect.logWarning("configuration normalization diagnostic", {
             source,
             path: diagnostic.path[0] === "$" ? "$" : `$.${diagnostic.path.join(".")}`,
             kind: diagnostic.kind,
             action: diagnostic.message,
-          })
-        })
+          }),
+        )
         if (result.type === "rejected") return
         const info = Option.getOrUndefined(decodeInfo(result.encoded))
         if (info) return info
