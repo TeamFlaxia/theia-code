@@ -50,22 +50,26 @@
 
 ### JSON を推奨する理由
 
-Markdown の frontmatter は互換のために残りますが、定義の解決経路が2つあり、同じキーが別の意味を持つ余地があります。JSON は経路が1つなので、書いたとおりに解釈されます。
+Markdown の frontmatter は互換のために残ります。JSON と Markdown はどちらも `packages/core/src/config/agent-fields.ts` の同じ判定を使い、エージェントのフィールドを同じ正規化結果に変換します。
+
+- ネイティブ専用フィールド（`permissions` / `request` / `system` / `disabled` / `tier` / `skills` / `mcps`）のどれかがある場合は、ネイティブの `Config.Agent.Info` として解釈します。
+- ネイティブ専用フィールドがなく、既知の旧フィールド（`permission` / `maxSteps` / `prompt` / `tools` / `disable` / `options` / `temperature` / `top_p`）がある場合は、両形式とも V1 スキーマでデコードして `ConfigMigrateV1.migrateAgent` で移行します。
+- 同じ意味のネイティブキーと旧キーが両方ある場合（例: `permissions` と `permission`、`steps` と `maxSteps`、`system` と `prompt`、`disabled` と `disable`、`request` と `temperature` / `top_p` / `options`）は、**ネイティブキーを採用**し、旧キーを警告付きで無視します。
+- どちらの経路でも、未知キーは警告付きで無視されます。警告にはエージェント ID、フィールド名、設定パス（Markdown ではファイルパス）が含まれます。JSON の設定ロードでは `configuration normalization diagnostic` の警告として出力されます。未知の旧キーも同じ扱いです。V1 の `options` フィールドは引き続き `request.body` に移行されます。
+- 旧キーは両形式とも同じ形で解釈します。`permission` は `permissions` に、`maxSteps` は `steps` に、`prompt` は `system` に、`model` と別置きの `variant` は `model#variant` に正規化されます。
 
 | 観点 | JSON | Markdown |
 |---|---|---|
-| スキーマ | `Config.Agent.Info` のみ | キー構成により `Config.Agent.Info` と V1 スキーマを切り替え |
-| `permissions` | そのまま解釈 | 旧 `permission`（単数）を使うと V1 経路 |
-| `steps` | そのまま解釈 | 旧 `maxSteps` / `options` を使うと V1 経路 |
-| システムプロンプト | `system` に明示 | 本文が暗黙に `system` になる |
+| スキーマ判定 | 共通のフィールド判定 | 共通のフィールド判定 |
+| `permissions` / `permission` | ネイティブまたは V1 移行 | 同じ |
+| `steps` / `maxSteps` | ネイティブまたは V1 移行 | 同じ |
+| システムプロンプト | `system` または旧 `prompt` | `system` / 旧 `prompt`、空でない本文が暗黙に優先される |
 | `mode` | 明示した値 | `mode/` / `modes/` 配下のファイルは強制的に `primary` |
-| バリアント | `model` の `#variant` のみ | `variant` キーも受け、`model` に畳み込まれる |
+| バリアント | `model` の `#variant` または別置き `variant` | 同じ（`model` の `#variant` / 構造化 `model` が優先） |
 | エージェント名 | キー名 | ファイル名から導出（`name` 上書き可） |
 | 差分レビュー | 変更が1行で読める | 本文とフロントマターが混在する |
 
-未知キーの扱いも注意が必要です。Markdown では、既知のネイティブキー（`permissions` / `request` / `system` / `disabled`）のどれか1つでも含まれていれば未知キーは警告して捨てられますが、1つも含まれていない場合は**ファイル全体が V1 として解釈されます**。JSON にはこの分岐がありません。
-
-> 現状の制約: どちらの経路も、スキーマに無い未知キーはデコード時に**黙って捨てられます**（`packages/core/src/config/normalize.ts` のデコードオプションが `onExcessProperty: "ignore"`）。つまり JSON は「経路が1つで予測可能」であって、「未知キーを拒否する」わけではありません。未知キーをエラーにしたい場合は別途スキーマの厳格化が必要です。
+> 現状の制約: 未知キーは警告して無視しますが、設定全体を拒否はしません。スキーマの型エラーは従来どおり拒否または該当エントリのスキップになります。未知キーをエラーにして設定を拒否したい場合は別途スキーマの厳格化が必要です。
 
 ### Markdown を使う場合
 
@@ -112,7 +116,7 @@ permissions:
 | `color` | 表示色 |
 | `disabled` | 定義を無効化する |
 
-Markdown の frontmatter だけが追加で `variant` と `name` を受けます。
+`variant` は JSON でも Markdown でも受け付け、`model#variant` に正規化されます。Markdown の frontmatter だけが追加で `name` を受け取ります。
 
 ### スキルと MCP の許可リスト
 
@@ -143,7 +147,7 @@ Markdown の frontmatter だけが追加で `variant` と `name` を受けます
 { "agents": { "reviewer": { "model": "anthropic/claude-opus#high" } } }
 ```
 
-JSON では `variant` という独立したキーは**存在しません**。バリアントは常に `#` 記法で表現します。Markdown のみ `variant:` を独立して書けますが、内部的には `model` の `#variant` に畳み込まれるため、表現は1つに正規化されます。
+JSON と Markdown のどちらでも `variant:` を独立して書けますが、内部的には `model` の `#variant` に畳み込まれるため、表現は1つに正規化されます。`model` 側にすでに `#variant` がある場合や構造化された `model` に `variant` がある場合は、そちらが優先されます。
 
 ### 既定は継承
 
@@ -238,7 +242,8 @@ Delegating well:
 | 1 | ロスターに `librarian` / `architect` / `reviewer` を追加 | 実装済み（`agent_roster`） |
 | 2 | 委譲の方針を注入するプラグイン | 実装済み（`agent_roster`） |
 | 3 | テストとビルドを確認する `/verify` | 実装済み（`verify_command`） |
-| 4 | 未知キーを拒否する設定スキーマの厳格化 | 未着手 |
+| 4 | 未知キーの検出（JSON / Markdown で同じ警告と旧キー移行） | 実装済み（警告して無視。拒否はしない） |
+| 5 | 未知キーを拒否する設定スキーマの厳格化 | 未着手 |
 
 フラグは `packages/schema/src/config/flag.ts` にあります。local / dev では既定で有効、リリースでは既定で無効です。`OPENCODE_FLAGS=agent_roster,verify_command` または `experimental.agent_roster: true` で明示できます。
 

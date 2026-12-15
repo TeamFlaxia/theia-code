@@ -54,7 +54,7 @@ bun run dev
 
 ```bash
 bun run dev            # ローカルビルドの V2 CLI / TUI
-bun run dev:live       # インストール済み opencode サービスに接続する開発用 TUI
+bun run dev:live       # インストール済み theiacode サービスに接続する開発用 TUI
 bun run check          # lint + typecheck
 ```
 
@@ -72,7 +72,7 @@ bun run test
 bun typecheck
 ```
 
-`bun run test:fast` はローカル反復向けにテストファイルを並列実行します。CI は直列の `test` を使います。リポジトリルートの `bun run test:affected` は、変更の影響を受けるパッケージだけをテストします。
+`bun run test:fast` はローカル反復向けにテストファイルを `--parallel=4 --no-isolate` で並列実行します。リポジトリルートの `bun run test:affected` も同じテストランナー並列度で、変更の影響を受けるパッケージだけをテストします。CI は `bun turbo test --affected --concurrency=2 -- --parallel=2 --no-isolate` を実行します（turbo の同時実行数 2、パッケージごとにテストワーカー 2 並列）。ルートの `test` は意図的に終了コード 1 で終了します（テストはパッケージディレクトリから実行してください）。
 
 リポジトリ構成:
 

@@ -56,7 +56,9 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_
 
 - 読み取り中心の役割（`explore` / `librarian` / `observer`）には **`tier: "small"`**
 - それ以外の役割（`build` / `plan` / `reviewer` / `architect` / `designer`）には **`tier: "strong"`**
-- `fallback` は同プロバイダのモデルから最大3件
+- モデルはチャット可能で tool 対応・テキスト入出力の active なものを優先し、embedding / image / deprecated などは除外
+- `small` と `strong` は family（例: `gpt-mini` / `gpt-pro`）を優先し、該当が無いときだけ入力コストで決める。候補が2件以上あれば別々のモデルになる
+- `fallback` は同プロバイダの使えるモデルから `small` を除いた最大3件（現在のモデルを含まない候補リスト）
 - `council` は強いモデルと安いモデルの2件
 - 関連する experimental フラグをまとめて有効化
 
@@ -106,7 +108,7 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_
 /check --live --probe tools
 ```
 
-`--probe tools` を付けると、ツール呼び出しに対応しているかも確認します（モデルごとに1回）。
+`--probe tools` を付けると、ツール呼び出しに対応しているかも確認します（モデルごとに1回）。実際の構造化ツール呼び出し（`health_probe`）が返ることを要求し、テキストだけの応答は失敗として扱います。
 
 ## 編集のずれを防ぐ（アンカー）
 
@@ -259,9 +261,9 @@ ast: { "pattern": "console.log($ARG)", "rewrite": "logger.info($ARG)", "path": "
 
 | 書き方 | 意味 |
 |---|---|
-| `tier: "small"` | セッションのプロバイダで**一番安いモデル**を使う |
+| `tier: "small"` | セッションのプロバイダで small 向け family（flash / mini / haiku など）を優先し、無ければ**一番安いモデル**を使う |
 | `tier: "medium"` | 中くらい |
-| `tier: "strong"` | 一番高い |
+| `tier: "strong"` | strong 向け family（pro / opus / max など）を優先し、無ければ**一番高いモデル**を使う |
 | `model: "provider/model#variant"` | そのモデルに**固定**する |
 
 `tier` はプロバイダを変えても自動で追随します。DeepSeek・GLM・Kimi・Qwen・Mistral・xAI・Muse・Beam などにも対応しています。`model` を書いた場合は固定で、`tier` より優先されます。
@@ -327,7 +329,8 @@ providerID/modelID#variant
 ```jsonc
 {
   "prompt": "この設計の弱点は？",
-  "models": ["anthropic/claude-opus#high", "openai/gpt-6.2", "google/gemini-3-pro"]
+  "models": ["anthropic/claude-opus#high", "openai/gpt-6.2", "google/gemini-3-pro"],
+  "context": "src/auth.ts の差分:\n@@ -10,6 +10,8 @@ ..."
 }
 ```
 
@@ -335,7 +338,8 @@ providerID/modelID#variant
 - 1つのモデルが失敗しても、他の回答は返ります（`ok: false` で表示）
 - 合議や投票の判定はしません。材料を並べるだけです
 - `synthesize: true` を渡すと、回答をまとめる呼び出しを1回だけ追加します。まとめ役は `council.synthesizer`、未設定なら `models` の先頭です
-- セッション履歴は渡りません。質問は自己完結させてください
+- セッション履歴は自動で読み込みません。質問は自己完結させてください
+- `context`（任意）にファイル、差分、履歴の抜粋などを渡せます。最大20,000文字（`MAX_CONTEXT`）に収まり、すべてのモデルのプロンプトとまとめ（synthesis）プロンプトに追記されます。空文字や空白だけの `context` は無視されます
 
 ## モデル一式を切り替える（presets）
 
@@ -390,7 +394,10 @@ providerID/modelID#variant
 }
 ```
 
-- 同じリクエストで失敗が2回続くと、チェーンの次のモデルで再試行します
+- `fallback` は**現在のセッションのモデルを含まない候補リスト**です
+- 同じリクエストで失敗が2回続くと、チェーンの先頭の候補で再試行します
+- 失敗が続くたびに候補を1つずつ進み、末尾で止まります
+- 現在のモデルと同じ候補や重複した候補はスキップします
 - **セッションのモデルは変わりません。** 失敗したリクエストだけが切り替わります
 - タイトル生成や compaction などの補助処理は対象外です
 - ターンが終わると位置がリセットされ、次は選択中のモデルで始まります

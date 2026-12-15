@@ -73,7 +73,7 @@ bun run test
 bun typecheck
 ```
 
-`bun run test:fast` runs test files in parallel for local iteration; CI uses the serial `test` script. `bun run test:affected` from the repository root runs the packages affected by your changes.
+`bun run test:fast` runs test files in parallel with `--parallel=4 --no-isolate` for local iteration; `bun run test:affected` from the repository root runs affected packages with the same runner parallelism. CI runs affected tests with `bun turbo test --affected --concurrency=2 -- --parallel=2 --no-isolate` (turbo concurrency 2, two test workers per package). The root `test` script intentionally exits 1; run tests from a package directory.
 
 Repository layout:
 
