@@ -6,16 +6,24 @@ import { testRender } from "@opentui/solid"
 import { expect, test } from "bun:test"
 import { onMount, type ParentProps } from "solid-js"
 import { ConfigProvider } from "../../src/config"
-import { ProjectDashboardView, type ProjectDashboardViewProps } from "../../src/component/dashboard"
+import { ProjectDashboard, ProjectDashboardView, type ProjectDashboardViewProps } from "../../src/component/dashboard"
 import { DialogProject } from "../../src/component/dialog-project"
+import { ClientProvider } from "../../src/context/client"
+import { DataProvider } from "../../src/context/data"
 import { Keymap } from "../../src/context/keymap"
+import { LocationProvider } from "../../src/context/location"
+import { RouteProvider } from "../../src/context/route"
+import { TuiAppProvider } from "../../src/context/runtime"
+import { SessionTabsProvider } from "../../src/context/session-tabs"
+import { StorageProvider } from "../../src/context/storage"
 import { ThemeProvider, useTheme } from "../../src/context/theme"
 import { TuiI18nProvider } from "../../src/i18n"
 import { DialogProvider, useDialog } from "../../src/ui/dialog"
 import { ToastProvider } from "../../src/ui/toast"
-import { emptyThemeSource } from "../fixture/fixture"
+import { emptyThemeSource, tmpdir } from "../fixture/fixture"
 import { TestTuiContexts } from "../fixture/tui-environment"
 import { createTuiResolvedConfig } from "../fixture/tui-runtime"
+import { createApi, createEventStream, createFetch, directory, json } from "../fixture/tui-client"
 
 const NOW = Date.UTC(2026, 0, 31, 12)
 
@@ -341,6 +349,59 @@ test("DialogProject returns undefined for All projects", async () => {
     await app.mockMouse.click(target.column, target.row)
     await app.waitFor(() => selected.length === 1)
     expect(selected[0]).toBeUndefined()
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("surfaces project fetch failures in the dashboard error state", async () => {
+  await using state = await tmpdir()
+  const events = createEventStream()
+  const calls = createFetch(async (url) => {
+    if (url.pathname === "/api/project") return json({ message: "projects unavailable" }, { status: 500 })
+    if (url.pathname === "/api/experimental/session/stats") return json({ data: stats })
+    return undefined
+  }, events)
+
+  const app = await testRender(
+    () => (
+      <TestTuiContexts paths={{ state: state.path }}>
+        <TuiAppProvider value={{ name: "test", version: "test", channel: "test" }}>
+          <StorageProvider>
+            <ConfigProvider config={createTuiResolvedConfig()}>
+              <TuiI18nProvider>
+                <Keymap.Provider>
+                  <ThemeProvider mode="dark" source={emptyThemeSource}>
+                    <ToastProvider>
+                      <RouteProvider initialRoute={{ type: "home" }}>
+                        <ClientProvider api={createApi(calls.fetch)}>
+                          <DataProvider directory={directory}>
+                            <LocationProvider>
+                              <SessionTabsProvider>
+                                <DialogProvider>
+                                  <ProjectDashboard />
+                                </DialogProvider>
+                              </SessionTabsProvider>
+                            </LocationProvider>
+                          </DataProvider>
+                        </ClientProvider>
+                      </RouteProvider>
+                    </ToastProvider>
+                  </ThemeProvider>
+                </Keymap.Provider>
+              </TuiI18nProvider>
+            </ConfigProvider>
+          </StorageProvider>
+        </TuiAppProvider>
+      </TestTuiContexts>
+    ),
+    { width: 100, height: 30, kittyKeyboard: true },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame((frame) => frame.includes("Could not load project statistics."))
+    expect(app.captureCharFrame()).toContain("Could not load project statistics.")
   } finally {
     app.renderer.destroy()
   }
