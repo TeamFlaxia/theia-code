@@ -125,6 +125,7 @@ import { ForkNoticePlugin } from "./fork-notice.js"
 import { HomeMemoryPlugin } from "./home-memory.js"
 import { PlanPlugin } from "./plan.js"
 import { GoalPlugin } from "./goal.js"
+import { SchedulerPlugin } from "./scheduler.js"
 import { HealthPlugin } from "./health.js"
 import { TaskLinkPlugin } from "./tasklinks.js"
 import { ModelsDevPlugin } from "./models-dev.js"
@@ -237,6 +238,7 @@ const pre = [
   SpecPlugin.Plugin,
   HealthPlugin.Plugin,
   GoalPlugin.Plugin,
+  SchedulerPlugin.Plugin,
   TaskLinkPlugin.Plugin,
   SkillPlugin.Plugin,
   VcsHgPlugin.Plugin,

@@ -54,6 +54,7 @@ environment list wins over `all`, as in `all,-media_blob`.
 | `google_ai_plan`     | local/dev                | Offer Sign in with Google (AI Ultra), which runs Gemini models on the user's Google AI plan instead of an API key.                                                                                             |
 | `browser_stream_tunnel` | local/dev             | Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.                                                       |
 | `task-graph`         | local/dev                | The experimental task graph: `/divide` splits an instruction into a graph the session works through, and the `taskwrite` tool records it. For an orchestrated ultrawork goal, `done` is accepted only when a graph was declared and has no pending or active tasks. |
+| `task_scheduler`     | local/dev                | For an active orchestrated ultrawork goal with a `task-graph`, let Core spawn ready pending tasks as subagent children (up to 3 concurrent, 10m timeout, 3 attempts), observe child completion, verify succeeded children when `verify_command` is on, and retry or block failures. Inactive without `task-graph`, off for ordinary prompts and explicit `/goal` or `/divide`, and unchanged when off. See [task-graph.md](task-graph.md). |
 | `budget_guard`       | local/dev                | Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.                                                                |
 | `test_loop`          | opt-in only              | Run the repository's affected tests with the `runaffectedtests` tool, creating a checkpoint when they fail. Off in every build until enabled explicitly.                                                        |
 | `prompt_spotlight`   | local/dev                | Mark content fetched from the web (`webfetch` and `websearch` results) as untrusted in model messages, wrapped in clear delimiters.                                                                             |
@@ -76,6 +77,41 @@ environment list wins over `all`, as in `all,-media_blob`.
 | `ast_tool`           | local/dev                | Add the `ast` tool, which runs a structural ast-grep search when the ast-grep binary is installed.                                                                                                          |
 | `hash_anchors`       | local/dev                | Make `read` emit per-line hashes by default and let `edit`/`write`/`patch` verify them, so a stale edit is refused instead of applied.                                                                     |
 | `lsp_after_edit`     | local/dev                | Attach language-server diagnostics to `edit`/`write`/`patch` results, starting the server if needed. Warm servers are used either way; this flag allows a cold start.                                       |
+## Task scheduler
+
+`task_scheduler` is a Theia Code-only (`forkOnly`) flag, so it defaults on in local
+and dev builds and off in release builds like the other non-opt-in flags. It has no
+effect without `task-graph`, and it only activates for an active Goal marked
+`orchestration: true` (for example from an `ultrawork`/`ulw` prompt or `/divide`
+when `orchestration_keyword` is on). Ordinary prompts and explicit `/goal` keep
+model-owned task statuses and unchanged behavior.
+
+When enabled, Core reads the latest task graph and merges it with durable scheduler
+state stored per session in the scheduler plugin's KV storage under `scheduler:<sessionID>`,
+preserving attempt counts and runtime metadata and recovering malformed state from the
+graph. It starts only pending tasks whose dependencies are all `done`, with defaults of
+3 concurrent children, a 10 minute timeout, and 3 attempts. Failed, interrupted, or
+timed-out children are retried until the attempt limit, then blocked with a reason.
+Children use the standard subagent path (`general` agent, parent session location and
+no jj/git workspace). Completion is observed through session events, deadline timers,
+and SubagentJob recovery; timeout interrupts the child, and transitions wake the parent
+goal.
+
+When `verify_command` is on, Core runs affected tests and the nearest package
+`typecheck` after a child succeeds and records a structured `passed`, `failed`, or
+`skipped` verification with bounded detail on the task. Failed verification counts as
+an attempt failure and retries or blocks under `maxAttempts`. With `verify_command`
+off, verification is recorded as `skipped` and success marks the task `done`. The
+goal's judge/continuation consumes scheduler task statuses and waits while active tasks
+or dependency-ready pending tasks remain; creating or clearing a goal clears its
+scheduler state.
+
+Limits in this phase: no task worktrees (children run in the parent location), startup
+recovery scans KV entries in one pass, no configurable limits yet (constants and
+injectable tick dependencies live in `packages/core/src/plugin/scheduler.ts` and
+`packages/core/src/scheduler.ts`), and integration is covered by tick/plugin tests
+rather than a live subagent E2E run.
+
 ## Shell read-only fast path
 
 With `shell_readonly` enabled, a shell command the portable scanner proves read-only
@@ -209,7 +245,7 @@ the top level.
 
 ## See also
 
-- [task-graph.md](task-graph.md) — the task graph and `/divide`, gated by `task-graph`.
+- [task-graph.md](task-graph.md) — the task graph, `/divide`, and the Core task scheduler, gated by `task-graph` and `task_scheduler`.
 - [development.md](development.md) — building, running, and verifying a development
   checkout where flags default on.
 - [README.md](README.md) — the documentation index.

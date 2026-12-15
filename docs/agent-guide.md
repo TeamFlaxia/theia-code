@@ -23,11 +23,12 @@ TUI で `/flags` を開き、次の7つを確認してください。
 | `ast_tool` | `ast` ツールで構造検索ができる（要 ast-grep） |
 | `model_fallback` | `fallback` 設定に従ってモデルを切り替える |
 | `orchestration_keyword` | `ultrawork` / `ulw` で Core の Goal ループを起動し計画的に進める |
+| `task_scheduler` | オーケストレーション付き Goal のタスクグラフを Core が並列実行・検証し、失敗を再試行または blocked にする（`task-graph` 必要） |
 
 環境変数でまとめて有効にする場合:
 
 ```sh
-OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_check,spec_command,lsp_tool,ast_tool,model_fallback,orchestration_keyword theiacode
+OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_check,spec_command,lsp_tool,ast_tool,model_fallback,orchestration_keyword,task_scheduler theiacode
 ```
 
 `/flags` はリリースビルドでも使えます。設定ファイルに書くなら `experimental.<key>: true` です。
@@ -44,6 +45,7 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_
 | モデル一式を切り替えたい | `presets` + `/preset` |
 | 障害時に別のモデルへ逃がしたい | `fallback` |
 | 大きな作業を計画的に進めたい | `ultrawork` / `ulw` |
+| 独立したタスクを Core に並列実行させたい | `task_scheduler`（+ `task-graph`） |
 | 終わる前にテストと型を確認したい | `/verify` |
 
 ## 設定の雛形を作る
@@ -415,7 +417,20 @@ ultrawork 認証のリファクタをして
 
 Goal の継続は `/goal` と同じ `MAX_ROUNDS` / `MAX_STALLS` / 待機上限と、`/goal pause`・`/goal resume`・`/goal clear` の停止・再開セマンティクスを使います。`task-graph` が有効なら、reviewer が `done` と判定しても、タスクグラフが宣言済みで pending / active のタスクが無い場合を除いて `continue` に変換されます（blocked / cancelled は完了を妨げません）。`task-graph` が無効なら Goal の reviewer ループだけが継続を判定します。
 
-`orchestration_keyword` フラグで gate されます。`verify_command` が有効なときは reviewer のプロンプトと継続の契約で検証の確認を促しますが、`/verify` メッセージを必須にするハードゲートではありません。完全なマルチエージェントスケジューラは持たず、並列委譲はモデルの判断に任せます。
+`orchestration_keyword` フラグで gate されます。`verify_command` が有効なときは reviewer のプロンプトと継続の契約で検証の確認を促し、さらに `task_scheduler` が有効なら子タスク成功後に Core が影響テストと最寄りの `typecheck` を実行して結果をタスクに記録します。`/verify` メッセージ自体を必須にするハードゲートではありません。
+
+### Core のタスクスケジューラ（`task_scheduler`）
+
+`task_scheduler`（local/dev 既定 on、リリース既定 off）が有効なとき、`task-graph` を持つ **アクティブかつ `orchestration: true` の Goal** に対して Core がタスクを実行します。通常のプロンプト、明示的な `/goal`、フラグ無効時は挙動が変わりません。
+
+- 最新のタスクグラフとセッション単位の永続状態（KV、`scheduler:<sessionID>`）を統合し、`attempts` や実行中メタデータを保ったまま状態を保存します。壊れた状態はグラフから再構築します
+- 依存先がすべて `done` の `pending` タスクだけを起動します。同時実行の既定は3、タイムアウトは10分、最大試行は3回です
+- 子は通常の subagent 経路（`general` エージェント、親セッションと同じ場所）で作成し、重複起動を防ぎます。この段階では `agent_workspaces` / jj worktree は使いません
+- 子の完了はセッションイベントと期限タイマー、SubagentJob の復旧で観察します。タイムアウト時は子を中断し、失敗・中断・タイムアウト・検証失敗は上限まで再試行、その後は理由付きで `blocked` になります
+- `verify_command` が有効なら、子の成功後に Core が影響テストと最寄りの `typecheck` を実行し、`passed` / `failed` / `skipped` と短い詳細をタスクに記録します。無効なら検証は `skipped` として成功扱いです
+- 状態が変わると親 Goal を再開し、reviewer / judge はスケジューラのタスク状態を読みます。アクティブなタスクや実行可能な `pending` タスクが残る間は完了判定を待ちます。新しい Goal の作成や `/goal clear` は古いスケジューラ状態を消します
+
+現時点の制限: タスクごとの worktree はまだ無く子は親と同じ場所で動きます。起動時の復旧は KV の保存状態を1回のスキャンで読むためページング上限があります。上限値は設定項目ではなくコード内の定数（`packages/core/src/plugin/scheduler.ts`、`packages/core/src/scheduler.ts`）で、`tick` の依存はテストから注入できます。結合は tick / プラグインのテストで検証しており、実際の子エージェントを使ったライブ E2E はまだありません。
 
 キーワード無しの通常のプロンプトと、明示的な `/goal`・`/divide` は従来どおり動きます。
 
@@ -439,6 +454,8 @@ Goal の継続は `/goal` と同じ `MAX_ROUNDS` / `MAX_STALLS` / 待機上限�
 2. 最も近い `package.json` の `typecheck` スクリプト
 
 チェックが失敗してもコマンド自体は失敗しません。typecheck が120秒を超えると打ち切ります。チェックポイントは作成しません。
+
+`verify_command` が有効で `task_scheduler` が動いているときは、同じ影響テストと最寄りの `typecheck` を子タスク成功後に Core も実行し、検証結果をタスクに構造化して記録します（`verify_command` が無効ならスキップ）。この検証は自動ですが、タスクごとの worktree や設定可能な上限はまだありません。
 
 ## モデル系統ごとのプロンプト
 

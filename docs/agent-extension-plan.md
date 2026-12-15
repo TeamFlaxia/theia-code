@@ -298,7 +298,8 @@ edit diagnostics: 1/4 attached (25%)
 3. **`@ast-grep/napi` は依存に追加しない**。`ast` は ast-grep バイナリがある場合のみ動く（供給網を増やさない）
 4. **`/roster` からの `tier` 変更を許す**。`config.update` の `agents` パッチ経由で書き込み、`/check` での確認を案内する
 5. **LSP サーバーはルートごとに分ける**。worktree 間で共有しない
-6. **`ultrawork` / `ulw` は Core の Goal ループを起動する**。先頭キーワードで `orchestration: true` の永続 Goal を作り、objective はキーワードを除いた指示にする。継続は GoalPlugin がアイドル時に reviewer / judge で判定し、`MAX_ROUNDS` / `MAX_STALLS` / 待機上限と `/goal` の停止・再開セマンティクスを共有する。`task-graph` 有効時は、タスクグラフが宣言済みで pending / active が無い場合を除き `done` を `continue` に変換する（blocked / cancelled は妨げない）。`task-graph` 無効時は Goal の reviewer ループにフォールバックし、通常プロンプトと明示的な `/goal`・`/divide` は変えない
+6. **`ultrawork` / `ulw` は Core の Goal ループを起動する**。先頭キーワードで `orchestration: true` の永続 Goal を作り、objective はキーワードを除いた指示にする。継続は GoalPlugin がアイドル時に reviewer / judge で判定し、`MAX_ROUNDS` / `MAX_STALLS` / 待機上限と `/goal` の停止・再開セマンティクスを共有する。`task-graph` 有効時は、タスクグラフが宣言済みで pending / active が無い場合を除き `done` を `continue` に変換する（blocked / cancelled は妨げない）。`task_scheduler` 有効時はスケジューラのタスク状態を完了判定に使い、アクティブまたは実行可能な pending タスクが残る間は待つ。`task-graph` 無効時は Goal の reviewer ループにフォールバックし、通常プロンプトと明示的な `/goal`・`/divide` は変えない
+7. **`task_scheduler` は Core の軽量スケジューラとして実装する**。`task-graph` を持つアクティブな `orchestration: true` Goal だけで動き、セッションごとの永続状態（KV）と最新グラフを統合して依存順に `general` 子エージェントを起動する（既定: 同時3、タイムアウト10分、最大試行3回）。失敗・中断・タイムアウトは上限まで再試行し、その後は理由付きで blocked にする。`verify_command` 有効時は子成功後に影響テストと最寄りの `typecheck` を Core が実行して検証結果を構造化記録し、失敗は再試行・blocked に反映する。子は標準 subagent 経路と親セッションの場所を使い、タスクごとの worktree はまだ導入しない
 
 ## 残る未決事項
 
@@ -306,5 +307,7 @@ edit diagnostics: 1/4 attached (25%)
 
 ## 既知の制約
 
-- ultrawork の検証・証拠は reviewer のプロンプトと継続の契約で確認を促しており、`/verify` メッセージを必須にするハードゲートではない
-- 完全なマルチエージェントスケジューラは持たない。並列委譲はモデルの判断と subagent / task graph に任せる
+- `task_scheduler` の子は親セッションと同じ場所で動き、タスクごとの worktree はまだ無い。同時実行数・タイムアウト・最大試行は設定項目ではなくコード内の定数で、`tick` の依存はテストから注入する
+- スケジューラの起動時復旧は KV の保存状態を1回のスキャンで読むためページング上限がある。結合は tick / プラグインテストで検証しており、実際の subagent を動かすライブ E2E はまだない
+- ultrawork の検証・証拠は reviewer のプロンプトと継続の契約で確認を促しており、`/verify` メッセージを必須にするハードゲートではない。`task_scheduler` と `verify_command` が有効なときだけ、Core が子タスク成功後に検証を自動実行してタスクへ記録する
+- 複数タスクをまたぐ本格的な分散スケジューラやタスク別ワークスペースはまだ持たず、通常の並列委譲はモデルの判断と subagent / task graph に任せる

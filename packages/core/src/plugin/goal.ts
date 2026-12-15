@@ -10,13 +10,17 @@ import { isExactRootFallback } from "@opencode/util/session-title-fallback"
 import { Cause, Clock, DateTime, Duration, Effect, FiberMap, Option, Schema, Stream } from "effect"
 import { Flag } from "../flag.js"
 import { KV } from "../kv.js"
+import { Scheduler } from "../scheduler.js"
 import CONTINUATION from "./goal/continuation.txt"
 import DIVIDE from "./goal/divide.txt"
 import JUDGE from "./goal/judge.txt"
 import KICKOFF from "./goal/kickoff.txt"
 import REMINDER from "./goal/reminder.txt"
+import { PluginHost } from "./host.js"
+import { GOAL_PLUGIN_ID, GOAL_PREFIX, SCHEDULER_PLUGIN_ID } from "./ids.js"
 import { OrchestrationPrompt } from "./orchestration-prompt.js"
 import { stripKeyword } from "./orchestration.js"
+import { SchedulerPlugin } from "./scheduler.js"
 
 export const MAX_OBJECTIVE = 4_000
 export const MAX_ROUNDS = 50
@@ -31,7 +35,7 @@ const boot = () => (processBoot ??= crypto.randomUUID())
 type State = Goal.State
 const decodeState = Schema.decodeUnknownOption(Goal.State)
 // Storage key prefix of a Session's goal. Plugin storage is the plugin's own, so children and forks start without one.
-const PREFIX = "session:"
+const PREFIX = GOAL_PREFIX
 
 const Verdict = Schema.Struct({
   verdict: Schema.Literals(["done", "continue", "blocked", "paused", "wait"]),
@@ -44,11 +48,35 @@ const decodeVerdict = Schema.decodeUnknownOption(Schema.fromJsonString(Verdict))
 const USAGE = "Usage: /goal <objective> | pause | resume | clear"
 
 export const Plugin = define({
-  id: "opencode.goal",
+  id: GOAL_PLUGIN_ID,
   effect: Effect.fn(function* (ctx) {
     const flags = yield* Flag.Service
+    const kv = Option.getOrUndefined(yield* Effect.serviceOption(KV.Service))
+    const schedulerStorage = kv === undefined ? undefined : PluginHost.storage(kv, SCHEDULER_PLUGIN_ID)
     const read = Effect.fn("GoalPlugin.read")(function* (sessionID: string) {
       return Option.getOrUndefined(decodeState(yield* ctx.storage.get(PREFIX + sessionID)))
+    })
+    const readScheduler = Effect.fn("GoalPlugin.readScheduler")(function* (sessionID: string) {
+      if (schedulerStorage === undefined) return undefined
+      const value = yield* schedulerStorage
+        .get(Scheduler.key(sessionID))
+        .pipe(Effect.orElseSucceed(() => undefined))
+      return Scheduler.decodeState(value)
+    })
+    const clearScheduler = (sessionID: string) =>
+      schedulerStorage === undefined
+        ? Effect.void
+        : schedulerStorage.remove(Scheduler.key(sessionID)).pipe(Effect.ignore)
+    const loadTasks = Effect.fn("GoalPlugin.loadTasks")(function* (sessionID: Session.ID) {
+      const taskGraph = yield* flags.enabled("task-graph")
+      if (!taskGraph) return { taskGraph: false, tasks: [] as ReadonlyArray<TaskGraph.Task>, scheduler: undefined }
+      const raw = TaskGraph.latest(yield* ctx.session.context({ sessionID }))
+      if (!(yield* flags.enabled("task_scheduler"))) return { taskGraph: true, tasks: raw, scheduler: undefined }
+      const stored = yield* readScheduler(sessionID)
+      if (stored === undefined) return { taskGraph: true, tasks: raw, scheduler: undefined }
+      const scheduler =
+        raw.length === 0 ? stored : SchedulerPlugin.syncState(raw, stored, yield* Clock.currentTimeMillis)
+      return { taskGraph: true, tasks: scheduler.tasks, scheduler }
     })
 
     const rpc = yield* ctx.rpc
@@ -190,8 +218,15 @@ export const Plugin = define({
       const shells = background.flatMap((work) =>
         work.kind === "shell" && work.sessionID === sessionID ? [work.command] : [],
       )
-      const taskGraph = yield* flags.enabled("task-graph")
-      const tasks = taskGraph ? TaskGraph.latest(yield* ctx.session.context({ sessionID })) : []
+      const loaded = yield* loadTasks(sessionID)
+      const taskGraph = loaded.taskGraph
+      const tasks = loaded.tasks
+      if (
+        loaded.scheduler !== undefined &&
+        (loaded.scheduler.tasks.some((task) => task.status === "active") ||
+          Scheduler.ready(loaded.scheduler, SchedulerPlugin.DEFAULT_MAX_CONCURRENT).length > 0)
+      )
+        return
       const verify = yield* flags.enabled("verify_command")
       const verdict = yield* judge(sessionID, goal, shells, taskGraph, tasks, verify)
       if (verdict !== "overflow") compacted.delete(sessionID)
@@ -268,6 +303,7 @@ export const Plugin = define({
           orchestration: true,
           updatedAt: yield* Clock.currentTimeMillis,
         }
+        yield* clearScheduler(event.sessionID)
         yield* write(event.sessionID, created)
       }).pipe(
         Effect.catchCause((cause) =>
@@ -451,10 +487,9 @@ export const Plugin = define({
                 updatedAt: yield* Clock.currentTimeMillis,
               }
               yield* write(input.sessionID, resumed)
-              const taskGraph = yield* flags.enabled("task-graph")
-              const tasks = taskGraph
-                ? TaskGraph.latest(yield* ctx.session.context({ sessionID: input.sessionID }))
-                : []
+              const loaded = yield* loadTasks(input.sessionID)
+              const taskGraph = loaded.taskGraph
+              const tasks = loaded.tasks
               return yield* ctx.session.synthetic({
                 sessionID: input.sessionID,
                 text: continuation(
@@ -475,6 +510,7 @@ export const Plugin = define({
             }
             if (control === "clear") {
               if (!goal) return yield* Effect.fail(new Error("No goal is set."))
+              yield* clearScheduler(input.sessionID)
               return yield* write(input.sessionID, undefined)
             }
 
@@ -491,6 +527,7 @@ export const Plugin = define({
               boot: boot(),
               updatedAt: yield* Clock.currentTimeMillis,
             }
+            yield* clearScheduler(input.sessionID)
             yield* write(input.sessionID, created)
             const session = yield* ctx.session.get({ sessionID: input.sessionID })
             // Titles come from the first user message, and a notice kickoff is not one, so name the Session here.
@@ -558,6 +595,7 @@ export const Plugin = define({
               boot: boot(),
               updatedAt: yield* Clock.currentTimeMillis,
             }
+            yield* clearScheduler(input.sessionID)
             yield* write(input.sessionID, created)
             const session = yield* ctx.session.get({ sessionID: input.sessionID })
             if (

@@ -14,8 +14,9 @@
 | Council | 同じ質問を複数モデルに並列で投げ、回答を並べる（ツールと `/council`） | `council` |
 | 昇格チェーン | 失敗が続いたリクエストだけ次のモデルで再試行する | `model_fallback` |
 | 起動キーワード | `ultrawork` / `ulw` で Core の Goal を起動し、reviewer / judge で計画的に進める | `orchestration_keyword` |
+| タスクスケジューラ | オーケストレーション付き Goal のタスクグラフを Core が並列実行・検証する | `task_scheduler` |
 
-フラグは `packages/schema/src/config/flag.ts` にあります。local / dev では既定で有効、リリースでは既定で無効です。
+フラグは `packages/schema/src/config/flag.ts` にあります。local / dev では既定で有効、リリースでは既定で無効です。`task_scheduler` は Theia Code 固有（`forkOnly`）なので、この既定に従います。
 
 ## 役割ごとのモデル
 
@@ -187,9 +188,28 @@ ultrawork 認証のリファクタをして
 既知の制約:
 
 - 検証と証拠は reviewer のプロンプトと継続の契約で確認を促しますが、`/verify` メッセージを必須にするハードゲートではありません
-- 完全なマルチエージェントスケジューラは持ちません。並列委譲はモデルの判断に任せます
+- 並列委譲は基本的にモデルの判断と task graph に任せます。`task_scheduler` が有効なときのオーケストレーション付き Goal だけは、Core が依存関係・同時実行数・再試行を管理します
+- `task_scheduler` の子タスクは親と同じ場所で動き、タスクごとの worktree はまだありません。上限値（同時3・タイムアウト10分・最大試行3回）はまだ設定できません。詳しくは [task-graph.md](task-graph.md) の制限を参照してください
 
 `/divide` は、`orchestration_keyword` が有効ならキーワード無しでも**常に**同じ契約を内包します。つまり `/divide <instruction>` はそのままウルトラワークとして動きます。先頭の `ulw` / `ultrawork` は取り除かれるだけです。`/divide` では契約がキックオフ本文に直接入り、`<orchestration>` タグは付きません。
+
+## タスクスケジューラ（`task_scheduler`）
+
+`task_scheduler` は、`task-graph` を持つアクティブな `orchestration: true` の Goal（`ultrawork` / `ulw`、または `orchestration_keyword` 有効時の `/divide`）に対して、Core がタスクグラフを軽量にスケジュールする仕組みです。通常のプロンプト、明示的な `/goal`、フラグ無効時は従来どおり動きます。
+
+- **状態**: 最新の `task-graph` と、セッションごとに KV（`scheduler:<sessionID>`）へ永続化した状態を統合します。統合時は `attempts`、検証記録、実行中の子セッションや期限などのメタデータを保持し、モデルが古いグラフを宣言し直しても Core が決めた `done` / `active` / `blocked` を失いません。壊れた保存状態はグラフから再構築します。遷移は都度保存され、再起動後も残ります
+- **依存解決と並列度**: 依存先がすべて `done` の `pending` タスクだけを起動します。同時実行の既定は3、1タスクのタイムアウトは10分、最大試行は3回です。存在しない依存・循環・無効な依存先を持つタスクは起動しません
+- **子の起動**: 標準の subagent 経路で `general` エージェントを使い、親セッションと同じ場所・モデル継承で子を作ります。権限確認と `subagent_depth` 上限を通し、SubagentJob も記録します。すでに `active` なタスクを重複起動しません。この段階では `agent_workspaces` / jj worktree は使いません
+- **完了の観察と再試行**: `session.execution.succeeded` / `failed` / `interrupted`、`session.step.ended`、期限タイマー、SubagentJob の復旧で子の結果を観察します。タイムアウトでは子セッションを中断します。失敗・中断・タイムアウト・検証失敗は上限まで再試行し、その後は理由付きで `blocked` にします。タスクが確定すると親 Goal を synthetic メッセージで起こします。起動時には保存状態をスキャンし、アクティブなオーケストレーション Goal を復旧します
+- **検証**: `verify_command` が有効なら、子の成功後に Core が影響テストと最寄りの `typecheck` を実行し、`passed` / `failed` / `skipped` と短い詳細（2000文字上限）をタスクの検証記録に残します。検証失敗は試行失敗として扱い、上限まで再試行または `blocked` にします。`verify_command` が無効なら検証は `skipped` として成功扱いになります
+- **Goal 連携**: GoalPlugin の judge / 継続 / `enforceOrchestration` はスケジューラのタスク状態を読みます。アクティブなタスクや実行可能な `pending` タスクが残る間は完了判定を待ち、blocked / cancelled は完了を妨げません。Goal を新しく作る場合や `/goal clear` では古いスケジューラ状態を消します
+
+残る制限:
+
+- 子は親セッションと同じ場所で動き、タスクごとの worktree はまだありません
+- 起動時の復旧は KV の保存状態を1回のスキャンで読むだけで、ページング上限があります
+- 同時実行数・タイムアウト・最大試行は設定項目ではなくコード内の定数です（`packages/core/src/plugin/scheduler.ts` の `DEFAULT_*` と `packages/core/src/scheduler.ts` の `DEFAULT_MAX_ATTEMPTS`。`tick` の依存は注入可能）
+- 結合は tick / プラグインテストで検証しており、実際の subagent を動かすライブ E2E はまだありません
 
 ## 使い分けの目安
 
@@ -219,6 +239,7 @@ ultrawork 認証のリファクタをして
 | `/council` | 実装済み | `packages/core/src/plugin/council-command.ts` |
 | 昇格チェーン | 実装済み | `packages/core/src/plugin/fallback.ts` |
 | 起動キーワード | 実装済み（Core Goal + reviewer / judge、`task-graph` 完了ゲート） | `packages/core/src/plugin/orchestration.ts`, `packages/core/src/plugin/goal.ts` |
+| タスクスケジューラ | 実装済み（依存解決・同時実行・再試行・検証、tick / プラグインテスト） | `packages/core/src/plugin/scheduler.ts`, `packages/core/src/scheduler.ts`, `packages/schema/src/task-scheduler.ts` |
 | プリセット切替 | 実装済み | `packages/core/src/plugin/roles.ts` |
 | 階層の解決と既定 | 実装済み | `packages/core/src/plugin/roles.ts`, `packages/core/src/model.ts` |
 | ヘルスチェック | 実装済み | `packages/core/src/plugin/health.ts`, `packages/tui/src/component/dialog-roster.tsx` |

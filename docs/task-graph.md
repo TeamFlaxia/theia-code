@@ -157,20 +157,65 @@ editing the transcript. Declared task status remains model-owned.
 Squash and abandon require confirmation. The TUI never changes a task's declared status;
 ask the agent to update the graph after a mutation if the status changed.
 
-### Planned workspaces
+### Core task scheduler
 
-These phases are planned but not implemented, and the dock does not spend rows on them:
+The lightweight Core task scheduler is implemented behind the `task_scheduler` flag
+(local/dev default on, release off; fork-only). It activates only for an active Goal
+marked `orchestration: true` with `task-graph` enabled, such as an `ultrawork` / `ulw`
+prompt or `/divide` when `orchestration_keyword` is on. Ordinary prompts, explicit
+`/goal`, and flag-off behavior are unchanged.
 
-- **C1** — run one task in a `jj workspace` with a linked session.
-- **C2** — run a subagent in a task workspace and report completion to the parent.
-- **C3** — schedule independent tasks in parallel workspaces.
+When active, the scheduler reads the latest graph from the transcript and the durable
+state stored per session in KV (`scheduler:<sessionID>`), merges them while preserving
+Core-owned statuses, attempt counts, verification records, and active execution
+metadata, and persists each transition. Malformed stored state is discarded and rebuilt
+from the latest graph.
+
+- **Dependencies and concurrency** — only `pending` tasks whose dependencies are all
+  `done` spawn, up to 3 concurrent children by default. Missing dependencies, cycles,
+  and tasks depending on invalid tasks are never started.
+- **Attempts, timeout, retries** — each start increments `attempts` and records the child
+  session, `startedAt`, and a 10 minute deadline by default. A timeout interrupts the
+  child session. Failure, interruption, timeout, or failed verification retries while
+  `attempts < 3` by default, then marks the task `blocked` with a reason.
+- **Children** — spawned through the standard subagent path with the `general` agent in
+  the parent session's location, recording a SubagentJob and preventing duplicate spawns
+  for an already-active task. `agent_workspaces` worktrees are not used in this phase.
+- **Observation and wake-up** — child execution success/failure/interrupted events,
+  `session.step.ended`, deadline timers, and SubagentJob recovery drive ticks. The parent
+  is woken with a synthetic resume message when a task settles, and the scheduler
+  re-scans stored state on startup for active orchestrated goals.
+- **Verification** — when `verify_command` is on, Core runs affected tests and the
+  nearest package `typecheck` after a child succeeds and records `passed`, `failed`, or
+  `skipped` with bounded detail on the task. A failed verification retries or blocks
+  under the same attempt limit. With `verify_command` off, verification is recorded as
+  `skipped` and success marks the task `done`.
+- **Goal integration** — the judge/continuation reads scheduler task statuses and waits
+  while tasks are active or dependency-ready pending work remains. Goal judge/completion
+  consumes the scheduler statuses; blocked and cancelled tasks do not prevent the goal
+  from completing. Creating a new goal or `/goal clear` clears stale scheduler state.
+
+Status:
+
+| Phase | Status | Notes |
+| --- | --- | --- |
+| Lightweight Core scheduler (dependency order, concurrency, retries, verification) | Implemented (`task_scheduler`) | Runs children in the parent location; no per-task workspaces |
+| C1 — run one task in a `jj workspace` with a linked session | Planned | Not implemented |
+| C2 — run a subagent in a task workspace and report completion to the parent | Planned | Not implemented |
+| C3 — schedule independent tasks in parallel workspaces | Planned | Not implemented |
+
+Remaining limits: no task worktrees yet; startup recovery scans KV state in one pass
+without pagination; limits are constants plus injectable tick dependencies rather than
+config options; integration is verified through tick/plugin tests, not a live subagent
+end-to-end run.
 
 ## Goal integration
 
 `/goal` asks the model to split the objective into 2–8 tasks before starting. Each
 continuation includes the current graph and asks the model to update it as work starts,
-finishes, or becomes blocked. The goal reviewer still judges only the objective; it does
-not own task status.
+finishes, or becomes blocked. For `/goal` (non-orchestrated), the model owns task
+statuses; for an orchestrated goal with `task_scheduler` on, Core owns execution status
+transitions and the judge consumes those statuses.
 
 When the goal completes, unfinished tasks display as skipped. When it pauses, an active
 task displays as stalled with the goal's reason.

@@ -39,6 +39,8 @@ export const registry = {
     "Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.",
   "task-graph":
     "Enable the experimental task graph: /divide splits an instruction into a task graph the session works through, and the taskwrite tool lets it record the graph.",
+  task_scheduler:
+    "Let Core schedule ready tasks in an orchestrated goal's task graph as subagent children, verify completed tasks, and retry or block failed tasks.",
   budget_guard:
     "Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.",
   test_loop:
@@ -97,6 +99,7 @@ export const localOnly: ReadonlySet<Key> = new Set(["opencode_api"])
 /** Flags that exist only in Theia Code, so clients can tell them apart from upstream OpenCode flags. */
 export const forkOnly: ReadonlySet<Key> = new Set([
   "task-graph",
+  "task_scheduler",
   "budget_guard",
   "test_loop",
   "prompt_spotlight",
