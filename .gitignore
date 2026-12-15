@@ -39,3 +39,10 @@ tsconfig.tsbuildinfo
 
 # Legal drafts pending review are kept outside the repository; never copy them in.
 legal-drafts-private/
+
+# Dev-only metrics output from packages/core/script/metrics.ts --json, and
+# manual regression proof artifacts from script/drive.
+docs/metrics/
+.drive-output/
+proof.json
+proof.sqlite

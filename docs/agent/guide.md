@@ -1,6 +1,6 @@
 # 使い方ガイド: エージェントとモデル制御
 
-Theia Code で「仕事の種類ごとにエージェントを分ける」「モデルを使い分ける」ための実践的な手順です。設計や内部の仕組みは [agent-roster.md](agent-roster.md) と [agent-orchestration.md](agent-orchestration.md) にあります。
+Theia Code で「仕事の種類ごとにエージェントを分ける」「モデルを使い分ける」ための実践的な手順です。設計や内部の仕組みは [roster.md](roster.md) と [orchestration.md](orchestration.md) にあります。
 
 ## まず有効にする
 
@@ -471,7 +471,7 @@ Goal の継続は `/goal` と同じ `MAX_ROUNDS` / `MAX_STALLS` / 待機上限�
 }
 ```
 
-`~/.config/opencode/opencode-model-router.overrides.jsonc` と `.state.json` はもう読まれないので、不要なら削除できます。詳しくは [model-router.md](model-router.md) を参照してください。
+`~/.config/opencode/opencode-model-router.overrides.jsonc` と `.state.json` はもう読まれないので、不要なら削除できます。詳しくは [model-router.md](../archive/model-router.md) を参照してください。
 
 ## よくあるつまずき
 
@@ -495,7 +495,7 @@ Goal の継続は `/goal` と同じ `MAX_ROUNDS` / `MAX_STALLS` / 待機上限�
 
 ## 関連ドキュメント
 
-- [agent-roster.md](agent-roster.md) — ロスター、定義方法、委譲の作法
-- [agent-orchestration.md](agent-orchestration.md) — モデル制御の全体像と設定例
-- [feature-flags.md](feature-flags.md) — フラグの解決順と一覧
-- [model-router.md](model-router.md) — 廃止したプラグインと移行手順
+- [roster.md](roster.md) — ロスター、定義方法、委譲の作法
+- [orchestration.md](orchestration.md) — モデル制御の全体像と設定例
+- [feature-flags.md](../features/feature-flags.md) — フラグの解決順と一覧
+- [model-router.md](../archive/model-router.md) — 廃止したプラグインと移行手順

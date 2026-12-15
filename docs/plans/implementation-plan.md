@@ -1,6 +1,8 @@
 # 実装計画 — 「今後の候補」の実装戦略
 
-この文書は [README.md](README.md) の「今後の候補」(#1〜#6) を、どの順序・どのフェーズで実装するかを定めた計画書である。README と同じ規則で、各フェーズの完了に合わせて「現在の機能」へ移し、この文書を縮約する。
+> **ステータス: 履歴（完了済みの計画）** — この文書は 2026-12 時点の実装計画と判断の記録です。実装すべき機能段階は完了しており、現在の機能一覧と最新のドキュメント索引は [docs/README.md](../README.md) を参照してください。
+
+この文書は [README.md](../README.md) の「今後の候補」(#1〜#6) を、どの順序・どのフェーズで実装するかを定めた計画書である。README と同じ規則で、各フェーズの完了に合わせて「現在の機能」へ移し、この文書を縮約する。
 
 計画は 2026-12 時点の実態調査(`snapshot.ts` / `session/revert.ts` / `permission/` / `usage-limits.ts` / task-graph / worktree API / `file-mutation.ts` の TODO 群)に基づく。調査の出所がサブエージェント報告である項目(usage-limits の読み取り専用性、revert の単一境界、worktree API の現況)は、着手時に再確認すること。
 
@@ -167,6 +169,6 @@ live 検証(2026-12-04、HEAD を `serve` で起動): フラグ API は `full_co
 
 ### 観測
 
-- P0 の 4 指標を `docs/metrics/` に時系列で残し、各フェーズの受け入れ判定に使う。出荷物には計測コードを含めない(dev スクリプトのみ)。
+- P0 の 4 指標を `docs/metrics/` に時系列で残し、各フェーズの受け入れ判定に使う。フェーズ0の計測ハーネス（`packages/core/script/metrics.ts` の `--json` 出力）は dev 専用で、`docs/metrics/` は `.gitignore` の対象。ランタイムの LSP 計測（`packages/core/src/metrics/lsp.ts`）は出荷済みで、[agent-extension-plan.md](agent-extension-plan.md) の W8 で追加された。
 - #4 は fixture ベースの復元テスト(ignored 保護・pre-restore capture・差分限定)を必須ゲートにする。`workspace.ts` の janitor / snapshot rotation は独立 PR として P2 直後に後追いする。
 - **2026-12-03 計測結果と決定**(`packages/core` で `bun run metrics`、164 セッション時点): grep 151 コール中 15 空振り(9.9%)、glob 28 中 3(10.7%)、**合計空振り率 10.1%**。撤退条件「grep 空振り率 < 15% → 着手しない」に該当したため、**#1(P6/P7)は 2026-12-04 に軽量性維持の方針として恒久見送りが確定した(実装しない)**。テスト実行は 15 セッションで 93 回(#3 のベースライン)。復旧率は上限値(パス一致未検証)。再測定はいつでも `bun run metrics` で行ける(grep 空振り率は #1 の gate 指標としては役割を終えた)。

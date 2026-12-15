@@ -185,9 +185,11 @@ bun run release:experimental --dry-run  # 付くタグだけ確認
 
 ## 機能トグル
 
-TUI は `vcs-dock`、`task-graph`、`client-mcp`、`new-designs` を既定で有効にする。**Settings → Features**（日本語表示では **設定 → 機能**）または Experiments ダイアログから個別に切り替えられる。core の設定スキーマにある `experimental.task-graph` などは既定で無効なので、TUI 以外のクライアントやテスト fixture では明示的に有効化する。
+TUI ローカルの experimental 設定は `packages/tui/src/config/index.tsx` で定義され、そこでは `vcs-dock`、`task-graph`、`client-mcp`、`new-designs`、`project-dashboard` を既定で有効にする。**Settings → Features**（日本語表示では **設定 → 機能**）または Experiments ダイアログから個別に切り替えられる。`experimental.vcs-dock`、`client-mcp`、`new-designs`、`project-dashboard` は TUI ローカルの実験キーで、`project-dashboard` は core の `ConfigFlag` レジストリには含まれない（`task-graph` は core のフラグにも同名の項目がある）。
 
-各機能の詳細は [vcs-dock.md](vcs-dock.md)、[task-graph.md](task-graph.md) を参照。
+core の設定スキーマにある `ConfigFlag` レジストリ（`packages/schema/src/config/flag.ts`）のフラグは `Flag.enabled` で解決され、`/flags` と Settings → Features → Experimental flags で一覧・切替できる。local/dev ビルドで既定 on、リリースビルドで既定 off（opt-in / local-only を除く）なので、TUI 以外のクライアントやテスト fixture では必要に応じて `experimental.<key>` や `OPENCODE_FLAGS` で明示的に有効化する。
+
+各機能の詳細は [vcs-dock.md](../features/vcs-dock.md)、[task-graph.md](../features/task-graph.md) を参照。
 
 ## 日本語化
 

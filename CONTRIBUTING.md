@@ -67,13 +67,13 @@ bun run sync:upstream --tag v2.4.2   # a stable release
 bun run sync:upstream                # upstream/dev
 ```
 
-It fast-forwards the local mirror, merges through an `upstream-sync` branch, and stops on conflicts. Resolve them by keeping fork features on top of the upstream structure, then run `bun run sync:upstream --continue`. See [docs/upstream-sync.md](docs/upstream-sync.md) for all options. If a conflict is ambiguous, stop and document the decision in the pull request or `docs/`.
+It fast-forwards the local mirror, merges through an `upstream-sync` branch, and stops on conflicts. Resolve them by keeping fork features on top of the upstream structure, then run `bun run sync:upstream --continue`. See [docs/development/upstream-sync.md](docs/development/upstream-sync.md) for all options. If a conflict is ambiguous, stop and document the decision in the pull request or `docs/`.
 
 ## Documentation
 
 User-facing behavior changes need a matching note in `docs/`:
 
 - design or scope change → `docs/README.md` or a new note in `docs/`
-- workflow or tooling change → `docs/development.md`
+- workflow or tooling change → `docs/development/development.md`
 
 Write in the style of the surrounding document. Fork policy and operations notes use Japanese; feature reference docs use English. Code, identifiers, and commands stay in English.

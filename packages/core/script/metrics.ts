@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 /**
- * Phase 0 gate measurement harness for docs/implementation-plan.md.
+ * Phase 0 gate measurement harness for docs/plans/implementation-plan.md.
  *
  * Developer-only tool. It opens the Theia Code SQLite database READ-ONLY and
  * prints the baselines the plan's 観測 section needs. It never writes to the
@@ -110,7 +110,7 @@ try {
     const target = path.join(root, "docs/metrics/metrics.json")
     await fs.mkdir(path.dirname(target), { recursive: true })
     await Bun.write(target, JSON.stringify(report, null, 2) + "\n")
-    console.log(`\nJSON written to ${target} (uncommitted; docs/metrics has no ignore convention in this repo)`)
+    console.log(`\nJSON written to ${target} (dev-only; docs/metrics/ is gitignored)`)
   }
 } finally {
   db.close()

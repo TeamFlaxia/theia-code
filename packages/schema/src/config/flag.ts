@@ -60,7 +60,7 @@ export const registry = {
   session_rewind:
     "Enable the experimental rewind route, which restores the files changed after a chosen message, drops the messages from it onward, or both.",
   agent_roster:
-    "Add the librarian, architect, and reviewer built-in agents and tell the primary agent when to delegate to each. Off by default in releases.",
+    "Add the librarian, architect, reviewer, designer, and observer built-in agents, give explore, librarian, and observer the provider's small model when they have none, and tell the primary agent when to delegate to each. Off by default in releases.",
   verify_command:
     "Add the /verify command, which runs the affected tests and the nearest package typecheck together and reports both without creating a checkpoint. Off by default in releases.",
   health_check:

@@ -1,6 +1,6 @@
 # エージェント基盤 拡張計画
 
-長期間かけて進める大規模変更の要件をまとめたものです。個々の設計判断は [agent-roster.md](agent-roster.md)、[agent-orchestration.md](agent-orchestration.md)、[implementation-plan.md](implementation-plan.md) を参照してください。
+長期間かけて進める大規模変更の要件をまとめたものです。個々の設計判断は [roster.md](../agent/roster.md)、[orchestration.md](../agent/orchestration.md)、[implementation-plan.md](implementation-plan.md) を参照してください。
 
 ## 目的
 
@@ -13,7 +13,7 @@ oh-my-opencode 系の体験に対して残っている差分を、**測定しな
 
 ## 方針
 
-- **索引を持たない**。シンボル索引・依存グラフは作らない（`docs/implementation-plan.md:142` の恒久決定を維持）
+- **索引を持たない**。シンボル索引・依存グラフは作らない（`docs/plans/implementation-plan.md:142` の恒久決定を維持）
 - **測ってから広げる**。各段階に指標と撤退条件を置く
 - **置き換え先行**。新しい挙動を入れてから古い経路を消す
 - **既定は experimental**。危険な挙動はフラグで gate し、local/dev で on・リリースで off
@@ -216,7 +216,7 @@ W8 は各段階の後に随時
 
 **変更**:
 - `bun run metrics` に LSP 関連の指標を追加（呼び出し成功率、冷起動の中央値、編集後診断の付与率）
-- 各 WS のフラグを `docs/feature-flags.md` に記載
+- 各 WS のフラグを `docs/features/feature-flags.md` に記載
 - リリースノート用の要約を `docs/` に追加
 
 **受け入れ条件**:

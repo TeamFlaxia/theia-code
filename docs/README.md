@@ -4,7 +4,7 @@ opencode v2（上流ブランチ `upstream`）を出発点に、開発体験を�
 
 ## 開発方針
 
-- 上流（`anomalyco/opencode`）の `dev` ブランチを継続的に取り込み、差分を小さく保つ。同期は `bun run sync:upstream`（[upstream-sync.md](upstream-sync.md)）を使い、ミラーを直接書き換えない。
+- 上流（`anomalyco/opencode`）の `dev` ブランチを継続的に取り込み、差分を小さく保つ。同期は `bun run sync:upstream`（[upstream-sync.md](development/upstream-sync.md)）を使い、ミラーを直接書き換えない。
 - まずはブランディングと設定だけを分け、ワークスペースのパッケージスコープ（`@opencode/*`）は当面変更しない。スコープ改名は上流マージを壊すため、npm へ公開するターボールのマニフェストだけ `@theiacode/*` に改名する。
 - 新しい振る舞い・エンドポイントは既存ルールに従って **experimental** から始める。
   - 設定は `experimental.*`
@@ -25,17 +25,33 @@ opencode v2（上流ブランチ `upstream`）を出発点に、開発体験を�
 
 ## ドキュメント
 
-- [development.md](development.md) — セットアップ、ブランチ運用、上流の取り込み、検証、CI、リリース
-- [upstream-sync.md](upstream-sync.md) — 上流ミラー同期ヘルパーと `v<base>-theia.N` タグ
-- [vcs-dock.md](vcs-dock.md) — バージョン管理ドックと内蔵 VCS ビュー
-- [task-graph.md](task-graph.md) — Task graph と `/divide`
-- [agent-guide.md](agent-guide.md) — エージェントとモデル制御の使い方ガイド（はじめに読む）
-- [agent-roster.md](agent-roster.md) — エージェントのロスター、役割ごとのモデル指定、委譲の方針
-- [agent-orchestration.md](agent-orchestration.md) — モデル制御、Council、昇格チェーン、起動キーワード
-- [agent-extension-plan.md](agent-extension-plan.md) — エージェント基盤の大規模拡張計画（LSP・アンカー・仕様・点検）
-- [model-router.md](model-router.md) — 廃止したモデル自動配分プラグインと移行手順
-- [feature-flags.md](feature-flags.md) — 実験的フラグの一覧、既定値、opt-in / local-only、切替方法
-- [harness-improvements.md](harness-improvements.md) — Command Code との比較から決めたハーネス改良（引数エイリアス修復、読み取り専用シェル高速路）
+### agent/
+
+- [agent/guide.md](agent/guide.md) — エージェントとモデル制御の使い方ガイド（はじめに読む）
+- [agent/roster.md](agent/roster.md) — エージェントのロスター、役割ごとのモデル指定、委譲の方針
+- [agent/orchestration.md](agent/orchestration.md) — モデル制御、Council、昇格チェーン、起動キーワード
+
+### features/
+
+- [features/feature-flags.md](features/feature-flags.md) — 実験的フラグの一覧、既定値、opt-in / local-only、切替方法
+- [features/task-graph.md](features/task-graph.md) — Task graph と `/divide`
+- [features/vcs-dock.md](features/vcs-dock.md) — バージョン管理ドックと内蔵 VCS ビュー
+- [features/project-dashboard.md](features/project-dashboard.md) — ダッシュボードドック（全プロジェクト既定、プロジェクト切替付き）
+
+### development/
+
+- [development/development.md](development/development.md) — セットアップ、ブランチ運用、上流の取り込み、検証、CI、リリース
+- [development/upstream-sync.md](development/upstream-sync.md) — 上流ミラー同期ヘルパーと `v<base>-theia.N` タグ
+
+### plans/
+
+- [plans/agent-extension-plan.md](plans/agent-extension-plan.md) — エージェント基盤の大規模拡張計画（LSP・アンカー・仕様・点検）
+- [plans/implementation-plan.md](plans/implementation-plan.md) — 「今後の候補」の実装計画（履歴・完了済み）
+- [plans/harness-improvements.md](plans/harness-improvements.md) — Command Code との比較から決めたハーネス改良 H1–H4（引数エイリアス修復、読み取り専用シェル高速路、圧縮トリム、diagnostics ツール）
+
+### archive/
+
+- [archive/model-router.md](archive/model-router.md) — 廃止したモデル自動配分プラグインと移行手順
 
 ## 現在の機能
 
@@ -44,11 +60,11 @@ opencode v2（上流ブランチ `upstream`）を出発点に、開発体験を�
 | UI             | TUI が唯一のクライアント。タブ、ワークスペース、テーマ、音声、統計を備える。表示言語は日本語が既定で、英語へ切り替えられる。デスクトップ / Web UI は削除済み                                                                  | `packages/tui/`, `packages/tui/src/i18n/index.tsx`                                                                                                                |
 | バージョン管理 | タブバー横の VCS ドックと内蔵ビュー。jj / Git / Mercurial の状態、diff、ブックマーク / ブランチ、jj の describe / split、Git の stage / commit / fetch / pull / push を扱う。`lazyjj` / `jjui` / `lazygit` は任意の外部ツール | `packages/tui/src/component/vcs-*.tsx`, `packages/tui/src/context/vcs.tsx`, `packages/core/src/vcs/`                                                              |
 | タスク         | Task graph と `/divide`。タスク、依存関係、実行状況をライブ表示し、jj のブックマーク / チェンジを紐付けられる                                                                                                                 | `packages/tui/src/component/task-graph-*.tsx`, `packages/tui/src/context/task-graph.tsx`, `packages/core/src/plugin/goal.ts`, `packages/schema/src/task-graph.ts` |
-| モデル         | モデルの選択は役割ごとの設定で明示する。エージェントは JSON の `agents` で定義し、`model` を書かなければ親のモデルを継承する（[agent-roster.md](agent-roster.md)）。`agent_roster` フラグで `librarian` / `architect` / `reviewer` の3役と委譲方針の注入を有効にし、`/roster`（別名 `/model-router`）で全エージェントを読み取り専用で一覧できる。タスク種別による自動配分は行わない（[model-router.md](model-router.md)） | `packages/schema/src/config/agent.ts`, `packages/core/src/plugin/agent.ts`, `packages/core/src/plugin/delegation.ts`, `packages/tui/src/component/dialog-roster.tsx`, `docs/agent-roster.md` |
-| 検証           | `verify_command` フラグで `/verify` を追加。影響テストと最寄りパッケージの `typecheck` を実行し、`## Verify` レポートとしてセッションに返す（チェックポイントは作らない）。3役のロスターと委譲方針は `agent_roster` フラグ | `packages/core/src/plugin/verify.ts` |
+| モデル         | モデルの選択は役割ごとの設定で明示する。エージェントは JSON の `agents` で定義し、`model` を書かなければ親のモデルを継承する（[agent/roster.md](agent/roster.md)）。`agent_roster` フラグで `librarian` / `architect` / `reviewer` / `designer` / `observer` の5役と委譲方針の注入を有効にし、`explore` / `librarian` / `observer` など読み取り中心の役割にはプロバイダの small モデルを既定にする。`/roster`（別名 `/model-router`、`/router`）で全エージェントを読み取り専用で一覧できる。タスク種別による自動配分は行わない（[archive/model-router.md](archive/model-router.md)） | `packages/schema/src/config/agent.ts`, `packages/core/src/plugin/agent.ts`, `packages/core/src/plugin/delegation.ts`, `packages/tui/src/component/dialog-roster.tsx`, `docs/agent/roster.md` |
+| 検証           | `verify_command` フラグで `/verify` を追加。影響テストと最寄りパッケージの `typecheck` を実行し、`## Verify` レポートとしてセッションに返す（チェックポイントは作らない）。5役のロスターと委譲方針は `agent_roster` フラグ | `packages/core/src/plugin/verify.ts` |
 | セットアップ   | `setup_command` フラグで `/setup` を追加。利用可能なモデルから雛形を生成し、`/setup apply [project]` で設定に書き込む（`agents` はIDごとにマージ） | `packages/core/src/plugin/setup.ts` |
-| モデル制御     | 役割ごとのモデル指定に加えて、`tier`（small/medium/strong）によるプロバイダ相対の階層化、実行時のモデル上書き、モデル系統別プロンプト（GPT / Claude / GLM / Kimi / DeepSeek など）、Council（複数モデル比較と任意の統合。ツールと `/council`）、プリセット切替（`presets` と `/preset`）、昇格チェーン、起動キーワード（`ultrawork` / `ulw`）を提供する。`/check` は設定した全モデル参照を点検し、ダッシュボードの AGENTS でエージェント別のコストを確認できる。すべて experimental フラグで個別に gate する（[agent-orchestration.md](agent-orchestration.md)） | `packages/core/src/plugin/{optimize,roles,fallback,orchestration,council-command,health,setup}.ts`, `packages/core/src/tool/plugin/{subagent,council}.ts`, `packages/core/src/session/stats.ts`, `packages/core/src/plugin/system-prompt/` |
-| セッション     | セッション、サブエージェント、バックグラウンド実行、compaction、revert、transfer。エージェントは config と Markdown で定義でき、役割ごとにモデルとバリアントを指定できる（既定は親モデルの継承）。詳細は [agent-roster.md](agent-roster.md) | `packages/core/src/session/`, `packages/schema/src/config/agent.ts`, `packages/core/src/plugin/agent.ts`                                                       |
+| モデル制御     | 役割ごとのモデル指定に加えて、`tier`（small/medium/strong）によるプロバイダ相対の階層化、実行時のモデル上書き、モデル系統別プロンプト（GPT / Claude / GLM / Kimi / DeepSeek など）、Council（複数モデル比較と任意の統合。ツールと `/council`）、プリセット切替（`presets` と `/preset`）、昇格チェーン、起動キーワード（`ultrawork` / `ulw`）を提供する。`/check` は設定した全モデル参照を点検し、ダッシュボードの AGENTS でエージェント別のコストを確認できる。すべて experimental フラグで個別に gate する（[agent/orchestration.md](agent/orchestration.md)） | `packages/core/src/plugin/{optimize,roles,fallback,orchestration,council-command,health,setup}.ts`, `packages/core/src/tool/plugin/{subagent,council}.ts`, `packages/core/src/session/stats.ts`, `packages/core/src/plugin/system-prompt/` |
+| セッション     | セッション、サブエージェント、バックグラウンド実行、compaction、revert、transfer。エージェントは config と Markdown で定義でき、役割ごとにモデルとバリアントを指定できる（既定は親モデルの継承）。詳細は [agent/roster.md](agent/roster.md) | `packages/core/src/session/`, `packages/schema/src/config/agent.ts`, `packages/core/src/plugin/agent.ts`                                                       |
 | 実行制御       | 実行キュー、再開、最大ステップ、リトライ、モデルフォールバック                                                                                                                                                                | `packages/core/src/session/runner/`, `run-coordinator.ts`                                                                                                         |
 | 作業環境       | worktree、スナップショット、diff、VCS 連携                                                                                                                                                                                    | `packages/core/src/worktree.ts`, `snapshot.ts`, `vcs/`                                                                                                            |
 | ツール         | read / write / edit / patch / glob / grep / shell / webfetch / websearch / subagent / skill / todo / taskwrite。別ハーネスの引数名（`old_string` など）は検証前に正規名へ改名し、モデルに正規形を返す                                                | `packages/core/src/tool/plugin/`, `plugin/tool-input-repair.ts`                                                                                                                                  |
@@ -62,20 +78,23 @@ opencode v2（上流ブランチ `upstream`）を出発点に、開発体験を�
 | プロンプト保護   | webfetch / websearch の結果を untrusted としてマーキング（モデルメッセージ構築時のみ合成）。prompt_spotlight フラグ                                                                                                            | `packages/core/src/prompt/spotlight.ts`                                                                                                                           |
 | workspace サブエージェント | subagent を独立 worktree で実行（jj リポジトリは jj workspace、git は git worktree）し、pin でセッションを紐付け。agent_workspaces は opt-in                                               | `packages/core/src/session/workspace-spawn.ts`, `packages/core/src/worktree/jj.ts`, `packages/core/src/session-workspace/`                     |
 | 統合レビュー     | reviewworkspaces ツールが子 worktree 群の変更を要約し、複数 worktree で触られたファイルを競合候補として提示（マージは user 専用）。integration_review は opt-in                                      | `packages/core/src/tool/plugin/integration-review.ts`                                                                             |
-| フラグ管理       | `/flags` または Settings → Features の「Experimental flags」から、全 experimental フラグの解決済み状態（on/off と env/config/default の source）を表示し、global config の `experimental.<key>` を切替・リセットできる。`/flags` は標準で常に利用可能で、Settings → Features の「Experimental flags」も同じダイアログを開く（一覧は [feature-flags.md](feature-flags.md)） | `packages/tui/src/component/dialog-feature-flags.tsx`, `packages/tui/src/component/dialog-config.tsx`, `packages/protocol/src/groups/flag.ts` |
+| フラグ管理       | `/flags` または Settings → Features の「Experimental flags」から、全 experimental フラグの解決済み状態（on/off と env/config/default の source）を表示し、global config の `experimental.<key>` を切替・リセットできる。`/flags` は標準で常に利用可能で、Settings → Features の「Experimental flags」も同じダイアログを開く（一覧は [features/feature-flags.md](features/feature-flags.md)） | `packages/tui/src/component/dialog-feature-flags.tsx`, `packages/tui/src/component/dialog-config.tsx`, `packages/protocol/src/groups/flag.ts` |
 | 更新           | `theiacode upgrade` は curl インストール版でフォークの GitHub Releases、npm / pnpm / bun / yarn / vp 管理版は npm レジストリの `@theiacode/cli` dist-tags（channel 別 latest / beta）を参照する。brew / winget は上流の更新サービスを使う | `packages/cli/src/services/updater.ts`, `updater-release.ts`                                                                                                      |
 | 拡張           | サーバープラグイン / TUI プラグイン、MCP                                                                                                                                                                                      | `packages/plugin/`, `packages/core/src/mcp/`                                                                                                                      |
 
 ### 機能トグル
 
-TUI では次の experimental 機能を既定で有効にしている。
+TUI ローカルの experimental 設定は `packages/tui/src/config/index.tsx` で既定を定義しており、次の機能を既定で有効にしている。
 
 - `vcs-dock` … バージョン管理ドック
-- `task-graph` … Task graph と `/divide`
+- `task-graph` … Task graph と `/divide`（core の `ConfigFlag` にも同名のフラグがある）
 - `client-mcp` … エージェントが TUI 内にターミナルを開く TUI ツール
 - `new-designs` … 刷新された TUI デザインのプレビュー
+- `project-dashboard` … Project dashboard ドック
 
-**Settings → Features**（日本語表示では **設定 → 機能**）または Experiments ダイアログから個別にオン / オフできる。core の設定スキーマにある `experimental.task-graph` などは既定で無効なので、TUI 以外のクライアントやテスト fixture では明示的に有効化する。
+`experimental.vcs-dock`、`client-mcp`、`new-designs`、`project-dashboard` は TUI ローカルの実験キーで、**Settings → Features**（日本語表示では **設定 → 機能**）または Experiments ダイアログから個別にオン / オフできる。`project-dashboard` は core の `ConfigFlag` レジストリには含まれない。
+
+一方、core の `ConfigFlag` レジストリ（`packages/schema/src/config/flag.ts`）にあるフラグ（`task-graph`、`agent_roster` など。一覧は [features/feature-flags.md](features/feature-flags.md)）は `Flag.enabled("<key>")` で解決され、`/flags` と Settings → Features → Experimental flags で状態確認・切替ができる。core フラグは local/dev ビルドで既定 on、リリースビルドで既定 off（opt-in / local-only を除く）なので、TUI 以外のクライアントやテスト fixture では必要に応じて `experimental.<key>` や `OPENCODE_FLAGS` で明示的に有効化する。
 
 TUI の組み込み既定値は、日本語、ダークテーマ、縦タブ、上記 experimental 機能の有効化です。テスト用 fixture は従来の既定値を明示して分離しています。
 
@@ -85,7 +104,7 @@ TUI の組み込み既定値は、日本語、ダークテーマ、縦タブ、�
 
 2026-12-04 時点: 元の候補 #2〜#6 は全て実装済み（上の表へ移動。マルチエージェント編成は C2-min → C2-auto → C3 → 統合レビューまで完了）。「#1 コードインテリジェンス層」は**実装しない**（実測の grep 空振り率 10.1% で十分な探索精度が実証され、opencode の軽量性を優先する方針として下の非目標へ移動）。**残る候補なし** — 新たな提案はここに追加する。
 
-実装の進め方・フェーズ分割・撤退条件は [implementation-plan.md](implementation-plan.md) にまとめている。
+実装の進め方・フェーズ分割・撤退条件は [plans/implementation-plan.md](plans/implementation-plan.md)（履歴・完了済み）にまとめている。
 
 ## 非目標（当面）
 

@@ -1,6 +1,6 @@
 # エージェントの編成とモデル制御
 
-役割ごとのエージェント、モデルの割り当て、複数モデルの比較、失敗時の昇格、オーケストレーションの起動キーワードをまとめます。作業単位そのもの（タスクグラフの書き方や `/divide`）は [task-graph.md](task-graph.md)、役割の定義と委譲の作法は [agent-roster.md](agent-roster.md) を参照してください。
+役割ごとのエージェント、モデルの割り当て、複数モデルの比較、失敗時の昇格、オーケストレーションの起動キーワードをまとめます。作業単位そのもの（タスクグラフの書き方や `/divide`）は [task-graph.md](../features/task-graph.md)、役割の定義と委譲の作法は [roster.md](roster.md) を参照してください。
 
 ## 全体像
 
@@ -189,7 +189,7 @@ ultrawork 認証のリファクタをして
 
 - 検証と証拠は reviewer のプロンプトと継続の契約で確認を促しますが、`/verify` メッセージを必須にするハードゲートではありません
 - 並列委譲は基本的にモデルの判断と task graph に任せます。`task_scheduler` が有効なときのオーケストレーション付き Goal だけは、Core が依存関係・同時実行数・再試行を管理します
-- `task_scheduler` の子タスクは親と同じ場所で動き、タスクごとの worktree はまだありません。上限値（同時3・タイムアウト10分・最大試行3回）はまだ設定できません。詳しくは [task-graph.md](task-graph.md) の制限を参照してください
+- `task_scheduler` の子タスクは親と同じ場所で動き、タスクごとの worktree はまだありません。上限値（同時3・タイムアウト10分・最大試行3回）はまだ設定できません。詳しくは [task-graph.md](../features/task-graph.md) の制限を参照してください
 
 `/divide` は、`orchestration_keyword` が有効ならキーワード無しでも**常に**同じ契約を内包します。つまり `/divide <instruction>` はそのままウルトラワークとして動きます。先頭の `ulw` / `ultrawork` は取り除かれるだけです。`/divide` では契約がキックオフ本文に直接入り、`<orchestration>` タグは付きません。
 
