@@ -296,7 +296,9 @@ non-shared mode.
 - `auto` detects the repository: jj repositories (including colocated jj + git) use a
   `jj-workspace`, and git repositories use a `git-worktree`. Explicit `worktree` in a
   jj repository and explicit `jj` in a git repository fail as unsupported preflight.
-  Mercurial and directories without Git/jj are rejected.
+  Mercurial and directories without Git/jj are rejected. Mercurial support for task
+  workspaces is a permanent non-goal and will not be added (existing VCS dock and core
+  VCS provider Mercurial behavior is unchanged).
 - Names are deterministic and traversal-safe: a slug of the task ID or requested name
   (lowercase alphanumerics and hyphens, bounded to 40 characters, fallback `task`) plus
   an 8-character SHA-256 digest; collisions add `-2`, `-3`, … up to 100 attempts. Git
@@ -405,7 +407,7 @@ Status:
 
 Remaining limits: task workspaces are local only (no fetch/push/remote synchronization),
 there is no special handling for Git LFS or submodules (the underlying VCS behavior
-applies), Mercurial is unsupported, jj colocated targets treat any non-empty target `@`
+applies), Mercurial is unsupported for task workspaces as a permanent non-goal, jj colocated targets treat any non-empty target `@`
 as dirty, `workspace_setup` has an 8-command/500-character limit, startup recovery scans
 KV state in one pass without pagination, integration verification is goal-level and
 cannot be retried separately, scheduler fallback is not gated by `model_fallback`, and

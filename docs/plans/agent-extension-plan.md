@@ -310,7 +310,7 @@ edit diagnostics: 1/4 attached (25%)
 
 ## 既知の制約
 
-- `task_scheduler` の共有タスクは従来どおり親セッションと同じ場所で動き、タスクごとの git worktree / jj workspace 隔離は `task_scheduler` + `agent_workspaces`（opt-in only、明示有効化が必要）で利用できる。隔離はローカル VCS のみで fetch / push / リモート同期は行わず、Git LFS やサブモジュールの特別扱い、Mercurial 対応はない（基盤 VCS の挙動に従う）。jj colocated リポジトリでは対象 `@` に差分があれば target-dirty 扱い、未対応 VCS や非リポジトリは事前検査エラーで blocked になる。`merge` の既定は `manual` で、`isIntegrated` による検出まで Goal の完了判定は待つ。`workspace_setup` は最大8コマンド・各500文字・1コマンド120秒。同時実行数・プロバイダ別上限・タイムアウト・最大試行・検証モード・検証並列度・パス未宣言時の並列可否・隔離設定・任意のコスト/トークン上限は `orchestration.scheduler`、実行プロファイルは `orchestration.tasks` で設定できる。`tick` の依存はテストから注入する
+- `task_scheduler` の共有タスクは従来どおり親セッションと同じ場所で動き、タスクごとの git worktree / jj workspace 隔離は `task_scheduler` + `agent_workspaces`（opt-in only、明示有効化が必要）で利用できる。隔離はローカル VCS のみで fetch / push / リモート同期は行わず、Git LFS やサブモジュールの特別扱い、Mercurial はタスクワークスペースでは非対応（今後も対応しない恒久的な非目標）で、既存の VCS ドック / Core の VCS プロバイダの Mercurial 対応は変更しない（基盤 VCS の挙動に従う）。jj colocated リポジトリでは対象 `@` に差分があれば target-dirty 扱い、未対応 VCS や非リポジトリは事前検査エラーで blocked になる。`merge` の既定は `manual` で、`isIntegrated` による検出まで Goal の完了判定は待つ。`workspace_setup` は最大8コマンド・各500文字・1コマンド120秒。同時実行数・プロバイダ別上限・タイムアウト・最大試行・検証モード・検証並列度・パス未宣言時の並列可否・隔離設定・任意のコスト/トークン上限は `orchestration.scheduler`、実行プロファイルは `orchestration.tasks` で設定できる。`tick` の依存はテストから注入する
 - 統合検証は Goal 単位で全タスク確定後に実行され、失敗しても個別タスクの再試行には還元されず Goal を起こすだけ（失敗後は passed / skipped になるまで次の tick で再実行され得る）。失敗したタスクを再実行すると統合検証の記録をクリアする
 - タスクの一時的失敗（transient）のフォールバックは `fallback` チェーンを使うが、`model_fallback` フラグでは gate されない（セッションの昇格チェーンとの差分）
 - `max_parallel_verifications` はプロセス内セマフォで、複数プロセス間の調整はしない

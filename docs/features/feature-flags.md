@@ -120,7 +120,7 @@ A task's `isolation` (`share`, `worktree`, `jj`, `auto`) wins over the scheduler
 omitted uses the scheduler setting, and `"none"` maps to `share`. `auto` detects the
 repository: jj (including colocated jj + git) uses a `jj-workspace`, and git uses a
 `git-worktree`. Explicit `worktree` in jj or `jj` in git fails as an unsupported preflight;
-Mercurial and non-Git/jj directories are rejected. Workspaces get deterministic,
+Mercurial and non-Git/jj directories are rejected; Mercurial support for task workspaces is a permanent non-goal and will not be added (existing VCS dock and core VCS provider Mercurial behavior is unchanged). Workspaces get deterministic,
 traversal-safe names (bounded slug + 8-character task digest, collision suffixes),
 `task/<name>` branches/bookmarks, metadata under
 `<root>/.opencode-task-workspaces/<name>.json`, and repository-scoped locks for
@@ -181,7 +181,7 @@ overrides the directory).
 
 Limits: task workspaces are local-only (no fetch/push/remote sync), have no special
 Git LFS or submodule handling (the underlying VCS behavior applies), and Mercurial is
-unsupported; colocated jj treats any non-empty target `@` as target-dirty. `workspace_setup`
+unsupported for task workspaces as a permanent non-goal; colocated jj treats any non-empty target `@` as target-dirty. `workspace_setup`
 is capped at 8 commands of 500 characters. Startup recovery scans KV entries in one
 pass, integration verification is goal-level and runs after all tasks settle (failure
 wakes the goal rather than retrying a task, and may rerun on a later tick until passed

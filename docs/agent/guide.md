@@ -460,7 +460,7 @@ Goal の継続は `/goal` と同じ `MAX_ROUNDS` / `MAX_STALLS` / 待機上限�
 
 スケジューラの上限、プロファイル、ワークスペース設定は `orchestration.scheduler` と `orchestration.tasks` で設定できます（既定値と書式は [orchestration.md](orchestration.md#タスクスケジューラtask_scheduler)）。既定のプロファイルは `/setup` が `research` / `implement` / `review` / `docs` を作ります。
 
-現時点の制限: タスクワークスペースはローカル VCS のみで fetch / push はしません。Git LFS やサブモジュールの特別扱い、Mercurial 対応はありません。jj colocated リポジトリでは対象 `@` の差分を target-dirty 扱いします。`workspace_setup` は最大8コマンド・各500文字（1コマンド120秒）です。起動時の復旧は KV の保存状態を1回のスキャンで読むためページング上限があります。スケジューラが使う `fallback` は `model_fallback` フラグでは gate されません。結合はユニット・tick / プラグイン・TUI テストで検証しており、実際の子エージェントとワークスペースを使ったライブ E2E はまだありません。
+現時点の制限: タスクワークスペースはローカル VCS のみで fetch / push はしません。Git LFS やサブモジュールの特別扱い、Mercurial はタスクワークスペースでは非対応（今後も対応しない恒久的な非目標）です（既存の VCS ドック / Core の VCS プロバイダの Mercurial 対応は変更しません）。jj colocated リポジトリでは対象 `@` の差分を target-dirty 扱いします。`workspace_setup` は最大8コマンド・各500文字（1コマンド120秒）です。起動時の復旧は KV の保存状態を1回のスキャンで読むためページング上限があります。スケジューラが使う `fallback` は `model_fallback` フラグでは gate されません。結合はユニット・tick / プラグイン・TUI テストで検証しており、実際の子エージェントとワークスペースを使ったライブ E2E はまだありません。
 
 キーワード無しの通常のプロンプトと、明示的な `/goal`・`/divide` は従来どおり動きます。
 
