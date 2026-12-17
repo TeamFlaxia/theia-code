@@ -164,3 +164,63 @@ async function frameContaining(setup: Awaited<ReturnType<typeof renderLocal>>, t
   })
   return frame
 }
+
+test("shows candidate models and selection mode from config", async () => {
+  await using setup = await renderLocal({
+    agents: [agent("build")],
+    models: [model("first", ["high"]), model("second")],
+    fetch: (url) => {
+      if (url.pathname === "/api/config")
+        return json([
+          {
+            type: "document",
+            info: {
+              agents: {
+                build: { models: ["provider/first#high", "provider/second"], selection: "primary" },
+              },
+            },
+          },
+        ])
+    },
+  })
+
+  setup.dialog.replace(() => <DialogRoster />)
+  const frame = await frameContaining(setup, "selection: primary")
+  expect(frame).toContain("models: provider/first#high, provider/second")
+  expect(frame).not.toContain("unavailable")
+})
+
+test("bounds long candidate model lists and marks unavailable candidates", async () => {
+  const models = ["provider/first", ...Array.from({ length: 7 }, (_, index) => `provider/missing-${index + 1}`)]
+  await using setup = await renderLocal({
+    agents: [agent("build")],
+    models: [model("first")],
+    fetch: (url) => {
+      if (url.pathname === "/api/config")
+        return json([{ type: "document", info: { agents: { build: { models } } } }])
+    },
+  })
+
+  setup.dialog.replace(() => <DialogRoster />)
+  const frame = await frameContaining(setup, "+5 more")
+  expect(frame).toContain("models:")
+  expect(frame).toContain("unavailable")
+  expect(frame).toContain("selection: ordered")
+  expect(frame).not.toContain("provider/missing-7")
+})
+
+test("omits candidate model metadata for legacy agents", async () => {
+  await using setup = await renderLocal({
+    agents: [agent("build")],
+    models: [model("first")],
+    fetch: (url) => {
+      if (url.pathname === "/api/config")
+        return json([{ type: "document", info: { agents: { build: {} } } }])
+    },
+  })
+
+  setup.dialog.replace(() => <DialogRoster />)
+  const frame = await frameContaining(setup, "inherits session model")
+  expect(frame).not.toContain("models:")
+  expect(frame).not.toContain("selection:")
+})

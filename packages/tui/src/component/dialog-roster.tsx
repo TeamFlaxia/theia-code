@@ -9,12 +9,18 @@ import { useTheme } from "../context/theme"
 import { DialogSelect } from "../ui/dialog-select"
 import { useDialog } from "../ui/dialog"
 import { useToast } from "../ui/toast"
+import { Locale } from "../util/locale"
 
 const modelRef = (model: NonNullable<Extract<ConfigEntry, { type: "document" }>["info"]["fallback"]>[number]) =>
   typeof model === "string" ? model : `${model.providerID}/${model.model}${model.variant ? "#" + model.variant : ""}`
 
 const TIERS = ["inherit", "small", "medium", "strong"] as const
 export type TierChoice = (typeof TIERS)[number]
+
+type AgentModelConfig = {
+  models?: string[]
+  selection?: "ordered" | "primary"
+}
 
 /** Config patch for one agent's tier. Inherit omits the field so the agent falls back to its provider. */
 export function tierPatch(id: string, tier: TierChoice) {
@@ -32,6 +38,7 @@ export function DialogRoster() {
   const [council, setCouncil] = createSignal<boolean>()
   const [councilModels, setCouncilModels] = createSignal<string[]>()
   const [fallback, setFallback] = createSignal<string[]>()
+  const [agentConfigs, setAgentConfigs] = createSignal<Record<string, AgentModelConfig>>({})
 
   onMount(() => {
     void client.api.experimental.flag
@@ -50,6 +57,21 @@ export function DialogRoster() {
           ...(council?.models ?? []).map(modelRef),
           ...(council?.synthesizer === undefined ? [] : [modelRef(council.synthesizer)]),
         ])
+        const configs = documents
+          .flatMap((info) => Object.entries(info.agents ?? {}))
+          .reduce<Record<string, AgentModelConfig>>((result, [id, agent]) => {
+            const current = result[id] ?? {}
+            const models = agent.models ?? current.models
+            const selection = agent.selection ?? current.selection
+            return {
+              ...result,
+              [id]: {
+                ...(models === undefined ? {} : { models: [...models] }),
+                ...(selection === undefined ? {} : { selection }),
+              },
+            }
+          }, {})
+        setAgentConfigs(configs)
       })
       .catch(() => setFallback(undefined))
   })
@@ -64,6 +86,17 @@ export function DialogRoster() {
   const withAvailability = (ref: string) =>
     available().has(ref.replace(/#.*$/u, "")) ? ref : `${ref} · ${t("unavailable")}`
 
+  const boundedModels = (refs: readonly string[]) => {
+    const more = refs.length > 3 ? ` +${refs.length - 3} more` : ""
+    const listed = refs
+      .slice(0, 3)
+      .map(withAvailability)
+      .join(", ")
+    const max = 72 - more.length
+    const bounded = listed.length > max ? Locale.truncateMiddle(listed, max) : listed
+    return bounded + more
+  }
+
   const options = createMemo(() =>
     pipe(
       data.location.agent.list(location.ref) ?? [],
@@ -76,10 +109,18 @@ export function DialogRoster() {
             : t("inherits session model")
         const unavailable = agent.model && !available().has(`${agent.model.providerID}/${agent.model.id}`)
         const steps = agent.steps ? ` · ${t("{{count}} steps", { count: agent.steps })}` : ""
+        const config = agentConfigs()[agent.id]
+        const models = config?.models ?? []
+        const selection = config?.selection ?? (models.length > 0 ? "ordered" : undefined)
+        const details = [
+          models.length > 0 ? `${t("models")}: ${boundedModels(models)}` : undefined,
+          selection ? `${t("selection")}: ${t(selection)}` : undefined,
+        ].filter((line): line is string => line !== undefined)
         return {
           value: agent.id,
           title: agent.name,
           description: `${agent.mode} · ${model}${unavailable ? ` · ${t("unavailable")}` : ""}${steps}`,
+          ...(details.length > 0 ? { details } : {}),
         }
       }),
     ),

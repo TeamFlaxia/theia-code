@@ -1,7 +1,22 @@
+import fs from "fs/promises"
+import path from "path"
 import { describe, expect, test } from "bun:test"
+import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
+import { Credential } from "@opencode/core/credential"
+import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { Watcher } from "@opencode/core/filesystem/watcher"
+import { Location } from "@opencode/core/location"
 import { SetupPlugin } from "@opencode/core/plugin/setup"
-import { Option } from "effect"
+import { AbsolutePath } from "@opencode/core/schema"
+import { WellKnown } from "@opencode/core/wellknown"
+import { LayerNode } from "@opencode/util/effect/layer-node"
+import { Global } from "@opencode/util/global"
+import { Effect, Layer, Option } from "effect"
+import { emptyCredentialNode, emptyWellknownNode } from "../fixture/config-nodes"
+import { location } from "../fixture/location"
+import { withTempDir } from "../fixture/tmpdir"
+import { testEffect } from "../lib/effect"
 
 const models = [
   { providerID: "openai", id: "big", name: "Big", cost: 30 },
@@ -227,6 +242,64 @@ describe("SetupPlugin.plan", () => {
   })
 })
 
+describe("SetupPlugin.plan candidate mode", () => {
+  const ordered = ["openai/small", "openai/mid", "openai/big"]
+
+  test("lists ordered candidates and selection modes for cheap and primary roles", () => {
+    const plan = SetupPlugin.plan(models, "openai", false, true)
+    expect(plan.candidates).toBe(true)
+    expect(plan.candidateModels).toEqual(ordered)
+    for (const role of ["explore", "librarian", "observer"])
+      expect(plan.agents[role]).toEqual({ models: ordered, selection: "ordered" })
+    for (const role of ["build", "plan", "reviewer", "architect", "designer", "security"])
+      expect(plan.agents[role]).toEqual({ models: ordered, selection: "primary" })
+    expect(plan.agents.explore).not.toHaveProperty("model")
+    expect(plan.agents.explore).not.toHaveProperty("tier")
+    expect(plan.presets.cheap.explore).toEqual({ tier: "small" })
+    expect(plan.fallback).toEqual(["openai/big", "openai/mid"])
+  })
+
+  test("keeps candidate lists concrete and conflict-free when pinned", () => {
+    const plan = SetupPlugin.plan(models, "openai", true, true)
+    expect(plan.pinned).toBe(true)
+    expect(plan.agents.explore).toEqual({ models: ordered, selection: "ordered" })
+    expect(plan.agents.reviewer).toEqual({ models: ordered, selection: "primary" })
+    expect(plan.orchestration.tasks.implement).toEqual({
+      agent: "general",
+      model: "openai/mid",
+      verify: "task",
+    })
+    const patch = SetupPlugin.starterConfig(plan)
+    expect(patch.agents?.explore?.model).toBeUndefined()
+    expect(patch.agents?.explore?.tier).toBeUndefined()
+    expect(patch.agents?.explore?.models).toEqual(ordered)
+    expect(patch.agents?.explore?.selection).toBe("ordered")
+    expect(patch.agents?.reviewer?.selection).toBe("primary")
+    expect(patch.presets?.cheap?.explore?.model && refOf(patch.presets.cheap.explore.model)).toBe("openai/small")
+  })
+
+  test("uses one candidate for a single usable model and omits agents with none", () => {
+    const one = SetupPlugin.plan([chat({ id: "only", cost: 1 })], "openai", false, true)
+    expect(one.candidateModels).toEqual(["openai/only"])
+    expect(one.agents.explore).toEqual({ models: ["openai/only"], selection: "ordered" })
+    expect(one.agents.build).toEqual({ models: ["openai/only"], selection: "primary" })
+
+    const none = SetupPlugin.plan([], undefined, false, true)
+    expect(none.candidateModels).toEqual([])
+    expect(none.agents).toEqual({})
+    expect(SetupPlugin.starterConfig(none).agents).toEqual({})
+  })
+
+  test("keeps the default plan unchanged when candidate mode is off", () => {
+    const plan = SetupPlugin.plan(models, "openai")
+    expect(plan.candidates).toBe(false)
+    expect(plan.candidateModels).toEqual([])
+    expect(plan.agents.explore).toEqual({ tier: "small" })
+    expect(plan.agents.reviewer).toEqual({ tier: "strong" })
+    expect(plan.presets.cheap.explore).toEqual({ tier: "small" })
+  })
+})
+
 describe("SetupPlugin.starterConfig", () => {
   test("produces a patch that decodes as Config.Patch", () => {
     const patch = SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai"))
@@ -295,6 +368,87 @@ describe("SetupPlugin.starterConfig", () => {
     expect(orchestration?.scheduler?.workspace_ttl_minutes).toBe(60)
     expect(orchestration?.scheduler?.keep_failed_workspaces).toBe(true)
   })
+
+  test("candidate configuration decodes models and selection through Config decoding", () => {
+    const patch = SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai", false, true))
+    const document = Config.parseInline(
+      JSON.stringify({
+        agents: patch.agents,
+        presets: patch.presets,
+        fallback: patch.fallback,
+        council: patch.council,
+        orchestration: patch.orchestration,
+        experimental: patch.experimental,
+      }),
+    )
+    expect(Option.isSome(document)).toBe(true)
+    const agents = Option.getOrThrow(document).info.agents
+    expect(agents?.explore?.models).toEqual(["openai/small", "openai/mid", "openai/big"])
+    expect(agents?.explore?.selection).toBe("ordered")
+    expect(agents?.reviewer?.selection).toBe("primary")
+    expect(agents?.reviewer?.models).toEqual(["openai/small", "openai/mid", "openai/big"])
+    expect(agents?.explore?.model).toBeUndefined()
+    expect(agents?.explore?.tier).toBeUndefined()
+  })
+})
+
+function configUpdateLayer(directory: string, globalDirectory: string) {
+  const locationLayer = Layer.succeed(
+    Location.Service,
+    Location.Service.of(
+      location(
+        { directory: AbsolutePath.make(directory) },
+        { projectDirectory: AbsolutePath.make(directory) },
+      ),
+    ),
+  )
+  const built = AppNodeBuilder.build(LayerNode.group([Config.node, Bus.node]), [
+    Config.node.replace(Config.configured({ system: false })),
+    Location.node.replace(locationLayer),
+    Global.node.replace(Global.layerWith({ config: globalDirectory, home: path.join(globalDirectory, "home") })),
+    Credential.node.replace(emptyCredentialNode),
+    WellKnown.node.replace(emptyWellknownNode),
+    Watcher.node.replace(Watcher.testLayer),
+  ])
+  return Layer.mergeAll(built, Watcher.testLayer)
+}
+
+describe("SetupPlugin Config.update", () => {
+  const it = testEffect(Layer.empty)
+
+  it.live("writes candidate agents that round-trip through config parsing", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const global = path.join(tmp.path, "global")
+        const project = path.join(tmp.path, "project")
+        const file = path.join(global, "opencode.json")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(global, { recursive: true })
+          await fs.mkdir(project, { recursive: true })
+          await fs.writeFile(file, '{\n  // keep this comment\n  "shell": "bash"\n}\n')
+        })
+        const layer = configUpdateLayer(project, global)
+        yield* Effect.gen(function* () {
+          const config = yield* Config.Service
+          const update = config.update
+          if (!update) return yield* Effect.die(new Error("Config updates are unavailable"))
+          const patch = SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai", false, true))
+          yield* update(patch)
+          const text = yield* Effect.promise(() => Bun.file(file).text())
+          expect(text).toContain("// keep this comment")
+          const document = Config.parseInline(text)
+          expect(Option.isSome(document)).toBe(true)
+          const info = Option.getOrThrow(document).info
+          expect(info.agents?.explore?.models).toEqual(["openai/small", "openai/mid", "openai/big"])
+          expect(info.agents?.explore?.selection).toBe("ordered")
+          expect(info.agents?.reviewer?.selection).toBe("primary")
+          expect(info.agents?.explore?.model).toBeUndefined()
+          expect(info.agents?.explore?.tier).toBeUndefined()
+          expect(info.shell).toBe("bash")
+        }).pipe(Effect.provide(layer))
+      }),
+    ),
+  )
 })
 
 describe("SetupPlugin.render", () => {
@@ -328,5 +482,17 @@ describe("SetupPlugin.render", () => {
   test("tells the user to connect a provider when nothing is available", () => {
     const text = SetupPlugin.render(SetupPlugin.plan([], undefined), [], undefined)
     expect(text).toContain("theiacode auth login")
+  })
+
+  test("previews candidate model lists and selection modes", () => {
+    const text = SetupPlugin.render(SetupPlugin.plan(models, "openai", false, true), models, undefined)
+    expect(text).toContain("candidate model lists")
+    expect(text).toContain("openai/small")
+    expect(text).toContain("`ordered`")
+    expect(text).toContain("`primary`")
+    expect(text).toContain('"models"')
+    expect(text).toContain('"selection": "ordered"')
+    expect(text).toContain('"selection": "primary"')
+    expect(text).toContain("--candidates")
   })
 })

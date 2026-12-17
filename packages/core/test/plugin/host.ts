@@ -509,6 +509,7 @@ function agentInfo(value: Agent.Info) {
   return {
     ...value,
     model: value.model && { ...value.model },
+    models: value.models && value.models.map((model) => ({ ...model })),
     skills: value.skills && [...value.skills],
     mcps: value.mcps && [...value.mcps],
     request: {

@@ -782,7 +782,15 @@ describe("Scheduler execution", () => {
   })
 
   test("start persists execution metadata and graph sync preserves it", () => {
-    const execution = { agent: "general", model: "openai/gpt-5", provider: "openai" }
+    const execution = {
+      agent: "general",
+      model: "openai/gpt-5",
+      provider: "openai",
+      selection: "ordered" as const,
+      modelReason: "first available candidate",
+      fallbackFrom: "anthropic/claude#high",
+      profile: "implementation",
+    }
     const active = started(Scheduler.start(base, "a", child, 100, 500, execution))
     expect(findTask(active, "a").execution).toEqual(execution)
     const synced = Scheduler.fromGraph([graphTask("a", "active")], active, 200)
@@ -1193,7 +1201,15 @@ describe("Scheduler persistence", () => {
           verify: "typecheck",
           priority: "high",
           attempts: 2,
-          execution: { agent: "general", model: "openai/gpt-5#fast", provider: "openai" },
+          execution: {
+            agent: "general",
+            model: "openai/gpt-5#fast",
+            provider: "openai",
+            selection: "primary",
+            modelReason: "primary agent selected the fast candidate",
+            fallbackFrom: "anthropic/claude#high",
+            profile: "implementation",
+          },
           childSessionID: child,
           startedAt: 100,
           deadlineAt: 600,
@@ -1240,6 +1256,23 @@ describe("Scheduler persistence", () => {
       updatedAt: 5,
     }
     expect(Scheduler.decodeState(legacy)).toEqual(legacy)
+  })
+
+  test("decodeState accepts legacy execution metadata without selection fields", () => {
+    const legacy: TaskScheduler.State = {
+      tasks: [
+        {
+          id: "a",
+          title: "Task a",
+          status: "active",
+          dependsOn: [],
+          attempts: 1,
+          execution: { agent: "general", model: "openai/gpt-5", provider: "openai" },
+        },
+      ],
+      updatedAt: 5,
+    }
+    expect(Scheduler.decodeState(Scheduler.encodeState(legacy))).toEqual(legacy)
   })
 
   test("decodeState rejects malformed values", () => {
@@ -1392,6 +1425,58 @@ describe("Scheduler persistence", () => {
         ],
         updatedAt: 1,
       },
+      {
+        tasks: [
+          {
+            id: "a",
+            title: "Task a",
+            status: "pending",
+            dependsOn: [],
+            attempts: 0,
+            execution: { agent: "general", selection: "random" },
+          },
+        ],
+        updatedAt: 1,
+      },
+      {
+        tasks: [
+          {
+            id: "a",
+            title: "Task a",
+            status: "pending",
+            dependsOn: [],
+            attempts: 0,
+            execution: { agent: "general", modelReason: "   " },
+          },
+        ],
+        updatedAt: 1,
+      },
+      {
+        tasks: [
+          {
+            id: "a",
+            title: "Task a",
+            status: "pending",
+            dependsOn: [],
+            attempts: 0,
+            execution: { agent: "general", fallbackFrom: "openai" },
+          },
+        ],
+        updatedAt: 1,
+      },
+      {
+        tasks: [
+          {
+            id: "a",
+            title: "Task a",
+            status: "pending",
+            dependsOn: [],
+            attempts: 0,
+            execution: { agent: "general", profile: "   " },
+          },
+        ],
+        updatedAt: 1,
+      },
     ]
     for (const value of malformed) expect(Scheduler.decodeState(value)).toBeUndefined()
   })
@@ -1416,6 +1501,21 @@ describe("Scheduler persistence", () => {
     }
     for (const field of ["result", "resultAt", "lastFailure", "workspace"]) {
       expect(encoded).not.toContain(`"${field}"`)
+    }
+    const executionEncoded = JSON.stringify(
+      Scheduler.encodeState({
+        tasks: [
+          {
+            ...graphTask("a"),
+            attempts: 1,
+            execution: { agent: "general" },
+          },
+        ],
+        updatedAt: 1,
+      }),
+    )
+    for (const field of ["selection", "modelReason", "fallbackFrom", "profile"]) {
+      expect(executionEncoded).not.toContain(`"${field}"`)
     }
   })
 

@@ -19,11 +19,19 @@ export type Name = typeof Name.Type
 export const Color = Schema.String.annotate({ identifier: "Agent.Color" })
 export type Color = typeof Color.Type
 
+/** How an agent chooses among its candidate `models`. */
+export const Selection = Schema.Literals(["ordered", "primary"])
+export type Selection = typeof Selection.Type
+
 export interface Info extends Schema.Schema.Type<typeof Info> {}
 export const Info = Schema.Struct({
   id: ID,
   name: Name,
   model: Model.Ref.pipe(optional),
+  /** Ordered candidate model references for this agent. */
+  models: Schema.Array(Model.Ref).pipe(optional),
+  /** Candidate model selection behavior for this agent; defaults to `ordered` when omitted. */
+  selection: Selection.pipe(optional),
   request: Provider.Request,
   system: Schema.String.pipe(optional),
   /**

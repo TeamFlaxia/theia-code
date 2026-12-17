@@ -2720,6 +2720,8 @@ export type ConfigEntry =
         agents?: {
           [x: string]: {
             model?: string | { providerID: string; model: string; variant?: string }
+            models?: Array<string>
+            selection?: "ordered" | "primary"
             request?: { headers?: { [x: string]: string }; body?: { [x: string]: JsonValue } }
             system?: string
             description?: string
@@ -3083,6 +3085,8 @@ export type AgentInfo = {
   id: AgentID
   name: string
   model?: ModelRef
+  models?: Array<ModelRef>
+  selection?: "ordered" | "primary"
   request: ProviderRequest
   system?: string
   instructions?: string | { selected: string; unselected: string }
@@ -5553,6 +5557,8 @@ export type ExperimentalConfigUpdateInput = {
             | string
             | { readonly providerID: string; readonly model: string; readonly variant?: string | null }
             | null
+          readonly models?: ReadonlyArray<string>
+          readonly selection?: "ordered" | "primary"
           readonly request?: {
             readonly headers?: { readonly [x: string]: string }
             readonly body?: { readonly [x: string]: JsonValue }

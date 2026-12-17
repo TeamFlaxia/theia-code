@@ -1,4 +1,4 @@
-import { expect } from "bun:test"
+import { expect, test } from "bun:test"
 import { Agent } from "@opencode/core/agent"
 import { Config } from "@opencode/core/config"
 import { Flag } from "@opencode/core/flag"
@@ -150,6 +150,124 @@ it.effect("a per-call override is respected", () =>
     expect(event.model).toEqual(selected)
   }),
 )
+
+it.effect("uses ordered candidate models in configured order", () =>
+  Effect.gen(function* () {
+    const { hooks } = yield* setup({ overrides: "agent_roster", tierInfo: info("small") })
+    const agents = yield* Agent.Service
+    yield* agents.transform((editor) => {
+      editor.update(Agent.ID.make("reviewer"), (agent) => {
+        agent.models = [
+          Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("first") }),
+          Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("second") }),
+        ]
+      })
+    })
+    const event = resolve("reviewer")
+    yield* hooks.trigger("session", "experimental.model.resolve", event)
+    expect(event.model).toEqual(Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("first") }))
+  }),
+)
+
+it.effect("accepts an explicit candidate for ordered and primary agents", () =>
+  Effect.gen(function* () {
+    for (const selection of ["ordered", "primary"] as const) {
+      const { hooks } = yield* setup({ overrides: "agent_roster", tierInfo: info("small") })
+      const agents = yield* Agent.Service
+      yield* agents.transform((editor) => {
+        editor.update(Agent.ID.make("reviewer"), (agent) => {
+          agent.selection = selection
+          agent.models = [
+            Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("first") }),
+            Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("second") }),
+          ]
+        })
+      })
+      const event = resolve("reviewer")
+      event.model = Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("second") })
+      yield* hooks.trigger("session", "experimental.model.resolve", event)
+      expect(event.model).toEqual(
+        Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("second") }),
+      )
+    }
+  }),
+)
+
+it.effect("primary falls back to the first ordered candidate when no candidate was requested", () =>
+  Effect.gen(function* () {
+    const { hooks } = yield* setup({ overrides: "agent_roster", tierInfo: info("small") })
+    const agents = yield* Agent.Service
+    yield* agents.transform((editor) => {
+      editor.update(Agent.ID.make("reviewer"), (agent) => {
+        agent.selection = "primary"
+        agent.models = [
+          Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("first") }),
+          Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("second") }),
+        ]
+      })
+    })
+    const event = resolve("reviewer")
+    yield* hooks.trigger("session", "experimental.model.resolve", event)
+    expect(event.model).toEqual(Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("first") }))
+  }),
+)
+
+it.effect("a preset model wins over configured candidate models", () =>
+  Effect.gen(function* () {
+    const commands: { name: string; execute: (input: unknown) => Effect.Effect<void> }[] = []
+    const synthetic: string[] = []
+    const { hooks } = yield* setup({
+      overrides: "agent_roster,presets",
+      config: { presets: { deep: { reviewer: { model: { providerID: "test", model: "preset" } } } } },
+      tierInfo: info("small"),
+      commands,
+      synthetic,
+    })
+    const agents = yield* Agent.Service
+    yield* agents.transform((editor) => {
+      editor.update(Agent.ID.make("reviewer"), (agent) => {
+        agent.models = [Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("first") })]
+      })
+    })
+    const command = commands[0]
+    if (!command) return yield* Effect.die("preset command was not registered")
+    yield* command.execute({ sessionID: "ses_roles", prompt: { text: "deep" }, delivery: "steer" })
+    expect(synthetic.at(-1)).toContain("active: deep")
+    const event = resolve("reviewer")
+    yield* hooks.trigger("session", "experimental.model.resolve", event)
+    expect(event.model).toEqual(Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("preset") }))
+  }),
+)
+
+test("choose rejects an explicit candidate outside the list and keeps hard pins first", () => {
+  const decision = RolesPlugin.choose({
+    pinned: false,
+    agentModel: undefined,
+    agentTier: "small",
+    agentModels: [small, strong],
+    agentSelection: "primary",
+    requested: selected,
+    preset: undefined,
+    cheap: true,
+  })
+  expect(decision).toMatchObject({
+    rejected: {
+      ok: false,
+      code: "not-candidate",
+      candidates: [small, strong],
+    },
+  })
+  const pinned = RolesPlugin.choose({
+    pinned: false,
+    agentModel: selected,
+    agentTier: "small",
+    agentModels: [small, strong],
+    agentSelection: "primary",
+    preset: undefined,
+    cheap: true,
+  })
+  expect(pinned).toBeUndefined()
+})
 
 it.effect("registers /preset only when the presets flag is on", () =>
   Effect.gen(function* () {

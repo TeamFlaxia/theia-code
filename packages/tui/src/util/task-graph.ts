@@ -42,7 +42,13 @@ export type TaskNode = {
   merge?: TaskGraph.MergeMode
   bookmark?: string
   change?: string
+  // Declared task metadata from taskwrite; runtime execution metadata comes from scheduler state.
+  agent?: string
+  model?: string
+  profile?: string
+  tier?: TaskGraph.Tier
   taskWorkspace?: TaskScheduler.Workspace
+  taskExecution?: TaskScheduler.Execution
   integrationPending?: boolean
 }
 
@@ -106,7 +112,9 @@ export function buildTaskGraph(input: {
     })
     const link = resolveLink(task, input.links?.[task.id], input.declaredAt)
     const vcs = vcsFor(link, input.vcsLinks?.[task.id], input.vcsHead)
-    const workspace = scheduled.get(task.id)?.workspace
+    const scheduledTask = scheduled.get(task.id)
+    const workspace = scheduledTask?.workspace
+    const taskExecution = scheduledTask?.execution
     const integrationPending = workspace?.state === "verified" && workspace.integratedAt === undefined
     return {
       id: task.id,
@@ -118,11 +126,16 @@ export function buildTaskGraph(input: {
       detail: detailFor(task),
       layer: layers.get(task.id) ?? 0,
       vcs,
+      ...(task.agent === undefined ? {} : { agent: task.agent }),
+      ...(task.model === undefined ? {} : { model: task.model }),
+      ...(task.profile === undefined ? {} : { profile: task.profile }),
+      ...(task.tier === undefined ? {} : { tier: task.tier }),
       ...(task.isolation === undefined ? {} : { isolation: task.isolation }),
       ...(task.merge === undefined ? {} : { merge: task.merge }),
       ...(task.bookmark === undefined ? {} : { bookmark: task.bookmark }),
       ...(task.change === undefined ? {} : { change: task.change }),
       ...(workspace === undefined ? {} : { taskWorkspace: workspace }),
+      ...(taskExecution === undefined ? {} : { taskExecution }),
       ...(integrationPending ? { integrationPending: true } : {}),
     }
   })

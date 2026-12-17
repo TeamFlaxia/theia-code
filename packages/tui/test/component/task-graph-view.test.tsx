@@ -759,3 +759,153 @@ test("shows a conflicted workspace with a conflict reason and files summary", as
     app.renderer.destroy()
   }
 })
+
+function executionGraph(execution: TaskScheduler.Execution | undefined, declared: Partial<TaskGraph.Task> = {}) {
+  const task: TaskGraph.Task = { id: "build", title: "Build", status: "active", dependsOn: [], ...declared }
+  return buildTaskGraph({
+    messages: [assistant("msg_1", [taskwrite([task])])],
+    running: true,
+    scheduler: {
+      tasks: [
+        {
+          id: task.id,
+          title: task.title,
+          status: task.status,
+          dependsOn: [...task.dependsOn],
+          attempts: 1,
+          ...(execution === undefined ? {} : { execution }),
+        },
+      ],
+      updatedAt: 2,
+    },
+  })
+}
+
+test("shows selected model and primary selection metadata in the execution section", async () => {
+  const graph = executionGraph({
+    agent: "builder",
+    model: "provider/first#high",
+    provider: "provider",
+    profile: "fast",
+    selection: "primary",
+    modelReason: "Picked the capable candidate",
+  })
+  const app = await testRender(
+    () => (
+      <Providers>
+        <TaskGraphView controller={controller(graph)} vcs={vcsStub} onClose={() => {}} />
+      </Providers>
+    ),
+    { width: 110, height: 50, kittyKeyboard: true },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame(
+      (frame) =>
+        frame.includes("Execution") &&
+        frame.includes("Selection") &&
+        frame.includes("primary") &&
+        frame.includes("Picked the capable candidate") &&
+        frame.includes("provider/first#high") &&
+        frame.includes("builder") &&
+        frame.includes("fast") &&
+        frame.includes("provider"),
+    )
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("shows fallback selection and fallbackFrom metadata", async () => {
+  const graph = executionGraph({
+    agent: "builder",
+    model: "provider/second",
+    selection: "fallback",
+    fallbackFrom: "provider/first#high",
+  })
+  const app = await testRender(
+    () => (
+      <Providers>
+        <TaskGraphView controller={controller(graph)} vcs={vcsStub} onClose={() => {}} />
+      </Providers>
+    ),
+    { width: 110, height: 50, kittyKeyboard: true },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame(
+      (frame) =>
+        frame.includes("Fallback from") &&
+        frame.includes("provider/first#high") &&
+        frame.includes("provider/second") &&
+        frame.includes("fallback"),
+    )
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("shows declared agent and model metadata when no execution is running", async () => {
+  const graph = executionGraph(undefined, {
+    agent: "builder",
+    model: "provider/model#high",
+    profile: "fast",
+    tier: "small",
+  })
+  const app = await testRender(
+    () => (
+      <Providers>
+        <TaskGraphView controller={controller(graph)} vcs={vcsStub} onClose={() => {}} />
+      </Providers>
+    ),
+    { width: 110, height: 50, kittyKeyboard: true },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame(
+      (frame) =>
+        frame.includes("Metadata") &&
+        frame.includes("Agent") &&
+        frame.includes("builder") &&
+        frame.includes("Model") &&
+        frame.includes("provider/model#high") &&
+        frame.includes("Profile") &&
+        frame.includes("fast") &&
+        frame.includes("Tier") &&
+        frame.includes("small"),
+    )
+    expect(app.captureCharFrame()).not.toContain("Selection")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("hides execution selection metadata on a narrow terminal", async () => {
+  const graph = executionGraph({
+    agent: "builder",
+    model: "provider/first",
+    selection: "ordered",
+    modelReason: "First available candidate",
+  })
+  const app = await testRender(
+    () => (
+      <Providers>
+        <TaskGraphView controller={controller(graph)} vcs={vcsStub} onClose={() => {}} />
+      </Providers>
+    ),
+    { width: 70, height: 24, kittyKeyboard: true },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame((frame) => frame.includes("Build"))
+    const frame = app.captureCharFrame()
+    expect(frame).not.toContain("Selection")
+    expect(frame).not.toContain("First available candidate")
+  } finally {
+    app.renderer.destroy()
+  }
+})

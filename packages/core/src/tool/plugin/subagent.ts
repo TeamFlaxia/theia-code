@@ -10,6 +10,7 @@ import { Config } from "../../config.js"
 import { Flag } from "../../flag.js"
 import { Job } from "../../job.js"
 import { Model } from "../../model.js"
+import { ModelSelection } from "../../model-selection.js"
 import { Permission } from "../../permission.js"
 import { Session } from "../../session.js"
 import { SessionSchema } from "../../session/schema.js"
@@ -177,11 +178,30 @@ export const Plugin = {
                   message: `Session ${existing.id} already exists; request a workspace only when starting a new subagent.`,
                 })
               const override = input.model === undefined ? undefined : yield* resolveModel(input.model)
+              const candidates = ModelSelection.candidates(agent)
+              if (override !== undefined && candidates.length > 0 && !ModelSelection.isCandidate(candidates, override))
+                return yield* new ToolFailure({
+                  message: `Model ${ModelSelection.refKey(override)} is not a configured candidate for agent ${agent.id}; allowed: ${ModelSelection.describeCandidates(candidates)}.`,
+                })
+              // Candidate-configured agents without a plugin pin resolve their default ordered candidate.
+              let candidateDefault: Model.Ref | undefined
+              if (override === undefined && agent.model === undefined && candidates.length > 0) {
+                const available = yield* models.available().pipe(Effect.orElseSucceed(() => []))
+                const decision = ModelSelection.decide({
+                  agent: {
+                    models: agent.models ?? [],
+                    ...(agent.selection === undefined ? {} : { selection: agent.selection }),
+                  },
+                  usable: ModelSelection.fromAvailable(available, { requiresText: true }),
+                })
+                if (decision.ok) candidateDefault = decision.model
+              }
+              const agentModel = agent.model ?? candidateDefault
               // Continuing with a different agent switches the child, mirroring create semantics
               // where an explicit model wins over the agent's configured model, which wins over the inherited one.
               if (existing !== undefined) {
                 const switched = existing.agent !== agent.id
-                const model = override ?? (switched ? agent.model : undefined)
+                const model = override ?? (switched ? agentModel : undefined)
                 yield* Effect.all([
                   switched ? sessions.switchAgent({ sessionID: existing.id, agent: agent.id }) : Effect.void,
                   model === undefined ? Effect.void : sessions.switchModel({ sessionID: existing.id, model }),
@@ -192,7 +212,7 @@ export const Plugin = {
                 )
               }
 
-              const model = override ?? agent.model ?? parent.model
+              const model = override ?? agentModel ?? parent.model
               const child =
                 existing ??
                 (yield* sessions

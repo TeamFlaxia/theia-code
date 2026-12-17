@@ -1147,4 +1147,72 @@ describe("ConfigNormalize agent fields", () => {
       ["invalid", ["orchestration", "scheduler", "keep_failed_workspaces"]],
     ])
   })
+
+  test("preserves candidate models and selection for native, legacy-map, and mode agents", () => {
+    const result = normalized({
+      agents: { reviewer: { models: [" anthropic/claude#high ", "openai/gpt-5"], selection: "primary" } },
+      agent: { legacy: { description: "Legacy", models: ["openai/gpt-5"], selection: "ordered" } },
+      mode: { planner: { models: ["anthropic/claude"], selection: "primary" } },
+    })
+    expect(result.diagnostics).toEqual([])
+    expect(result.encoded.agents).toEqual({
+      reviewer: { models: ["anthropic/claude#high", "openai/gpt-5"], selection: "primary" },
+      legacy: { description: "Legacy", models: ["openai/gpt-5"], selection: "ordered" },
+      planner: { models: ["anthropic/claude"], selection: "primary", mode: "primary" },
+    })
+    expect(decoded({ agents: result.encoded.agents }).agents?.planner?.selection).toBe("primary")
+  })
+
+  test("keeps model precedence and drops candidate models with a conflict diagnostic", () => {
+    const result = normalized({
+      agents: {
+        reviewer: {
+          model: "anthropic/claude-opus",
+          models: ["openai/gpt-5"],
+          selection: "primary",
+        },
+      },
+    })
+    expect(result.encoded.agents).toEqual({
+      reviewer: { model: { providerID: "anthropic", model: "claude-opus" }, selection: "primary" },
+    })
+    expect(result.diagnostics).toEqual([
+      {
+        kind: "conflict",
+        path: ["agents", "reviewer", "models"],
+        message: 'ignored candidate models for agent "reviewer" because "model" is set and takes precedence',
+      },
+    ])
+  })
+
+  test("removes duplicate candidate models while preserving order", () => {
+    const result = normalized({
+      agents: {
+        reviewer: { models: ["openai/gpt-5", "anthropic/claude#high", "openai/gpt-5"] },
+      },
+    })
+    expect(result.encoded.agents).toEqual({
+      reviewer: { models: ["openai/gpt-5", "anthropic/claude#high"] },
+    })
+    expect(result.diagnostics).toEqual([
+      {
+        kind: "conflict",
+        path: ["agents", "reviewer", "models"],
+        message: 'removed duplicate candidate models for agent "reviewer"',
+      },
+    ])
+  })
+
+  test("rejects invalid candidate model entries without dropping valid agents", () => {
+    const result = normalized({
+      agents: {
+        reviewer: { models: ["openai/gpt-5", "invalid"] },
+        valid: { selection: "primary" },
+      },
+    })
+    expect(result.encoded.agents).toEqual({ valid: { selection: "primary" } })
+    expect(result.diagnostics.map((item) => [item.kind, item.path])).toEqual([
+      ["invalid", ["agents", "reviewer"]],
+    ])
+  })
 })

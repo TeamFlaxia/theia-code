@@ -41,6 +41,7 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_
 | まず設定の雛形を作りたい | `/setup`（`/setup apply` で書き込み） |
 | 探索・レビューを別のエージェントに任せたい | `/roster` で一覧、`subagent` で委譲 |
 | 役割ごとにモデルを固定したい | `agents.<id>.model` |
+| 役割ごとに複数モデルを候補として持ち、利用可能なものやプライマリの選択に任せたい | `agents.<id>.models` + `selection`（`ordered` / `primary`） |
 | この1回だけ別のモデルで走らせたい | `subagent` の `model` 引数 |
 | 複数のモデルの意見を並べたい | `council` ツール / `/council` |
 | モデル一式を切り替えたい | `presets` + `/preset` |
@@ -69,12 +70,13 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_
 - プレビューには、ワークスペース隔離が opt-in で `agent_workspaces` フラグと `isolation` の設定が必要なこと、`workspace_setup` で依存関係を準備できることが注記される
 - 関連する experimental フラグをまとめて有効化
 
-プレビューの JSON はそのままコピーして設定ファイルへ貼り付けられる形で表示されます。`--pinned` を指定すると、`orchestration.tasks.<name>` のモデルも含めて具体的な `provider/model` 参照になります。モデルIDを手で書く必要はありません。まず内容を確認してください。隔離を使う場合は `agent_workspaces` フラグを別途有効にし、`orchestration.scheduler.isolation` を `auto` / `worktree` / `jj` にするか、タスクの `isolation` を指定してください。
+プレビューの JSON はそのままコピーして設定ファイルへ貼り付けられる形で表示されます。`--pinned` を指定すると、`orchestration.tasks.<name>` のモデルも含めて具体的な `provider/model` 参照になります。`--candidates`（`candidates` も可）を指定すると、利用可能な cheap / medium / strong の代表モデルを最大3件に重複排除した候補リストを生成します（`explore` / `librarian` / `observer` は `selection: "ordered"`、`build` / `plan` / `reviewer` / `architect` / `designer` / `security` は `"primary"`、候補モードのエージェントには `model` / `tier` を書かない）。モデルIDを手で書く必要はありません。まず内容を確認してください。隔離を使う場合は `agent_workspaces` フラグを別途有効にし、`orchestration.scheduler.isolation` を `auto` / `worktree` / `jj` にするか、タスクの `isolation` を指定してください。
 
 ```
 /setup apply             # グローバル設定に書き込む
 /setup apply project     # プロジェクトの設定に書き込む
 /setup apply --pinned    # 具体IDで書き込む（プロバイダを変える予定が無い場合）
+/setup --candidates      # 候補モデルリストと selection で生成する
 ```
 
 既定は `tier` で書くため、プロバイダやモデルを変えても追随します。`--pinned` を付けると、いま選ばれる具体的なモデルIDを書き込みます。
@@ -91,13 +93,13 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_
 
 設定に書いた**すべてのモデル参照**を、この環境で使えるモデルと突き合わせます。
 
-- `agents` のモデルと tier
+- `agents` の `model`、`models[index]`、`tier`（優先順位は `model` > 非空の `models` > `tier`。不正な形式の候補はスキップし、候補参照は `agents.<id>.models[0]` のように点検）
 - `presets` の各エージェント
 - `council.models` と `council.synthesizer`
 - `fallback` の各モデル
 - `orchestration.tasks.<name>.model` と `.tier`
 
-結果は `ok` / `missing` / `provider disabled` / `selector` のいずれかで、最後に「N 件中 M 件に問題」と出ます。`tier` はセッションのプロバイダ次第で決まるため `selector` として扱い、問題には数えません。
+結果は `ok` / `missing` / `provider disabled` / `selector` のいずれかで、最後に「N 件中 M 件に問題」と出ます。`tier` はセッションのプロバイダ次第で決まるため `selector` として扱い、問題には数えません。`--live` では同じモデル参照を10分キャッシュで重複排除します。
 
 ### 実際に呼べるか確かめる
 
@@ -249,7 +251,7 @@ ast: { "pattern": "console.log($ARG)", "rewrite": "logger.info($ARG)", "path": "
 /roster
 ```
 
-`/model-router` と `/router` でも開けます。全エージェントが並び、各行に `mode`、設定モデル（無ければ「セッションのモデルを継承」）、`steps` が出ます。**設定したモデルが利用できない場合は `unavailable`**（綴り間違いや未認証プロバイダの検出用）。フッターには Council の有効状態と昇格チェーンも出ます。
+`/model-router` と `/router` でも開けます。全エージェントが並び、各行に `mode`、設定モデル（無ければ「セッションのモデルを継承」）、`steps` が出ます。**設定したモデルが利用できない場合は `unavailable`**（綴り間違いや未認証プロバイダの検出用）。候補 `models` がある行は `models:` に先頭3件と ` +N more`（利用不可には ` · unavailable`）、`selection:` に `ordered` / `primary` も出ます。フッターには Council の有効状態と昇格チェーンも出ます。候補は設定ドキュメントの `agents` から読むため、設定に無いプログラム的エージェントはサーバーが実行時フィールドを投影するまで候補を表示しないことがあります。
 
 行を選ぶと **モデル階層（inherit / small / medium / strong）** を変更できます。変更は設定ファイルに書き込まれ、完了時に通知が出ます。書き換えたら `/check` で確認してください。
 
@@ -268,6 +270,26 @@ ast: { "pattern": "console.log($ARG)", "rewrite": "logger.info($ARG)", "path": "
 }
 ```
 
+候補として複数モデルを持たせる場合は `models` と `selection` を書きます。
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agents": {
+    "explore": {
+      "mode": "subagent",
+      "models": ["anthropic/claude-haiku#low", "openai/gpt-6.2-mini", "google/gemini-3-flash"],
+      "selection": "ordered"
+    },
+    "reviewer": {
+      "mode": "all",
+      "models": ["anthropic/claude-opus#high", "openai/gpt-6.2", "google/gemini-3-pro"],
+      "selection": "primary"
+    }
+  }
+}
+```
+
 ### JSON 設定の書きやすさ
 
 - 先頭に `"$schema": "https://opencode.ai/config.json"` を置くと、エディタが補完と検証を行います。同じスキーマはリポジトリの `packages/schema/schema/config.json` にも生成物としてコミットされています（編集環境によってはローカルファイルを指しても構いません）
@@ -281,7 +303,9 @@ ast: { "pattern": "console.log($ARG)", "rewrite": "logger.info($ARG)", "path": "
 | `tier: "small"` | セッションのプロバイダで small 向け family（flash / mini / haiku など）を優先し、無ければ**一番安いモデル**を使う |
 | `tier: "medium"` | 中くらい |
 | `tier: "strong"` | strong 向け family（pro / opus / max など）を優先し、無ければ**一番高いモデル**を使う |
-| `model: "provider/model#variant"` | そのモデルに**固定**する |
+| `model: "provider/model#variant"` | そのモデルに**固定**する（`models` より優先） |
+| `models: [...]` | 候補モデル参照を最大16件（各256文字まで）並べる |
+| `selection: "ordered" \| "primary"` | 候補の選び方。省略時は `ordered`（先頭の利用可能候補）。`primary` はプライマリが taskwrite で候補から選ぶ |
 
 `tier` はプロバイダを変えても自動で追随します。DeepSeek・GLM・Kimi・Qwen・Mistral・xAI・Muse・Beam などにも対応しています。`model` を書いた場合は固定で、`tier` より優先されます。
 
@@ -289,13 +313,15 @@ ast: { "pattern": "console.log($ARG)", "rewrite": "logger.info($ARG)", "path": "
 
 上から順に決まります。
 
-1. 呼び出し時の指定（`subagent` の `model`）
+1. 呼び出し時の指定（`subagent` の `model` / セッションの上書き）
 2. 有効なプリセットの指定
-3. エージェントの `model` または `tier`
-4. 役割の既定（`explore` / `librarian` / `observer` は `small`）
-5. セッションのモデル
+3. エージェントの `model`（ハードピン）
+4. エージェントの候補 `models`（明示候補は候補内検証、省略時は `selection` に従う。`primary` でも省略時は `ordered` と同じ既定）
+5. エージェントの `tier`
+6. 役割の既定（`explore` / `librarian` / `observer` は `small`）
+7. セッションのモデル
 
-`tier` を解決できないとき（そのプロバイダに該当モデルが無い等）は**次の順位へ進む**ので、失敗はしません。
+`tier` を解決できないときや候補が利用できないとき（プロバイダに該当モデルが無い・テキスト非対応など）は**次の順位へ進む**ので、失敗はしません。ただし候補設定のあるエージェントへ候補外の `model` を明示すると、許可候補を列挙したエラーになります。`model` と `models` を両方書いた場合は `model` が勝ち、`models` は競合診断付きで無視されます。候補の重複は順序を保って除去されます。
 
 どのモデルが実際に使われるかは `/roster` で確認できます（`tier` は `@small` のように表示されます）。
 
@@ -406,7 +432,7 @@ cd packages/core && bun run metrics
 cd packages/core && bun run script/metrics.ts --scheduler /path/to/scheduler.jsonl
 ```
 
-`=== 5. Scheduler ===` の節に、タスクイベント（started / completed / failed / retried / blocked / cancelled）、完了率・失敗率・再試行率、所要時間の中央値と p90、合計トークン・コスト、検証の成否（モード別）、judge の呼び出し・スキップ、子プロセスの spawn 成否と所要時間が出ます。タスクワークスペースの `workspace` イベント（created / finalized / integrated / conflict / target-dirty / removed / cleanup-failed / orphan-removed / setup-failed）も記録し、アクション別件数、workspace results の成功 / 失敗数と成功率、所要時間の中央値・p90 が `workspaces:` / `workspace results:` 行に表示されます。記録は `$OPENCODE_METRICS_DIR/scheduler.jsonl`（既定は `<data>/opencode/metrics/scheduler.jsonl`）に JSONL で追記され、`OPENCODE_TEST_HOME` が設定されているテスト実行では書き込みません。計測の失敗はスケジューラの動作に影響しません。
+`=== 5. Scheduler ===` の節に、タスクイベント（started / completed / failed / retried / blocked / cancelled）、完了率・失敗率・再試行率、所要時間の中央値と p90、合計トークン・コスト、選択元の件数（`selection: primary=… ordered=… explicit=… fallback=… tier=… unknown=…`）、エージェント×モデル別の内訳（`agent/models:`、先頭10件と started / completed / failed / retried / blocked / cancelled・トークン・コスト・中央値・p90）、検証の成否（モード別）、judge の呼び出し・スキップ、子プロセスの spawn 成否と所要時間が出ます。タスクイベントには任意で `profile` / `selection` / `fallbackFrom` / `modelReason` が記録されます。タスクワークスペースの `workspace` イベント（created / finalized / integrated / conflict / target-dirty / removed / cleanup-failed / orphan-removed / setup-failed）も記録し、アクション別件数、workspace results の成功 / 失敗数と成功率、所要時間の中央値・p90 が `workspaces:` / `workspace results:` 行に表示されます。記録は `$OPENCODE_METRICS_DIR/scheduler.jsonl`（既定は `<data>/opencode/metrics/scheduler.jsonl`）に JSONL で追記され、`OPENCODE_TEST_HOME` が設定されているテスト実行では書き込みません。計測の失敗はスケジューラの動作に影響しません。
 
 ## 失敗したら別のモデルへ逃がす
 
@@ -451,16 +477,16 @@ Goal の継続は `/goal` と同じ `MAX_ROUNDS` / `MAX_STALLS` / 待機上限�
 
 - 最新のタスクグラフとセッション単位の永続状態（KV、`scheduler:<sessionID>`）を統合し、`attempts`、検証記録、`result`、`lastFailure`、実行中メタデータを保ったまま状態を保存します。壊れた状態はグラフから再構築します
 - 依存先がすべて `done` の `pending` タスクだけを起動します。`priority` が高いタスクを先に並べ、同時実行は既定3、プロバイダごとに既定2、タイムアウトは10分、最大試行は3回です。`paths` が競合するタスクは並列に起動しません
-- 子は通常の subagent 経路（タスクの `agent`、なければプロファイルの `agent`、既定は `general`）で作成し、重複起動を防ぎます。既定の共有タスクは親セッションと同じ場所で動きます。タスクに `isolation` を指定するか `orchestration.scheduler.isolation` を `auto` / `worktree` / `jj` にすると、タスクごとの git worktree / jj workspace で隔離します（`agent_workspaces` が opt-in で必要。`"none"` 既定は共有ツリーのまま）。隔離タスクはワークスペースへ子セッションを移動してプロンプトで場所を伝え、準備コマンド `workspace_setup` を新規作成時に実行します
+- 子は通常の subagent 経路（タスクの `agent`、なければプロファイルの `agent`、既定は `general`）で作成し、重複起動を防ぎます。モデルはタスク／プロファイルの `model`、エージェント設定、親の順に解決します。候補 `models` があるエージェントは `ordered`（先頭の利用可能候補）または `primary`（明示候補がなければ ordered 既定）で選び、候補外の明示 `model` や利用可能候補なしは候補一覧と理由付きで即 blocked（`spawn` 失敗、`maxAttempts: 0`）になります。候補の無いエージェントは従来どおり明示 `model` / `tier` / 継承で解決します。実行メタデータには `agent` / `model` / `provider` / `profile` / `selection` / `modelReason` / `fallbackFrom` が残ります。一時的失敗の再試行は候補内の次の利用可能候補へ回転し、尽きた場合はグローバル `fallback` チェーンへ最終フォールバックします。検証失敗は同じモデル・ワークスペースで再試行します。既定の共有タスクは親セッションと同じ場所で動きます。タスクに `isolation` を指定するか `orchestration.scheduler.isolation` を `auto` / `worktree` / `jj` にすると、タスクごとの git worktree / jj workspace で隔離します（`agent_workspaces` が opt-in で必要。`"none"` 既定は共有ツリーのまま）。隔離タスクはワークスペースへ子セッションを移動してプロンプトで場所を伝え、準備コマンド `workspace_setup` を新規作成時に実行します
 - 隔離タスクは完了後にワークスペースを確定し、その中で検証します。`merge` は既定 `manual` で、検証後は `verified` のまま親へ一度だけ統合を依頼し、親ツリーを統合すると次の tick で `done` になります。`merge: "auto"` は Git ならマージ、jj ならリベースして自動統合します。対象ツリーが dirty なら `target-dirty` として待機し、競合は対象を戻して `conflict` / `conflictFiles` を記録しタスクを blocked にしてワークスペースを保持します。統合後や失敗時の後始末、TTL、所有権のある孤児だけの掃除も行います
 - 子の完了はセッションイベントと期限タイマー、SubagentJob の復旧で観察します。タイムアウト時は子を中断し、失敗・中断・タイムアウト・検証失敗・コスト/トークン上限超過は上限まで再試行、その後は理由付きで `blocked` になります。実行・検証の再試行は同じワークスペースを再利用します
 - 検証モードはタスクの `verify` → プロファイルの `verify` → スケジューラの `verification`（既定 `"task"`）の順で決まります。`off` / `typecheck` / `task` / `integration` があり、`task` は影響テストと最寄りの `typecheck` です。`verify_command` が無効なら検証は `skipped` として成功扱いです。`integration` は全タスクが確定した後に Goal 単位で実行され、失敗は詳細付きで Goal を起こします（`passed` / `skipped` になるまで再実行され得ます）。失敗したタスクの再実行時は統合検証の記録を消します
 - 状態が変わると親 Goal を再開し、reviewer / judge はスケジューラのタスク状態を読みます。スケジューラの状態だけで完了・待機を決められる場合は LLM judge を呼ばずに判定し、曖昧な場合や空のグラフだけ reviewer にフォールバックします。アクティブなタスクや実行可能な `pending` タスクが残る間、またワークスペースが `integrated` / `removed` になっていない間は完了判定を待ちます。新しい Goal の作成や `/goal clear` は古いスケジューラ状態を消します
-- TUI の Task graph 詳細ペインには、宣言済みの `Isolation` / `Merge` / `Bookmark` / `Change` と Workspace 節（状態・種別・ブランチ / ブックマーク / チェンジ・パス・理由・競合ファイル・統合状態）が表示されます。スケジューラ RPC `opencode.scheduler`（`get` / `changed`）は `task_scheduler` 有効時だけ登録され、取得できない場合は表示を隠します
+- TUI の Task graph 詳細ペインには、実行が無い場合は宣言済みの `Agent` / `Model` / `Profile` / `Tier`、実行時は Execution 節（`Agent` / `Model` / `Provider` / `Profile` / `Selection` / `Model reason` / `Fallback from`）と、宣言済みの `Isolation` / `Merge` / `Bookmark` / `Change`、Workspace 節（状態・種別・ブランチ / ブックマーク / チェンジ・パス・理由・競合ファイル・統合状態）が表示されます。示されるのは最新の実行メタデータのみです。スケジューラ RPC `opencode.scheduler`（`get` / `changed`）は `task_scheduler` 有効時だけ登録され、取得できない場合は表示を隠します
 
 スケジューラの上限、プロファイル、ワークスペース設定は `orchestration.scheduler` と `orchestration.tasks` で設定できます（既定値と書式は [orchestration.md](orchestration.md#タスクスケジューラtask_scheduler)）。既定のプロファイルは `/setup` が `research` / `implement` / `review` / `docs` を作ります。
 
-現時点の制限: タスクワークスペースはローカル VCS のみで fetch / push はしません。Git LFS やサブモジュールの特別扱い、Mercurial はタスクワークスペースでは非対応（今後も対応しない恒久的な非目標）です（既存の VCS ドック / Core の VCS プロバイダの Mercurial 対応は変更しません）。jj colocated リポジトリでは対象 `@` の差分を target-dirty 扱いします。`workspace_setup` は最大8コマンド・各500文字（1コマンド120秒）です。起動時の復旧は KV の保存状態を1回のスキャンで読むためページング上限があります。スケジューラが使う `fallback` は `model_fallback` フラグでは gate されません。結合はユニット・tick / プラグイン・TUI テストで検証しており、実際の子エージェントとワークスペースを使ったライブ E2E はまだありません。
+現時点の制限: タスクワークスペースはローカル VCS のみで fetch / push はしません。Git LFS やサブモジュールの特別扱い、Mercurial はタスクワークスペースでは非対応（今後も対応しない恒久的な非目標）です（既存の VCS ドック / Core の VCS プロバイダの Mercurial 対応は変更しません）。jj colocated リポジトリでは対象 `@` の差分を target-dirty 扱いします。`workspace_setup` は最大8コマンド・各500文字（1コマンド120秒）です。起動時の復旧は KV の保存状態を1回のスキャンで読むためページング上限があります。スケジューラが使う `fallback` は `model_fallback` フラグでは gate されません。候補モデル選択の `primary` は taskwrite 時の選択で、追加の LLM 呼び出しや品質の自動学習はありません。候補は最大16件・各256文字、`modelReason` は最大500文字、プライマリへの候補注入は最大10エージェント・各行8参照です。Task graph は最新実行のみで選択履歴は保持しません。結合はユニット・tick / プラグイン・TUI テストで検証しており、実際の子エージェントとワークスペースを使ったライブ E2E はまだありません。
 
 キーワード無しの通常のプロンプトと、明示的な `/goal`・`/divide` は従来どおり動きます。
 

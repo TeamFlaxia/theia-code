@@ -177,7 +177,7 @@ bun run config:schema        # packages/schema/schema/config.json を再生成
 bun run config:schema:check  # スキーマの差分を確認
 ```
 
-JSONC のコメントと末尾カンマは設定読み込みでサポートされます。`orchestration` 設定の未知キーは無視され、`maxConcurrent` / `max-concurrent` のような camelCase / kebab-case の誤りには正規の snake_case 名（`max_concurrent`）を提案する診断が `packages/core/src/config/normalize.ts` から出ます。スキーマには `orchestration.scheduler` のワークスペース隔離フィールド（`isolation`、`workspace_root`、`workspace_ttl_minutes`、`workspace_setup`、`keep_failed_workspaces`）と、タスクの `isolation` / `merge` も含まれます。設定を変更したら `bun run config:schema` で生成物を更新し、`bun run config:schema:check` で差分を確認してください。
+JSONC のコメントと末尾カンマは設定読み込みでサポートされます。`orchestration` 設定の未知キーは無視され、`maxConcurrent` / `max-concurrent` のような camelCase / kebab-case の誤りには正規の snake_case 名（`max_concurrent`）を提案する診断が `packages/core/src/config/normalize.ts` から出ます。スキーマには `orchestration.scheduler` のワークスペース隔離フィールド（`isolation`、`workspace_root`、`workspace_ttl_minutes`、`workspace_setup`、`keep_failed_workspaces`）と、タスクの `isolation` / `merge`、エージェントの候補モデル `agents.<id>.models`（`string[]`、最大16件・各モデル参照は256文字まで）と `agents.<id>.selection`（`"ordered"` / `"primary"`、省略時は `ordered`）も含まれます。設定を変更したら `bun run config:schema` で生成物を更新し、`bun run config:schema:check` で差分を確認してください（どちらも新しいフィールドを生成・検証の対象に含みます）。
 
 ## スケジューラ計測
 
@@ -188,7 +188,7 @@ cd packages/core && bun run metrics
 cd packages/core && bun run script/metrics.ts --scheduler /path/to/scheduler.jsonl
 ```
 
-`=== 5. Scheduler ===` の節にタスクの開始・完了・失敗・再試行・blocked・cancelled、検証結果（モード別）、judge の呼び出し/スキップ、spawn の成否、所要時間の中央値・p90、トークンとコストが表示されます。タスクワークスペースのイベント（created / finalized / integrated / conflict / target-dirty / removed / cleanup-failed / orphan-removed / setup-failed）も `workspace` イベントとして記録され、`workspaces:` 行にアクション別件数、`workspace results:` 行に ok / failed と成功率、中央値・p90 が表示されます。詳細は [feature-flags.md](../features/feature-flags.md) と [orchestration.md](../agent/orchestration.md) を参照してください。
+`=== 5. Scheduler ===` の節にタスクの開始・完了・失敗・再試行・blocked・cancelled、検証結果（モード別）、judge の呼び出し/スキップ、spawn の成否、所要時間の中央値・p90、トークンとコストに加え、選択元別の件数（`selection: primary=… ordered=… explicit=… fallback=… tier=… unknown=…`）とエージェント×モデル別の内訳（`agent/models:`、先頭10件と started / completed / failed / retried / blocked / cancelled・トークン・コスト・中央値・p90）が表示されます。タスクイベントには任意で `profile` / `selection` / `fallbackFrom` / `modelReason` が記録されます。タスクワークスペースのイベント（created / finalized / integrated / conflict / target-dirty / removed / cleanup-failed / orphan-removed / setup-failed）も `workspace` イベントとして記録され、`workspaces:` 行にアクション別件数、`workspace results:` 行に ok / failed と成功率、中央値・p90 が表示されます。詳細は [feature-flags.md](../features/feature-flags.md) と [orchestration.md](../agent/orchestration.md) を参照してください。
 
 ## 機能を追加する場所
 

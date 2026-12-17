@@ -4,6 +4,7 @@ import { Flag } from "@opencode/core/flag"
 import { HealthPlugin } from "@opencode/core/plugin/health"
 import { Provider } from "@opencode/core/provider"
 import type { CommandDefinition } from "@opencode/plugin/effect/command"
+import type { Document } from "@opencode/schema/config"
 import { Effect, Fiber, Option } from "effect"
 import { TestClock } from "effect/testing"
 import { testEffect } from "../lib/effect"
@@ -70,6 +71,63 @@ test("collects orchestration task model references and tier selectors", () => {
     { where: "orchestration.tasks.implement.model", value: "provider/first" },
     { where: "orchestration.tasks.review.model", value: "provider/missing" },
   ])
+})
+
+test("collects candidate agent model references with indexed labels", () => {
+  const document = Config.parseInline(
+    JSON.stringify({
+      agents: {
+        general: { models: ["provider/first", "provider/second"], selection: "primary" },
+        explore: { models: ["provider/first"], selection: "ordered" },
+        pinned: { model: "provider/first", models: ["provider/second"], selection: "primary" },
+        candidateTiered: { models: ["provider/second"], tier: "small" },
+        tiered: { tier: "small" },
+      },
+    }),
+  )
+  expect(Option.isSome(document)).toBe(true)
+  expect(HealthPlugin.collect([Option.getOrThrow(document)])).toEqual([
+    { where: "agents.general.models[0]", value: "provider/first" },
+    { where: "agents.general.models[1]", value: "provider/second" },
+    { where: "agents.explore.models[0]", value: "provider/first" },
+    { where: "agents.pinned.model", value: "provider/first" },
+    { where: "agents.candidateTiered.models[0]", value: "provider/second" },
+    { where: "agents.tiered.tier", value: "@small" },
+  ])
+})
+
+test("skips malformed candidate model strings while collecting", () => {
+  // Bypass schema construction to exercise the collector's guard for partially decoded documents.
+  const document = {
+    type: "document",
+    info: {
+      agents: {
+        general: {
+          models: ["provider/first", "invalid", "   ", "provider/second#high"],
+          selection: "primary",
+        },
+      },
+    },
+  } as unknown as Document
+  expect(HealthPlugin.collect([document])).toEqual([
+    { where: "agents.general.models[0]", value: "provider/first" },
+    { where: "agents.general.models[3]", value: "provider/second#high" },
+  ])
+})
+
+test("reports unavailable and disabled-provider candidate agent models", () => {
+  const text = HealthPlugin.report(
+    [
+      { where: "agents.general.models[0]", value: "provider/first" },
+      { where: "agents.general.models[1]", value: "off/second" },
+      { where: "agents.general.models[2]", value: "provider/missing" },
+    ],
+    catalog({ available: ["provider/first"], activation: { off: "disabled" } }),
+  )
+  expect(text).toContain("- agents.general.models[0] = provider/first: ok")
+  expect(text).toContain("- agents.general.models[1] = off/second: provider disabled")
+  expect(text).toContain("- agents.general.models[2] = provider/missing: missing")
+  expect(text.split("\n").at(-1)).toBe("3 references, 2 problems")
 })
 
 test("reports unavailable and disabled-provider orchestration task models", () => {
@@ -184,6 +242,35 @@ it.effect("calls each distinct usable model once and skips the rest", () =>
       ["provider/first", true],
       ["provider/second", true],
       ["provider/third", false],
+    ])
+  }),
+)
+
+it.effect("live-checks candidate agent models once alongside duplicate references", () =>
+  Effect.gen(function* () {
+    const calls: string[] = []
+    const results = yield* HealthPlugin.liveChecks(
+      {
+        text: (input) => {
+          const model = `${input.model.providerID}/${input.model.id}`
+          calls.push(model)
+          return Effect.succeed("ok")
+        },
+        toolCall: () => Effect.succeed({ called: false, text: "" }),
+      },
+      [
+        { where: "agents.general.models[0]", value: "provider/first" },
+        { where: "agents.general.models[1]", value: "provider/second" },
+        { where: "agents.reviewer.models[0]", value: "provider/first" },
+        { where: "agents.explore.models[0]", value: "provider/missing" },
+        { where: "fallback[0]", value: "provider/second" },
+      ],
+      catalog({ available: ["provider/first", "provider/second"] }),
+    )
+    expect(calls.toSorted()).toEqual(["provider/first", "provider/second"])
+    expect(results.map((result) => [result.model, result.ok])).toEqual([
+      ["provider/first", true],
+      ["provider/second", true],
     ])
   }),
 )

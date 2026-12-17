@@ -698,9 +698,43 @@ function normalizeAgentMap(
       const prepared =
         joined.permissions !== undefined ? { ...joined, permissions: renameTools(joined.permissions) } : joined
       const decoded = decodeEncoded(ConfigAgent.Info, prepared, [...path, id], diagnostics)
-      return decoded === undefined ? [] : [[id, decoded]]
+      if (decoded === undefined) return []
+      if (isRecord(decoded)) normalizeAgentCandidates(decoded, id, [...path, id], diagnostics)
+      return [[id, decoded]]
     }),
   )
+}
+
+// An explicit agent model is a hard pin, so candidate models are ignored; duplicates are removed in order.
+function normalizeAgentCandidates(
+  agent: Record<string, unknown>,
+  id: string,
+  path: string[],
+  diagnostics: Diagnostic[],
+) {
+  if (!Array.isArray(agent.models)) return
+  if (agent.model !== undefined) {
+    diagnostics.push({
+      kind: "conflict",
+      path: [...path, "models"],
+      message: `ignored candidate models for agent "${id}" because "model" is set and takes precedence`,
+    })
+    delete agent.models
+    return
+  }
+  const seen = new Set<string>()
+  const unique = agent.models.filter((model): model is string => {
+    if (typeof model !== "string" || seen.has(model)) return false
+    seen.add(model)
+    return true
+  })
+  if (unique.length === agent.models.length) return
+  agent.models = unique
+  diagnostics.push({
+    kind: "conflict",
+    path: [...path, "models"],
+    message: `removed duplicate candidate models for agent "${id}"`,
+  })
 }
 
 function migrateTools(value: unknown, diagnostics: Diagnostic[]) {

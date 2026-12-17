@@ -13,7 +13,7 @@
 採らないもの:
 
 - 起動時に大きなプロンプトを注入すること。ロスターは短く保つ。
-- タスク種別を推定してモデルを自動で差し替える決定論的ルーター。`agents.<id>.model` と二重化して挙動が読めなくなる。
+- タスク種別を推定してモデルを自動で差し替える決定論的ルーター。モデルの選択は `agents.<id>.model`、明示的な候補 `models` + `selection`、または実行時の指定で明示する（`primary` も設定された候補リストの中からプライマリが選ぶだけで、品質を自動学習するものではない）。
 - 委譲の同期化。子は常に独立したセッションとしてバックグラウンドで走る（[task-graph.md](../features/task-graph.md) の並列実行と同じ前提）。
 - エージェントを十数個に増やすこと。`subagent` の説明文には呼び出し可能なエージェントが毎回列挙されるため、多すぎると選ぶ側の精度が落ちる。
 
@@ -102,8 +102,10 @@ permissions:
 
 | キー | 内容 |
 |---|---|
-| `model` | `provider/model` または `provider/model#variant` |
-| `tier` | `small` / `medium` / `strong`。セッションのプロバイダで該当クラスを選ぶ（`model` を書けばそちらが優先） |
+| `model` | `provider/model` または `provider/model#variant`。ハードピンで `models` より優先 |
+| `models` | 最大16件の候補モデル参照（各256文字まで、`provider/model#variant`）。重複は順序を保って除去 |
+| `selection` | `ordered`（省略時。先頭の利用可能候補）または `primary`（プライマリエージェントが taskwrite で候補から選択）。`models` 用 |
+| `tier` | `small` / `medium` / `strong`。セッションのプロバイダで該当クラスを選ぶ（`model` / 非空の `models` があればそちらが優先） |
 | `system` | システムプロンプト |
 | `description` | 一覧に表示される説明。委譲先を選ぶ材料になるので具体的に書く |
 | `mode` | `primary` / `subagent` / `all` |
@@ -149,21 +151,58 @@ permissions:
 
 JSON と Markdown のどちらでも `variant:` を独立して書けますが、内部的には `model` の `#variant` に畳み込まれるため、表現は1つに正規化されます。`model` 側にすでに `#variant` がある場合や構造化された `model` に `variant` がある場合は、そちらが優先されます。
 
+### 候補モデル（`models` / `selection`）
+
+複数のモデルを候補として並べ、利用状況に応じて選ばせられます。
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agents": {
+    "explore": {
+      "mode": "subagent",
+      "models": [
+        "anthropic/claude-haiku#low",
+        "openai/gpt-6.2-mini",
+        "google/gemini-3-flash"
+      ],
+      "selection": "ordered"
+    },
+    "reviewer": {
+      "mode": "all",
+      "models": [
+        "anthropic/claude-opus#high",
+        "openai/gpt-6.2",
+        "google/gemini-3-pro"
+      ],
+      "selection": "primary"
+    }
+  }
+}
+```
+
+- `ordered`（省略時）は設定順で最初の利用可能（テキスト対応）な候補を使います
+- `primary` はプライマリエージェント（別のヘッドモデル設定ではなく、通常は `build`、Plan モードでは `plan` のセッション）が、taskwrite で委譲先エージェントに応じて候補を選びます。`model` と任意の `modelReason`（最大500文字）を書くだけで、追加の LLM 呼び出しはありません。省略時は `ordered` と同じ既定へフォールバックします
+- `model` を書いた場合はハードピンで、`models` は競合診断付きで無視されます。`model` と `models` の重複は順序を保って除去され、診断が出ます
+- taskwrite / `subagent` で明示 `model` を渡す場合、候補設定のあるエージェントでは候補内である必要があります。候補外は許可候補を列挙したエラーになります
+
 ### 既定は継承
 
-`model` も `tier` も書かなければ、子は親セッションのモデルで動きます（`packages/core/src/tool/plugin/subagent.ts` の解決順は `override ?? agent.model ?? parent.model`）。
+`model` も `models` も `tier` も書かなければ、子は親セッションのモデルで動きます（`packages/core/src/tool/plugin/subagent.ts` の解決順は `override ?? agent.model ?? 候補既定 ?? parent.model`）。
 
-ただし `agent_roster` が有効なときは、`explore` / `librarian` / `observer` だけ**セッションのプロバイダの small モデル**が既定になります（`packages/core/src/plugin/roles.ts` の `tier: "small"`）。small モデルが無いプロバイダでは選択中のモデルのままです。
+ただし `agent_roster` が有効なときは、`explore` / `librarian` / `observer` だけ**セッションのプロバイダの small モデル**が既定になります（`packages/core/src/plugin/roles.ts` の `tier: "small"`）。small モデルが無いプロバイダでは選択中のモデルのままです。候補 `models` があれば `tier` より優先されます。
 
 解決の順位は `roles.ts` の `choose()` に集約されています。
 
-1. 呼び出し時の上書き
+1. 呼び出し時の上書き（`subagent` の `model` / セッションのモデル上書き）
 2. 有効なプリセット
-3. エージェントの `model` / `tier`
-4. 役割の既定
-5. セッションのモデル
+3. エージェントの `model`（ハードピン）
+4. エージェントの候補 `models`（明示候補は候補内検証、省略時は `selection` に従う）
+5. エージェントの `tier`
+6. 役割の既定
+7. セッションのモデル
 
-`tier` を解決できないときは次の順位へ進むため、設定が原因でリクエストが失敗することはありません。
+`tier` を解決できないときや候補が利用できないときは次の順位へ進むため、設定が原因でリクエストが失敗することはありません（候補外の明示指定は除きます）。
 
 ## 既定のロスター
 
@@ -214,6 +253,8 @@ Delegating well:
 
 注入は `mode !== "subagent"` のエージェントだけです。子エージェント（`explore` など）には入りません。
 
+候補 `models` を設定したエージェントがあると、`<model-candidates>` ブロックも同じプライマリ文脈に注入されます（`agent_roster` または `task_scheduler` 有効時は `delegation` プラグイン、どちらも無効ならキーワード起動ターン向けに `orchestration` プラグインがフォールバック）。最大10エージェント・各行最大8候補で、残りは `+N` / `… N more agents` と省略されます。タスク種別に合うエージェントを選び、候補から `model` と任意の `modelReason` を指定するよう案内し、候補が無ければ何も注入しません。
+
 **エージェント一覧はここに書きません。** `subagent` ツールの説明文に、呼び出し可能なエージェントが利用可能なものだけ毎回列挙されます。ロスターを増やせば自動で追従するため、二重に管理する必要はありません。
 
 同様に、バックグラウンド実行の規律（ポーリングしない、到着を待つ）は `subagent` ツールの説明に含まれているので、ここでは繰り返しません。
@@ -222,7 +263,7 @@ Delegating well:
 
 ### `/roster`
 
-`/roster`（別名 `/model-router`、`/router`）で、全エージェントを読み取り専用で一覧できます。各行に `mode`、設定されたモデル（`provider/model#variant`）または「セッションのモデルを継承」、`steps` が表示されます。フッターには Council の有効状態と、設定されている昇格チェーン（`fallback`）も表示されます。
+`/roster`（別名 `/model-router`、`/router`）で、全エージェントを読み取り専用で一覧できます。各行に `mode`、設定されたモデル（`provider/model#variant`）または「セッションのモデルを継承」、`steps` が表示されます。候補 `models` がある場合は `models:` 行に先頭3件と ` +N more`（利用不可には ` · unavailable`）、`selection:` 行に `ordered` / `primary` が表示されます。フッターには Council の有効状態と、設定されている昇格チェーン（`fallback`）も表示されます。候補は設定ドキュメントの `agents` から読むため、設定エントリを持たないプログラム的エージェントはサーバーが実行時フィールドを投影するまで候補と選び方を表示しないことがあります。
 
 読み取り専用です。エージェントのモデルを変えるには `opencode.json` の `agents` を編集してください。TUI から設定を書き換える API は、現時点ではエージェント設定に対応していません。
 
@@ -244,6 +285,7 @@ Delegating well:
 | 3 | テストとビルドを確認する `/verify` | 実装済み（`verify_command`） |
 | 4 | 未知キーの検出（JSON / Markdown で同じ警告と旧キー移行） | 実装済み（警告して無視。拒否はしない） |
 | 5 | 未知キーを拒否する設定スキーマの厳格化 | 未着手 |
+| 6 | 候補モデル選択（`agents.<id>.models` と `selection: ordered|primary`） | 実装済み（`/roster` 表示、taskwrite / `subagent` 検証、スケジューラ連携を含む） |
 
 フラグは `packages/schema/src/config/flag.ts` にあります。local / dev では既定で有効、リリースでは既定で無効です。`OPENCODE_FLAGS=agent_roster,verify_command` または `experimental.agent_roster: true` で明示できます。
 

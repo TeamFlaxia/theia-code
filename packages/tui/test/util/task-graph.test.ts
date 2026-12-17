@@ -473,3 +473,85 @@ test("attaches scheduler workspace state and tracks pending integration", () => 
   })
   expect(integrated.tasks.find((task) => task.id === "build")!.integrationPending).toBeUndefined()
 })
+
+test("maps declared agent, model, profile, and tier metadata with legacy fallbacks", () => {
+  const messages = [
+    assistant("msg_1", [
+      taskwrite([
+        {
+          id: "build",
+          title: "Build",
+          status: "active",
+          dependsOn: [],
+          agent: "builder",
+          profile: "fast",
+          tier: "small",
+          model: "provider/model#high",
+        },
+        { id: "legacy", title: "Legacy", status: "pending", dependsOn: [] },
+      ]),
+    ]),
+  ]
+  const graph = buildTaskGraph({ messages, running: true })
+  expect(graph.tasks.find((task) => task.id === "build")).toMatchObject({
+    agent: "builder",
+    profile: "fast",
+    tier: "small",
+    model: "provider/model#high",
+  })
+  expect(graph.tasks.find((task) => task.id === "build")!.taskExecution).toBeUndefined()
+  const legacy = graph.tasks.find((task) => task.id === "legacy")!
+  expect(legacy.agent).toBeUndefined()
+  expect(legacy.model).toBeUndefined()
+  expect(legacy.profile).toBeUndefined()
+  expect(legacy.tier).toBeUndefined()
+  expect(legacy.taskExecution).toBeUndefined()
+})
+
+test("maps scheduler execution selection metadata for every selection source", () => {
+  const selections = ["primary", "ordered", "explicit", "fallback", "tier"] as const
+  const declared: TaskGraph.Task[] = selections.map((selection) => ({
+    id: `task-${selection}`,
+    title: `Task ${selection}`,
+    status: "active",
+    dependsOn: [],
+  }))
+  const messages = [assistant("msg_1", [taskwrite(declared)])]
+  const scheduler: TaskScheduler.State = {
+    tasks: selections.map((selection) => ({
+      id: `task-${selection}`,
+      title: `Task ${selection}`,
+      status: "active",
+      dependsOn: [],
+      attempts: 1,
+      execution: {
+        agent: "builder",
+        model: `provider/${selection}#high`,
+        provider: "provider",
+        selection,
+        profile: `${selection}-profile`,
+        ...(selection === "primary" ? { modelReason: "Picked the best capable candidate" } : {}),
+        ...(selection === "fallback" ? { fallbackFrom: "provider/primary#high" } : {}),
+      },
+    })),
+    updatedAt: 2,
+  }
+  const graph = buildTaskGraph({ messages, running: true, scheduler })
+  for (const selection of selections) {
+    expect(graph.tasks.find((task) => task.id === `task-${selection}`)!.taskExecution).toMatchObject({
+      agent: "builder",
+      model: `provider/${selection}#high`,
+      provider: "provider",
+      selection,
+      profile: `${selection}-profile`,
+    })
+  }
+  expect(graph.tasks.find((task) => task.id === "task-primary")!.taskExecution).toMatchObject({
+    selection: "primary",
+    modelReason: "Picked the best capable candidate",
+  })
+  expect(graph.tasks.find((task) => task.id === "task-fallback")!.taskExecution).toMatchObject({
+    selection: "fallback",
+    fallbackFrom: "provider/primary#high",
+  })
+})

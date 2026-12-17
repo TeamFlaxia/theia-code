@@ -44,6 +44,8 @@ describe("metrics/scheduler summarize", () => {
       taskP90Ms: 300,
       tokens: 1_100,
       cost: 0.75,
+      selection: { primary: 0, ordered: 0, explicit: 0, fallback: 0, tier: 0, unknown: 0 },
+      agentModels: [],
       verify: {
         total: 4,
         passed: 2,
@@ -95,6 +97,8 @@ describe("metrics/scheduler summarize", () => {
       taskP90Ms: undefined,
       tokens: 0,
       cost: 0,
+      selection: { primary: 0, ordered: 0, explicit: 0, fallback: 0, tier: 0, unknown: 0 },
+      agentModels: [],
       verify: {
         total: 0,
         passed: 0,
@@ -175,6 +179,165 @@ describe("metrics/scheduler summarize", () => {
     })
   })
 
+  test("counts selection sources and breaks down agent/model status, tokens, cost and durations", () => {
+    const selectedEvents: Event[] = [
+      {
+        type: "task",
+        at,
+        event: "started",
+        taskId: "a",
+        agent: "medium",
+        model: "model-a",
+        profile: "fast",
+        selection: "primary",
+        ms: 100,
+      },
+      {
+        type: "task",
+        at,
+        event: "completed",
+        taskId: "a",
+        agent: "medium",
+        model: "model-a",
+        selection: "primary",
+        ms: 300,
+        tokens: 500,
+        cost: 0.1,
+      },
+      {
+        type: "task",
+        at,
+        event: "started",
+        taskId: "b",
+        agent: "medium",
+        model: "model-a",
+        selection: "fallback",
+        fallbackFrom: "model-b",
+        modelReason: "rate limited",
+        ms: 500,
+      },
+      {
+        type: "task",
+        at,
+        event: "failed",
+        taskId: "b",
+        agent: "medium",
+        model: "model-a",
+        selection: "fallback",
+        ms: 100,
+      },
+      {
+        type: "task",
+        at,
+        event: "retried",
+        taskId: "b",
+        agent: "medium",
+        model: "model-a",
+        selection: "fallback",
+      },
+      { type: "task", at, event: "started", taskId: "c", model: "model-b", selection: "tier", ms: 200 },
+      { type: "task", at, event: "blocked", taskId: "c", model: "model-b", selection: "ordered" },
+      { type: "task", at, event: "cancelled", taskId: "d", agent: "fast", model: "model-c", selection: "explicit" },
+    ]
+    const summary = summarize(selectedEvents)
+    expect(summary.selection).toEqual({
+      primary: 2,
+      ordered: 1,
+      explicit: 1,
+      fallback: 3,
+      tier: 1,
+      unknown: 0,
+    })
+    expect(summary.agentModels).toEqual([
+      {
+        agent: undefined,
+        model: "model-b",
+        started: 1,
+        completed: 0,
+        failed: 0,
+        retried: 0,
+        blocked: 1,
+        cancelled: 0,
+        tokens: 0,
+        cost: 0,
+        medianMs: 200,
+        p90Ms: 200,
+      },
+      {
+        agent: "fast",
+        model: "model-c",
+        started: 0,
+        completed: 0,
+        failed: 0,
+        retried: 0,
+        blocked: 0,
+        cancelled: 1,
+        tokens: 0,
+        cost: 0,
+        medianMs: undefined,
+        p90Ms: undefined,
+      },
+      {
+        agent: "medium",
+        model: "model-a",
+        started: 2,
+        completed: 1,
+        failed: 1,
+        retried: 1,
+        blocked: 0,
+        cancelled: 0,
+        tokens: 500,
+        cost: 0.1,
+        medianMs: 300,
+        p90Ms: 500,
+      },
+    ])
+    expect(summary.tokens).toBe(500)
+    expect(summary.cost).toBeCloseTo(0.1)
+    expect(summary.started).toBe(3)
+    expect(summary.completed).toBe(1)
+    expect(summary.failed).toBe(1)
+    expect(summary.retried).toBe(1)
+    expect(summary.blocked).toBe(1)
+    expect(summary.cancelled).toBe(1)
+  })
+
+  test("summarizes events without selection or model groups as zero and empty", () => {
+    const summary = summarize([
+      { type: "task", at, event: "started", taskId: "t1", ms: 10 },
+      { type: "task", at, event: "completed", taskId: "t1", tokens: 5, cost: 0.01 },
+    ])
+    expect(summary.selection).toEqual({ primary: 0, ordered: 0, explicit: 0, fallback: 0, tier: 0, unknown: 0 })
+    expect(summary.agentModels).toEqual([])
+    expect(summary.tokens).toBe(5)
+    expect(summary.cost).toBeCloseTo(0.01)
+  })
+
+  test("classifies unknown selection strings and tolerates malformed selection metadata", () => {
+    const tolerant = [
+      {
+        type: "task",
+        at,
+        event: "started",
+        selection: "bogus",
+        fallbackFrom: 42,
+        modelReason: { why: "invalid" },
+      },
+      { type: "task", at, event: "started" },
+      { type: "task", at, event: "started", selection: "tier", profile: "fast", modelReason: "tier match" },
+    ] as unknown as Event[]
+    const summary = summarize(tolerant)
+    expect(summary.selection).toEqual({
+      primary: 0,
+      ordered: 0,
+      explicit: 0,
+      fallback: 0,
+      tier: 1,
+      unknown: 1,
+    })
+    expect(summary.agentModels).toEqual([])
+  })
+
   test("renders task, verify, judge, spawn and workspace sections", () => {
     const text = render(summarize(events))
     expect(text).toContain("=== 5. Scheduler ===")
@@ -183,6 +346,8 @@ describe("metrics/scheduler summarize", () => {
         "completion=50% failure=50% retries=50%",
     )
     expect(text).toContain("task durations: median 200ms, p90 300ms; tokens=1100 cost=0.7500")
+    expect(text).not.toContain("selection:")
+    expect(text).not.toContain("agent/models:")
     expect(text).toContain("verify: passed=2 failed=1 skipped=1; median 200ms, p90 300ms")
     expect(text).toContain("  typecheck: passed=1 failed=0 skipped=0")
     expect(text).toContain("  task: passed=1 failed=1 skipped=0")
@@ -193,6 +358,47 @@ describe("metrics/scheduler summarize", () => {
         "cleanup-failed=1 orphan-removed=0 setup-failed=0; median 200ms, p90 300ms",
     )
     expect(text).toContain("workspace results: ok=2 failed=2 (50%)")
+  })
+
+  test("renders selection counts and agent/model breakdown lines", () => {
+    const summary = summarize([
+      {
+        type: "task",
+        at,
+        event: "started",
+        agent: "medium",
+        model: "model-a",
+        selection: "primary",
+        ms: 100,
+      },
+      {
+        type: "task",
+        at,
+        event: "completed",
+        agent: "medium",
+        model: "model-a",
+        selection: "fallback",
+        fallbackFrom: "model-a",
+        modelReason: "retry on fallback",
+        ms: 300,
+        tokens: 500,
+        cost: 0.1,
+      },
+      { type: "task", at, event: "failed", agent: "fast", selection: "bogus", ms: 50 },
+    ] as unknown as Event[])
+    const text = render(summary)
+    expect(text).toContain(
+      "selection: primary=1 ordered=0 explicit=0 fallback=1 tier=0 unknown=1",
+    )
+    expect(text).toContain("agent/models: 2")
+    expect(text).toContain(
+      "  agent=fast model=unknown: started=0 completed=0 failed=1 retried=0 blocked=0 cancelled=0 " +
+        "tokens=0 cost=0.0000; median 50ms, p90 50ms",
+    )
+    expect(text).toContain(
+      "  agent=medium model=model-a: started=1 completed=1 failed=0 retried=0 blocked=0 cancelled=0 " +
+        "tokens=500 cost=0.1000; median 300ms, p90 300ms",
+    )
   })
 
   test("renders workspace-only logs without declaring no data", () => {
@@ -286,6 +492,43 @@ describe("metrics/scheduler storage", () => {
         p90Ms: 80,
       },
     })
+  })
+
+  test("reads back task selection metadata and tolerates unknown selection values", async () => {
+    await using tmp = await tmpdir()
+    const file = path.join(tmp.path, "scheduler.jsonl")
+    await append(file, {
+      type: "task",
+      at,
+      event: "started",
+      taskId: "t1",
+      agent: "medium",
+      model: "model-a",
+      profile: "fast",
+      selection: "fallback",
+      fallbackFrom: "model-b",
+      modelReason: "rate limited",
+    })
+    await append(file, {
+      type: "task",
+      at,
+      event: "started",
+      taskId: "t2",
+      selection: "future-source" as never,
+    })
+
+    const events = await read(file)
+    expect(events).toHaveLength(2)
+    expect(events[0]).toMatchObject({
+      profile: "fast",
+      selection: "fallback",
+      fallbackFrom: "model-b",
+      modelReason: "rate limited",
+    })
+    const summary = summarize(events)
+    expect(summary.selection.fallback).toBe(1)
+    expect(summary.selection.unknown).toBe(1)
+    expect(summary.agentModels).toHaveLength(1)
   })
 
   test("returns an empty list for a missing file", async () => {

@@ -1,5 +1,31 @@
 export * as OrchestrationPrompt from "./orchestration-prompt.js"
 
+import { ModelSelection } from "../model-selection.js"
+import type { Agent } from "../agent.js"
+
+/** Bounded description of agents with configured candidate models, for primary task selection. */
+export function candidateModels(agents: ReadonlyArray<Agent.Info>): string | undefined {
+  const lines = agents
+    .filter((agent) => !agent.hidden && agent.mode !== "primary")
+    .flatMap((agent) => {
+      const candidates = ModelSelection.candidates(agent)
+      if (candidates.length === 0) return []
+      const shown = candidates.slice(0, 8).map((model) => ModelSelection.refKey(model))
+      const more = candidates.length > shown.length ? `, … +${candidates.length - shown.length}` : ""
+      return [`- ${agent.id}: ${shown.join(", ")}${more} (selection: ${agent.selection ?? "ordered"})`]
+    })
+  if (lines.length === 0) return undefined
+  const bounded = lines.slice(0, 10)
+  return [
+    "<model-candidates>",
+    "Configured candidate models for taskwrite and subagent calls (choose by task type):",
+    ...bounded,
+    ...(lines.length > bounded.length ? [`- … ${lines.length - bounded.length} more agents`] : []),
+    "When you pick one of an agent's listed models, set `model` and a short `modelReason` explaining why. Omit both to use the agent's default ordered candidate. Models outside the list are rejected.",
+    "</model-candidates>",
+  ].join("\n")
+}
+
 /**
  * The execution contract an orchestrated turn receives. Kept in one place so `/divide`, the `/goal` task graph and the
  * `ulw` keyword do not each restate the same rules.

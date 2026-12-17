@@ -11,6 +11,7 @@ import path from "node:path"
  * data dir.
  */
 export type TaskEvent = "started" | "completed" | "failed" | "retried" | "blocked" | "cancelled"
+export type SelectionSource = "primary" | "ordered" | "explicit" | "fallback" | "tier"
 export type VerifyMode = "off" | "typecheck" | "task" | "integration"
 export type VerifyStatus = "passed" | "failed" | "skipped"
 export type JudgeKind = "called" | "skipped"
@@ -35,6 +36,10 @@ export type Event =
       readonly sessionID?: string
       readonly agent?: string
       readonly model?: string
+      readonly profile?: string
+      readonly selection?: SelectionSource
+      readonly fallbackFrom?: string
+      readonly modelReason?: string
       readonly attempts?: number
       readonly ms?: number
       readonly cost?: number
@@ -79,6 +84,30 @@ export interface VerifySummary {
   readonly byMode: Record<VerifyMode, { readonly passed: number; readonly failed: number; readonly skipped: number }>
 }
 
+export interface AgentModelSummary {
+  readonly agent?: string
+  readonly model?: string
+  readonly started: number
+  readonly completed: number
+  readonly failed: number
+  readonly retried: number
+  readonly blocked: number
+  readonly cancelled: number
+  readonly tokens: number
+  readonly cost: number
+  readonly medianMs: number | undefined
+  readonly p90Ms: number | undefined
+}
+
+export interface SelectionSummary {
+  readonly primary: number
+  readonly ordered: number
+  readonly explicit: number
+  readonly fallback: number
+  readonly tier: number
+  readonly unknown: number
+}
+
 export interface Summary {
   readonly started: number
   readonly completed: number
@@ -93,6 +122,8 @@ export interface Summary {
   readonly taskP90Ms: number | undefined
   readonly tokens: number
   readonly cost: number
+  readonly selection: SelectionSummary
+  readonly agentModels: readonly AgentModelSummary[]
   readonly verify: VerifySummary
   readonly judge: {
     readonly called: number
@@ -195,6 +226,101 @@ export function summarize(events: readonly Event[]): Summary {
   const retried = countTask("retried")
   const taskMs = numbers(tasks.map((event) => event.ms))
 
+  const selection: Record<keyof SelectionSummary, number> = {
+    primary: 0,
+    ordered: 0,
+    explicit: 0,
+    fallback: 0,
+    tier: 0,
+    unknown: 0,
+  }
+  for (const event of tasks) {
+    const source = event.selection
+    if (source === undefined) continue
+    if (
+      source === "primary" ||
+      source === "ordered" ||
+      source === "explicit" ||
+      source === "fallback" ||
+      source === "tier"
+    ) {
+      selection[source]++
+      continue
+    }
+    selection.unknown++
+  }
+
+  const agentModelGroups = new Map<
+    string,
+    {
+      agent?: string
+      model?: string
+      ms: number[]
+      started: number
+      completed: number
+      failed: number
+      retried: number
+      blocked: number
+      cancelled: number
+      tokens: number
+      cost: number
+    }
+  >()
+  for (const event of tasks) {
+    if (event.agent === undefined && event.model === undefined) continue
+    const key = `${event.agent ?? ""}\u0000${event.model ?? ""}`
+    const existing = agentModelGroups.get(key)
+    const group =
+      existing ??
+      {
+        agent: event.agent,
+        model: event.model,
+        ms: [],
+        started: 0,
+        completed: 0,
+        failed: 0,
+        retried: 0,
+        blocked: 0,
+        cancelled: 0,
+        tokens: 0,
+        cost: 0,
+      }
+    if (existing === undefined) agentModelGroups.set(key, group)
+    if (event.event === "started") group.started++
+    else if (event.event === "completed") group.completed++
+    else if (event.event === "failed") group.failed++
+    else if (event.event === "retried") group.retried++
+    else if (event.event === "blocked") group.blocked++
+    else if (event.event === "cancelled") group.cancelled++
+    if (typeof event.ms === "number" && Number.isFinite(event.ms)) group.ms.push(event.ms)
+    group.tokens += event.tokens ?? 0
+    group.cost += event.cost ?? 0
+  }
+  const compareText = (left: string | undefined, right: string | undefined) => {
+    const a = left ?? ""
+    const b = right ?? ""
+    return a < b ? -1 : a > b ? 1 : 0
+  }
+  const agentModels: AgentModelSummary[] = [...agentModelGroups.values()]
+    .map((group) => ({
+      agent: group.agent,
+      model: group.model,
+      started: group.started,
+      completed: group.completed,
+      failed: group.failed,
+      retried: group.retried,
+      blocked: group.blocked,
+      cancelled: group.cancelled,
+      tokens: group.tokens,
+      cost: group.cost,
+      medianMs: percentile(group.ms, 0.5),
+      p90Ms: percentile(group.ms, 0.9),
+    }))
+    .sort(
+      (left, right) =>
+        compareText(left.agent, right.agent) || compareText(left.model, right.model),
+    )
+
   const verifyMs = numbers(verifies.map((event) => event.ms))
   const judgeMs = numbers(judges.map((event) => event.ms))
   const spawnMs = numbers(spawns.map((event) => event.ms))
@@ -230,6 +356,8 @@ export function summarize(events: readonly Event[]): Summary {
     taskP90Ms: percentile(taskMs, 0.9),
     tokens: tasks.reduce((total, event) => total + (event.tokens ?? 0), 0),
     cost: tasks.reduce((total, event) => total + (event.cost ?? 0), 0),
+    selection,
+    agentModels,
     verify: {
       total: verifies.length,
       passed: verifies.filter((event) => event.status === "passed").length,
@@ -298,6 +426,38 @@ export function render(summary: Summary) {
     if (counts.passed + counts.failed + counts.skipped === 0) return []
     return [`  ${mode}: passed=${counts.passed} failed=${counts.failed} skipped=${counts.skipped}`]
   })
+  const selectionTotal =
+    summary.selection.primary +
+    summary.selection.ordered +
+    summary.selection.explicit +
+    summary.selection.fallback +
+    summary.selection.tier +
+    summary.selection.unknown
+  const selectionLines =
+    selectionTotal === 0
+      ? []
+      : [
+          `selection: primary=${summary.selection.primary} ordered=${summary.selection.ordered} ` +
+            `explicit=${summary.selection.explicit} fallback=${summary.selection.fallback} ` +
+            `tier=${summary.selection.tier} unknown=${summary.selection.unknown}`,
+        ]
+  const agentModelLines =
+    summary.agentModels.length === 0
+      ? []
+      : [
+          `agent/models: ${summary.agentModels.length}`,
+          ...summary.agentModels.slice(0, 10).map(
+            (entry) =>
+              `  agent=${entry.agent ?? "unknown"} model=${entry.model ?? "unknown"}: ` +
+              `started=${entry.started} completed=${entry.completed} failed=${entry.failed} ` +
+              `retried=${entry.retried} blocked=${entry.blocked} cancelled=${entry.cancelled} ` +
+              `tokens=${entry.tokens} cost=${entry.cost.toFixed(4)}; ` +
+              formatDurationPair(entry.medianMs, entry.p90Ms),
+          ),
+          ...(summary.agentModels.length > 10
+            ? [`  ... ${summary.agentModels.length - 10} more`]
+            : []),
+        ]
 
   return [
     "=== 5. Scheduler ===",
@@ -307,6 +467,8 @@ export function render(summary: Summary) {
       `retries=${formatPercent(summary.retryRate)}`,
     `task durations: ${formatDurationPair(summary.taskMedianMs, summary.taskP90Ms)}; ` +
       `tokens=${summary.tokens} cost=${summary.cost.toFixed(4)}`,
+    ...selectionLines,
+    ...agentModelLines,
     `verify: passed=${summary.verify.passed} failed=${summary.verify.failed} skipped=${summary.verify.skipped}; ` +
       formatDurationPair(summary.verify.medianMs, summary.verify.p90Ms),
     ...modes,

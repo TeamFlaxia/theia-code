@@ -8,8 +8,45 @@ import { ConfigProvider } from "./provider.js"
 
 export const Color = Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/u))
 
+/** Maximum number of candidate model references an agent may list. */
+export const MAX_CANDIDATE_MODELS = 16
+/** Maximum encoded length of a candidate model reference. */
+export const MAX_CANDIDATE_MODEL_LENGTH = 256
+
+const ModelRef = Schema.Trim.pipe(
+  Schema.check(Schema.isNonEmpty()),
+  Schema.check(Schema.isMaxLength(MAX_CANDIDATE_MODEL_LENGTH)),
+  Schema.check(Schema.isPattern(/^[^/#]+\/[^#]+(?:#[^#]+)?$/u)),
+)
+
+/**
+ * How an agent chooses among its candidate `models`:
+ * - `ordered`: use the first available candidate, in list order (default when omitted)
+ * - `primary`: let the primary session agent choose from the candidates
+ */
+export const Selection = Schema.Literals(["ordered", "primary"])
+export type Selection = typeof Selection.Type
+
 export class Info extends Schema.Class<Info>("Config.Agent")({
   model: ConfigModel.Selection.pipe(optional),
+  /**
+   * Ordered candidate model references (`provider/model#variant`) for this agent. The `ordered` selection uses the
+   * first available candidate; `primary` lets the primary session agent choose from the candidates.
+   */
+  models: Schema.Array(ModelRef)
+    .pipe(Schema.check(Schema.isMaxLength(MAX_CANDIDATE_MODELS)), optional)
+    .annotate({
+      description:
+        "Ordered candidate model references (provider/model#variant) for this agent. The ordered selection uses the first available candidate; primary lets the primary session agent choose from the candidates.",
+    }),
+  /**
+   * Candidate model selection behavior for this agent: `ordered` uses the first available candidate, `primary` lets
+   * the primary session agent choose from the candidates. Defaults to `ordered` when omitted.
+   */
+  selection: Selection.pipe(optional).annotate({
+    description:
+      "How this agent selects a model: ordered uses the first available candidate model, primary lets the primary session agent choose from candidates. Defaults to ordered when omitted.",
+  }),
   request: ConfigProvider.Request.pipe(optional),
   system: Schema.String.pipe(optional),
   description: Schema.String.pipe(optional),

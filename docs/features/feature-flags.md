@@ -54,7 +54,7 @@ environment list wins over `all`, as in `all,-media_blob`.
 | `google_ai_plan`     | local/dev                | Offer Sign in with Google (AI Ultra), which runs Gemini models on the user's Google AI plan instead of an API key.                                                                                             |
 | `browser_stream_tunnel` | local/dev             | Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.                                                       |
 | `task-graph`         | local/dev                | The experimental task graph: `/divide` splits an instruction into a graph the session works through, and the `taskwrite` tool records it. For an orchestrated ultrawork goal, `done` is accepted only when a graph was declared and has no pending or active tasks. |
-| `task_scheduler`     | local/dev                | For an active orchestrated ultrawork goal with a `task-graph`, let Core spawn ready pending tasks as subagent children with configurable concurrency, per-provider limits, timeout, attempts, verification mode, optional cost/token caps, and optional per-task git worktree / jj workspace isolation (`orchestration.scheduler`), using named task profiles (`orchestration.tasks`). Core verifies completions and retries or blocks failures; model-declared `done` is untrusted without Core verification. Workspace isolation additionally requires the opt-in `agent_workspaces` flag when a task resolves to a non-shared mode; the default isolation `"none"` keeps shared execution. Inactive without `task-graph`, off for ordinary prompts and explicit `/goal`, and unchanged when off. See [task-graph.md](task-graph.md) and [orchestration.md](../agent/orchestration.md). |
+| `task_scheduler`     | local/dev                | For an active orchestrated ultrawork goal with a `task-graph`, let Core spawn ready pending tasks as subagent children with configurable concurrency, per-provider limits, timeout, attempts, verification mode, optional cost/token caps, and optional per-task git worktree / jj workspace isolation (`orchestration.scheduler`), using named task profiles (`orchestration.tasks`). Candidate-configured agents resolve through `ModelSelection` (`ordered` default or `primary` fallback; explicit candidates validated, preflight failures blocked, transient retries rotate candidates then the global `fallback` chain). Core verifies completions and retries or blocks failures; model-declared `done` is untrusted without Core verification. Workspace isolation additionally requires the opt-in `agent_workspaces` flag when a task resolves to a non-shared mode; the default isolation `"none"` keeps shared execution. Inactive without `task-graph`, off for ordinary prompts and explicit `/goal`, and unchanged when off. See [task-graph.md](task-graph.md) and [orchestration.md](../agent/orchestration.md). |
 | `budget_guard`       | local/dev                | Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.                                                                |
 | `test_loop`          | opt-in only              | Run the repository's affected tests with the `runaffectedtests` tool, creating a checkpoint when they fail. Off in every build until enabled explicitly.                                                        |
 | `prompt_spotlight`   | local/dev                | Mark content fetched from the web (`webfetch` and `websearch` results) as untrusted in model messages, wrapped in clear delimiters.                                                                             |
@@ -64,14 +64,14 @@ environment list wins over `all`, as in `all,-media_blob`.
 | `integration_review` | opt-in only              | Add a read-only review tool that summarizes each workspace child's changes, flags files touched in more than one worktree as merge-conflict candidates, and leaves merging to the user. Off in every build until enabled explicitly. |
 | `diagnostics`        | local/dev                | Run the nearest package's typecheck script with the `diagnostics` tool and return only the diagnostics that mention the given files, so the model can self-correct.                                              |
 | `session_rewind`     | local/dev                | Enable the experimental `rewind` route, which restores the files changed after a chosen message, drops the messages from it onward, or both.                                                                    |
-| `agent_roster`       | local/dev                | Add the `librarian`, `architect`, `reviewer`, `designer`, and `observer` built-in agents, give `explore`/`librarian`/`observer` the provider's small model when they have none, and append the delegation policy to primary agents' system prompt. See [roster.md](../agent/roster.md). |
+| `agent_roster`       | local/dev                | Add the `librarian`, `architect`, `reviewer`, `designer`, and `observer` built-in agents, give `explore`/`librarian`/`observer` the provider's small model when they have none, and append the delegation policy to primary agents' system prompt. Candidate `agents.<id>.models` with `selection: "ordered" | "primary"` are injected into the primary prompt when this or `task_scheduler` is on (bounded to 10 agents / 8 refs per line), and `/roster` shows candidates and selection. See [roster.md](../agent/roster.md). |
 | `presets`            | local/dev                | Add `/preset`, which switches the models named in a configured `presets` entry per request, for this process only.                                                                                            |
 | `verify_command`     | local/dev                | Add the `/verify` command, which runs the affected tests and the nearest package `typecheck` script and reports both without creating a checkpoint.                                                             |
 | `council`            | local/dev                | Add the `council` tool and the `/council` command, which ask several models the same question in parallel and return each independent answer without voting. `context` optionally appends bounded diff/file/history snippets to every model prompt. Explicit only; they never run on their own. `/council` uses `council.models` as its model set and reconciles the answers when `council.synthesizer` is set. See [orchestration.md](../agent/orchestration.md). |
 | `orchestration_keyword` | local/dev             | Recognize `ultrawork` or `ulw` as the first token of a prompt and arm a persistent Core Goal marked `orchestration: true` whose objective is the stripped instruction, adding the plan-delegate-verify directive. Continuation is judged at idle and, when `task-graph` is on, a `done` verdict requires a declared graph with no pending or active tasks (blocked and cancelled do not block). See [orchestration.md](../agent/orchestration.md). |
 | `model_fallback`     | local/dev                | Switch to the next model in the configured `fallback` chain when a request keeps failing, then retry.                                                                                                          |
-| `setup_command`      | local/dev                | Add `/setup`, which previews a copy-pasteable starter agent, preset, fallback, council and orchestration configuration (including `research` / `implement` / `review` / `docs` task profiles) from the models this installation can use, and can write it with `/setup apply` (`--pinned` writes concrete ids). |
-| `health_check`       | local/dev                | Add `/check`, which resolves every configured model reference (agents, presets, council, fallback, `orchestration.tasks.<name>.model` / `.tier`) against the available models and reports missing models and disabled providers. `--live` also sends one minimal request per model, and `--live --probe tools` requires a real call to a harmless probe tool instead of text. |
+| `setup_command`      | local/dev                | Add `/setup`, which previews a copy-pasteable starter agent, preset, fallback, council and orchestration configuration (including `research` / `implement` / `review` / `docs` task profiles) from the models this installation can use, and can write it with `/setup apply` (`--pinned` writes concrete ids; `--candidates` writes 3 deduplicated candidate models with `ordered` selection for cheap roles and `primary` for main roles, omitting `model` / `tier`). |
+| `health_check`       | local/dev                | Add `/check`, which resolves every configured model reference (`agents` `model` > non-empty `models[index]` > `tier`, presets, council, fallback, `orchestration.tasks.<name>.model` / `.tier`) against the available models and reports missing models and disabled providers; malformed candidate refs are skipped. `--live` also sends one minimal request per model (10-minute dedupe), and `--live --probe tools` requires a real call to a harmless probe tool instead of text. |
 | `spec_command`       | local/dev                | Add `/spec`, a short structured interview that writes `SPEC.md` with Goal, Non-goals, Requirements, Acceptance and Open questions.                                                                        |
 | `lsp_tool`           | local/dev                | Add the `lsp` tool, which starts the language server configured for a file's extension and returns its diagnostics.                                                                                        |
 | `ast_tool`           | local/dev                | Add the `ast` tool, which runs a structural ast-grep search when the ast-grep binary is installed.                                                                                                          |
@@ -102,12 +102,20 @@ The scheduler is configured under `orchestration.scheduler` (snake_case, all opt
 `workspace_setup` (up to 8 commands of 500 characters each, 120s timeout per command),
 `max_cost_per_task`, and `max_tokens_per_task`. `orchestration.tasks` defines named
 profiles with `agent`, `tier`, `model`, and `verify`. Task fields (including
-`isolation` and `merge`) override the selected profile, which overrides agent and
-scheduler defaults; tiers resolve against the provider of the agent or parent model.
-Ready tasks respect higher `priority`, serialize conflicting `paths`, and respect the
-concurrent and per-provider limits. Isolated tasks may parallelize overlapping paths;
-shared-vs-isolated path conflicts still serialize, and tasks without `paths` keep the
-`allow_parallel_without_paths` rule.
+`isolation`, `merge`, and `modelReason`) override the selected profile, which
+overrides agent and scheduler defaults; tiers resolve against the provider of the
+agent or parent model. Agents with candidate `models` resolve through `ModelSelection`:
+an agent `model` pin wins, explicit task/profile models must be configured candidates,
+`ordered` picks the first usable candidate, and `primary` without an explicit candidate
+uses the same ordered default. Invalid/unavailable candidates block preflight with the
+candidate list and reasons (`maxAttempts: 0`, spawn failure). Execution metadata keeps
+`profile` / `selection` / `modelReason` / `fallbackFrom` alongside agent/model/provider;
+transient retries rotate candidates then the global `fallback` chain, while verification
+failures retry the same model/workspace and provider limits/workspace isolation are
+unchanged. Ready tasks respect higher `priority`, serialize conflicting `paths`, and
+respect the concurrent and per-provider limits. Isolated tasks may parallelize
+overlapping paths; shared-vs-isolated path conflicts still serialize, and tasks without
+`paths` keep the `allow_parallel_without_paths` rule.
 
 ### Task workspace isolation
 
@@ -149,13 +157,19 @@ owned orphans only. Goal completion waits while any task workspace is not `integ
 or `removed`.
 
 The read-only `opencode.scheduler` RPC (`get` and `changed`) is registered only while the
-scheduler plugin is active. The Task graph details pane shows declared `Isolation` /
-`Merge` / `Bookmark` / `Change` metadata and a Workspace section with state/kind,
-branch/bookmark/change, bounded path, reason, conflict-files summary, and integration
-status; it hides gracefully when state is unavailable. Scheduler metrics add `workspace`
-events (`created`, `finalized`, `integrated`, `conflict`, `target-dirty`, `removed`,
-`cleanup-failed`, `orphan-removed`, `setup-failed`) with optional kind, task ID, ok, ms,
-and reason, summarized as per-action counts, ok/failed results, success rate, and
+scheduler plugin is active. The Task graph details pane shows declared `Agent` / `Model`
+/ `Profile` / `Tier` metadata when no execution exists, an Execution section (`Agent`,
+`Model`, `Provider`, `Profile`, `Selection`, `Model reason`, `Fallback from`) from the
+latest execution, plus declared `Isolation` / `Merge` / `Bookmark` / `Change` metadata
+and a Workspace section with state/kind, branch/bookmark/change, bounded path, reason,
+conflict-files summary, and integration status; it hides gracefully when state is
+unavailable. Scheduler metrics record optional `profile` / `selection` / `fallbackFrom`
+/ `modelReason` on task events and add `workspace` events (`created`, `finalized`,
+`integrated`, `conflict`, `target-dirty`, `removed`, `cleanup-failed`, `orphan-removed`,
+`setup-failed`) with optional kind, task ID, ok, ms, and reason. Summary output adds
+`selection:` counts (`primary` / `ordered` / `explicit` / `fallback` / `tier` /
+`unknown`) and an `agent/models:` breakdown (status counts, tokens, cost, median/p90,
+first 10 entries), alongside per-action counts, ok/failed results, success rate, and
 median/p90 duration in `=== 5. Scheduler ===` of `cd packages/core && bun run metrics`
 (use `--scheduler <path>` to read a specific file; `OPENCODE_TEST_HOME` suppresses writes
 and `OPENCODE_METRICS_DIR` overrides the directory).

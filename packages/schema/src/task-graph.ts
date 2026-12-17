@@ -26,6 +26,7 @@ export type MergeMode = typeof MergeMode.Type
 
 export const MAX_PATHS = 64
 export const MAX_ACCEPTANCE = 500
+export const MAX_MODEL_REASON = 500
 
 const Label = Schema.Trim.pipe(Schema.check(Schema.isNonEmpty()))
 const Bookmark = Schema.Trim.pipe(
@@ -45,6 +46,10 @@ const PathHint = Schema.Trim.pipe(
 const Acceptance = Schema.Trim.pipe(
   Schema.check(Schema.isNonEmpty()),
   Schema.check(Schema.isMaxLength(MAX_ACCEPTANCE)),
+)
+const ModelReason = Schema.Trim.pipe(
+  Schema.check(Schema.isNonEmpty()),
+  Schema.check(Schema.isMaxLength(MAX_MODEL_REASON)),
 )
 
 export interface Task extends Schema.Schema.Type<typeof Task> {}
@@ -75,6 +80,9 @@ export const Task = Schema.Struct({
   }),
   model: ModelRef.pipe(optional).annotate({
     description: "Optional provider/model#variant model reference",
+  }),
+  modelReason: ModelReason.pipe(optional).annotate({
+    description: "Short reason for selecting this task's model, up to 500 characters",
   }),
   paths: Schema.Array(PathHint)
     .check(Schema.isMaxLength(MAX_PATHS))
@@ -194,6 +202,10 @@ export function issues(tasks: ReadonlyArray<Task>): string | undefined {
   for (const task of tasks) {
     if (ids.has(task.id)) return `Task IDs must be unique: "${task.id}" appears more than once.`
     ids.add(task.id)
+  }
+  for (const task of tasks) {
+    if (task.modelReason !== undefined && task.modelReason.trim().length > MAX_MODEL_REASON)
+      return `Task "${task.id}" modelReason is limited to ${MAX_MODEL_REASON} characters.`
   }
   for (const task of tasks) {
     if (task.paths === undefined) continue

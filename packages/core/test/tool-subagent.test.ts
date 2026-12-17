@@ -218,6 +218,11 @@ const withSubagent = (location: Location.Ref) =>
         editor.update(Agent.ID.make("primary"), (agent) => {
           agent.mode = "primary"
         })
+        editor.update(Agent.ID.make("candidate"), (agent) => {
+          agent.mode = "subagent"
+          agent.models = [overrideModel, parentModel]
+          agent.selection = "ordered"
+        })
       }),
     ).pipe(Effect.provide(locations.get(location)))
   })
@@ -476,6 +481,76 @@ describe("SubagentTool", () => {
           })
           const fallbackChild = yield* sessions.get(outputSessionID(fallback.metadata))
           expect(fallbackChild).toMatchObject({ parentID: parent.id, model: parentModel })
+        }),
+      ),
+    ),
+  )
+
+  it.live("validates candidate models and resolves an ordered default", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const parent = yield* sessions.create({ location, model: parentModel })
+          yield* withSubagent(parent.location)
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+
+          const rejected = yield* executeTool(registry, {
+            sessionID: parent.id,
+            ...toolIdentity,
+            call: {
+              type: "tool-call",
+              id: "call-candidate-invalid",
+              name: SubagentTool.name,
+              input: {
+                agent: "candidate",
+                description: "invalid candidate",
+                prompt: "work",
+                model: "test/plain",
+              },
+            },
+          })
+          expect(rejected).toEqual({
+            status: "error",
+            error: {
+              type: "tool.execution",
+              message:
+                "Model test/plain is not a configured candidate for agent candidate; allowed: test/override#fast, test/parent.",
+            },
+          })
+
+          const accepted = yield* executeTool(registry, {
+            sessionID: parent.id,
+            ...toolIdentity,
+            call: {
+              type: "tool-call",
+              id: "call-candidate-valid",
+              name: SubagentTool.name,
+              input: {
+                agent: "candidate",
+                description: "valid candidate",
+                prompt: "work",
+                model: "test/override#fast",
+              },
+            },
+          })
+          const acceptedChild = yield* sessions.get(outputSessionID(accepted.metadata))
+          expect(acceptedChild).toMatchObject({ agent: "candidate", model: overrideModel })
+
+          const defaulted = yield* executeTool(registry, {
+            sessionID: parent.id,
+            ...toolIdentity,
+            call: {
+              type: "tool-call",
+              id: "call-candidate-default",
+              name: SubagentTool.name,
+              input: { agent: "candidate", description: "default candidate", prompt: "work" },
+            },
+          })
+          const defaultChild = yield* sessions.get(outputSessionID(defaulted.metadata))
+          expect(defaultChild).toMatchObject({ agent: "candidate", model: overrideModel })
         }),
       ),
     ),

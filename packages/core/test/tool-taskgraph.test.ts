@@ -1,7 +1,10 @@
 import { describe, expect } from "bun:test"
-import { Effect, Stream } from "effect"
+import { Effect, Layer, Stream } from "effect"
+import { Agent } from "@opencode/core/agent"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Flag } from "@opencode/core/flag"
+import { Model } from "@opencode/core/model"
+import { Provider } from "@opencode/core/provider"
 import { Session } from "@opencode/core/session"
 import { Tool } from "@opencode/core/tool"
 import { TaskWriteTool } from "@opencode/core/tool/plugin/taskgraph"
@@ -20,11 +23,34 @@ const tasks = [
 
 const it = testEffect(AppNodeBuilder.build(Tool.node, toolNodeReplacements()))
 
-const setup = (experimental: ConfigExperimental.Info | undefined) =>
+const setup = (experimental: ConfigExperimental.Info | undefined, candidate = false) =>
   Effect.gen(function* () {
+    const agent = {
+      ...Agent.Info.default(Agent.ID.make("general")),
+      name: Agent.Name.make("general"),
+      mode: "subagent" as const,
+      ...(candidate
+        ? {
+            models: [
+              Model.Ref.make({ providerID: Provider.ID.make("openai"), id: Model.ID.make("gpt-5") }),
+              Model.Ref.make({ providerID: Provider.ID.make("anthropic"), id: Model.ID.make("claude") }),
+            ],
+            selection: "ordered" as const,
+          }
+        : {}),
+    }
+    const agents = Agent.Service.of({
+      transform: () => Effect.die(new Error("unused")),
+      reload: () => Effect.die(new Error("unused")),
+      get: (id) => Effect.succeed(id === agent.id ? agent : undefined),
+      resolve: (id) => Effect.succeed(id === agent.id || id === agent.name ? agent : undefined),
+      select: () => Effect.die(new Error("unused")),
+      list: () => Effect.succeed([agent]),
+    })
     yield* registerToolPlugin(TaskWriteTool.Plugin, { event: { subscribe: () => Stream.never } }).pipe(
       Effect.provide(Flag.testLayer([document(experimental)])),
       Effect.provide(permissionLayer({ assert: () => Effect.void })),
+      Effect.provide(Layer.succeed(Agent.Service, agents)),
     )
     return yield* Tool.Service
   })
@@ -91,6 +117,76 @@ describe("TaskWriteTool", () => {
       expect(result).toMatchObject({
         status: "error",
         error: { message: 'Task "a" depends on unknown task "missing".' },
+      })
+    }),
+  )
+
+  it.effect("validates task models against configured agent candidates and accepts modelReason", () =>
+    Effect.gen(function* () {
+      const registry = yield* setup(enabled, true)
+      const rejected = yield* executeTool(registry, {
+        sessionID,
+        ...toolIdentity,
+        call: {
+          type: "tool-call",
+          id: "call-taskwrite-candidate",
+          name: TaskWriteTool.name,
+          input: {
+            tasks: [
+              {
+                id: "a",
+                title: "A",
+                status: "pending",
+                dependsOn: [],
+                agent: "general",
+                model: "google/gemini",
+              },
+            ],
+          },
+        },
+      })
+      expect(rejected).toMatchObject({
+        status: "error",
+        error: {
+          message:
+            'Task "a" model "google/gemini" is not a candidate for agent "general"; allowed: openai/gpt-5, anthropic/claude.',
+        },
+      })
+
+      const accepted = yield* executeTool(registry, {
+        sessionID,
+        ...toolIdentity,
+        call: {
+          type: "tool-call",
+          id: "call-taskwrite-candidate-ok",
+          name: TaskWriteTool.name,
+          input: {
+            tasks: [
+              {
+                id: "a",
+                title: "A",
+                status: "pending",
+                dependsOn: [],
+                agent: "general",
+                model: "anthropic/claude",
+                modelReason: "tests need strong reasoning",
+              },
+            ],
+          },
+        },
+      })
+      expect(accepted).toMatchObject({
+        status: "completed",
+        output: {
+          tasks: [
+            {
+              id: "a",
+              agent: "general",
+              model: "anthropic/claude",
+              modelReason: "tests need strong reasoning",
+            },
+          ],
+        },
       })
     }),
   )

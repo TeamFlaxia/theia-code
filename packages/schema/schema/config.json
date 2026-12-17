@@ -2176,6 +2176,22 @@
             }
           ]
         },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "description": "Ordered candidate model references (provider/model#variant) for this agent. The ordered selection uses the first available candidate; primary lets the primary session agent choose from the candidates."
+        },
+        "selection": {
+          "type": "string",
+          "enum": [
+            "ordered",
+            "primary"
+          ],
+          "description": "How this agent selects a model: ordered uses the first available candidate model, primary lets the primary session agent choose from candidates. Defaults to ordered when omitted."
+        },
         "request": {
           "type": "object",
           "properties": {

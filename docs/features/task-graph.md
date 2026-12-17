@@ -122,7 +122,8 @@ may declare how the scheduler should run and verify it:
 | `agent` | Subagent name to run the task. Defaults to the profile's agent, then `general`. |
 | `profile` | Named task profile from `orchestration.tasks` in config. |
 | `tier` | Provider-relative model size hint: `small`, `medium`, or `strong`. |
-| `model` | Explicit `provider/model` or `provider/model#variant` reference. |
+| `model` | Explicit `provider/model` or `provider/model#variant` reference. When the effective agent has configured candidate `models`, it must be one of those candidates. |
+| `modelReason` | Optional short reason for choosing this task's model (up to 500 characters). |
 | `paths` | Relative write-scope hints, up to 64, used to avoid parallel path conflicts. |
 | `acceptance` | What must be true for the task to count as complete (up to 500 characters). |
 | `verify` | Verification mode for this task: `off`, `typecheck`, `task`, or `integration`. |
@@ -138,6 +139,14 @@ an isolated workspace may run concurrently even when their `paths` overlap, beca
 has its own working copy. A shared task and an isolated task with overlapping paths
 still serialize, and tasks without `paths` keep the `allow_parallel_without_paths` rule
 regardless of isolation.
+
+When an agent declares candidate `models`, `taskwrite` validates any explicit task
+`model` against the effective agent's candidates (task `agent`, then profile `agent`,
+then `general`); a model outside the list is rejected with the allowed candidates, while
+omission is allowed and resolves to the agent's default candidate. `subagent` applies
+the same validation for an explicit `model` and resolves the ordered default candidate
+when omitted for candidate agents; switching an existing child keeps that default
+resolution. `modelReason` is optional and limited to 500 characters.
 
 When several tasks are ready, higher `priority` starts first; tasks with the same
 priority keep their graph order. A completed task's bounded `result` summary (up to
@@ -221,12 +230,25 @@ declaration is demoted, or kept active while its child is still running. Core-ow
   interrupted, timed-out, verification-failed, over-cost, or over-token attempts retry
   while `attempts < max_attempts` (default 3), then mark the task `blocked` with a
   reason. Optional `max_cost_per_task` and `max_tokens_per_task` cap one task.
-- **Resolution** — task `agent` / `profile` / `tier` / `model` / `verify` fields apply
-  first, then the named `orchestration.tasks` profile, then the scheduler default or
-  the usual agent/parent resolution. Provider-relative tiers resolve against the
-  provider of the agent or parent model. Explicit models must parse and be available;
-  transient retries advance through the configured `fallback` chain even though the
-  scheduler's fallback use is not gated by `model_fallback`.
+- **Resolution** — task `agent` / `profile` / `tier` / `model` / `modelReason` /
+  `verify` fields apply first, then the named `orchestration.tasks` profile, then the
+  agent configuration / scheduler default, then the parent model. Agents without
+  candidate `models` keep the legacy precedence: explicit models must parse and be
+  available chat models, provider-relative tiers resolve against the provider of the
+  agent or parent model, and otherwise `agent.model` or the parent model is inherited.
+  Candidate-configured agents resolve through `ModelSelection`: an agent `model` hard
+  pin wins, an explicit task/profile `model` must be in the candidate list, `ordered`
+  picks the first usable (text-capable) candidate in configured order, and `primary`
+  without a selected candidate falls back to the same ordered default. Invalid or
+  unavailable candidates fail preflight deterministically and block the task with the
+  candidate list and rejection reasons (`maxAttempts: 0`, failure kind `spawn`).
+  Execution metadata persists `agent`, `model`, `provider`, `profile`, `selection`
+  (`primary` / `ordered` / `explicit` / `fallback` / `tier`), `modelReason`, and
+  `fallbackFrom`. On transient retries candidate agents rotate to the next usable
+  candidate via `ModelSelection.fallback` (wrapping once) and use the global `fallback`
+  chain as a final fallback; verification failures retry with the same model and
+  workspace. Scheduler fallback use is not gated by `model_fallback`, and provider
+  limits and workspace isolation are unchanged.
 - **Children** — spawned through the standard subagent path, recording a SubagentJob
   and preventing duplicate spawns for an already-active task. Shared tasks stay in the
   parent session's location. Isolated tasks are pinned and moved into their task
@@ -257,7 +279,8 @@ declaration is demoted, or kept active while its child is still running. Core-ow
   failed integration check can rerun on a later tick until passed or skipped, and
   re-running a task clears the integration record.
 - **Runtime state** — each task tracks `attempts`, `childSessionID`, `startedAt`,
-  `deadlineAt`, `execution` (`agent`, `model`, `provider`), `verification`, `result` /
+  `deadlineAt`, `execution` (`agent`, `model`, `provider`, optional `profile`,
+  `selection`, `modelReason`, `fallbackFrom`), `verification`, `result` /
   `resultAt` handoff, `lastFailure`, and optional `workspace` metadata (`kind`, `state`,
   `path`, `name`, `root`, `repository`, `taskID`, `branch`, `bookmark`, `change`,
   `baseRevision`, `resultRevision`, `integratedAt`, `removedAt`, `manualNotifiedAt`,
@@ -378,17 +401,26 @@ workspace for retry, inspection, or TTL cleanup; cancelled tasks detach their wo
   only while the scheduler plugin is active (`task_scheduler` enabled).
 - The TUI subscribes to `changed`, fetches state with `get` (including on goal changes,
   reconnect, and refresh), and matches workspace metadata by task ID. The task chart's
-  details pane shows declared `Isolation` / `Merge` / `Bookmark` / `Change` metadata and
+  details pane shows declared `Agent` / `Model` / `Profile` / `Tier` metadata when no
+  execution exists, and an Execution section (`Agent`, `Model`, `Provider`, `Profile`,
+  `Selection`, `Model reason`, `Fallback from`) from the latest execution metadata. It
+  also shows declared `Isolation` / `Merge` / `Bookmark` / `Change` metadata and
   a Workspace section with state/kind, branch, bookmark, change, bounded path, reason,
   bounded conflict-files summary, and integration status (`integrated`,
   `pending (manual)`, or `pending (auto)`). The goal line includes integration status
   when present. When the RPC fails or returns `null` (server without the plugin or flag),
-  workspace sections stay hidden.
-- Scheduler metrics record `workspace` events with `action` (`created`, `finalized`,
-  `integrated`, `conflict`, `target-dirty`, `removed`, `cleanup-failed`,
+  workspace sections stay hidden. Selection history is not retained; only the latest
+  execution is shown.
+- Scheduler metrics record optional `profile`, `selection`, `fallbackFrom`, and
+  `modelReason` on task events, plus `workspace` events with `action` (`created`,
+  `finalized`, `integrated`, `conflict`, `target-dirty`, `removed`, `cleanup-failed`,
   `orphan-removed`, `setup-failed`), optional `kind` (`git-worktree` / `jj-workspace`),
   `taskId`, `ok`, `ms`, and `reason`. `bun run metrics` summarizes counts per action,
-  ok/failed results, success rate, and median/p90 duration in `=== 5. Scheduler ===`.
+  ok/failed results, success rate, and median/p90 duration, adds a `selection:` line
+  with counts for `primary` / `ordered` / `explicit` / `fallback` / `tier` / `unknown`,
+  and an `agent/models:` breakdown per agent/model (started / completed / failed /
+  retried / blocked / cancelled, tokens, cost, median/p90, first 10 entries) in
+  `=== 5. Scheduler ===`.
 
 **Goal completion gating**: the Goal judge is skipped with reason
 `scheduler-workspace` while any task has workspace metadata whose state is not
@@ -412,7 +444,14 @@ as dirty, `workspace_setup` has an 8-command/500-character limit, startup recove
 KV state in one pass without pagination, integration verification is goal-level and
 cannot be retried separately, scheduler fallback is not gated by `model_fallback`, and
 workspace + scheduler behavior is covered by unit, tick/plugin, and TUI tests rather
-than a live subagent end-to-end sandbox run.
+than a live subagent end-to-end sandbox run. Candidate model selection happens at
+taskwrite time for `primary` with no extra LLM call, defaults to `ordered` when omitted,
+and has no automatic model-quality learning. Candidate lists hold up to 16 refs of 256
+characters each; `modelReason` is optional and capped at 500 characters; primary prompt
+guidance is bounded to 10 agents and 8 candidate refs per line. The task graph displays
+latest execution metadata only, not selection history, and `/roster` candidate metadata
+comes from config documents (programmatic agents without config entries may omit
+candidates until the server projects runtime fields).
 
 ## Goal integration
 

@@ -12,7 +12,7 @@ import { Model } from "../model.js"
 import { Provider } from "../provider.js"
 
 const description =
-  "resolve every configured model reference — agents, presets, council, fallback and orchestration task profiles — against the models this installation can use. Pass `live` to also call each usable model once; add `--probe tools` to require a real tool call from each model."
+  "resolve every configured model reference — agent models and candidate lists, presets, council, fallback and orchestration task profiles — against the models this installation can use. Pass `live` to also call each usable model once; add `--probe tools` to require a real tool call from each model."
 
 export interface Reference {
   readonly where: string
@@ -32,6 +32,16 @@ const ref = (selection: ConfigModel.Selection | string) =>
     ? selection
     : `${selection.providerID}/${selection.model}${selection.variant === undefined ? "" : `#${selection.variant}`}`
 
+/** Candidate refs are decoded at the config boundary, but skip malformed strings from partial documents safely. */
+const validRef = (value: string) => {
+  try {
+    Model.Ref.parse(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Every model the config names, ordered the way a reader would check it. */
 export function collect(entries: readonly Entry[]): Reference[] {
   const documents = entries.filter((entry): entry is Document => entry.type === "document")
@@ -41,7 +51,12 @@ export function collect(entries: readonly Entry[]): Reference[] {
   const orchestration = Config.latest(entries, "orchestration")
   const references: Reference[] = [
     ...[...agents].flatMap(([id, agent]) => {
+      // An explicit model is a hard pin; candidate lists replace the tier fallback when present.
       if (agent.model !== undefined) return [{ where: `agents.${id}.model`, value: ref(agent.model) }]
+      if (agent.models !== undefined && agent.models.length > 0)
+        return agent.models.flatMap((model, index) =>
+          validRef(model) ? [{ where: `agents.${id}.models[${index}]`, value: model }] : [],
+        )
       if (agent.tier !== undefined) return [{ where: `agents.${id}.tier`, value: `@${agent.tier}` }]
       return []
     }),

@@ -6,6 +6,7 @@ import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { Effect } from "effect"
 import { Agent } from "../agent.js"
 import { Flag } from "../flag.js"
+import { OrchestrationPrompt } from "./orchestration-prompt.js"
 
 const POLICY = `<delegation>
 Deciding to delegate:
@@ -26,14 +27,18 @@ Delegating well:
 export const Plugin = define({
   id: "opencode.delegation",
   effect: Effect.fn("DelegationPlugin")(function* (ctx) {
-    if (!(yield* Flag.enabled("agent_roster"))) return
+    const roster = yield* Flag.enabled("agent_roster")
+    const scheduler = yield* Flag.enabled("task_scheduler")
+    if (!roster && !scheduler) return
     const agents = yield* Agent.Service
     yield* ctx.session.hook("context", (event: SessionHooks["context"]) =>
       Effect.gen(function* () {
         const agent = yield* agents.get(event.agent)
         // An agent we cannot resolve is not known to be primary, so leave its prompt alone.
         if (!agent || agent.mode === "subagent") return
-        event.system.push(SystemPart.make(POLICY))
+        if (roster) event.system.push(SystemPart.make(POLICY))
+        const candidates = OrchestrationPrompt.candidateModels(yield* agents.list())
+        if (candidates !== undefined) event.system.push(SystemPart.make(candidates))
       }),
     )
   }),

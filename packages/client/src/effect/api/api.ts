@@ -3296,6 +3296,8 @@ export type ExperimentalConfigUpdateInput = {
             | string
             | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined }
             | undefined
+          readonly models?: ReadonlyArray<string> | undefined
+          readonly selection?: "ordered" | "primary" | undefined
           readonly request?:
             | {
                 readonly headers?: { readonly [x: string]: string } | undefined

@@ -17,6 +17,7 @@ import { Flag } from "../flag.js"
 import { KV } from "../kv.js"
 import { record } from "../metrics/scheduler.js"
 import { Model } from "../model.js"
+import { ModelSelection } from "../model-selection.js"
 import { Permission } from "../permission.js"
 import { AbsolutePath } from "../schema.js"
 import { Scheduler } from "../scheduler.js"
@@ -142,18 +143,54 @@ export interface ResolveExecutionInput {
   readonly models: Pick<Model.Interface, "available" | "tier">
 }
 
+export type ResolveExecutionResult =
+  | { readonly ok: true; readonly execution: Execution }
+  | { readonly ok: false; readonly failure?: string }
+
+const candidateFailureReason = (decision: ModelSelection.Failure) => {
+  const details = decision.rejected.map((entry) => `${ModelSelection.refKey(entry.model)}: ${entry.reason}`)
+  const extra = details.filter((detail) => !decision.reason.includes(detail)).join("; ")
+  return clipDetail(extra.length === 0 ? decision.reason : `${decision.reason} (${extra})`)
+}
+
+const transientPrevious = (task: Task, model: string | undefined) =>
+  parseModelRef(task.execution?.model ?? model ?? "")
+
+const globalFallback = (
+  input: ResolveExecutionInput,
+  task: Task,
+  check: (ref: Model.Ref | undefined) => Model.Ref | undefined,
+) => {
+  const candidates = input.fallback.map((entry) =>
+    Model.Ref.make({
+      providerID: entry.providerID,
+      id: entry.model,
+      ...(entry.variant === undefined ? {} : { variant: entry.variant }),
+    }),
+  )
+  const previous = transientPrevious(task, task.execution?.model)
+  const previousIndex = previous === undefined ? -1 : candidates.findIndex((candidate) => sameModel(candidate, previous))
+  const start = previousIndex >= 0 ? previousIndex + 1 : Math.min(task.attempts - 1, candidates.length)
+  for (let offset = 0; offset < candidates.length; offset++) {
+    const candidate = check(candidates[(start + offset) % candidates.length])
+    if (candidate !== undefined) return candidate
+  }
+  return undefined
+}
+
 /**
- * Preflights one task's agent and model before a child session is created. Explicit task/profile models must parse
- * and be available chat models; tiers resolve against the provider of the agent or parent model; transient retries
- * advance to the next available fallback model when one is configured.
+ * Preflights one task's agent and model before a child session is created. Candidate-configured agents resolve
+ * through `ModelSelection.decide`; explicit task/profile models must be configured candidates, and transient retries
+ * rotate through the remaining candidates with the global `fallback` chain as a final fallback. Agents without
+ * candidates keep the existing explicit model, tier, and inherited-model precedence.
  */
-export const resolveTaskExecution = Effect.fn("SchedulerPlugin.resolveExecution")(function* (
+export const resolveTaskExecutionResult = Effect.fn("SchedulerPlugin.resolveExecutionResult")(function* (
   input: ResolveExecutionInput,
 ) {
   const task = input.task
   const profile = task.profile === undefined ? undefined : input.profiles[task.profile]
   const agent = yield* input.agents.resolve(task.agent ?? profile?.agent ?? "general")
-  if (agent === undefined || agent.mode === "primary") return undefined
+  if (agent === undefined || agent.mode === "primary") return { ok: false }
   const available = yield* input.models.available()
   const check = (ref: Model.Ref | undefined): Model.Ref | undefined => {
     if (ref === undefined) return undefined
@@ -162,53 +199,126 @@ export const resolveTaskExecution = Effect.fn("SchedulerPlugin.resolveExecution"
     if (ref.variant !== undefined && !found.variants.some((variant) => variant.id === ref.variant)) return undefined
     return ref
   }
-  const explicitModel = task.model ?? profile?.model
-  let selected: Model.Ref | undefined
-  if (explicitModel !== undefined) {
-    const parsed = parseModelRef(explicitModel)
-    if (parsed === undefined) return undefined
-    selected = check(parsed)
-    if (selected === undefined) return undefined
+  const usable = ModelSelection.fromAvailable(available, { requiresText: true })
+  const configured = ModelSelection.candidates(agent)
+  const requested = task.model ?? profile?.model
+  const modelReason =
+    task.modelReason === undefined || task.modelReason.trim() === "" ? undefined : task.modelReason.trim()
+  const base = {
+    agent: agent.id,
+    ...(task.profile === undefined ? {} : { profile: task.profile }),
+    ...(modelReason === undefined ? {} : { modelReason }),
+  }
+  let execution: Execution
+  if (configured.length > 0) {
+    const decision = ModelSelection.decide({
+      agent: {
+        ...(agent.model === undefined ? {} : { model: agent.model }),
+        ...(agent.tier === undefined ? {} : { tier: agent.tier }),
+        models: agent.models ?? [],
+        ...(agent.selection === undefined ? {} : { selection: agent.selection }),
+      },
+      ...(requested === undefined ? {} : { requested }),
+      usable,
+    })
+    if (!decision.ok) return { ok: false, failure: candidateFailureReason(decision) }
+    execution = {
+      ...base,
+      model: formatModelRef(decision.model),
+      provider: decision.model.providerID,
+      selection: decision.source,
+      ...(modelReason !== undefined
+        ? {}
+        : decision.reason === undefined
+          ? {}
+          : { modelReason: decision.reason }),
+    }
   } else {
-    const tier = task.tier ?? profile?.tier
-    if (tier !== undefined) {
-      const providerID = agent.model?.providerID ?? input.parent.model?.providerID
-      if (providerID === undefined) return undefined
-      const resolved = yield* input.models.tier(providerID, tier)
-      if (resolved === undefined) return undefined
-      selected = Model.Ref.make({ providerID: resolved.providerID, id: resolved.id })
+    const explicitModel = requested
+    let selected: Model.Ref | undefined
+    let source: Execution["selection"]
+    if (explicitModel !== undefined) {
+      const parsed = parseModelRef(explicitModel)
+      if (parsed === undefined) return { ok: false }
+      selected = check(parsed)
+      if (selected === undefined) return { ok: false }
+      source = "explicit"
     } else {
-      const inherited = agent.model ?? input.parent.model
-      if (inherited === undefined) return undefined
-      selected = check(inherited)
-      if (selected === undefined) return undefined
+      const tier = task.tier ?? profile?.tier
+      if (tier !== undefined) {
+        const providerID = agent.model?.providerID ?? input.parent.model?.providerID
+        if (providerID === undefined) return { ok: false }
+        const resolved = yield* input.models.tier(providerID, tier)
+        if (resolved === undefined) return { ok: false }
+        selected = Model.Ref.make({ providerID: resolved.providerID, id: resolved.id })
+        source = "tier"
+      } else {
+        const inherited = agent.model ?? input.parent.model
+        if (inherited === undefined) return { ok: false }
+        selected = check(inherited)
+        if (selected === undefined) return { ok: false }
+        source = agent.model === undefined ? undefined : "explicit"
+      }
+    }
+    execution = {
+      ...base,
+      model: formatModelRef(selected),
+      provider: selected.providerID,
+      ...(source === undefined ? {} : { selection: source }),
     }
   }
-  if (task.attempts > 0 && task.lastFailure?.kind === "transient" && input.fallback.length > 0) {
-    const candidates = input.fallback.map((entry) =>
-      Model.Ref.make({
-        providerID: entry.providerID,
-        id: entry.model,
-        ...(entry.variant === undefined ? {} : { variant: entry.variant }),
-      }),
-    )
-    const previous = task.execution?.model === undefined ? undefined : parseModelRef(task.execution.model)
-    const previousIndex = previous === undefined ? -1 : candidates.findIndex((candidate) => sameModel(candidate, previous))
-    const start = previousIndex >= 0 ? previousIndex + 1 : Math.min(task.attempts - 1, candidates.length)
-    for (let offset = 0; offset < candidates.length; offset++) {
-      const candidate = check(candidates[(start + offset) % candidates.length])
+
+  if (task.attempts > 0 && task.lastFailure?.kind === "transient") {
+    const previous = transientPrevious(task, execution.model)
+    if (configured.length > 0 && previous !== undefined) {
+      const fallback = ModelSelection.fallback({
+        candidates: agent.models ?? [],
+        previous,
+        usable,
+      })
+      if (fallback.ok) {
+        execution = {
+          ...execution,
+          model: formatModelRef(fallback.model),
+          provider: fallback.model.providerID,
+          selection: "fallback",
+          fallbackFrom: ModelSelection.refKey(previous),
+        }
+      } else if (input.fallback.length > 0) {
+        const candidate = globalFallback(input, task, check)
+        if (candidate === undefined) return { ok: false, failure: candidateFailureReason(fallback) }
+        execution = {
+          ...execution,
+          model: formatModelRef(candidate),
+          provider: candidate.providerID,
+          selection: "fallback",
+          fallbackFrom: ModelSelection.refKey(previous),
+        }
+      } else {
+        return { ok: false, failure: candidateFailureReason(fallback) }
+      }
+    } else if (input.fallback.length > 0) {
+      const candidate = globalFallback(input, task, check)
       if (candidate !== undefined) {
-        selected = candidate
-        break
+        execution = {
+          ...execution,
+          model: formatModelRef(candidate),
+          provider: candidate.providerID,
+          selection: "fallback",
+          ...(previous === undefined ? {} : { fallbackFrom: ModelSelection.refKey(previous) }),
+        }
       }
     }
   }
-  const execution: Execution = {
-    agent: agent.id,
-    model: formatModelRef(selected),
-    provider: selected.providerID,
-  }
-  return execution
+  return { ok: true, execution }
+})
+
+/** Backwards-compatible resolver returning only a successful execution. */
+export const resolveTaskExecution = Effect.fn("SchedulerPlugin.resolveExecution")(function* (
+  input: ResolveExecutionInput,
+) {
+  const result = yield* resolveTaskExecutionResult(input)
+  return result.ok ? result.execution : undefined
 })
 
 /**
@@ -255,6 +365,10 @@ export type ObservedOutcome =
   | { readonly type: "failure"; readonly reason?: string; readonly failureKind?: Scheduler.FailureKind }
   | { readonly type: "interrupted"; readonly reason?: string; readonly failureKind?: Scheduler.FailureKind }
   | { readonly type: "timeout"; readonly reason?: string; readonly failureKind?: Scheduler.FailureKind }
+
+export interface ResolveExecutionFailure {
+  readonly failure: string
+}
 
 export interface SchedulerTickInput {
   readonly sessionID: SessionSchema.ID
@@ -335,7 +449,10 @@ export interface SchedulerTickDeps {
     readonly directory?: string
   }) => Effect.Effect<Scheduler.VerificationOutcome>
   readonly wake: (sessionID: SessionSchema.ID, reason?: string) => Effect.Effect<void>
-  readonly resolveExecution?: (input: { readonly sessionID: SessionSchema.ID; readonly task: Task }) => Effect.Effect<Execution | undefined>
+  readonly resolveExecution?: (input: {
+    readonly sessionID: SessionSchema.ID
+    readonly task: Task
+  }) => Effect.Effect<Execution | ResolveExecutionFailure | undefined>
   readonly usage?: (childSessionID: SessionSchema.ID) => Effect.Effect<{ readonly cost: number; readonly tokens: number } | undefined>
   readonly childResult?: (childSessionID: SessionSchema.ID) => Effect.Effect<string | undefined>
   readonly workspaceDirectory?: (sessionID: SessionSchema.ID) => Effect.Effect<string>
@@ -417,23 +534,31 @@ const recordTask = (
     readonly cost?: number
     readonly tokens?: number
   },
-) =>
-  record({
+) => {
+  const execution = input.execution ?? input.task?.execution
+  const agent = execution?.agent ?? input.task?.agent
+  const model = execution?.model ?? input.task?.model
+  const profile = execution?.profile ?? input.task?.profile
+  const selection = execution?.selection
+  const modelReason = execution?.modelReason ?? input.task?.modelReason
+  const fallbackFrom = execution?.fallbackFrom
+  return record({
     type: "task",
     event,
     taskId: input.taskID,
     sessionID: input.sessionID,
-    ...(input.execution?.agent ?? input.task?.execution?.agent ?? input.task?.agent
-      ? { agent: input.execution?.agent ?? input.task?.execution?.agent ?? input.task?.agent }
-      : {}),
-    ...(input.execution?.model ?? input.task?.execution?.model ?? input.task?.model
-      ? { model: input.execution?.model ?? input.task?.execution?.model ?? input.task?.model }
-      : {}),
+    ...(agent === undefined ? {} : { agent }),
+    ...(model === undefined ? {} : { model }),
+    ...(profile === undefined ? {} : { profile }),
+    ...(selection === undefined ? {} : { selection }),
+    ...(modelReason === undefined ? {} : { modelReason }),
+    ...(fallbackFrom === undefined ? {} : { fallbackFrom }),
     ...(input.attempts === undefined ? {} : { attempts: input.attempts }),
     ...(input.ms === undefined ? {} : { ms: Math.max(0, Math.round(input.ms)) }),
     ...(input.cost === undefined ? {} : { cost: input.cost }),
     ...(input.tokens === undefined ? {} : { tokens: input.tokens }),
   })
+}
 
 type WorkspaceAction =
   | "created"
@@ -1728,8 +1853,50 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
         if (attempted.has(task.id)) continue
         attempted.add(task.id)
         let execution: Execution | undefined
-        if (deps.resolveExecution !== undefined) execution = yield* deps.resolveExecution({ sessionID: input.sessionID, task })
-        else execution = inferExecution(task)
+        if (deps.resolveExecution !== undefined) {
+          const resolved = yield* deps.resolveExecution({ sessionID: input.sessionID, task })
+          if (resolved !== undefined && "failure" in resolved) {
+            const reason = resolved.failure
+            const at = yield* deps.now
+            const provisional = Scheduler.start(
+              state,
+              task.id,
+              SessionSchema.ID.make("ses_scheduler_preflight_failed"),
+              at,
+              timeoutMs,
+              execution,
+            )
+            if (provisional.ok) {
+              const result = Scheduler.settle(
+                provisional.state,
+                task.id,
+                { type: "failure", reason, failureKind: "spawn" },
+                at,
+                { maxAttempts: 0 },
+              )
+              if (result.ok) {
+                state = result.state
+                recordTask("failed", {
+                  taskID: task.id,
+                  sessionID: input.sessionID,
+                  task: result.task,
+                  attempts: result.task.attempts,
+                })
+                recordTask("blocked", {
+                  taskID: task.id,
+                  sessionID: input.sessionID,
+                  task: result.task,
+                  attempts: result.task.attempts,
+                })
+                wakeReason = result.task.reason
+                wakeNeeded = true
+              }
+            }
+            yield* saveIfChanged
+            continue
+          }
+          execution = resolved
+        } else execution = inferExecution(task)
         const provider =
           execution?.provider ??
           (execution?.model === undefined ? undefined : parseModelRef(execution.model)?.providerID)
@@ -2503,7 +2670,7 @@ export const Plugin = define({
                   .get(resolveInput.sessionID)
                   .pipe(
                     Effect.flatMap((parent) =>
-                      resolveTaskExecution({
+                      resolveTaskExecutionResult({
                         task: resolveInput.task,
                         parent,
                         profiles: settings.profiles,
@@ -2511,6 +2678,9 @@ export const Plugin = define({
                         agents,
                         models,
                       }),
+                    ),
+                    Effect.map((result): Execution | ResolveExecutionFailure | undefined =>
+                      result.ok ? result.execution : result.failure === undefined ? undefined : { failure: result.failure },
                     ),
                     Effect.orElseSucceed(() => undefined),
                   ),

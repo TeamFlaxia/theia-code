@@ -43,6 +43,7 @@ function graphTask(
       | "profile"
       | "tier"
       | "model"
+      | "modelReason"
       | "paths"
       | "acceptance"
       | "verify"
@@ -70,7 +71,9 @@ function makeHarness(options: {
   readonly profiles?: Readonly<Record<string, { readonly agent?: string; readonly tier?: "small" | "medium" | "strong"; readonly model?: string; readonly verify?: "off" | "typecheck" | "task" | "integration" }>>
   readonly maxCostPerTask?: number
   readonly maxTokensPerTask?: number
-  readonly resolveExecution?: (task: TaskScheduler.Task) => TaskScheduler.Execution | undefined
+  readonly resolveExecution?: (
+    task: TaskScheduler.Task,
+  ) => TaskScheduler.Execution | SchedulerPlugin.ResolveExecutionFailure | undefined
   readonly usage?: (childID: Session.ID) => { readonly cost: number; readonly tokens: number } | undefined
   readonly verify?: (task: TaskScheduler.Task, mode?: string, directory?: string) => Scheduler.VerificationOutcome
   readonly agentWorkspaces?: boolean
@@ -794,7 +797,12 @@ describe("Scheduler configuration and execution", () => {
         agents,
         models,
       })
-      expect(explicit).toEqual({ agent: "general", model: "openai/gpt-5", provider: "openai" })
+      expect(explicit).toEqual({
+        agent: "general",
+        model: "openai/gpt-5",
+        provider: "openai",
+        selection: "explicit",
+      })
 
       const profile = yield* SchedulerPlugin.resolveTaskExecution({
         task: task({ profile: "impl" }),
@@ -806,7 +814,13 @@ describe("Scheduler configuration and execution", () => {
         agents,
         models,
       })
-      expect(profile).toEqual({ agent: "writer", model: "anthropic/claude", provider: "anthropic" })
+      expect(profile).toEqual({
+        agent: "writer",
+        model: "anthropic/claude",
+        provider: "anthropic",
+        profile: "impl",
+        selection: "explicit",
+      })
 
       const tier = yield* SchedulerPlugin.resolveTaskExecution({
         task: task({ agent: "writer", tier: "small" }),
@@ -816,7 +830,12 @@ describe("Scheduler configuration and execution", () => {
         agents,
         models,
       })
-      expect(tier).toEqual({ agent: "writer", model: "openai/small-model", provider: "openai" })
+      expect(tier).toEqual({
+        agent: "writer",
+        model: "openai/small-model",
+        provider: "openai",
+        selection: "tier",
+      })
       expect(tierProviders).toEqual(["openai"])
 
       const unavailable = yield* SchedulerPlugin.resolveTaskExecution({
@@ -851,7 +870,194 @@ describe("Scheduler configuration and execution", () => {
         agents,
         models,
       })
-      expect(fallback).toEqual({ agent: "general", model: "anthropic/claude", provider: "anthropic" })
+      expect(fallback).toEqual({
+        agent: "general",
+        model: "anthropic/claude",
+        provider: "anthropic",
+        selection: "fallback",
+        fallbackFrom: "openai/gpt-5",
+      })
+    }),
+  )
+
+  it.effect("resolves candidate-configured agents through ModelSelection and rotates on transient failures", () =>
+    Effect.gen(function* () {
+      const ref = (provider: string, id: string) =>
+        Model.Ref.make({ providerID: Provider.ID.make(provider), id: Model.ID.make(id) })
+      const ordered = {
+        ...Agent.Info.default(Agent.ID.make("fast")),
+        name: Agent.Name.make("fast"),
+        mode: "subagent" as const,
+        models: [ref("openai", "missing"), ref("anthropic", "claude")],
+      }
+      const primaryChoice = {
+        ...Agent.Info.default(Agent.ID.make("chooser")),
+        name: Agent.Name.make("chooser"),
+        mode: "subagent" as const,
+        selection: "primary" as const,
+        models: [ref("openai", "gpt-5"), ref("anthropic", "claude")],
+      }
+      const available = [
+        Model.Info.default(Provider.ID.make("openai"), Model.ID.make("gpt-5")),
+        Model.Info.default(Provider.ID.make("anthropic"), Model.ID.make("claude")),
+      ]
+      const agents = {
+        resolve: (id?: string) => Effect.succeed([ordered, primaryChoice].find((agent) => agent.id === id)),
+      }
+      const models = {
+        available: () => Effect.succeed(available),
+        tier: () => Effect.succeed(undefined),
+      }
+      const task = (overrides: Partial<TaskScheduler.Task>): TaskScheduler.Task => ({
+        ...graphTask("a"),
+        attempts: 0,
+        ...overrides,
+      })
+      const parent = { model: ref("openai", "gpt-5") }
+
+      const firstUsable = yield* SchedulerPlugin.resolveTaskExecutionResult({
+        task: task({ agent: "fast" }),
+        parent,
+        profiles: {},
+        fallback: [],
+        agents,
+        models,
+      })
+      expect(firstUsable).toEqual({
+        ok: true,
+        execution: { agent: "fast", model: "anthropic/claude", provider: "anthropic", selection: "ordered" },
+      })
+
+      const primaryModel = yield* SchedulerPlugin.resolveTaskExecutionResult({
+        task: task({
+          agent: "chooser",
+          model: "openai/gpt-5",
+          modelReason: "frontier reasoning",
+        }),
+        parent,
+        profiles: {},
+        fallback: [],
+        agents,
+        models,
+      })
+      expect(primaryModel).toEqual({
+        ok: true,
+        execution: {
+          agent: "chooser",
+          model: "openai/gpt-5",
+          provider: "openai",
+          selection: "primary",
+          modelReason: "frontier reasoning",
+        },
+      })
+
+      const primaryOmitted = yield* SchedulerPlugin.resolveTaskExecutionResult({
+        task: task({ agent: "chooser" }),
+        parent,
+        profiles: {},
+        fallback: [],
+        agents,
+        models,
+      })
+      expect(primaryOmitted).toMatchObject({
+        ok: true,
+        execution: { agent: "chooser", model: "openai/gpt-5", selection: "ordered" },
+      })
+
+      const rejected = yield* SchedulerPlugin.resolveTaskExecutionResult({
+        task: task({ agent: "fast", model: "google/gemini" }),
+        parent,
+        profiles: {},
+        fallback: [],
+        agents,
+        models,
+      })
+      expect(rejected.ok).toBe(false)
+      if (!rejected.ok) {
+        expect(rejected.failure).toContain("google/gemini")
+        expect(rejected.failure).toContain("openai/missing, anthropic/claude")
+      }
+
+      const rotated = yield* SchedulerPlugin.resolveTaskExecutionResult({
+        task: task({
+          agent: "chooser",
+          attempts: 1,
+          lastFailure: { kind: "transient", reason: "429 rate limit" },
+          execution: { agent: "chooser", model: "openai/gpt-5", provider: "openai", selection: "ordered" },
+        }),
+        parent,
+        profiles: {},
+        fallback: [],
+        agents,
+        models,
+      })
+      expect(rotated).toMatchObject({
+        ok: true,
+        execution: {
+          agent: "chooser",
+          model: "anthropic/claude",
+          provider: "anthropic",
+          selection: "fallback",
+          fallbackFrom: "openai/gpt-5",
+        },
+      })
+
+      const verificationRetry = yield* SchedulerPlugin.resolveTaskExecutionResult({
+        task: task({
+          agent: "chooser",
+          attempts: 1,
+          lastFailure: { kind: "verification", reason: "tests failed" },
+          execution: { agent: "chooser", model: "openai/gpt-5", provider: "openai", selection: "primary" },
+        }),
+        parent,
+        profiles: {},
+        fallback: [],
+        agents,
+        models,
+      })
+      expect(verificationRetry).toMatchObject({
+        ok: true,
+        execution: { agent: "chooser", model: "openai/gpt-5", selection: "ordered" },
+      })
+
+      const exhausted = yield* SchedulerPlugin.resolveTaskExecutionResult({
+        task: task({
+          agent: "chooser",
+          attempts: 1,
+          lastFailure: { kind: "transient", reason: "429 rate limit" },
+          execution: { agent: "chooser", model: "openai/gpt-5", provider: "openai" },
+        }),
+        parent,
+        profiles: {},
+        fallback: [],
+        agents,
+        models: {
+          available: () => Effect.succeed([available[0]!]),
+          tier: () => Effect.succeed(undefined),
+        },
+      })
+      expect(exhausted.ok).toBe(false)
+      if (!exhausted.ok) expect(exhausted.failure).toContain("no usable fallback candidate")
+    }),
+  )
+
+  it.effect("blocks a task immediately when candidate preflight fails with an allowed list", () =>
+    Effect.gen(function* () {
+      const h = makeHarness({
+        graph: [graphTask("a", "pending", [], { model: "google/gemini", modelReason: "test" })],
+        resolveExecution: () => ({
+          failure: "model google/gemini is not a configured candidate; allowed: openai/gpt-5",
+        }),
+      })
+      yield* h.run()
+      expect(h.spawns).toEqual([])
+      expect(h.task("a")).toMatchObject({
+        status: "blocked",
+        attempts: 1,
+        reason: "model google/gemini is not a configured candidate; allowed: openai/gpt-5",
+        modelReason: "test",
+      })
+      expect(h.wakes.at(-1)?.reason).toContain("allowed: openai/gpt-5")
     }),
   )
 })

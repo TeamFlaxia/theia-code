@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test"
+import { Agent } from "@opencode/core/agent"
+import { Model } from "@opencode/core/model"
 import { OrchestrationPrompt } from "@opencode/core/plugin/orchestration-prompt"
+import { Provider } from "@opencode/core/provider"
 
 const base = { taskGraph: true, workspaces: false, verify: false }
 const all = { taskGraph: true, workspaces: true, verify: true }
@@ -75,5 +78,43 @@ describe("OrchestrationPrompt.directive", () => {
     expect(OrchestrationPrompt.directive(base)).not.toContain("/verify")
     expect(OrchestrationPrompt.directive(all)).toContain("workspace: { taskID }")
     expect(OrchestrationPrompt.directive(all)).toContain("/verify")
+  })
+})
+
+describe("OrchestrationPrompt.candidateModels", () => {
+  const ref = (provider: string, id: string) =>
+    Model.Ref.make({ providerID: Provider.ID.make(provider), id: Model.ID.make(id) })
+
+  test("omits agents without configured models and returns undefined when none are configured", () => {
+    const plain = { ...Agent.Info.default(Agent.ID.make("general")), mode: "subagent" as const }
+    expect(OrchestrationPrompt.candidateModels([plain])).toBeUndefined()
+  })
+
+  test("lists configured candidates with selection mode and modelReason guidance", () => {
+    const agent = {
+      ...Agent.Info.default(Agent.ID.make("general")),
+      mode: "subagent" as const,
+      selection: "ordered" as const,
+      models: [ref("openai", "gpt-5"), ref("anthropic", "claude")],
+    }
+    const text = OrchestrationPrompt.candidateModels([agent])
+    expect(text).toContain("- general: openai/gpt-5, anthropic/claude (selection: ordered)")
+    expect(text).toContain("`modelReason`")
+    expect(text).toContain("Omit both to use the agent's default ordered candidate")
+  })
+
+  test("skips hidden and primary agents", () => {
+    const hidden = {
+      ...Agent.Info.default(Agent.ID.make("hidden")),
+      mode: "subagent" as const,
+      hidden: true,
+      models: [ref("openai", "gpt-5")],
+    }
+    const primary = {
+      ...Agent.Info.default(Agent.ID.make("build")),
+      mode: "primary" as const,
+      models: [ref("openai", "gpt-5")],
+    }
+    expect(OrchestrationPrompt.candidateModels([hidden, primary])).toBeUndefined()
   })
 })

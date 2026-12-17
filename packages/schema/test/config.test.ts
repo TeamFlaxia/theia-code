@@ -189,6 +189,85 @@ describe("Config.Entry", () => {
   })
 })
 
+describe("agent candidate model config", () => {
+  const decode = Schema.decodeUnknownSync(Config.Info)
+  const encode = Schema.encodeSync(Config.Info)
+
+  test("round-trips candidate models and selection and omits them when unset", () => {
+    const input = {
+      agents: {
+        reviewer: {
+          description: "Reviews changes",
+          models: ["anthropic/claude#high", "openai/gpt-5"],
+          selection: "primary",
+        },
+      },
+    } as const
+    const decoded = decode(input)
+    expect(decoded.agents?.reviewer?.models).toEqual(["anthropic/claude#high", "openai/gpt-5"])
+    expect(decoded.agents?.reviewer?.selection).toBe("primary")
+    expect(encode(decoded)).toEqual(input)
+
+    const omitted = decode({ agents: { reviewer: { description: "Reviews changes" } } }).agents?.reviewer
+    expect(omitted).not.toHaveProperty("models")
+    expect(omitted).not.toHaveProperty("selection")
+    expect(omitted?.selection).toBeUndefined()
+    expect(encode(new Config.Info({ agents: { reviewer: new ConfigAgent.Info({}) } })).agents?.reviewer).toEqual({})
+
+    const pinned = decode({
+      agents: {
+        reviewer: {
+          model: "anthropic/claude#high",
+          models: ["anthropic/claude#high", "openai/gpt-5"],
+          selection: "ordered",
+        },
+      },
+    }).agents?.reviewer
+    expect(String(pinned?.model?.providerID)).toBe("anthropic")
+    expect(String(pinned?.model?.model)).toBe("claude")
+    expect(String(pinned?.model?.variant)).toBe("high")
+    expect(pinned?.models).toEqual(["anthropic/claude#high", "openai/gpt-5"])
+    expect(pinned?.selection).toBe("ordered")
+  })
+
+  test("rejects invalid candidate model lists and selection values", () => {
+    const cases = [
+      { models: [""] },
+      { models: ["   "] },
+      { models: ["openai"] },
+      { models: ["openai/gpt#"] },
+      { models: ["openai/gpt#a#b"] },
+      { models: [`openai/${"x".repeat(ConfigAgent.MAX_CANDIDATE_MODEL_LENGTH)}`] },
+      { models: Array.from({ length: ConfigAgent.MAX_CANDIDATE_MODELS + 1 }, (_, index) => `openai/gpt-${index}`) },
+      { models: "openai/gpt-5" },
+      { selection: "random" },
+      { selection: 1 },
+    ]
+    for (const agent of cases) expect(() => decode({ agents: { reviewer: agent } })).toThrow()
+  })
+
+  test("ships a JSON schema artifact with candidate model fields", async () => {
+    const schema: {
+      $defs?: {
+        "Config.AgentEncoded"?: {
+          properties?: {
+            models?: { type?: string; items?: { type?: string }; description?: string }
+            selection?: { type?: string; enum?: string[]; description?: string }
+          }
+        }
+      }
+    } = await Bun.file(new URL("../schema/config.json", import.meta.url)).json()
+    const agent = schema.$defs?.["Config.AgentEncoded"]
+    expect(agent?.properties?.models).toMatchObject({ type: "array", items: { type: "string" } })
+    expect(agent?.properties?.models?.description).toContain("candidate model")
+    expect(agent?.properties?.selection).toMatchObject({
+      type: "string",
+      enum: ["ordered", "primary"],
+    })
+    expect(agent?.properties?.selection?.description).toContain("Defaults to ordered")
+  })
+})
+
 test("wildcard switches are reserved flag names", () => {
   expect(ConfigFlag.registry).not.toHaveProperty("all_flags")
   expect(ConfigFlag.registry).not.toHaveProperty(ConfigFlag.wildcard)

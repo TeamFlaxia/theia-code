@@ -222,11 +222,40 @@ export function TaskGraphView(props: {
   }
   const metadataRows = (node: TaskNode) =>
     [
+      node.taskExecution === undefined && node.agent !== undefined
+        ? { label: t("Agent"), value: boundedText(node.agent) }
+        : undefined,
+      node.taskExecution === undefined && node.model !== undefined
+        ? { label: t("Model"), value: boundedText(node.model) }
+        : undefined,
+      node.taskExecution === undefined && node.profile !== undefined
+        ? { label: t("Profile"), value: boundedText(node.profile) }
+        : undefined,
+      node.taskExecution === undefined && node.tier !== undefined
+        ? { label: t("Tier"), value: t(node.tier) }
+        : undefined,
       node.isolation === undefined ? undefined : { label: t("Isolation"), value: t(node.isolation) },
       node.merge === undefined ? undefined : { label: t("Merge"), value: t(node.merge) },
       node.bookmark === undefined ? undefined : { label: t("Bookmark"), value: node.bookmark },
       node.change === undefined ? undefined : { label: t("Change"), value: node.change },
     ].filter((item): item is { label: string; value: string } => item !== undefined)
+  const selectionRows = (node: TaskNode) => {
+    const execution = node.taskExecution
+    if (!execution) return []
+    return [
+      execution.agent ? { label: t("Agent"), value: boundedText(execution.agent) } : undefined,
+      execution.model ? { label: t("Model"), value: boundedText(execution.model) } : undefined,
+      execution.provider ? { label: t("Provider"), value: boundedText(execution.provider) } : undefined,
+      execution.profile ? { label: t("Profile"), value: boundedText(execution.profile) } : undefined,
+      execution.selection ? { label: t("Selection"), value: t(execution.selection) } : undefined,
+      execution.modelReason
+        ? { label: t("Model reason"), value: boundedText(execution.modelReason, 120) }
+        : undefined,
+      execution.fallbackFrom
+        ? { label: t("Fallback from"), value: boundedText(execution.fallbackFrom) }
+        : undefined,
+    ].filter((item): item is { label: string; value: string } => item !== undefined)
+  }
   const chart = createMemo(() =>
     layoutTaskChart({
       tasks: model().tasks,
@@ -932,6 +961,16 @@ export function TaskGraphView(props: {
                             {t("Metadata")}
                           </text>
                           <For each={metadataRows(current().node)}>
+                            {(item) => detailRow(item.label, item.value)}
+                          </For>
+                        </box>
+                      </Show>
+                      <Show when={selectionRows(current().node).length > 0}>
+                        <box flexDirection="column" gap={1}>
+                          <text fg={theme.text.muted} selectable={false}>
+                            {t("Execution")}
+                          </text>
+                          <For each={selectionRows(current().node)}>
                             {(item) => detailRow(item.label, item.value)}
                           </For>
                         </box>

@@ -127,6 +127,15 @@ permissions:
     }
   }
 
+  it.live("loads Markdown agents with candidate model metadata", () =>
+    Effect.gen(function* () {
+      const agent = yield* loadMarkdownAgent(
+        "description: Reviews changes\nmodels:\n  - anthropic/claude#high\n  - openai/gpt-5\nselection: primary",
+      )
+      expect(agent.description).toBe("Reviews changes")
+    }),
+  )
+
   it.live("keeps Markdown legacy permission precedence in source order", () =>
     Effect.gen(function* () {
       const agent = yield* loadMarkdownAgent('permission:\n  "*": allow\n  bash: ask\n  edit: deny')
@@ -431,6 +440,34 @@ permissions: [{ action: edit, resource: "*", effect: deny }]`,
         headers: { first: "one", shared: "last", second: "two" },
         body: { enabled: true, profile: "review", retries: 2, effort: "high" },
       })
+    }),
+  )
+
+  it.effect("propagates candidate models and selection into runtime agents", () =>
+    Effect.gen(function* () {
+      const agents = yield* Agent.Service
+      const entries = [
+        new Document({
+          type: "document",
+          info: decode({
+            agents: {
+              reviewer: {
+                models: ["anthropic/claude#high", "openai/gpt-5"],
+                selection: "primary",
+              },
+            },
+          }),
+        }),
+      ]
+
+      yield* ConfigAgentPlugin.Plugin.effect(host({ agent: agentHost(agents) })).pipe(
+        Effect.provide(Config.testLayer(entries)),
+      )
+
+      const reviewer = yield* agents.get(Agent.ID.make("reviewer"))
+      if (!reviewer) throw new Error("expected configured reviewer agent")
+      expect(reviewer.models).toEqual([Model.Ref.parse("anthropic/claude#high"), Model.Ref.parse("openai/gpt-5")])
+      expect(reviewer.selection).toBe("primary")
     }),
   )
 

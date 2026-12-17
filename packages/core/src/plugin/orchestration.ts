@@ -3,7 +3,8 @@ export * as OrchestrationPlugin from "./orchestration.js"
 import { SystemPart } from "@opencode/ai/effect"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
+import { Agent } from "../agent.js"
 import { Flag } from "../flag.js"
 import { OrchestrationPrompt } from "./orchestration-prompt.js"
 
@@ -32,6 +33,13 @@ export const Plugin = define({
       workspaces: yield* Flag.enabled("agent_workspaces"),
       verify: yield* Flag.enabled("verify_command"),
     })
+    const agents = Option.getOrUndefined(yield* Effect.serviceOption(Agent.Service))
+    // Delegation already injects candidate models when the roster or scheduler is on.
+    const injectCandidates =
+      !(yield* Flag.enabled("agent_roster")) && !(yield* Flag.enabled("task_scheduler")) && agents !== undefined
+    const candidateList = injectCandidates
+      ? yield* agents.list().pipe(Effect.map(OrchestrationPrompt.candidateModels), Effect.orElseSucceed(() => undefined))
+      : undefined
     // Turns that started with the keyword. The directive is added to their context requests only,
     // never to the persisted prompt text, and `experimental.idle` clears the Session again.
     const sessions = new Set<SessionHooks["prompt"]["sessionID"]>()
@@ -48,6 +56,7 @@ export const Plugin = define({
       Effect.sync(() => {
         if (!sessions.has(event.sessionID)) return
         event.system.push(SystemPart.make(directive))
+        if (candidateList !== undefined) event.system.push(SystemPart.make(candidateList))
       }),
     )
     yield* ctx.session.hook("experimental.idle", (event: SessionHooks["experimental.idle"]) =>

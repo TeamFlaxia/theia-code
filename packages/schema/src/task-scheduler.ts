@@ -30,6 +30,35 @@ export const WorkspaceState = Schema.Literals([
 ])
 export type WorkspaceState = typeof WorkspaceState.Type
 
+/**
+ * How the scheduler resolved the model for a task execution:
+ * - `primary`: chosen from the primary session agent's candidate models
+ * - `ordered`: first available candidate in the agent's ordered model list
+ * - `explicit`: the agent's explicit `model` pin
+ * - `fallback`: fell back after a previous model failed
+ * - `tier`: resolved from a model tier
+ */
+export const SelectionSource = Schema.Literals(["primary", "ordered", "explicit", "fallback", "tier"])
+export type SelectionSource = typeof SelectionSource.Type
+
+export const MAX_MODEL_REASON = 500
+export const MAX_MODEL_REF = 256
+export const MAX_PROFILE = 200
+
+const ModelReason = Schema.Trim.pipe(
+  Schema.check(Schema.isNonEmpty()),
+  Schema.check(Schema.isMaxLength(MAX_MODEL_REASON)),
+)
+const ModelRef = Schema.Trim.pipe(
+  Schema.check(Schema.isNonEmpty()),
+  Schema.check(Schema.isMaxLength(MAX_MODEL_REF)),
+  Schema.check(Schema.isPattern(/^[^/#]+\/[^#]+(?:#[^#]+)?$/u)),
+)
+const Profile = Schema.Trim.pipe(
+  Schema.check(Schema.isNonEmpty()),
+  Schema.check(Schema.isMaxLength(MAX_PROFILE)),
+)
+
 export const MAX_RESULT = 2_000
 const ResultText = Schema.Trim.pipe(Schema.check(Schema.isNonEmpty()), Schema.check(Schema.isMaxLength(MAX_RESULT)))
 
@@ -45,6 +74,19 @@ export const Execution = Schema.Struct({
   agent: Schema.String.annotate({ description: "Agent used to run the task execution" }),
   model: optional(Schema.String).annotate({ description: "Resolved model reference provider/model#variant" }),
   provider: optional(Schema.String).annotate({ description: "Provider of the resolved model, for concurrency accounting" }),
+  selection: optional(SelectionSource).annotate({
+    description:
+      "How the execution's model was chosen: primary (from the primary session agent's candidates), ordered (first available candidate), explicit (agent model pin), fallback (after a prior failure), or tier",
+  }),
+  modelReason: optional(ModelReason).annotate({
+    description: "Short reason explaining why this execution's model was selected",
+  }),
+  fallbackFrom: optional(ModelRef).annotate({
+    description: "Model reference this execution fell back from after a previous model failed",
+  }),
+  profile: optional(Profile).annotate({
+    description: "Resolved task profile used to select the execution agent and model",
+  }),
 }).annotate({ identifier: "TaskScheduler.Execution" })
 
 export interface Integration extends Schema.Schema.Type<typeof Integration> {}
