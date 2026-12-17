@@ -569,6 +569,7 @@ export const layer = (options?: Options) =>
               if (patch.presets !== undefined) set(["presets"], patch.presets ?? undefined)
               if (patch.council !== undefined) set(["council"], patch.council ?? undefined)
               if (patch.fallback !== undefined) set(["fallback"], patch.fallback ?? undefined)
+              if (patch.orchestration !== undefined) set(["orchestration"], patch.orchestration ?? undefined)
               // Agents merge per id so a setup patch does not drop agents the user already wrote by hand.
               if (patch.agents !== undefined) {
                 if (patch.agents === null) set(["agents"], undefined)

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import { Config } from "../src/config.js"
+import { ConfigOrchestration } from "../src/config/orchestration.js"
 import { ConfigAgent } from "../src/config/agent.js"
 import { ConfigFlag } from "../src/config/flag.js"
 import { ConfigMCP } from "../src/config/mcp.js"
@@ -191,4 +192,89 @@ describe("Config.Entry", () => {
 test("wildcard switches are reserved flag names", () => {
   expect(ConfigFlag.registry).not.toHaveProperty("all_flags")
   expect(ConfigFlag.registry).not.toHaveProperty(ConfigFlag.wildcard)
+})
+
+describe("orchestration config", () => {
+  test("round-trips scheduler limits and task profiles", () => {
+    const input = {
+      orchestration: {
+        scheduler: {
+          max_concurrent: 4,
+          max_per_provider: 2,
+          task_timeout_minutes: 15,
+          max_attempts: 5,
+          verification: "integration",
+          max_parallel_verifications: 2,
+          allow_parallel_without_paths: false,
+          max_cost_per_task: 1.25,
+          max_tokens_per_task: 100_000,
+        },
+        tasks: {
+          review: {
+            agent: "reviewer",
+            tier: "strong",
+            model: "anthropic/claude#high",
+            verify: "typecheck",
+          },
+          docs: {},
+        },
+      },
+    } as const
+    const decoded = Schema.decodeUnknownSync(Config.Info)(input)
+    expect(ConfigOrchestration.SchedulerDefaults).toEqual({
+      max_concurrent: 3,
+      max_per_provider: 2,
+      task_timeout_minutes: 10,
+      max_attempts: 3,
+      verification: "task",
+      max_parallel_verifications: 1,
+      allow_parallel_without_paths: true,
+    })
+    expect(Schema.encodeSync(Config.Info)(decoded)).toEqual(input)
+  })
+
+  test("omits omitted orchestration fields while encoding", () => {
+    const encoded = Schema.encodeSync(Config.Info)(new Config.Info({}))
+    expect(encoded).not.toHaveProperty("orchestration")
+    const partial = Schema.decodeUnknownSync(Config.Info)({ orchestration: { scheduler: { max_concurrent: 2 } } })
+    expect(partial.orchestration?.scheduler?.max_concurrent).toBe(2)
+    expect(partial.orchestration?.scheduler?.verification).toBeUndefined()
+    expect(Schema.encodeSync(Config.Info)(partial)).toEqual({
+      orchestration: { scheduler: { max_concurrent: 2 } },
+    })
+  })
+
+  test("rejects invalid orchestration values", () => {
+    const decode = Schema.decodeUnknownSync(Config.Info)
+    for (const orchestration of [
+      { scheduler: { max_concurrent: 0 } },
+      { scheduler: { max_cost_per_task: -0.01 } },
+      { scheduler: { max_tokens_per_task: 0 } },
+      { scheduler: { verification: "manual" } },
+      { scheduler: { allow_parallel_without_paths: "yes" } },
+      { tasks: { review: { tier: "huge" } } },
+      { tasks: { review: { model: 1 } } },
+      { tasks: { review: [] } },
+    ])
+      expect(() => decode({ orchestration })).toThrow()
+  })
+
+  test("ships a JSON schema artifact with orchestration autocomplete", async () => {
+    const schema: {
+      properties?: { orchestration?: { properties?: { scheduler?: { properties?: Record<string, unknown> }; tasks?: unknown } } }
+    } = await Bun.file(new URL("../schema/config.json", import.meta.url)).json()
+    const orchestration = schema.properties?.orchestration
+    expect(orchestration?.properties?.scheduler?.properties).toMatchObject({
+      max_concurrent: { type: "integer", exclusiveMinimum: 0 },
+      max_per_provider: { type: "integer", exclusiveMinimum: 0 },
+      task_timeout_minutes: { type: "integer", exclusiveMinimum: 0 },
+      max_attempts: { type: "integer", exclusiveMinimum: 0 },
+      verification: { type: "string", enum: ["off", "typecheck", "task", "integration"] },
+      max_parallel_verifications: { type: "integer", exclusiveMinimum: 0 },
+      allow_parallel_without_paths: { type: "boolean" },
+      max_cost_per_task: { type: "number", minimum: 0 },
+      max_tokens_per_task: { type: "integer", exclusiveMinimum: 0 },
+    })
+    expect(orchestration?.properties?.tasks).toBeDefined()
+  })
 })

@@ -54,7 +54,7 @@ environment list wins over `all`, as in `all,-media_blob`.
 | `google_ai_plan`     | local/dev                | Offer Sign in with Google (AI Ultra), which runs Gemini models on the user's Google AI plan instead of an API key.                                                                                             |
 | `browser_stream_tunnel` | local/dev             | Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.                                                       |
 | `task-graph`         | local/dev                | The experimental task graph: `/divide` splits an instruction into a graph the session works through, and the `taskwrite` tool records it. For an orchestrated ultrawork goal, `done` is accepted only when a graph was declared and has no pending or active tasks. |
-| `task_scheduler`     | local/dev                | For an active orchestrated ultrawork goal with a `task-graph`, let Core spawn ready pending tasks as subagent children (up to 3 concurrent, 10m timeout, 3 attempts), observe child completion, verify succeeded children when `verify_command` is on, and retry or block failures. Inactive without `task-graph`, off for ordinary prompts and explicit `/goal` or `/divide`, and unchanged when off. See [task-graph.md](task-graph.md). |
+| `task_scheduler`     | local/dev                | For an active orchestrated ultrawork goal with a `task-graph`, let Core spawn ready pending tasks as subagent children with configurable concurrency, per-provider limits, timeout, attempts, verification mode, and optional cost/token caps (`orchestration.scheduler`), using named task profiles (`orchestration.tasks`). Core verifies completions and retries or blocks failures; model-declared `done` is untrusted without Core verification. Inactive without `task-graph`, off for ordinary prompts and explicit `/goal`, and unchanged when off. See [task-graph.md](task-graph.md) and [orchestration.md](../agent/orchestration.md). |
 | `budget_guard`       | local/dev                | Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.                                                                |
 | `test_loop`          | opt-in only              | Run the repository's affected tests with the `runaffectedtests` tool, creating a checkpoint when they fail. Off in every build until enabled explicitly.                                                        |
 | `prompt_spotlight`   | local/dev                | Mark content fetched from the web (`webfetch` and `websearch` results) as untrusted in model messages, wrapped in clear delimiters.                                                                             |
@@ -70,8 +70,8 @@ environment list wins over `all`, as in `all,-media_blob`.
 | `council`            | local/dev                | Add the `council` tool and the `/council` command, which ask several models the same question in parallel and return each independent answer without voting. `context` optionally appends bounded diff/file/history snippets to every model prompt. Explicit only; they never run on their own. `/council` uses `council.models` as its model set and reconciles the answers when `council.synthesizer` is set. See [orchestration.md](../agent/orchestration.md). |
 | `orchestration_keyword` | local/dev             | Recognize `ultrawork` or `ulw` as the first token of a prompt and arm a persistent Core Goal marked `orchestration: true` whose objective is the stripped instruction, adding the plan-delegate-verify directive. Continuation is judged at idle and, when `task-graph` is on, a `done` verdict requires a declared graph with no pending or active tasks (blocked and cancelled do not block). See [orchestration.md](../agent/orchestration.md). |
 | `model_fallback`     | local/dev                | Switch to the next model in the configured `fallback` chain when a request keeps failing, then retry.                                                                                                          |
-| `setup_command`      | local/dev                | Add `/setup`, which previews a starter agent, preset, fallback and council configuration from the models this installation can use, and can write it with `/setup apply` (`--pinned` writes concrete ids).       |
-| `health_check`       | local/dev                | Add `/check`, which resolves every configured model reference (agents, presets, council, fallback) against the available models and reports missing models and disabled providers. `--live` also sends one minimal request per model, and `--live --probe tools` requires a real call to a harmless probe tool instead of text. |
+| `setup_command`      | local/dev                | Add `/setup`, which previews a copy-pasteable starter agent, preset, fallback, council and orchestration configuration (including `research` / `implement` / `review` / `docs` task profiles) from the models this installation can use, and can write it with `/setup apply` (`--pinned` writes concrete ids). |
+| `health_check`       | local/dev                | Add `/check`, which resolves every configured model reference (agents, presets, council, fallback, `orchestration.tasks.<name>.model` / `.tier`) against the available models and reports missing models and disabled providers. `--live` also sends one minimal request per model, and `--live --probe tools` requires a real call to a harmless probe tool instead of text. |
 | `spec_command`       | local/dev                | Add `/spec`, a short structured interview that writes `SPEC.md` with Goal, Non-goals, Requirements, Acceptance and Open questions.                                                                        |
 | `lsp_tool`           | local/dev                | Add the `lsp` tool, which starts the language server configured for a file's extension and returns its diagnostics.                                                                                        |
 | `ast_tool`           | local/dev                | Add the `ast` tool, which runs a structural ast-grep search when the ast-grep binary is installed.                                                                                                          |
@@ -88,29 +88,44 @@ model-owned task statuses and unchanged behavior.
 
 When enabled, Core reads the latest task graph and merges it with durable scheduler
 state stored per session in the scheduler plugin's KV storage under `scheduler:<sessionID>`,
-preserving attempt counts and runtime metadata and recovering malformed state from the
-graph. It starts only pending tasks whose dependencies are all `done`, with defaults of
-3 concurrent children, a 10 minute timeout, and 3 attempts. Failed, interrupted, or
-timed-out children are retried until the attempt limit, then blocked with a reason.
-Children use the standard subagent path (`general` agent, parent session location and
-no jj/git workspace). Completion is observed through session events, deadline timers,
-and SubagentJob recovery; timeout interrupts the child, and transitions wake the parent
-goal.
+preserving attempt counts, results, last failures, verification records, and runtime
+metadata and recovering malformed state from the graph. Core is the completion authority:
+a model-declared `done` is not trusted unless scheduler-owned verification passed or was
+skipped.
 
-When `verify_command` is on, Core runs affected tests and the nearest package
-`typecheck` after a child succeeds and records a structured `passed`, `failed`, or
-`skipped` verification with bounded detail on the task. Failed verification counts as
-an attempt failure and retries or blocks under `maxAttempts`. With `verify_command`
-off, verification is recorded as `skipped` and success marks the task `done`. The
-goal's judge/continuation consumes scheduler task statuses and waits while active tasks
-or dependency-ready pending tasks remain; creating or clearing a goal clears its
-scheduler state.
+The scheduler is configured under `orchestration.scheduler` (snake_case, all optional):
+`max_concurrent` 3, `max_per_provider` 2, `task_timeout_minutes` 10, `max_attempts` 3,
+`verification` `"task"`, `max_parallel_verifications` 1,
+`allow_parallel_without_paths` true, plus optional `max_cost_per_task` and
+`max_tokens_per_task`. `orchestration.tasks` defines named profiles with `agent`, `tier`,
+`model`, and `verify`. Task fields override the selected profile, which overrides agent
+and scheduler defaults; tiers resolve against the provider of the agent or parent model.
+Ready tasks respect higher `priority`, serialize conflicting `paths`, and respect the
+concurrent and per-provider limits. Children use the standard subagent path in the
+parent session location (no jj/git workspace per task).
+
+Verification resolves task `verify` > profile `verify` > scheduler `verification`:
+`off`, `typecheck`, `task` (affected tests and nearest package `typecheck`), or
+`integration` (deferred goal-level verification after tasks settle). With
+`verify_command` off, verification is recorded as `skipped` and success marks the task
+`done`. Failed verification, transient failure, timeout, execution failure, spawn
+failure, or exceeding a cost/token cap counts as an attempt failure and retries or
+blocks under `max_attempts`. Transient retries advance through the configured
+`fallback` chain; unlike the session fallback chain, this scheduler path is not gated
+by `model_fallback`.
+
+The goal judge is skipped when scheduler state can decide wait or completion (no LLM
+call), and falls back to the reviewer judge for ambiguous or empty graphs. Creating or
+clearing a goal clears its scheduler state. Scheduler metrics are recorded as JSONL and
+shown in `=== 5. Scheduler ===` of `cd packages/core && bun run metrics` (use
+`--scheduler <path>` to read a specific file; `OPENCODE_TEST_HOME` suppresses writes and
+`OPENCODE_METRICS_DIR` overrides the directory).
 
 Limits in this phase: no task worktrees (children run in the parent location), startup
-recovery scans KV entries in one pass, no configurable limits yet (constants and
-injectable tick dependencies live in `packages/core/src/plugin/scheduler.ts` and
-`packages/core/src/scheduler.ts`), and integration is covered by tick/plugin tests
-rather than a live subagent E2E run.
+recovery scans KV entries in one pass, integration verification is goal-level and runs
+after all tasks settle (failure wakes the goal rather than retrying a task, and may
+rerun on a later tick until passed or skipped), and integration is covered by
+tick/plugin tests rather than a live subagent E2E run.
 
 ## Shell read-only fast path
 
@@ -246,6 +261,7 @@ the top level.
 ## See also
 
 - [task-graph.md](task-graph.md) — the task graph, `/divide`, and the Core task scheduler, gated by `task-graph` and `task_scheduler`.
+- [orchestration.md](../agent/orchestration.md) — `orchestration.scheduler`, task profiles, verification modes, and JSON config tips.
 - [development.md](../development/development.md) — building, running, and verifying a development
   checkout where flags default on.
 - [README.md](../README.md) — the documentation index.

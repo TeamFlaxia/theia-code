@@ -131,6 +131,7 @@ GLM / Kimi / DeepSeek のプロンプトは、それぞれの弱点に合わせ�
 - `presets` の各エージェント
 - `council.models` と `council.synthesizer`
 - `fallback`
+- `orchestration.tasks.<name>.model` と `.tier`
 
 結果は `ok` / `missing` / `provider disabled` / `selector`。`tier` はセッション依存なので `selector` として扱い、問題には数えません。`/roster` も利用できない参照に ` · unavailable` を付けます。
 
@@ -157,7 +158,7 @@ GLM / Kimi / DeepSeek のプロンプトは、それぞれの弱点に合わせ�
 - セッションがアイドルになると位置をリセットします。次のターンは選択中のモデルで始まります
 - チェーンのモデルは別プロバイダでも構いません。そのモデルの資格情報で解決されます
 
-`model_fallback` フラグで gate されます。失敗の分類（利用上限・レート制限など）は既存のリトライ処理に従います。
+セッションの昇格チェーンは `model_fallback` フラグで gate されます。失敗の分類（利用上限・レート制限など）は既存のリトライ処理に従います。一方、**タスクスケジューラの一時的失敗（transient）時のフォールバックは `model_fallback` フラグで gate されません**（`fallback` 設定がそのまま使われます）。この違いは既知の制限として扱います。
 
 ## 起動キーワード
 
@@ -187,9 +188,9 @@ ultrawork 認証のリファクタをして
 
 既知の制約:
 
-- 検証と証拠は reviewer のプロンプトと継続の契約で確認を促しますが、`/verify` メッセージを必須にするハードゲートではありません
-- 並列委譲は基本的にモデルの判断と task graph に任せます。`task_scheduler` が有効なときのオーケストレーション付き Goal だけは、Core が依存関係・同時実行数・再試行を管理します
-- `task_scheduler` の子タスクは親と同じ場所で動き、タスクごとの worktree はまだありません。上限値（同時3・タイムアウト10分・最大試行3回）はまだ設定できません。詳しくは [task-graph.md](../features/task-graph.md) の制限を参照してください
+- 検証と証拠は reviewer のプロンプトと継続の契約で確認を促しますが、`/verify` メッセージを必須にするハードゲートではありません。`task_scheduler` と `verify_command` が有効なときは、Core が構造化された検証を自動実行してタスクへ記録します
+- 並列委譲は基本的にモデルの判断と task graph に任せます。`task_scheduler` が有効なときのオーケストレーション付き Goal だけは、Core が依存関係・同時実行数・再試行・検証を管理します
+- `task_scheduler` の子タスクは親と同じ場所で動き、タスクごとの worktree / jj workspace はまだありません。上限やプロファイルは `orchestration` 設定で変更できます。詳しくは下の設定と [task-graph.md](../features/task-graph.md) の制限を参照してください
 
 `/divide` は、`orchestration_keyword` が有効ならキーワード無しでも**常に**同じ契約を内包します。つまり `/divide <instruction>` はそのままウルトラワークとして動きます。先頭の `ulw` / `ultrawork` は取り除かれるだけです。`/divide` では契約がキックオフ本文に直接入り、`<orchestration>` タグは付きません。
 
@@ -197,18 +198,85 @@ ultrawork 認証のリファクタをして
 
 `task_scheduler` は、`task-graph` を持つアクティブな `orchestration: true` の Goal（`ultrawork` / `ulw`、または `orchestration_keyword` 有効時の `/divide`）に対して、Core がタスクグラフを軽量にスケジュールする仕組みです。通常のプロンプト、明示的な `/goal`、フラグ無効時は従来どおり動きます。
 
-- **状態**: 最新の `task-graph` と、セッションごとに KV（`scheduler:<sessionID>`）へ永続化した状態を統合します。統合時は `attempts`、検証記録、実行中の子セッションや期限などのメタデータを保持し、モデルが古いグラフを宣言し直しても Core が決めた `done` / `active` / `blocked` を失いません。壊れた保存状態はグラフから再構築します。遷移は都度保存され、再起動後も残ります
-- **依存解決と並列度**: 依存先がすべて `done` の `pending` タスクだけを起動します。同時実行の既定は3、1タスクのタイムアウトは10分、最大試行は3回です。存在しない依存・循環・無効な依存先を持つタスクは起動しません
-- **子の起動**: 標準の subagent 経路で `general` エージェントを使い、親セッションと同じ場所・モデル継承で子を作ります。権限確認と `subagent_depth` 上限を通し、SubagentJob も記録します。すでに `active` なタスクを重複起動しません。この段階では `agent_workspaces` / jj worktree は使いません
-- **完了の観察と再試行**: `session.execution.succeeded` / `failed` / `interrupted`、`session.step.ended`、期限タイマー、SubagentJob の復旧で子の結果を観察します。タイムアウトでは子セッションを中断します。失敗・中断・タイムアウト・検証失敗は上限まで再試行し、その後は理由付きで `blocked` にします。タスクが確定すると親 Goal を synthetic メッセージで起こします。起動時には保存状態をスキャンし、アクティブなオーケストレーション Goal を復旧します
-- **検証**: `verify_command` が有効なら、子の成功後に Core が影響テストと最寄りの `typecheck` を実行し、`passed` / `failed` / `skipped` と短い詳細（2000文字上限）をタスクの検証記録に残します。検証失敗は試行失敗として扱い、上限まで再試行または `blocked` にします。`verify_command` が無効なら検証は `skipped` として成功扱いになります
-- **Goal 連携**: GoalPlugin の judge / 継続 / `enforceOrchestration` はスケジューラのタスク状態を読みます。アクティブなタスクや実行可能な `pending` タスクが残る間は完了判定を待ち、blocked / cancelled は完了を妨げません。Goal を新しく作る場合や `/goal clear` では古いスケジューラ状態を消します
+### 設定（`orchestration`）
 
-残る制限:
+`orchestration.scheduler` で上限を、`orchestration.tasks` で名前付きの実行プロファイルを設定します。すべて省略可能で、既定値は次のとおりです。
 
-- 子は親セッションと同じ場所で動き、タスクごとの worktree はまだありません
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "orchestration": {
+    "scheduler": {
+      "max_concurrent": 3,
+      "max_per_provider": 2,
+      "task_timeout_minutes": 10,
+      "max_attempts": 3,
+      "verification": "task", // off | typecheck | task | integration
+      "max_parallel_verifications": 1,
+      "allow_parallel_without_paths": true
+      // 任意: "max_cost_per_task": 1.5, "max_tokens_per_task": 200000
+    },
+    "tasks": {
+      "research":  { "agent": "explore",  "tier": "small" },
+      "implement": { "agent": "general",  "tier": "medium", "verify": "task" },
+      "review":    { "agent": "reviewer", "tier": "strong", "verify": "typecheck" },
+      "docs":      { "agent": "general",  "tier": "small",  "verify": "off" }
+    }
+  }
+}
+```
+
+| フィールド | 既定値 | 意味 |
+|---|---|---|
+| `max_concurrent` | `3` | 同時に実行する子タスクの上限 |
+| `max_per_provider` | `2` | 同じプロバイダを使う同時実行タスクの上限 |
+| `task_timeout_minutes` | `10` | 1タスクの実行期限（分）。超過すると子セッションを中断 |
+| `max_attempts` | `3` | 失敗・中断・タイムアウト・検証失敗・上限超過時の最大試行回数 |
+| `verification` | `"task"` | タスク成功後の検証モード（`off` / `typecheck` / `task` / `integration`） |
+| `max_parallel_verifications` | `1` | 同時に走る検証の数 |
+| `allow_parallel_without_paths` | `true` | `paths` 未宣言のタスクを並列実行してよいか |
+| `max_cost_per_task` | 無制限 | 1タスクあたりのコスト上限（USD） |
+| `max_tokens_per_task` | 無制限 | 1タスクあたりの総トークン上限（入力+出力+reasoning+cache） |
+
+`orchestration.tasks.<name>` のプロファイルは `agent`、`tier`、`model`、`verify` を持ちます。タスクの `profile` フィールドから名前で選択します。モデルは `model` が `tier` より優先され、`model` は `provider/model` または `provider/model#variant` 形式です。`tier` はタスク/プロファイルの `agent` または親モデルのプロバイダに対して解決されます。
+
+タスクの解決順は次のとおりです（優先度の高い順）。
+
+```
+タスクのフィールド (agent / model / tier / verify)
+  > orchestration.tasks.<profile> の値
+  > エージェント設定・スケジューラ既定 (general, scheduler.verification)
+  > 親セッションのモデル
+```
+
+`model` を明示した場合は解析可能で利用可能なチャットモデルである必要があります。`tier` はプロバイダ相対で解決し、解決できない場合は次順へ進みます。タスクの一時的失敗（transient）の再試行では `fallback` チェーンの次の利用可能なモデルへ進みます。
+
+### 実行と検証
+
+- **状態**: 最新の `task-graph` と、セッションごとに KV（`scheduler:<sessionID>`）へ永続化した状態を統合します。統合時は `attempts`、検証記録、`result`、`lastFailure`、実行中の子セッションや期限などのメタデータを保持し、モデルが古いグラフを宣言し直しても Core が決めた `done` / `active` / `blocked` を失いません。Core は完了の権威であり、検証が `passed` / `skipped` でないモデル宣言の `done` は信頼しません。壊れた保存状態はグラフから再構築します。遷移は都度保存され、再起動後も残ります
+- **依存解決・優先度・並列度**: 依存先がすべて `done` の `pending` タスクだけを起動します。同じ priority ならグラフ順、`priority` が高いものを先に起動します。`max_concurrent` とプロバイダ別の `max_per_provider` を超えない範囲で起動し、`paths` が競合するタスク（同一またはディレクトリ接頭辞）は同時に起動しません。`paths` 未宣言は `allow_parallel_without_paths` に従います。存在しない依存・循環・無効な依存先を持つタスクは起動しません
+- **子の起動**: 標準の subagent 経路で解決済みエージェント（既定 `general`）を使い、親セッションと同じ場所で子を作ります。権限確認と `subagent_depth` 上限を通し、SubagentJob も記録します。すでに `active` なタスクを重複起動しません。この段階では `agent_workspaces` / jj worktree は使いません
+- **完了の観察と再試行**: `session.execution.succeeded` / `failed` / `interrupted`、`session.step.ended`、期限タイマー、SubagentJob の復旧で子の結果を観察します。タイムアウトでは子セッションを中断します。失敗・中断・タイムアウト・検証失敗・`max_cost_per_task` / `max_tokens_per_task` 超過は `max_attempts` まで再試行し、その後は理由付きで `blocked` にします。失敗分類は `transient` / `verification` / `timeout` / `execution` / `spawn` / `unknown` です。タスクが確定すると親 Goal を synthetic メッセージで起こします。起動時には保存状態をスキャンし、アクティブなオーケストレーション Goal を復旧します
+- **検証モード**: `off` は検証なし、`typecheck` は最寄りの typecheck のみ、`task` は影響テストと最寄りの typecheck、`integration` はタスク単位では `skipped` としてゴール単位の統合検証へ延期します。`verify_command` が無効ならどのモードも `skipped` として成功扱いです。検証は `max_parallel_verifications` のセマフォで同時実行数を制限します。結果は `passed` / `failed` / `skipped` と短い詳細（2000文字上限）でタスクに記録されます
+- **統合検証**: `integration` を宣言したタスクが done で、かつ全タスクが確定（done / blocked / cancelled）した後に Goal 単位で実行します。結果は `state.integration` に `status`、詳細、`attempts` として記録されます。失敗しても個別タスクは再試行せず、詳細付きで Goal を起こして再評価を促します。`passed` / `skipped` になるまで次の tick で再実行され得ます。失敗したタスクを再実行すると統合検証の記録はクリアされます
+- **Goal 連携と決定性**: GoalPlugin の judge / 継続 / `enforceOrchestration` はスケジューラのタスク状態を読みます。スケジューラの状態だけで判断できる場合（アクティブなタスク、検証待ち、実行可能な pending、統合検証待ち、または全タスク確定・検証済み）は LLM judge を呼ばず、`judge` イベントを `skipped` として理由付きで記録して待機または完了を決めます。曖昧なグラフや空のグラフでは従来の reviewer judge にフォールバックします。blocked / cancelled は完了を妨げません。Goal を新しく作る場合や `/goal clear` では古いスケジューラ状態を消します
+- **イベントと合流**: 子セッションの実行イベント、`session.step.ended`、`taskwrite` の完了フック、期限タイマー、起動時復旧をきっかけに、セッション単位で tick を合流（coalesce）して実行します。同じセッションでイベントが連続しても遷移は1回の tick でまとめて処理され、不要な再走査や wake を抑えます
+
+### `/setup` と `/check`
+
+`/setup` は利用可能なモデルから `orchestration` ブロックも生成します。既定プロファイルは `research`（`explore` / small）、`implement`（`general` / medium / `verify: "task"`）、`review`（`reviewer` / strong / `verify: "typecheck"`）、`docs`（`general` / small / `verify: "off"`）で、既定は `tier` 指定です。`--pinned` を付けると具体的な `provider/model` 参照になります。プレビューの JSON はそのままコピーして設定ファイルへ貼り付けられます。`/check` は `orchestration.tasks.<name>.model` と `.tier` も検証します。
+
+### JSON 設定の支援
+
+設定ファイルの先頭に `"$schema": "https://opencode.ai/config.json"` を書くと、エディタが補完と検証を行います。同じスキーマは [`packages/schema/schema/config.json`](../../packages/schema/schema/config.json) に生成物としてコミットされており、[packages/schema/schema/README.md](../../packages/schema/schema/README.md) に説明があります。リポジトリルートで `bun run config:schema` が再生成、`bun run config:schema:check` が差分確認です。`opencode.jsonc` ではコメントと末尾カンマが使えます。`orchestration` 配下の未知キーは無視され、`maxConcurrent` や `max-concurrent` のような camelCase / kebab-case の誤りには正規の snake_case 名（`max_concurrent`）を提案する診断が出ます。
+
+### 残る制限
+
+- 子は親セッションと同じ場所で動き、タスクごとの worktree / jj workspace はまだありません
+- 統合検証は Goal 単位の1回実行で、個別タスクのように再試行・blocked へ還元されません。タスク再実行時に記録がクリアされます
+- タスクの一時的失敗のフォールバックは `model_fallback` フラグで gate されず、`fallback` 設定を直接使います
+- `max_parallel_verifications` はプロセス内のセマフォで、複数プロセスにまたがる調整はしません
 - 起動時の復旧は KV の保存状態を1回のスキャンで読むだけで、ページング上限があります
-- 同時実行数・タイムアウト・最大試行は設定項目ではなくコード内の定数です（`packages/core/src/plugin/scheduler.ts` の `DEFAULT_*` と `packages/core/src/scheduler.ts` の `DEFAULT_MAX_ATTEMPTS`。`tick` の依存は注入可能）
 - 結合は tick / プラグインテストで検証しており、実際の subagent を動かすライブ E2E はまだありません
 
 ## 使い分けの目安
@@ -239,7 +307,7 @@ ultrawork 認証のリファクタをして
 | `/council` | 実装済み | `packages/core/src/plugin/council-command.ts` |
 | 昇格チェーン | 実装済み | `packages/core/src/plugin/fallback.ts` |
 | 起動キーワード | 実装済み（Core Goal + reviewer / judge、`task-graph` 完了ゲート） | `packages/core/src/plugin/orchestration.ts`, `packages/core/src/plugin/goal.ts` |
-| タスクスケジューラ | 実装済み（依存解決・同時実行・再試行・検証、tick / プラグインテスト） | `packages/core/src/plugin/scheduler.ts`, `packages/core/src/scheduler.ts`, `packages/schema/src/task-scheduler.ts` |
+| タスクスケジューラ | 実装済み（依存解決・優先度・パス競合・同時実行・再試行・検証・プロファイル、tick / プラグインテスト） | `packages/core/src/plugin/scheduler.ts`, `packages/core/src/scheduler.ts`, `packages/schema/src/task-scheduler.ts`, `packages/schema/src/config/orchestration.ts` |
 | プリセット切替 | 実装済み | `packages/core/src/plugin/roles.ts` |
 | 階層の解決と既定 | 実装済み | `packages/core/src/plugin/roles.ts`, `packages/core/src/model.ts` |
 | ヘルスチェック | 実装済み | `packages/core/src/plugin/health.ts`, `packages/tui/src/component/dialog-roster.tsx` |

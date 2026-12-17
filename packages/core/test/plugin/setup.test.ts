@@ -150,6 +150,36 @@ describe("SetupPlugin.plan", () => {
     expect(plan.council).toEqual({ models: ["openai/big", "openai/small"] })
   })
 
+  test("includes scheduler defaults and task profiles using provider-relative tiers", () => {
+    const plan = SetupPlugin.plan(models, "openai")
+    expect(plan.orchestration.scheduler).toEqual({
+      max_concurrent: 3,
+      max_per_provider: 2,
+      task_timeout_minutes: 10,
+      max_attempts: 3,
+      verification: "task",
+      max_parallel_verifications: 1,
+      allow_parallel_without_paths: true,
+    })
+    expect(plan.orchestration.scheduler).not.toHaveProperty("max_cost_per_task")
+    expect(plan.orchestration.tasks).toEqual({
+      research: { agent: "explore", tier: "small" },
+      implement: { agent: "general", tier: "medium", verify: "task" },
+      review: { agent: "reviewer", tier: "strong", verify: "typecheck" },
+      docs: { agent: "general", tier: "small", verify: "off" },
+    })
+  })
+
+  test("uses concrete task profile models when pinned", () => {
+    const plan = SetupPlugin.plan(models, "openai", true)
+    expect(plan.orchestration.tasks).toEqual({
+      research: { agent: "explore", model: "openai/small" },
+      implement: { agent: "general", model: "openai/mid", verify: "task" },
+      review: { agent: "reviewer", model: "openai/big", verify: "typecheck" },
+      docs: { agent: "general", model: "openai/small", verify: "off" },
+    })
+  })
+
   test("limits the fallback chain to three models and omits the small model", () => {
     const plan = SetupPlugin.plan(
       [
@@ -168,9 +198,17 @@ describe("SetupPlugin.plan", () => {
   test("handles an installation with no models", () => {
     const plan = SetupPlugin.plan([], undefined)
     expect(plan.small).toBeUndefined()
+    expect(plan.medium).toBeUndefined()
     expect(plan.agents).toEqual({})
     expect(plan.fallback).toEqual([])
     expect(plan.council).toBeUndefined()
+    expect(plan.orchestration.scheduler.max_concurrent).toBe(3)
+    expect(plan.orchestration.tasks).toEqual({
+      research: { agent: "explore" },
+      implement: { agent: "general", verify: "task" },
+      review: { agent: "reviewer", verify: "typecheck" },
+      docs: { agent: "general", verify: "off" },
+    })
   })
 
   test("handles an installation with only unusable models", () => {
@@ -190,12 +228,23 @@ describe("SetupPlugin.starterConfig", () => {
     expect(patch.presets?.strong?.reviewer).toEqual({ tier: "strong" })
     expect(patch.council?.models?.map(refOf)).toEqual(["openai/big", "openai/small"])
     expect(patch.fallback?.map(refOf)).toEqual(["openai/big", "openai/mid"])
+    expect(patch.orchestration?.scheduler?.max_concurrent).toBe(3)
+    expect(patch.orchestration?.tasks?.research?.agent).toBe("explore")
   })
 
   test("decodes pinned ids into model choices", () => {
     const patch = SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai", true))
     expect(patch.agents?.explore?.model && refOf(patch.agents.explore.model)).toBe("openai/small")
     expect(patch.presets?.cheap?.explore?.model && refOf(patch.presets.cheap.explore.model)).toBe("openai/small")
+    expect(patch.orchestration?.tasks?.implement?.model).toBe("openai/mid")
+    expect(patch.orchestration?.tasks?.review?.model).toBe("openai/big")
+  })
+
+  test("omits orchestration model fields when no models are available", () => {
+    const patch = SetupPlugin.starterConfig(SetupPlugin.plan([], undefined, true))
+    expect(patch.orchestration?.tasks?.research?.tier).toBeUndefined()
+    expect(patch.orchestration?.tasks?.research?.model).toBeUndefined()
+    expect(patch.orchestration?.tasks?.implement?.verify).toBe("task")
   })
 
   test("generated configuration resolves through Config decoding", () => {
@@ -205,12 +254,27 @@ describe("SetupPlugin.starterConfig", () => {
       presets: patch.presets,
       fallback: patch.fallback,
       council: patch.council,
+      orchestration: patch.orchestration,
       experimental: patch.experimental,
     }))
     expect(Option.isSome(document)).toBe(true)
     const entries = [Option.getOrThrow(document)]
     const fallback = Config.latest(entries, "fallback")
     expect(fallback?.map((entry) => `${entry.providerID}/${entry.model}`)).toEqual(["openai/big", "openai/mid"])
+    const orchestration = Config.latest(entries, "orchestration")
+    expect(orchestration?.scheduler?.max_attempts).toBe(3)
+    expect(orchestration?.tasks?.implement?.tier).toBe("medium")
+    expect(orchestration?.tasks?.implement?.verify).toBe("task")
+    expect(orchestration?.tasks?.review?.verify).toBe("typecheck")
+  })
+
+  test("pinned configuration resolves concrete orchestration model refs", () => {
+    const patch = SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai", true))
+    const document = Config.parseInline(JSON.stringify({ orchestration: patch.orchestration }))
+    expect(Option.isSome(document)).toBe(true)
+    const orchestration = Config.latest([Option.getOrThrow(document)], "orchestration")
+    expect(orchestration?.tasks?.implement?.model).toBe("openai/mid")
+    expect(orchestration?.tasks?.review?.model).toBe("openai/big")
   })
 })
 
@@ -220,6 +284,9 @@ describe("SetupPlugin.render", () => {
     expect(text).toContain("Preview only")
     expect(text).toContain("@small")
     expect(text).toContain("@strong")
+    expect(text).toContain('"orchestration"')
+    expect(text).toContain('"implement"')
+    expect(text).toContain('"max_concurrent": 3')
   })
 
   test("explains a pinned configuration", () => {

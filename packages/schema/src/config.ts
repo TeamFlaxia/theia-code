@@ -15,6 +15,7 @@ import { ConfigFormatter } from "./config/formatter.js"
 import { ConfigLSP } from "./config/lsp.js"
 import { ConfigMCP } from "./config/mcp.js"
 import { ConfigModel } from "./config/model.js"
+import { ConfigOrchestration } from "./config/orchestration.js"
 import { ConfigPlugin } from "./config/plugin.js"
 import { ConfigPolicy } from "./config/policy.js"
 import { ConfigPresets } from "./config/presets.js"
@@ -80,6 +81,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   }),
   council: ConfigCouncil.Info.pipe(optional).annotate({
     description: "Models for /council and the council tool, and an optional synthesizer",
+  }),
+  orchestration: ConfigOrchestration.Info.pipe(optional).annotate({
+    description: "Task scheduler limits and per-task execution profiles for orchestrated goals",
   }),
   snapshots: Schema.Boolean.pipe(optional).annotate({
     description: "Enable snapshots used for undo and revert behavior",
@@ -169,6 +173,9 @@ export const Patch = Schema.Struct({
   }),
   fallback: Schema.optional(Schema.NullOr(Schema.Array(PatchSelection))).annotate({
     description: "Replace the model fallback chain. Null removes it.",
+  }),
+  orchestration: Schema.optional(Schema.NullOr(ConfigOrchestration.Info)).annotate({
+    description: "Replace the orchestration block. Null removes it.",
   }),
 }).annotate({ identifier: "Config.Patch" })
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}

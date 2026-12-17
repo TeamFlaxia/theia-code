@@ -2,6 +2,7 @@ export * as SetupPlugin from "./setup.js"
 
 import { define } from "@opencode/plugin/effect/plugin"
 import { SessionMessage } from "@opencode/schema/session-message"
+import { ConfigOrchestration } from "@opencode/schema/config/orchestration"
 import { Patch } from "@opencode/schema/config"
 import { Effect, Schema } from "effect"
 import { Config } from "../config.js"
@@ -29,22 +30,36 @@ export interface Available {
   }
 }
 
+type Tier = "small" | "medium" | "strong"
+
 /** A config choice: a provider-relative tier, or a concrete selection when the user asks for pinned ids. */
-export type Choice = { readonly tier: "small" | "strong" } | { readonly model: { providerID: string; model: string } }
+export type Choice = { readonly tier: Tier } | { readonly model: { providerID: string; model: string } }
+
+export interface OrchestrationProfile {
+  readonly agent: string
+  readonly tier?: Tier
+  readonly model?: string
+  readonly verify?: "off" | "typecheck" | "task" | "integration"
+}
 
 export interface Plan {
   readonly small: Available | undefined
+  readonly medium: Available | undefined
   readonly strong: Available | undefined
   readonly agents: Record<string, Choice>
   readonly presets: Record<string, Record<string, Choice>>
   readonly fallback: string[]
   readonly council: { models: string[] } | undefined
+  readonly orchestration: {
+    readonly scheduler: typeof ConfigOrchestration.SchedulerDefaults
+    readonly tasks: Record<string, OrchestrationProfile>
+  }
   readonly pinned: boolean
 }
 
 const ref = (model: Available) => `${model.providerID}/${model.id}`
-const choice = (tier: "small" | "strong", model: Available | undefined, pinned: boolean): Choice =>
-  pinned ? { model: { providerID: model!.providerID, model: model!.id } } : { tier }
+const choice = (tier: Tier, model: Available, pinned: boolean): Choice =>
+  pinned ? { model: { providerID: model.providerID, model: model.id } } : { tier }
 
 const supportsText = (model: Available) => {
   const input = model.capabilities?.input ?? []
@@ -69,17 +84,20 @@ const usable = (models: readonly Available[]) => {
   return active.length > 0 ? active : candidates
 }
 
-const byCost = (models: readonly Available[], tier: "small" | "strong") => {
+const byCost = (models: readonly Available[], tier: Tier) => {
   const known = models
     .filter((model): model is Available & { readonly cost: number } => model.cost !== undefined)
     .sort((left, right) => left.cost - right.cost)
   const unknown = models.filter((model) => model.cost === undefined)
-  return tier === "small" ? (known[0] ?? unknown[0]) : (known.at(-1) ?? unknown.at(-1))
+  if (tier === "small") return known[0] ?? unknown[0]
+  if (tier === "strong") return known.at(-1) ?? unknown.at(-1)
+  if (known.length > 0) return known[Math.floor((known.length - 1) / 2)]
+  return unknown[Math.floor((unknown.length - 1) / 2)]
 }
 
 // Mirrors Model.pickTier: a preferred family wins, otherwise input cost breaks the tie. Missing costs never make a
 // model look free; they are only considered after models with known costs.
-function pickTier(models: readonly Available[], tier: "small" | "strong"): Available | undefined {
+function pickTier(models: readonly Available[], tier: Tier): Available | undefined {
   const preferred = Model.TIER_FAMILIES[tier].flatMap((family) => models.find((model) => model.family === family) ?? [])[0]
   if (preferred) return preferred
   return byCost(models, tier)
@@ -95,6 +113,7 @@ export function plan(models: readonly Available[], providerID: string | undefine
     providerID === undefined ? candidates : candidates.filter((model) => model.providerID === providerID)
   const pool = sameProvider.length > 0 ? sameProvider : candidates
   const small = pickTier(pool, "small")
+  const medium = pickTier(pool, "medium")
   // Keep small and strong distinct whenever there are at least two usable candidates.
   const strongPool = pool.length > 1 && small !== undefined ? pool.filter((model) => model !== small) : pool
   const strong = pickTier(strongPool, "strong")
@@ -116,13 +135,33 @@ export function plan(models: readonly Available[], providerID: string | undefine
     .map(ref)
     .filter((entry, index, entries) => entries.indexOf(entry) === index)
     .slice(0, 3)
+  const profile = (
+    agent: string,
+    tier: Tier,
+    model: Available | undefined,
+    verify?: OrchestrationProfile["verify"],
+  ): OrchestrationProfile => ({
+    agent,
+    ...(model === undefined ? {} : pinned ? { model: ref(model) } : { tier }),
+    ...(verify === undefined ? {} : { verify }),
+  })
   return {
     small,
+    medium,
     strong,
     agents,
     presets,
     fallback: chain,
     council: small && strong && ref(small) !== ref(strong) ? { models: [ref(strong), ref(small)] } : undefined,
+    orchestration: {
+      scheduler: { ...ConfigOrchestration.SchedulerDefaults },
+      tasks: {
+        research: profile("explore", "small", small),
+        implement: profile("general", "medium", medium, "task"),
+        review: profile("reviewer", "strong", strong, "typecheck"),
+        docs: profile("general", "small", small, "off"),
+      },
+    },
     pinned,
   }
 }
@@ -133,6 +172,10 @@ export function starterConfig(plan: Plan) {
     presets: plan.presets,
     ...(plan.fallback.length > 0 ? { fallback: plan.fallback } : {}),
     ...(plan.council === undefined ? {} : { council: plan.council }),
+    orchestration: {
+      scheduler: plan.orchestration.scheduler,
+      tasks: plan.orchestration.tasks,
+    },
     experimental: {
       agent_roster: true,
       presets: true,

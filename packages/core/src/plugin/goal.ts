@@ -8,8 +8,10 @@ import { Session } from "@opencode/schema/session"
 import { TaskGraph } from "@opencode/schema/task-graph"
 import { isExactRootFallback } from "@opencode/util/session-title-fallback"
 import { Cause, Clock, DateTime, Duration, Effect, FiberMap, Option, Schema, Stream } from "effect"
+import { Config } from "../config.js"
 import { Flag } from "../flag.js"
 import { KV } from "../kv.js"
+import { record } from "../metrics/scheduler.js"
 import { Scheduler } from "../scheduler.js"
 import CONTINUATION from "./goal/continuation.txt"
 import DIVIDE from "./goal/divide.txt"
@@ -51,6 +53,7 @@ export const Plugin = define({
   id: GOAL_PLUGIN_ID,
   effect: Effect.fn(function* (ctx) {
     const flags = yield* Flag.Service
+    const config = Option.getOrUndefined(yield* Effect.serviceOption(Config.Service))
     const kv = Option.getOrUndefined(yield* Effect.serviceOption(KV.Service))
     const schedulerStorage = kv === undefined ? undefined : PluginHost.storage(kv, SCHEDULER_PLUGIN_ID)
     const read = Effect.fn("GoalPlugin.read")(function* (sessionID: string) {
@@ -67,6 +70,15 @@ export const Plugin = define({
       schedulerStorage === undefined
         ? Effect.void
         : schedulerStorage.remove(Scheduler.key(sessionID)).pipe(Effect.ignore)
+    const readSettings = Effect.fnUntraced(function* () {
+      if (config === undefined) return SchedulerPlugin.resolveSettings(undefined)
+      const orchestration = yield* config.entries().pipe(
+        Effect.map((entries) => Config.latest(entries, "orchestration")),
+        Effect.orElseSucceed(() => undefined),
+      )
+      return SchedulerPlugin.resolveSettings(orchestration)
+    })
+
     const loadTasks = Effect.fn("GoalPlugin.loadTasks")(function* (sessionID: Session.ID) {
       const taskGraph = yield* flags.enabled("task-graph")
       if (!taskGraph) return { taskGraph: false, tasks: [] as ReadonlyArray<TaskGraph.Task>, scheduler: undefined }
@@ -185,9 +197,15 @@ export const Plugin = define({
         // step can leave more history than the model takes.
         Effect.catchIf(isContextOverflowFailure, () => Effect.succeed("overflow" as const)),
       )
+      const startedAt = yield* Clock.currentTimeMillis
       const first = yield* attempt
-      if (first !== undefined) return first
-      return yield* attempt
+      const result = first !== undefined ? first : yield* attempt
+      record({
+        type: "judge",
+        kind: "called",
+        ms: Math.max(0, Math.round((yield* Clock.currentTimeMillis) - startedAt)),
+      })
+      return result
     })
 
     // Stop-hook style loop: the runner fires this only once the Session would go idle with nothing pending, and input
@@ -221,13 +239,61 @@ export const Plugin = define({
       const loaded = yield* loadTasks(sessionID)
       const taskGraph = loaded.taskGraph
       const tasks = loaded.tasks
-      if (
-        loaded.scheduler !== undefined &&
-        (loaded.scheduler.tasks.some((task) => task.status === "active") ||
-          Scheduler.ready(loaded.scheduler, SchedulerPlugin.DEFAULT_MAX_CONCURRENT).length > 0)
-      )
-        return
       const verify = yield* flags.enabled("verify_command")
+      if (loaded.scheduler !== undefined && goal.orchestration && taskGraph) {
+        const settings = yield* readSettings()
+        const scheduler = loaded.scheduler
+        if (scheduler.tasks.some((task) => task.status === "active")) {
+          record({ type: "judge", kind: "skipped", reason: "scheduler-active" })
+          return
+        }
+        if (scheduler.tasks.some((task) => task.verification?.status === "pending")) {
+          record({ type: "judge", kind: "skipped", reason: "scheduler-verification" })
+          return
+        }
+        if (
+          Scheduler.ready(scheduler, settings.maxConcurrent, {
+            allowParallelWithoutPaths: settings.allowParallelWithoutPaths,
+          }).length > 0
+        ) {
+          record({ type: "judge", kind: "skipped", reason: "scheduler-ready" })
+          return
+        }
+        const allTerminal =
+          scheduler.tasks.length > 0 &&
+          scheduler.tasks.every(
+            (task) => task.status === "done" || task.status === "blocked" || task.status === "cancelled",
+          )
+        if (allTerminal) {
+          const unverified = scheduler.tasks.some(
+            (task) =>
+              task.status === "done" &&
+              task.verification?.status !== "passed" &&
+              task.verification?.status !== "skipped",
+          )
+          if (!unverified) {
+            const needsIntegration = scheduler.tasks.some(
+              (task) => task.status === "done" && SchedulerPlugin.verificationMode(task, settings) === "integration",
+            )
+            const integrationStatus = scheduler.integration?.status
+            if (needsIntegration && verify && integrationStatus !== "passed" && integrationStatus !== "skipped") {
+              record({ type: "judge", kind: "skipped", reason: "scheduler-integration" })
+              return
+            }
+            const done = scheduler.tasks.filter((task) => task.status === "done").length
+            const blocked = scheduler.tasks.filter((task) => task.status === "blocked").length
+            const cancelled = scheduler.tasks.filter((task) => task.status === "cancelled").length
+            const reason =
+              blocked > 0 || cancelled > 0
+                ? `The task graph is closed: ${done} done, ${blocked} blocked, ${cancelled} cancelled.`
+                : done === 1
+                  ? "The task is done and verified."
+                  : `All ${done} tasks are done and verified.`
+            record({ type: "judge", kind: "skipped", reason: "scheduler-complete" })
+            return yield* settle(sessionID, goal, "complete", reason)
+          }
+        }
+      }
       const verdict = yield* judge(sessionID, goal, shells, taskGraph, tasks, verify)
       if (verdict !== "overflow") compacted.delete(sessionID)
       // `/goal pause`, `clear` or a new goal may have landed while the reviewer ran.

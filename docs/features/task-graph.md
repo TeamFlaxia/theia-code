@@ -112,6 +112,32 @@ The agent declares the graph with the `taskwrite` tool:
 Every call replaces the previous graph. IDs must be unique, dependencies must exist in
 the same graph, and cycles are rejected. A graph is limited to 50 tasks.
 
+### Optional execution fields
+
+Besides `id`, `title`, `status`, `dependsOn`, `bookmark`, `change`, and `reason`, a task
+may declare how the scheduler should run and verify it:
+
+| Field | Meaning |
+| --- | --- |
+| `agent` | Subagent name to run the task. Defaults to the profile's agent, then `general`. |
+| `profile` | Named task profile from `orchestration.tasks` in config. |
+| `tier` | Provider-relative model size hint: `small`, `medium`, or `strong`. |
+| `model` | Explicit `provider/model` or `provider/model#variant` reference. |
+| `paths` | Relative write-scope hints, up to 64, used to avoid parallel path conflicts. |
+| `acceptance` | What must be true for the task to count as complete (up to 500 characters). |
+| `verify` | Verification mode for this task: `off`, `typecheck`, `task`, or `integration`. |
+| `priority` | Scheduling priority: `low`, `normal` (default), or `high`. |
+
+`paths` entries must be relative (no leading `/`, drive letter, or `..`). Paths conflict
+when they are equal or one is a directory prefix of the other; conflicting ready tasks
+are not started concurrently. When a task declares no paths, `allow_parallel_without_paths`
+(default `true`) controls whether it can run beside other tasks.
+
+When several tasks are ready, higher `priority` starts first; tasks with the same
+priority keep their graph order. A completed task's bounded `result` summary (up to
+2,000 characters) and verification status are handed to dependent task prompts, marked
+as scheduler data rather than instructions.
+
 The viewer reads the latest completed `taskwrite` call from the session transcript.
 That keeps one durable source of truth and lets the view update with ordinary message
 events. Sessions that predate the tool fall back to the latest `todowrite` list, without
@@ -167,33 +193,66 @@ prompt or `/divide` when `orchestration_keyword` is on. Ordinary prompts, explic
 
 When active, the scheduler reads the latest graph from the transcript and the durable
 state stored per session in KV (`scheduler:<sessionID>`), merges them while preserving
-Core-owned statuses, attempt counts, verification records, and active execution
-metadata, and persists each transition. Malformed stored state is discarded and rebuilt
-from the latest graph.
+Core-owned statuses, attempt counts, verification records, results, last failures, and
+active execution metadata, and persists each transition. Malformed stored state is
+discarded and rebuilt from the latest graph.
 
-- **Dependencies and concurrency** — only `pending` tasks whose dependencies are all
-  `done` spawn, up to 3 concurrent children by default. Missing dependencies, cycles,
-  and tasks depending on invalid tasks are never started.
-- **Attempts, timeout, retries** — each start increments `attempts` and records the child
-  session, `startedAt`, and a 10 minute deadline by default. A timeout interrupts the
-  child session. Failure, interruption, timeout, or failed verification retries while
-  `attempts < 3` by default, then marks the task `blocked` with a reason.
-- **Children** — spawned through the standard subagent path with the `general` agent in
-  the parent session's location, recording a SubagentJob and preventing duplicate spawns
-  for an already-active task. `agent_workspaces` worktrees are not used in this phase.
+Core is the completion authority. A model-declared `done` is not trusted unless the
+task has scheduler-owned verification that passed or was skipped; an unverified
+declaration is demoted, or kept active while its child is still running. Core-owned
+`active` / `done` / `blocked` transitions survive later `taskwrite` updates.
+
+- **Dependencies, priority, and concurrency** — only `pending` tasks whose dependencies
+  are all `done` are ready. Higher `priority` tasks start before lower ones, preserving
+  graph order within the same priority. Up to `max_concurrent` children (default 3) and
+  `max_per_provider` children per provider (default 2) run at once. Ready tasks with
+  conflicting `paths` do not run in parallel; tasks without paths follow
+  `allow_parallel_without_paths`. Missing dependencies, cycles, and tasks depending on
+  invalid tasks are never started.
+- **Attempts, timeout, retries, cost caps** — each start increments `attempts`, records
+  the resolved agent/model/provider, the child session, `startedAt`, and a deadline
+  (`task_timeout_minutes`, default 10). A timeout interrupts the child. Failed,
+  interrupted, timed-out, verification-failed, over-cost, or over-token attempts retry
+  while `attempts < max_attempts` (default 3), then mark the task `blocked` with a
+  reason. Optional `max_cost_per_task` and `max_tokens_per_task` cap one task.
+- **Resolution** — task `agent` / `profile` / `tier` / `model` / `verify` fields apply
+  first, then the named `orchestration.tasks` profile, then the scheduler default or
+  the usual agent/parent resolution. Provider-relative tiers resolve against the
+  provider of the agent or parent model. Explicit models must parse and be available;
+  transient retries advance through the configured `fallback` chain even though the
+  scheduler's fallback use is not gated by `model_fallback`.
+- **Children** — spawned through the standard subagent path in the parent session's
+  location, recording a SubagentJob and preventing duplicate spawns for an
+  already-active task. `agent_workspaces` worktrees are not used in this phase.
 - **Observation and wake-up** — child execution success/failure/interrupted events,
   `session.step.ended`, deadline timers, and SubagentJob recovery drive ticks. The parent
   is woken with a synthetic resume message when a task settles, and the scheduler
   re-scans stored state on startup for active orchestrated goals.
-- **Verification** — when `verify_command` is on, Core runs affected tests and the
-  nearest package `typecheck` after a child succeeds and records `passed`, `failed`, or
-  `skipped` with bounded detail on the task. A failed verification retries or blocks
-  under the same attempt limit. With `verify_command` off, verification is recorded as
-  `skipped` and success marks the task `done`.
-- **Goal integration** — the judge/continuation reads scheduler task statuses and waits
-  while tasks are active or dependency-ready pending work remains. Goal judge/completion
-  consumes the scheduler statuses; blocked and cancelled tasks do not prevent the goal
-  from completing. Creating a new goal or `/goal clear` clears stale scheduler state.
+- **Verification** — verification mode resolves as task `verify` > profile `verify` >
+  scheduler `verification` (default `"task"`): `off`, `typecheck`, `task` (affected tests
+  and nearest package `typecheck`), or `integration` (deferred to goal-level integration
+  verification). With `verify_command` off, verification is recorded as `skipped` and
+  success marks the task done. Core runs verification after a child succeeds and records
+  `passed`, `failed`, or `skipped` with bounded detail on the task; a failed verification
+  retries or blocks under the attempt limit. Goal-level integration verification runs
+  once after all tasks settle, is recorded in scheduler state with attempt count, and a
+  failure wakes the goal with the detail rather than retrying an individual task; a
+  failed integration check can rerun on a later tick until passed or skipped, and
+  re-running a task clears the integration record.
+- **Runtime state** — each task tracks `attempts`, `childSessionID`, `startedAt`,
+  `deadlineAt`, `execution` (`agent`, `model`, `provider`), `verification`, `result` /
+  `resultAt` handoff, and `lastFailure`. Goal state records `integration` when any task
+  defers to integration.
+- **Failure taxonomy** — failures are classified as `transient` (rate limits and
+  retryable provider errors), `verification`, `timeout`, `execution`, `spawn`, or
+  `unknown`.
+- **Goal integration** — the judge/continuation reads scheduler task statuses. When the
+  scheduler state can decide, the Goal settles without an LLM judge: it waits while
+  tasks are active, verification is pending, work is ready, or integration is pending,
+  and completes deterministically once the tasks are settled and verified. Ambiguous or
+  empty graphs fall back to the normal reviewer judge. Blocked and cancelled tasks do
+  not prevent goal completion. Creating a new goal or `/goal clear` clears stale
+  scheduler state.
 
 Status:
 
@@ -204,10 +263,10 @@ Status:
 | C2 — run a subagent in a task workspace and report completion to the parent | Planned | Not implemented |
 | C3 — schedule independent tasks in parallel workspaces | Planned | Not implemented |
 
-Remaining limits: no task worktrees yet; startup recovery scans KV state in one pass
-without pagination; limits are constants plus injectable tick dependencies rather than
-config options; integration is verified through tick/plugin tests, not a live subagent
-end-to-end run.
+Remaining limits: no task worktrees or jj workspaces yet; startup recovery scans KV
+state in one pass without pagination; integration verification is goal-level and cannot
+be retried separately; scheduler fallback is not gated by `model_fallback`; and
+integration is verified through tick/plugin tests, not a live subagent end-to-end run.
 
 ## Goal integration
 

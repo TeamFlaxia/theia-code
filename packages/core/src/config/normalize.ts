@@ -11,6 +11,7 @@ import { ConfigFormatter } from "@opencode/schema/config/formatter"
 import { ConfigLSP } from "@opencode/schema/config/lsp"
 import { ConfigMedia } from "@opencode/schema/config/media"
 import { ConfigModel } from "@opencode/schema/config/model"
+import { ConfigOrchestration } from "@opencode/schema/config/orchestration"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { ConfigPlugin } from "@opencode/schema/config/plugin"
 import { ConfigPolicy } from "@opencode/schema/config/policy"
@@ -198,6 +199,7 @@ export function normalize(input: unknown): Result {
   normalizeSkills(input, encoded, diagnostics)
   normalizeMcp(input, encoded, diagnostics)
   normalizeCompaction(input, encoded, diagnostics)
+  normalizeOrchestration(input, encoded, diagnostics)
   normalizePolicies(input, encoded, diagnostics)
   normalizeExperimental(input, encoded, diagnostics)
   normalizeWatcher(input, encoded, diagnostics)
@@ -431,6 +433,117 @@ function normalizeCompaction(
   const buffer = prefer(legacyBuffer, nativeBuffer, ["compaction", "buffer"], diagnostics)
   if (buffer !== undefined) result.buffer = buffer
   if (Object.keys(result).length || !Object.keys(input.compaction).length) encoded.compaction = result
+}
+
+function normalizeOrchestration(
+  input: Record<string, unknown>,
+  encoded: Record<string, unknown>,
+  diagnostics: Diagnostic[],
+) {
+  if (!own(input, "orchestration")) return
+  if (!isRecord(input.orchestration)) {
+    invalid(["orchestration"], diagnostics)
+    return
+  }
+  const source = input.orchestration
+  diagnoseUnknownSettings(source, ["orchestration"], Object.keys(ConfigOrchestration.Info.fields), diagnostics)
+  const result: Record<string, unknown> = {}
+
+  if (own(source, "scheduler")) {
+    const raw = source.scheduler
+    if (!isRecord(raw)) invalid(["orchestration", "scheduler"], diagnostics)
+    if (isRecord(raw)) {
+      diagnoseUnknownSettings(
+        raw,
+        ["orchestration", "scheduler"],
+        Object.keys(ConfigOrchestration.Scheduler.fields),
+        diagnostics,
+      )
+      const scheduler: Record<string, unknown> = {}
+      for (const [key, schema] of Object.entries(ConfigOrchestration.Scheduler.fields)) {
+        if (!own(raw, key)) continue
+        const value = decodeEncoded(schema, raw[key], ["orchestration", "scheduler", key], diagnostics)
+        if (value !== undefined) setOwn(scheduler, key, value)
+      }
+      if (Object.keys(scheduler).length || !Object.keys(raw).length) result.scheduler = scheduler
+    }
+  }
+
+  if (own(source, "tasks")) {
+    const raw = source.tasks
+    if (!isRecord(raw)) invalid(["orchestration", "tasks"], diagnostics)
+    if (isRecord(raw)) {
+      const tasks: Record<string, unknown> = {}
+      for (const [name, value] of Object.entries(raw)) {
+        const path = ["orchestration", "tasks", name]
+        if (!isRecord(value)) {
+          invalid(path, diagnostics)
+          continue
+        }
+        diagnoseUnknownSettings(value, path, Object.keys(ConfigOrchestration.TaskProfile.fields), diagnostics)
+        const profile: Record<string, unknown> = {}
+        for (const [key, schema] of Object.entries(ConfigOrchestration.TaskProfile.fields)) {
+          if (!own(value, key)) continue
+          const decoded = decodeEncoded(schema, value[key], [...path, key], diagnostics)
+          if (decoded !== undefined) setOwn(profile, key, decoded)
+        }
+        if (Object.keys(profile).length || !Object.keys(value).length) setOwn(tasks, name, profile)
+      }
+      if (Object.keys(tasks).length || !Object.keys(raw).length) result.tasks = tasks
+    }
+  }
+
+  if (Object.keys(result).length || !Object.keys(source).length) encoded.orchestration = result
+}
+
+// Both camelCase and kebab-case spellings are common mistakes for snake_case config keys; point at the canonical key.
+function diagnoseUnknownSettings(
+  value: Record<string, unknown>,
+  path: string[],
+  known: readonly string[],
+  diagnostics: Diagnostic[],
+) {
+  const canonical = (key: string) => key.replace(/[-_]/gu, "").toLowerCase()
+  Object.keys(value).forEach((key) => {
+    if (known.includes(key)) return
+    const suggestion = closestSetting(key, known, canonical)
+    diagnostics.push({
+      kind: "unsupported",
+      path: [...path, key],
+      message: suggestion
+        ? `ignored unsupported orchestration setting "${key}"; use "${suggestion}" instead`
+        : `ignored unsupported orchestration setting "${key}"`,
+    })
+  })
+}
+
+function closestSetting(key: string, known: readonly string[], canonical: (key: string) => string) {
+  const target = canonical(key)
+  const exact = known.find((candidate) => canonical(candidate) === target)
+  if (exact) return exact
+  const matches = known
+    .map((candidate) => ({ candidate, distance: editDistance(canonical(candidate), target) }))
+    .filter((match) => match.distance <= 2)
+    .toSorted((left, right) => left.distance - right.distance)
+  return matches[0]?.candidate
+}
+
+function editDistance(left: string, right: string) {
+  let previous = Array.from({ length: right.length + 1 }, (_, index) => index)
+  for (const [rowIndex, leftChar] of Array.from(left).entries()) {
+    const current = [rowIndex + 1]
+    for (const [columnIndex, rightChar] of Array.from(right).entries()) {
+      current.push(
+        Math.min(
+          (previous[columnIndex + 1] ?? 0) + 1,
+          (current[columnIndex] ?? 0) + 1,
+          (previous[columnIndex] ?? 0) + (leftChar === rightChar ? 0 : 1),
+        ),
+      )
+    }
+    previous = current
+  }
+  return previous[right.length] ?? 0
 }
 
 // V1 provider lists and `experimental.policies` stay supported and merge into

@@ -42,7 +42,16 @@ function taskwrite(tasks: TaskGraph.Task[]): SessionMessageAssistantTool {
     time: { created: 0, completed: 1 },
     state: {
       status: "completed",
-      input: { tasks: tasks.map((task) => ({ ...task, dependsOn: [...task.dependsOn] })) },
+      input: {
+        tasks: tasks.map((task) => {
+          const { dependsOn, paths, ...rest } = task
+          return {
+            ...rest,
+            dependsOn: [...dependsOn],
+            ...(paths === undefined ? {} : { paths: [...paths] }),
+          }
+        }),
+      },
       content: [{ type: "text", text: "ok" }],
     },
   }

@@ -8,7 +8,7 @@ Theia Code で「仕事の種類ごとにエージェントを分ける」「モ
 
 機能は experimental フラグで個別に切り替えます。local / dev ビルドでは既定で有効、リリースビルドでは既定で無効です。
 
-TUI で `/flags` を開き、次の7つを確認してください。
+TUI で `/flags` を開き、次のフラグを確認してください。
 
 | フラグ | 有効にすると |
 |---|---|
@@ -62,9 +62,10 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_
 - `small` と `strong` は family（例: `gpt-mini` / `gpt-pro`）を優先し、該当が無いときだけ入力コストで決める。候補が2件以上あれば別々のモデルになる
 - `fallback` は同プロバイダの使えるモデルから `small` を除いた最大3件（現在のモデルを含まない候補リスト）
 - `council` は強いモデルと安いモデルの2件
+- `orchestration` にスケジューラの既定値と、`research` / `implement` / `review` / `docs` の4つのタスクプロファイルを生成（`implement` は `agent: "general"` + `tier: "medium"` + `verify: "task"`、`review` は `agent: "reviewer"` + `tier: "strong"` + `verify: "typecheck"`、`docs` は `verify: "off"` など）
 - 関連する experimental フラグをまとめて有効化
 
-モデルIDを手で書く必要はありません。プレビューだけなので、まず内容を確認してください。
+プレビューの JSON はそのままコピーして設定ファイルへ貼り付けられる形で表示されます。`--pinned` を指定すると、`orchestration.tasks.<name>` のモデルも含めて具体的な `provider/model` 参照になります。モデルIDを手で書く必要はありません。まず内容を確認してください。
 
 ```
 /setup apply             # グローバル設定に書き込む
@@ -74,7 +75,7 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_
 
 既定は `tier` で書くため、プロバイダやモデルを変えても追随します。`--pinned` を付けると、いま選ばれる具体的なモデルIDを書き込みます。
 
-`agents` は**IDごとにマージ**するので、すでに手で書いたエージェントを消しません。その他のキー（`presets` / `fallback` / `council`）は置き換えます。書き込み後は `/roster` で結果を確認できます。
+`agents` は**IDごとにマージ**するので、すでに手で書いたエージェントを消しません。その他のキー（`presets` / `fallback` / `council` / `orchestration`）は置き換えます。書き込み後は `/roster` で結果を確認できます。
 
 利用できるモデルが無い場合は、`theiacode auth login` でプロバイダに接続するよう案内します。
 
@@ -90,6 +91,7 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_
 - `presets` の各エージェント
 - `council.models` と `council.synthesizer`
 - `fallback` の各モデル
+- `orchestration.tasks.<name>.model` と `.tier`
 
 結果は `ok` / `missing` / `provider disabled` / `selector` のいずれかで、最後に「N 件中 M 件に問題」と出ます。`tier` はセッションのプロバイダ次第で決まるため `selector` として扱い、問題には数えません。
 
@@ -253,6 +255,7 @@ ast: { "pattern": "console.log($ARG)", "rewrite": "logger.info($ARG)", "path": "
 
 ```jsonc
 {
+  "$schema": "https://opencode.ai/config.json",
   "agents": {
     "explore":  { "mode": "subagent", "tier": "small",  "steps": 12 },
     "general":  { "mode": "subagent", "tier": "medium" },
@@ -260,6 +263,14 @@ ast: { "pattern": "console.log($ARG)", "rewrite": "logger.info($ARG)", "path": "
   }
 }
 ```
+
+### JSON 設定の書きやすさ
+
+- 先頭に `"$schema": "https://opencode.ai/config.json"` を置くと、エディタが補完と検証を行います。同じスキーマはリポジトリの `packages/schema/schema/config.json` にも生成物としてコミットされています（編集環境によってはローカルファイルを指しても構いません）
+- スキーマはリポジトリルートで `bun run config:schema` で再生成し、`bun run config:schema:check` で差分の有無を確認できます
+- `opencode.jsonc` では `//`・`/* */` コメントと末尾カンマを使えます
+- `orchestration` 配下の未知のキーは無視され、`maxConcurrent` や `max-concurrent` のような camelCase / kebab-case の綴り間違いには、正規の snake_case 名（`max_concurrent`）を提案する診断が出ます
+- スキーマ自体の説明は [packages/schema/schema/README.md](../../packages/schema/schema/README.md) を参照してください
 
 | 書き方 | 意味 |
 |---|---|
@@ -382,6 +393,17 @@ providerID/modelID#variant
 - 同じ作業を「全部 build」と「explore/reviewer に委譲」で比べると、階層化が効いているか判断できます
 - 数値はダッシュボードの集計範囲（既定は直近の期間）に従います
 
+### スケジューラの計測
+
+スケジューラの計測はコマンドラインから確認できます。
+
+```sh
+cd packages/core && bun run metrics
+cd packages/core && bun run script/metrics.ts --scheduler /path/to/scheduler.jsonl
+```
+
+`=== 5. Scheduler ===` の節に、タスクイベント（started / completed / failed / retried / blocked / cancelled）、完了率・失敗率・再試行率、所要時間の中央値と p90、合計トークン・コスト、検証の成否（モード別）、judge の呼び出し・スキップ、子プロセスの spawn 成否と所要時間が出ます。記録は `$OPENCODE_METRICS_DIR/scheduler.jsonl`（既定は `<data>/opencode/metrics/scheduler.jsonl`）に JSONL で追記され、`OPENCODE_TEST_HOME` が設定されているテスト実行では書き込みません。計測の失敗はスケジューラの動作に影響しません。
+
 ## 失敗したら別のモデルへ逃がす
 
 トップレベルの `fallback` に、順番に試すモデルを並べます。
@@ -423,14 +445,16 @@ Goal の継続は `/goal` と同じ `MAX_ROUNDS` / `MAX_STALLS` / 待機上限�
 
 `task_scheduler`（local/dev 既定 on、リリース既定 off）が有効なとき、`task-graph` を持つ **アクティブかつ `orchestration: true` の Goal** に対して Core がタスクを実行します。通常のプロンプト、明示的な `/goal`、フラグ無効時は挙動が変わりません。
 
-- 最新のタスクグラフとセッション単位の永続状態（KV、`scheduler:<sessionID>`）を統合し、`attempts` や実行中メタデータを保ったまま状態を保存します。壊れた状態はグラフから再構築します
-- 依存先がすべて `done` の `pending` タスクだけを起動します。同時実行の既定は3、タイムアウトは10分、最大試行は3回です
-- 子は通常の subagent 経路（`general` エージェント、親セッションと同じ場所）で作成し、重複起動を防ぎます。この段階では `agent_workspaces` / jj worktree は使いません
-- 子の完了はセッションイベントと期限タイマー、SubagentJob の復旧で観察します。タイムアウト時は子を中断し、失敗・中断・タイムアウト・検証失敗は上限まで再試行、その後は理由付きで `blocked` になります
-- `verify_command` が有効なら、子の成功後に Core が影響テストと最寄りの `typecheck` を実行し、`passed` / `failed` / `skipped` と短い詳細をタスクに記録します。無効なら検証は `skipped` として成功扱いです
-- 状態が変わると親 Goal を再開し、reviewer / judge はスケジューラのタスク状態を読みます。アクティブなタスクや実行可能な `pending` タスクが残る間は完了判定を待ちます。新しい Goal の作成や `/goal clear` は古いスケジューラ状態を消します
+- 最新のタスクグラフとセッション単位の永続状態（KV、`scheduler:<sessionID>`）を統合し、`attempts`、検証記録、`result`、`lastFailure`、実行中メタデータを保ったまま状態を保存します。壊れた状態はグラフから再構築します
+- 依存先がすべて `done` の `pending` タスクだけを起動します。`priority` が高いタスクを先に並べ、同時実行は既定3、プロバイダごとに既定2、タイムアウトは10分、最大試行は3回です。`paths` が競合するタスクは並列に起動しません
+- 子は通常の subagent 経路（タスクの `agent`、なければプロファイルの `agent`、既定は `general`、親セッションと同じ場所）で作成し、重複起動を防ぎます。この段階では `agent_workspaces` / jj worktree は使いません
+- 子の完了はセッションイベントと期限タイマー、SubagentJob の復旧で観察します。タイムアウト時は子を中断し、失敗・中断・タイムアウト・検証失敗・コスト/トークン上限超過は上限まで再試行、その後は理由付きで `blocked` になります
+- 検証モードはタスクの `verify` → プロファイルの `verify` → スケジューラの `verification`（既定 `"task"`）の順で決まります。`off` / `typecheck` / `task` / `integration` があり、`task` は影響テストと最寄りの `typecheck` です。`verify_command` が無効なら検証は `skipped` として成功扱いです。`integration` は全タスクが確定した後に Goal 単位で実行され、失敗は詳細付きで Goal を起こします（`passed` / `skipped` になるまで再実行され得ます）。失敗したタスクの再実行時は統合検証の記録を消します
+- 状態が変わると親 Goal を再開し、reviewer / judge はスケジューラのタスク状態を読みます。スケジューラの状態だけで完了・待機を決められる場合は LLM judge を呼ばずに判定し、曖昧な場合や空のグラフだけ reviewer にフォールバックします。アクティブなタスクや実行可能な `pending` タスクが残る間は完了判定を待ちます。新しい Goal の作成や `/goal clear` は古いスケジューラ状態を消します
 
-現時点の制限: タスクごとの worktree はまだ無く子は親と同じ場所で動きます。起動時の復旧は KV の保存状態を1回のスキャンで読むためページング上限があります。上限値は設定項目ではなくコード内の定数（`packages/core/src/plugin/scheduler.ts`、`packages/core/src/scheduler.ts`）で、`tick` の依存はテストから注入できます。結合は tick / プラグインのテストで検証しており、実際の子エージェントを使ったライブ E2E はまだありません。
+スケジューラの上限とプロファイルは `orchestration.scheduler` と `orchestration.tasks` で設定できます（既定値と書式は [orchestration.md](orchestration.md#タスクスケジューラtask_scheduler)）。既定のプロファイルは `/setup` が `research` / `implement` / `review` / `docs` を作ります。
+
+現時点の制限: タスクごとの worktree はまだ無く子は親と同じ場所で動きます。起動時の復旧は KV の保存状態を1回のスキャンで読むためページング上限があります。スケジューラが使う `fallback` は `model_fallback` フラグでは gate されません。結合は tick / プラグインのテストで検証しており、実際の子エージェントを使ったライブ E2E はまだありません。
 
 キーワード無しの通常のプロンプトと、明示的な `/goal`・`/divide` は従来どおり動きます。
 
@@ -455,7 +479,7 @@ Goal の継続は `/goal` と同じ `MAX_ROUNDS` / `MAX_STALLS` / 待機上限�
 
 チェックが失敗してもコマンド自体は失敗しません。typecheck が120秒を超えると打ち切ります。チェックポイントは作成しません。
 
-`verify_command` が有効で `task_scheduler` が動いているときは、同じ影響テストと最寄りの `typecheck` を子タスク成功後に Core も実行し、検証結果をタスクに構造化して記録します（`verify_command` が無効ならスキップ）。この検証は自動ですが、タスクごとの worktree や設定可能な上限はまだありません。
+`verify_command` が有効で `task_scheduler` が動いているときは、設定された検証モード（`off` / `typecheck` / `task` / `integration`）に従って Core が子タスク成功後に検証し、結果をタスクへ構造化して記録します（`verify_command` が無効ならスキップ）。検証モードはタスク・プロファイル・`orchestration.scheduler.verification` で設定でき、同時に走る検証の数は `max_parallel_verifications` で制限されます。タスクごとの worktree はまだありません。
 
 ## モデル系統ごとのプロンプト
 
@@ -497,5 +521,6 @@ Goal の継続は `/goal` と同じ `MAX_ROUNDS` / `MAX_STALLS` / 待機上限�
 
 - [roster.md](roster.md) — ロスター、定義方法、委譲の作法
 - [orchestration.md](orchestration.md) — モデル制御の全体像と設定例
+- [task-graph.md](../features/task-graph.md) — タスクグラフ、スケジューラ、検証
 - [feature-flags.md](../features/feature-flags.md) — フラグの解決順と一覧
 - [model-router.md](../archive/model-router.md) — 廃止したプラグインと移行手順

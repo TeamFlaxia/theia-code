@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test"
+import { Config } from "@opencode/core/config"
 import { Flag } from "@opencode/core/flag"
 import { HealthPlugin } from "@opencode/core/plugin/health"
 import { Provider } from "@opencode/core/provider"
 import type { CommandDefinition } from "@opencode/plugin/effect/command"
-import { Effect, Fiber } from "effect"
+import { Effect, Fiber, Option } from "effect"
 import { TestClock } from "effect/testing"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
@@ -50,6 +51,43 @@ it.effect("does not register /check when health_check is off", () =>
     expect(yield* registered("-health_check")).toEqual([])
   }),
 )
+
+test("collects orchestration task model references and tier selectors", () => {
+  const document = Config.parseInline(
+    JSON.stringify({
+      orchestration: {
+        tasks: {
+          research: { agent: "explore", tier: "small" },
+          implement: { agent: "general", model: "provider/first" },
+          review: { agent: "reviewer", model: "provider/missing", verify: "typecheck" },
+        },
+      },
+    }),
+  )
+  expect(Option.isSome(document)).toBe(true)
+  expect(HealthPlugin.collect([Option.getOrThrow(document)])).toEqual([
+    { where: "orchestration.tasks.research.tier", value: "@small" },
+    { where: "orchestration.tasks.implement.model", value: "provider/first" },
+    { where: "orchestration.tasks.review.model", value: "provider/missing" },
+  ])
+})
+
+test("reports unavailable and disabled-provider orchestration task models", () => {
+  const text = HealthPlugin.report(
+    [
+      { where: "orchestration.tasks.implement.model", value: "provider/first" },
+      { where: "orchestration.tasks.review.model", value: "provider/missing" },
+      { where: "orchestration.tasks.docs.model", value: "off/first" },
+      { where: "orchestration.tasks.research.tier", value: "@small" },
+    ],
+    catalog({ available: ["provider/first"], activation: { off: "disabled" } }),
+  )
+  expect(text).toContain("- orchestration.tasks.implement.model = provider/first: ok")
+  expect(text).toContain("- orchestration.tasks.review.model = provider/missing: missing")
+  expect(text).toContain("- orchestration.tasks.docs.model = off/first: provider disabled")
+  expect(text).toContain("- orchestration.tasks.research.tier = @small: selector")
+  expect(text.split("\n").at(-1)).toBe("4 references, 2 problems")
+})
 
 test("reports a reference that resolves", () => {
   const text = HealthPlugin.report(
@@ -146,6 +184,35 @@ it.effect("calls each distinct usable model once and skips the rest", () =>
       ["provider/first", true],
       ["provider/second", true],
       ["provider/third", false],
+    ])
+  }),
+)
+
+it.effect("live-checks orchestration task models once alongside other references", () =>
+  Effect.gen(function* () {
+    const calls: string[] = []
+    const results = yield* HealthPlugin.liveChecks(
+      {
+        text: (input) => {
+          const model = `${input.model.providerID}/${input.model.id}`
+          calls.push(model)
+          return Effect.succeed("ok")
+        },
+        toolCall: () => Effect.succeed({ called: false, text: "" }),
+      },
+      [
+        { where: "agents.build.model", value: "provider/first" },
+        { where: "orchestration.tasks.implement.model", value: "provider/first" },
+        { where: "orchestration.tasks.review.model", value: "provider/second" },
+        { where: "orchestration.tasks.research.tier", value: "@small" },
+        { where: "orchestration.tasks.docs.model", value: "provider/missing" },
+      ],
+      catalog({ available: ["provider/first", "provider/second"] }),
+    )
+    expect(calls.toSorted()).toEqual(["provider/first", "provider/second"])
+    expect(results.map((result) => [result.model, result.ok])).toEqual([
+      ["provider/first", true],
+      ["provider/second", true],
     ])
   }),
 )

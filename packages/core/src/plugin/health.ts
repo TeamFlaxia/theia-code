@@ -12,7 +12,7 @@ import { Model } from "../model.js"
 import { Provider } from "../provider.js"
 
 const description =
-  "resolve every configured model reference — agents, presets, council and fallback — against the models this installation can use. Pass `live` to also call each usable model once; add `--probe tools` to require a real tool call from each model."
+  "resolve every configured model reference — agents, presets, council, fallback and orchestration task profiles — against the models this installation can use. Pass `live` to also call each usable model once; add `--probe tools` to require a real tool call from each model."
 
 export interface Reference {
   readonly where: string
@@ -38,6 +38,7 @@ export function collect(entries: readonly Entry[]): Reference[] {
   // `agents` merges per id across documents, so a lower document's agent keeps its model unless a higher one names it.
   const agents = new Map(documents.flatMap((document) => Object.entries(document.info.agents ?? {})))
   const council = Config.latest(entries, "council")
+  const orchestration = Config.latest(entries, "orchestration")
   const references: Reference[] = [
     ...[...agents].flatMap(([id, agent]) => {
       if (agent.model !== undefined) return [{ where: `agents.${id}.model`, value: ref(agent.model) }]
@@ -61,6 +62,13 @@ export function collect(entries: readonly Entry[]): Reference[] {
       where: `fallback[${index}]`,
       value: ref(selection),
     })),
+    ...Object.entries(orchestration?.tasks ?? {}).flatMap(([name, profile]) => {
+      if (profile.model !== undefined)
+        return [{ where: `orchestration.tasks.${name}.model`, value: profile.model }]
+      if (profile.tier !== undefined)
+        return [{ where: `orchestration.tasks.${name}.tier`, value: `@${profile.tier}` }]
+      return []
+    }),
   ]
   return references
 }

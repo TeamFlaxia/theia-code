@@ -7,8 +7,17 @@ import { TaskScheduler } from "@opencode/schema/task-scheduler"
 const child = Session.ID.make("ses_child")
 const otherChild = Session.ID.make("ses_child_b")
 
-function graphTask(id: string, status: TaskGraph.Status = "pending", dependsOn: string[] = []): TaskGraph.Task {
-  return { id, title: `Task ${id}`, status, dependsOn }
+type GraphTaskMetadata = Partial<
+  Pick<TaskGraph.Task, "agent" | "profile" | "tier" | "model" | "paths" | "acceptance" | "verify" | "priority">
+>
+
+function graphTask(
+  id: string,
+  status: TaskGraph.Status = "pending",
+  dependsOn: string[] = [],
+  metadata: GraphTaskMetadata = {},
+): TaskGraph.Task {
+  return { id, title: `Task ${id}`, status, dependsOn, ...metadata }
 }
 
 function started(result: Scheduler.StartResult): TaskScheduler.State {
@@ -163,6 +172,142 @@ describe("Scheduler state", () => {
       attempts: 0,
     })
   })
+
+  test("fromGraph refreshes structural metadata and preserves runtime handoff metadata", () => {
+    const previous: TaskScheduler.State = {
+      tasks: [
+        {
+          id: "a",
+          title: "Task a",
+          status: "done",
+          dependsOn: [],
+          attempts: 2,
+          verification: { status: "passed", at: 10 },
+          result: "old result",
+          resultAt: 10,
+          lastFailure: { kind: "execution", reason: "boom" },
+        },
+      ],
+      updatedAt: 10,
+    }
+    const state = Scheduler.fromGraph(
+      [
+        graphTask("a", "done", [], {
+          agent: "general",
+          profile: "implementation",
+          tier: "small",
+          model: "openai/gpt-5#high",
+          paths: ["src", "test"],
+          acceptance: "Tests pass",
+          verify: "task",
+          priority: "high",
+        }),
+      ],
+      previous,
+      20,
+    )
+    expect(findTask(state, "a")).toEqual({
+      id: "a",
+      title: "Task a",
+      status: "done",
+      dependsOn: [],
+      agent: "general",
+      profile: "implementation",
+      tier: "small",
+      model: "openai/gpt-5#high",
+      paths: ["src", "test"],
+      acceptance: "Tests pass",
+      verify: "task",
+      priority: "high",
+      attempts: 2,
+      verification: { status: "passed", at: 10 },
+      result: "old result",
+      resultAt: 10,
+      lastFailure: { kind: "execution", reason: "boom" },
+    })
+  })
+
+  test("adoptGraph with trustModelDone false requires scheduler verification for done tasks", () => {
+    const trusted = Scheduler.fromGraph([graphTask("a", "done")], undefined, 10)
+    expect(findTask(trusted, "a").status).toBe("done")
+    expect(findTask(Scheduler.adoptGraph([graphTask("a", "done")], undefined, 10), "a").status).toBe("done")
+
+    const untrusted = Scheduler.adoptGraph([graphTask("a", "done")], undefined, 10, { trustModelDone: false })
+    expect(findTask(untrusted, "a")).toMatchObject({ status: "pending", attempts: 0 })
+    expect(
+      findTask(Scheduler.fromGraph([graphTask("a", "done")], undefined, 10, { trustModelDone: false }), "a").status,
+    ).toBe("pending")
+
+    const previous: TaskScheduler.State = {
+      tasks: [
+        {
+          id: "verifiedDone",
+          title: "Task verifiedDone",
+          status: "done",
+          dependsOn: [],
+          attempts: 1,
+          verification: { status: "passed", at: 5 },
+          result: "ok",
+          resultAt: 5,
+        },
+        {
+          id: "active",
+          title: "Task active",
+          status: "active",
+          dependsOn: [],
+          attempts: 1,
+          childSessionID: child,
+          startedAt: 8,
+          deadlineAt: 20,
+        },
+        {
+          id: "failed",
+          title: "Task failed",
+          status: "pending",
+          dependsOn: [],
+          attempts: 1,
+          verification: { status: "failed", at: 6, detail: "no" },
+        },
+        {
+          id: "skipped",
+          title: "Task skipped",
+          status: "done",
+          dependsOn: [],
+          attempts: 1,
+          verification: { status: "skipped", at: 7 },
+        },
+      ],
+      updatedAt: 8,
+    }
+    const adopted = Scheduler.adoptGraph(
+      [
+        graphTask("verifiedDone", "pending"),
+        graphTask("active", "done"),
+        graphTask("failed", "done"),
+        graphTask("skipped", "done"),
+      ],
+      previous,
+      25,
+      { trustModelDone: false },
+    )
+    expect(findTask(adopted, "verifiedDone")).toMatchObject({
+      status: "done",
+      verification: { status: "passed", at: 5 },
+      result: "ok",
+      resultAt: 5,
+    })
+    expect(findTask(adopted, "active")).toMatchObject({
+      status: "active",
+      childSessionID: child,
+      startedAt: 8,
+      deadlineAt: 20,
+    })
+    expect(findTask(adopted, "failed")).toMatchObject({
+      status: "pending",
+      verification: { status: "failed", at: 6, detail: "no" },
+    })
+    expect(findTask(adopted, "skipped").status).toBe("done")
+  })
 })
 
 describe("Scheduler readiness", () => {
@@ -254,6 +399,234 @@ describe("Scheduler readiness", () => {
       { kind: "over-concurrency", active: 1, maxConcurrent: 0 },
     ])
   })
+
+  test("ready orders by priority and keeps input order for ties", () => {
+    const state = Scheduler.fromGraph(
+      [
+        graphTask("normal1"),
+        graphTask("low1", "pending", [], { priority: "low" }),
+        graphTask("high1", "pending", [], { priority: "high" }),
+        graphTask("normal2", "pending", [], { priority: "normal" }),
+        graphTask("high2", "pending", [], { priority: "high" }),
+      ],
+      undefined,
+      1,
+    )
+    expect(Scheduler.ready(state, 10).map((task) => task.id)).toEqual([
+      "high1",
+      "high2",
+      "normal1",
+      "normal2",
+      "low1",
+    ])
+    expect(Scheduler.ready(state, 2).map((task) => task.id)).toEqual(["high1", "high2"])
+    expect(Scheduler.ready(state, 3).map((task) => task.id)).toEqual(["high1", "high2", "normal1"])
+  })
+
+  test("ready blocks path conflicts with active tasks and within the same batch", () => {
+    const active = Scheduler.fromGraph(
+      [
+        graphTask("active", "active", [], { paths: ["src/core"] }),
+        graphTask("child", "pending", [], { paths: ["./src/core/task.ts"] }),
+        graphTask("sibling", "pending", [], { paths: ["src/core2/x.ts"] }),
+        graphTask("other", "pending", [], { paths: ["test"] }),
+        graphTask("pathless"),
+      ],
+      undefined,
+      1,
+    )
+    expect(Scheduler.ready(active, 10).map((task) => task.id)).toEqual(["sibling", "other", "pathless"])
+
+    const sameBatch = Scheduler.fromGraph(
+      [
+        graphTask("a", "pending", [], { paths: ["src"] }),
+        graphTask("b", "pending", [], { paths: ["src/a.ts"] }),
+        graphTask("c", "pending", [], { paths: ["test"] }),
+        graphTask("d", "pending", [], { paths: ["src/b.ts"] }),
+      ],
+      undefined,
+      1,
+    )
+    expect(Scheduler.ready(sameBatch, 10).map((task) => task.id)).toEqual(["a", "c"])
+
+    const prioritized = Scheduler.fromGraph(
+      [
+        graphTask("a", "pending", [], { paths: ["src"] }),
+        graphTask("b", "pending", [], { paths: ["src/a.ts"], priority: "high" }),
+        graphTask("c", "pending", [], { paths: ["test"] }),
+      ],
+      undefined,
+      1,
+    )
+    expect(Scheduler.ready(prioritized, 10).map((task) => task.id)).toEqual(["b", "c"])
+  })
+
+  test("allowParallelWithoutPaths controls whether pathless tasks can overlap", () => {
+    const state = Scheduler.fromGraph(
+      [graphTask("less"), graphTask("scoped", "pending", [], { paths: ["src"] }), graphTask("scoped2", "pending", [], { paths: ["test"] })],
+      undefined,
+      1,
+    )
+    expect(Scheduler.ready(state, 10).map((task) => task.id)).toEqual(["less", "scoped", "scoped2"])
+    expect(Scheduler.ready(state, 10, { allowParallelWithoutPaths: false }).map((task) => task.id)).toEqual(["less"])
+
+    const active = Scheduler.fromGraph(
+      [graphTask("active", "active"), graphTask("pending", "pending", [], { paths: ["src"] })],
+      undefined,
+      1,
+    )
+    expect(Scheduler.ready(active, 2).map((task) => task.id)).toEqual(["pending"])
+    expect(Scheduler.ready(active, 2, { allowParallelWithoutPaths: false })).toEqual([])
+  })
+
+  test("violations reports path conflicts among active tasks", () => {
+    const state = Scheduler.fromGraph(
+      [
+        graphTask("a", "active", [], { paths: ["src/"] }),
+        graphTask("b", "active", [], { paths: ["./src/file.ts"] }),
+        graphTask("c", "active", [], { paths: ["test"] }),
+        graphTask("p", "pending", [], { paths: ["src/other.ts"] }),
+      ],
+      undefined,
+      1,
+    )
+    expect(Scheduler.violations(state).filter((issue) => issue.kind === "path-conflict")).toEqual([
+      { kind: "path-conflict", taskIDs: ["a", "b"], paths: ["src", "src/file.ts"] },
+    ])
+
+    const pathless = Scheduler.fromGraph(
+      [graphTask("x", "active"), graphTask("y", "active")],
+      undefined,
+      1,
+    )
+    expect(Scheduler.violations(pathless).filter((issue) => issue.kind === "path-conflict")).toEqual([])
+  })
+})
+
+describe("Scheduler handoff", () => {
+  test("dependencies returns direct existing dependencies in order", () => {
+    const state = Scheduler.fromGraph(
+      [
+        graphTask("a", "done"),
+        graphTask("b", "done"),
+        graphTask("c", "pending", ["a", "ghost", "b", "a"]),
+      ],
+      undefined,
+      1,
+    )
+    expect(Scheduler.dependencies(state, "c").map((task) => task.id)).toEqual(["a", "b"])
+    expect(Scheduler.dependencies(state, "nope")).toEqual([])
+  })
+
+  test("dependenciesBrief clips results to a shared character budget", () => {
+    const state: TaskScheduler.State = {
+      tasks: [
+        {
+          ...graphTask("a", "done"),
+          attempts: 1,
+          result: "abcdefghij",
+          resultAt: 5,
+          verification: { status: "passed", at: 5 },
+        },
+        { ...graphTask("b", "done"), attempts: 1, result: "0123456789" },
+        { ...graphTask("c", "pending", ["a", "b"]), attempts: 0 },
+      ],
+      updatedAt: 5,
+    }
+    const brief = Scheduler.dependenciesBrief(state, "c", 10)
+    expect(brief).toEqual([
+      {
+        id: "a",
+        title: "Task a",
+        status: "done",
+        result: "abcd…",
+        verificationStatus: "passed",
+      },
+      { id: "b", title: "Task b", status: "done", result: "0123…" },
+    ])
+    expect(brief.every((item) => (item.result?.length ?? 0) <= 5)).toBe(true)
+    expect(Scheduler.dependenciesBrief(state, "c", 0)).toEqual([
+      {
+        id: "a",
+        title: "Task a",
+        status: "done",
+        verificationStatus: "passed",
+      },
+      { id: "b", title: "Task b", status: "done" },
+    ])
+
+    const short: TaskScheduler.State = {
+      tasks: [
+        { ...graphTask("a", "done"), attempts: 1, result: "ok" },
+        { ...graphTask("b", "pending", ["a"]), attempts: 0 },
+      ],
+      updatedAt: 5,
+    }
+    expect(Scheduler.dependenciesBrief(short, "b", 10)).toEqual([
+      { id: "a", title: "Task a", status: "done", result: "ok" },
+    ])
+  })
+})
+
+describe("TaskGraph metadata", () => {
+  test("parses optional metadata and rejects invalid paths and bounds", () => {
+    const parsed = TaskGraph.parse([
+      graphTask("a", "pending", [], {
+        agent: "general",
+        profile: "implementation",
+        tier: "strong",
+        model: "anthropic/claude#high",
+        paths: ["./src/", "src\\core"],
+        acceptance: "Tests pass",
+        verify: "integration",
+        priority: "high",
+      }),
+    ])
+    expect(parsed).toHaveLength(1)
+    expect(parsed[0]).toEqual({
+      id: "a",
+      title: "Task a",
+      status: "pending",
+      dependsOn: [],
+      agent: "general",
+      profile: "implementation",
+      tier: "strong",
+      model: "anthropic/claude#high",
+      paths: ["./src/", "src\\core"],
+      acceptance: "Tests pass",
+      verify: "integration",
+      priority: "high",
+    })
+    const invalidPaths = ["/abs", "C:/abs", "../escape", "a/../b", "   ", ""]
+    for (const path of invalidPaths) {
+      expect(TaskGraph.parse([graphTask("a", "pending", [], { paths: [path] })])).toEqual([])
+    }
+    expect(TaskGraph.parse([graphTask("a", "pending", [], { paths: ["ok", ""] })])).toEqual([])
+    expect(TaskGraph.parse([graphTask("a", "pending", [], { agent: "   " })])).toEqual([])
+    expect(
+      TaskGraph.parse([
+        graphTask("a", "pending", [], { acceptance: "x".repeat(TaskGraph.MAX_ACCEPTANCE + 1) }),
+      ]),
+    ).toEqual([])
+  })
+
+  test("issues rejects invalid and duplicate normalized paths but allows shared task paths", () => {
+    expect(
+      TaskGraph.issues([{ ...graphTask("a"), paths: ["src/", "./src"] }]),
+    ).toContain("duplicate path")
+    expect(TaskGraph.issues([{ ...graphTask("a"), paths: ["../escape"] }])).toContain("invalid path")
+    expect(
+      TaskGraph.issues([
+        { ...graphTask("a"), paths: ["src"] },
+        { ...graphTask("b"), paths: ["src/a.ts"] },
+      ]),
+    ).toBeUndefined()
+    expect(TaskGraph.normalizePath("./src//core/")).toBe("src/core")
+    expect(TaskGraph.normalizePath(".")).toBe(".")
+    expect(TaskGraph.pathsConflict("src", "src/a.ts")).toBe(true)
+    expect(TaskGraph.pathsConflict("src", "src2/a.ts")).toBe(false)
+    expect(TaskGraph.pathsConflict(".", "anything")).toBe(true)
+  })
 })
 
 describe("Scheduler execution", () => {
@@ -279,6 +652,27 @@ describe("Scheduler execution", () => {
     expect(findTask(started(Scheduler.start(base, "a", child, 100, 0)), "a")).toMatchObject({
       deadlineAt: 100,
     })
+  })
+
+  test("start persists execution metadata and graph sync preserves it", () => {
+    const execution = { agent: "general", model: "openai/gpt-5", provider: "openai" }
+    const active = started(Scheduler.start(base, "a", child, 100, 500, execution))
+    expect(findTask(active, "a").execution).toEqual(execution)
+    const synced = Scheduler.fromGraph([graphTask("a", "active")], active, 200)
+    expect(findTask(synced, "a").execution).toEqual(execution)
+  })
+
+  test("fromGraph preserves integration verification state and reportIntegration updates it", () => {
+    const previous: TaskScheduler.State = {
+      tasks: [{ ...graphTask("a", "done"), attempts: 1, verification: { status: "passed", at: 5 } }],
+      integration: { status: "failed", at: 6, detail: "broken", attempts: 1 },
+      updatedAt: 6,
+    }
+    const synced = Scheduler.fromGraph([graphTask("a", "done")], previous, 10)
+    expect(synced.integration).toEqual(previous.integration)
+    const recorded = Scheduler.recordIntegration(synced, { status: "passed", at: 12, attempts: 2 }, 12)
+    expect(recorded.integration).toEqual({ status: "passed", at: 12, attempts: 2 })
+    expect(recorded.updatedAt).toBe(12)
   })
 
   test("start rejects missing, non-pending, and unready tasks without changing state", () => {
@@ -505,6 +899,116 @@ describe("Scheduler execution", () => {
     const noDeadline = started(Scheduler.start(initial, "a", child, 100))
     expect(Scheduler.expired(noDeadline, 10_000)).toEqual([])
   })
+
+  test.each<
+    [Scheduler.Outcome, Scheduler.SettleOptions, Scheduler.FailureKind]
+  >([
+    [{ type: "failure" }, { maxAttempts: 2 }, "execution"],
+    [{ type: "failure", reason: "exit 1", failureKind: "spawn" }, { maxAttempts: 2 }, "spawn"],
+    [{ type: "failure", reason: "exit 2" }, { maxAttempts: 2, failureKind: "transient" }, "transient"],
+    [{ type: "timeout" }, { maxAttempts: 2 }, "timeout"],
+    [{ type: "timeout", failureKind: "transient" }, { maxAttempts: 2 }, "transient"],
+    [{ type: "interrupted" }, { maxAttempts: 2 }, "unknown"],
+    [{ type: "success", verification: { status: "failed", detail: "lint" } }, { maxAttempts: 2 }, "verification"],
+  ])("settle records failure kind %# for %j", (outcome, options, expectedKind) => {
+    const active: TaskScheduler.State = {
+      tasks: [
+        {
+          id: "a",
+          title: "Task a",
+          status: "active",
+          dependsOn: [],
+          attempts: 1,
+          childSessionID: child,
+          startedAt: 10,
+          deadlineAt: 20,
+        },
+      ],
+      updatedAt: 20,
+    }
+    const result = settled(Scheduler.settle(active, "a", outcome, 30, options))
+    expect(result.task.lastFailure).toEqual({
+      kind: expectedKind,
+      reason: result.task.reason ?? "",
+    })
+    expect(result.task.lastFailure?.reason.length).toBeGreaterThan(0)
+  })
+
+  test("successful completion clears lastFailure metadata", () => {
+    const active: TaskScheduler.State = {
+      tasks: [
+        {
+          id: "a",
+          title: "Task a",
+          status: "active",
+          dependsOn: [],
+          attempts: 1,
+          childSessionID: child,
+          startedAt: 10,
+          deadlineAt: 20,
+          lastFailure: { kind: "execution", reason: "old" },
+        },
+      ],
+      updatedAt: 20,
+    }
+    const done = settled(
+      Scheduler.settle(active, "a", { type: "success", verification: { status: "passed" } }, 30, {
+        maxAttempts: 2,
+      }),
+    )
+    expect(done.task.lastFailure).toBeUndefined()
+  })
+
+  test("settle records a clipped result on success and start clears stale results", () => {
+    const active = started(Scheduler.start(base, "a", child, 100, 500))
+    const long = `  ${"x".repeat(Scheduler.MAX_RESULT + 10)}  `
+    const done = settled(
+      Scheduler.settle(
+        active,
+        "a",
+        { type: "success", verification: { status: "passed" }, result: long },
+        200,
+        { maxAttempts: 3 },
+      ),
+    )
+    expect(done.task.result?.length).toBe(Scheduler.MAX_RESULT)
+    expect(done.task.result?.endsWith("…")).toBe(true)
+    expect(done.task.resultAt).toBe(200)
+
+    const noResult = settled(
+      Scheduler.settle(active, "a", { type: "success", verification: { status: "passed" } }, 201, {
+        maxAttempts: 3,
+      }),
+    )
+    expect(noResult.task.result).toBeUndefined()
+    expect(noResult.task.resultAt).toBeUndefined()
+
+    const viaOptions = settled(
+      Scheduler.settle(active, "a", { type: "success", verification: { status: "passed" } }, 202, {
+        maxAttempts: 3,
+        result: "  from options  ",
+      }),
+    )
+    expect(viaOptions.task.result).toBe("from options")
+    expect(viaOptions.task.resultAt).toBe(202)
+
+    const recorded = Scheduler.recordResult(active, "a", "  handoff  ", 250)
+    expect(findTask(recorded, "a")).toMatchObject({ result: "handoff", resultAt: 250 })
+    expect(findTask(Scheduler.recordResult(recorded, "missing", "x", 300), "a").result).toBe("handoff")
+    const clipped = Scheduler.recordResult(recorded, "a", "y".repeat(Scheduler.MAX_RESULT + 5), 260)
+    expect(findTask(clipped, "a").result?.length).toBe(Scheduler.MAX_RESULT)
+    const cleared = Scheduler.recordResult(recorded, "a", "   ", 270)
+    expect(findTask(cleared, "a").result).toBeUndefined()
+    expect(findTask(cleared, "a").resultAt).toBeUndefined()
+
+    const pendingWithResult: TaskScheduler.State = {
+      tasks: [{ ...graphTask("a"), attempts: 0, result: "old", resultAt: 5 }],
+      updatedAt: 5,
+    }
+    const restarted = started(Scheduler.start(pendingWithResult, "a", child, 10))
+    expect(findTask(restarted, "a").result).toBeUndefined()
+    expect(findTask(restarted, "a").resultAt).toBeUndefined()
+  })
 })
 
 describe("Scheduler persistence", () => {
@@ -519,11 +1023,21 @@ describe("Scheduler persistence", () => {
           bookmark: "task/a",
           change: "change-a",
           reason: "running",
+          agent: "general",
+          profile: "implementation",
+          tier: "medium",
+          model: "openai/gpt-5#fast",
+          paths: ["src", "test"],
+          acceptance: "Checks pass",
+          verify: "typecheck",
+          priority: "high",
           attempts: 2,
+          execution: { agent: "general", model: "openai/gpt-5#fast", provider: "openai" },
           childSessionID: child,
           startedAt: 100,
           deadlineAt: 600,
           verification: { status: "failed", at: 50, detail: "retry me" },
+          lastFailure: { kind: "transient", reason: "retry" },
         },
         {
           id: "b",
@@ -532,8 +1046,11 @@ describe("Scheduler persistence", () => {
           dependsOn: ["a"],
           attempts: 1,
           verification: { status: "skipped", at: 75 },
+          result: "done result",
+          resultAt: 80,
         },
       ],
+      integration: { status: "passed", at: 90, detail: "integration ok", attempts: 1 },
       updatedAt: 110,
     }
     const encoded = Scheduler.encodeState(state)
@@ -559,8 +1076,74 @@ describe("Scheduler persistence", () => {
         updatedAt: 1,
       },
       { tasks: [{ id: "a", title: "", status: "pending", dependsOn: [], attempts: 0 }], updatedAt: 1 },
+      {
+        tasks: [{ id: "a", title: "Task a", status: "pending", dependsOn: [], attempts: 0, priority: "urgent" }],
+        updatedAt: 1,
+      },
+      {
+        tasks: [{ id: "a", title: "Task a", status: "pending", dependsOn: [], attempts: 0, tier: "huge" }],
+        updatedAt: 1,
+      },
+      {
+        tasks: [{ id: "a", title: "Task a", status: "pending", dependsOn: [], attempts: 0, verify: "lint" }],
+        updatedAt: 1,
+      },
+      {
+        tasks: [{ id: "a", title: "Task a", status: "pending", dependsOn: [], attempts: 0, paths: ["/abs"] }],
+        updatedAt: 1,
+      },
+      {
+        tasks: [{ id: "a", title: "Task a", status: "pending", dependsOn: [], attempts: 0, paths: [""] }],
+        updatedAt: 1,
+      },
+      {
+        tasks: [
+          {
+            id: "a",
+            title: "Task a",
+            status: "pending",
+            dependsOn: [],
+            attempts: 0,
+            lastFailure: { kind: "boom", reason: "x" },
+          },
+        ],
+        updatedAt: 1,
+      },
+      {
+        tasks: [
+          {
+            id: "a",
+            title: "Task a",
+            status: "pending",
+            dependsOn: [],
+            attempts: 0,
+            result: "x".repeat(TaskScheduler.MAX_RESULT + 1),
+          },
+        ],
+        updatedAt: 1,
+      },
+      {
+        tasks: [{ id: "a", title: "Task a", status: "pending", dependsOn: [], attempts: 0, result: "   " }],
+        updatedAt: 1,
+      },
+      {
+        tasks: [{ id: "a", title: "Task a", status: "pending", dependsOn: [], attempts: 0, resultAt: "later" }],
+        updatedAt: 1,
+      },
     ]
     for (const value of malformed) expect(Scheduler.decodeState(value)).toBeUndefined()
+  })
+
+  test("encodeState omits undefined optional metadata", () => {
+    const encoded = JSON.stringify(
+      Scheduler.encodeState(Scheduler.fromGraph([graphTask("a"), graphTask("b", "pending", ["a"])], undefined, 1)),
+    )
+    for (const field of ["agent", "profile", "tier", "model", "paths", "acceptance", "verify", "priority"]) {
+      expect(encoded).not.toContain(`"${field}"`)
+    }
+    for (const field of ["result", "resultAt", "lastFailure"]) {
+      expect(encoded).not.toContain(`"${field}"`)
+    }
   })
 
   test("key uses the scheduler prefix", () => {

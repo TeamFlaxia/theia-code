@@ -13,6 +13,8 @@
     "dev:vite:live": "sh -c 'OPENCODE_TUI_CHANNEL=dev OPENCODE_PASSWORD=\"$(theiacode service get password)\" exec bun run dev:vite \"$@\" --server \"$(theiacode service status)\"' --",
     "dev:site": "bun run --cwd services/site dev",
     "lint": "oxlint",
+    "config:schema": "bun run --cwd packages/schema config:schema",
+    "config:schema:check": "bun run --cwd packages/schema config:schema:check",
     "lint:changed": "bun script/lint-changed.ts",
     "lint:effect-patterns": "ast-grep scan -c script/ast-grep/sgconfig.yml packages/util/src packages/core/src packages/server/src packages/protocol/src packages/cli/src",
     "lint:effect-simplifications": "ast-grep scan -c script/ast-grep/effect-simplifications/sgconfig.yml --off=unused-suppression packages",

@@ -13,7 +13,8 @@
     "access": "public"
   },
   "files": [
-    "dist"
+    "dist",
+    "schema"
   ],
   "exports": {
     ".": "./src/index.ts",
@@ -21,6 +22,8 @@
   },
   "scripts": {
     "build": "bun run script/build.ts",
+    "config:schema": "bun run script/config-schema.ts schema/config.json",
+    "config:schema:check": "bun run script/config-schema.ts --check schema/config.json",
     "pack": "bun run script/pack.ts",
     "test": "bun test --only-failures",
     "typecheck": "bun check --no-script",

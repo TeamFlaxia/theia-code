@@ -987,4 +987,105 @@ describe("ConfigNormalize agent fields", () => {
     expect(reviewer.permissions).toEqual([{ action: "read", resource: "*", effect: "allow" }])
     expect(reviewer.request?.body).toBeUndefined()
   })
+
+  test("preserves orchestration and suggests canonical snake_case keys for unknown nested settings", () => {
+    const result = normalized({
+      orchestration: {
+        scheduler: {
+          maxConcurrency: 4,
+          taskTimeoutMinutes: 15,
+          max_per_provider: 3,
+          verification: "integration",
+          allow_parallel_without_paths: false,
+          max_cost_per_task: 0.5,
+          extra: true,
+        },
+        tasks: {
+          review: {
+            agent: "reviewer",
+            tier: "strong",
+            model: "anthropic/claude#high",
+            verify: "typecheck",
+            maxAttempts: 9,
+          },
+        },
+      },
+    })
+    expect(result.diagnostics).toEqual([
+      {
+        kind: "unsupported",
+        path: ["orchestration", "scheduler", "maxConcurrency"],
+        message: 'ignored unsupported orchestration setting "maxConcurrency"; use "max_concurrent" instead',
+      },
+      {
+        kind: "unsupported",
+        path: ["orchestration", "scheduler", "taskTimeoutMinutes"],
+        message: 'ignored unsupported orchestration setting "taskTimeoutMinutes"; use "task_timeout_minutes" instead',
+      },
+      {
+        kind: "unsupported",
+        path: ["orchestration", "scheduler", "extra"],
+        message: 'ignored unsupported orchestration setting "extra"',
+      },
+      {
+        kind: "unsupported",
+        path: ["orchestration", "tasks", "review", "maxAttempts"],
+        message: 'ignored unsupported orchestration setting "maxAttempts"',
+      },
+    ])
+    expect(result.encoded.orchestration).toEqual({
+      scheduler: {
+        max_per_provider: 3,
+        verification: "integration",
+        allow_parallel_without_paths: false,
+        max_cost_per_task: 0.5,
+      },
+      tasks: {
+        review: {
+          agent: "reviewer",
+          tier: "strong",
+          model: "anthropic/claude#high",
+          verify: "typecheck",
+        },
+      },
+    })
+    expect(decoded({ orchestration: result.encoded.orchestration }).orchestration).toMatchObject({
+      scheduler: { max_per_provider: 3, verification: "integration", allow_parallel_without_paths: false },
+      tasks: { review: { agent: "reviewer", tier: "strong", verify: "typecheck" } },
+    })
+  })
+
+  test("recovers valid orchestration leaves and diagnoses invalid values", () => {
+    const result = normalized({
+      orchestration: {
+        scheduler: {
+          max_concurrent: 0,
+          max_attempts: 2,
+          max_cost_per_task: -1,
+          verification: "manual",
+          max_parallel_verifications: 1.5,
+        },
+        tasks: {
+          review: { agent: "reviewer", tier: "huge", verify: "typecheck" },
+          invalid: "not-a-profile",
+        },
+      },
+    })
+    expect(result.encoded.orchestration).toEqual({
+      scheduler: { max_attempts: 2 },
+      tasks: { review: { agent: "reviewer", verify: "typecheck" } },
+    })
+    expect(result.diagnostics.map((item) => [item.kind, item.path])).toEqual([
+      ["invalid", ["orchestration", "scheduler", "max_concurrent"]],
+      ["invalid", ["orchestration", "scheduler", "verification"]],
+      ["invalid", ["orchestration", "scheduler", "max_parallel_verifications"]],
+      ["invalid", ["orchestration", "scheduler", "max_cost_per_task"]],
+      ["invalid", ["orchestration", "tasks", "review", "tier"]],
+      ["invalid", ["orchestration", "tasks", "invalid"]],
+    ])
+    expect(normalized({ orchestration: [] }).encoded).toEqual({})
+    expect(normalized({ orchestration: [] }).diagnostics).toEqual([
+      { kind: "invalid", path: ["orchestration"], message: "skipped malformed recognized value" },
+    ])
+  })
 })

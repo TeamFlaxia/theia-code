@@ -168,6 +168,28 @@ bun run release:experimental --dry-run  # 付くタグだけ確認
 
 現時点のリリース対象は CLI と、CLI が使うワークスペースライブラリ。`release-tag.yml` はアーカイブとインストーラーをビルドするほか、npm ターボール（`@theiacode/cli`、プラットフォーム別パッケージ、および `@theiacode/core` とその依存クロージャのライブラリパッケージ）も publish する。
 
+## JSON 設定スキーマ
+
+`opencode.json` / `opencode.jsonc` のエディタ補完・検証用スキーマは `packages/schema/schema/config.json` にコミットされています。`$schema` には確立済みの `https://opencode.ai/config.json` を使うか、ローカル解決できる環境ではこのファイルを指定します。説明は [packages/schema/schema/README.md](../../packages/schema/schema/README.md) にあります。
+
+```sh
+bun run config:schema        # packages/schema/schema/config.json を再生成
+bun run config:schema:check  # スキーマの差分を確認
+```
+
+JSONC のコメントと末尾カンマは設定読み込みでサポートされます。`orchestration` 設定の未知キーは無視され、`maxConcurrent` / `max-concurrent` のような camelCase / kebab-case の誤りには正規の snake_case 名（`max_concurrent`）を提案する診断が `packages/core/src/config/normalize.ts` から出ます。
+
+## スケジューラ計測
+
+スケジューラは `$OPENCODE_METRICS_DIR/scheduler.jsonl`（既定は `<data>/opencode/metrics/scheduler.jsonl`）に JSONL を追記します。`OPENCODE_TEST_HOME` が設定されているテスト実行では書き込みません。計測は fire-and-forget で、失敗してもスケジューラの動作に影響しません。
+
+```sh
+cd packages/core && bun run metrics
+cd packages/core && bun run script/metrics.ts --scheduler /path/to/scheduler.jsonl
+```
+
+`=== 5. Scheduler ===` の節にタスクの開始・完了・失敗・再試行・blocked・cancelled、検証結果（モード別）、judge の呼び出し/スキップ、spawn の成否、所要時間の中央値・p90、トークンとコストが表示されます。詳細は [feature-flags.md](../features/feature-flags.md) と [orchestration.md](../agent/orchestration.md) を参照してください。
+
 ## 機能を追加する場所
 
 | 追加するもの               | 場所                                                                            |

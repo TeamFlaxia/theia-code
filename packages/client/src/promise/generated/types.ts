@@ -2739,6 +2739,27 @@ export type ConfigEntry =
           models?: Array<string | { providerID: string; model: string; variant?: string }>
           synthesizer?: string | { providerID: string; model: string; variant?: string }
         }
+        orchestration?: {
+          scheduler?: {
+            max_concurrent?: number
+            max_per_provider?: number
+            task_timeout_minutes?: number
+            max_attempts?: number
+            verification?: "off" | "typecheck" | "task" | "integration"
+            max_parallel_verifications?: number
+            allow_parallel_without_paths?: boolean
+            max_cost_per_task?: number
+            max_tokens_per_task?: number
+          }
+          tasks?: {
+            [x: string]: {
+              agent?: string
+              tier?: "small" | "medium" | "strong"
+              model?: string
+              verify?: "off" | "typecheck" | "task" | "integration"
+            }
+          }
+        }
         snapshots?: boolean
         watcher?: { ignore?: Array<string> }
         formatter?:
@@ -2905,6 +2926,7 @@ export type ConfigEntry =
           google_ai_plan?: boolean
           browser_stream_tunnel?: boolean
           "task-graph"?: boolean
+          task_scheduler?: boolean
           budget_guard?: boolean
           test_loop?: boolean
           prompt_spotlight?: boolean
@@ -2924,6 +2946,7 @@ export type ConfigEntry =
           setup_command?: boolean
           spec_command?: boolean
           lsp_tool?: boolean
+          lsp_after_edit?: boolean
           ast_tool?: boolean
           hash_anchors?: boolean
           video_generate?: boolean | { model?: string | { providerID: string; model: string; variant?: string } }

@@ -44,7 +44,7 @@
  *      from `session_v2.cost`. Grand totals cover all sessions, not just the
  *      listed 20.
  *
- * Usage: bun run script/metrics.ts [--db <path>] [--json] [--limit <n>]
+ * Usage: bun run script/metrics.ts [--db <path>] [--lsp <path>] [--scheduler <path>] [--json] [--limit <n>]
  */
 
 import { Database } from "bun:sqlite"
@@ -54,12 +54,15 @@ import path from "path"
 import { parseArgs } from "util"
 import { read, render, summarize, type Summary } from "../src/metrics/lsp.js"
 
+const scheduler = await import("../src/metrics/scheduler.js")
+
 const root = path.resolve(import.meta.dirname, "../../..")
 const args = parseArgs({
   args: process.argv.slice(2),
   options: {
     db: { type: "string" },
     lsp: { type: "string" },
+    scheduler: { type: "string" },
     json: { type: "boolean" },
     limit: { type: "string" },
     help: { type: "boolean" },
@@ -72,10 +75,12 @@ if (args.values.help) {
 Usage: bun run script/metrics.ts [options]
 
 Options:
-  --db <path>    Database file (default: $OPENCODE_DB or the XDG data dir)
-  --json         Also write docs/metrics/metrics.json
-  --limit <n>    Number of recent sessions to list (default: 20)
-  --help         Show this message`)
+  --db <path>         Database file (default: $OPENCODE_DB or the XDG data dir)
+  --lsp <path>        LSP events file (default: metrics/lsp.jsonl beside the database)
+  --scheduler <path>  Scheduler events file (default: metrics/scheduler.jsonl beside the database)
+  --json              Also write docs/metrics/metrics.json
+  --limit <n>         Number of recent sessions to list (default: 20)
+  --help              Show this message`)
   process.exit(0)
 }
 
@@ -84,7 +89,7 @@ const limit = parseLimit(args.values.limit)
 
 if (!(await Bun.file(filename).exists())) {
   printNoData(`no data: database not found at ${filename}`)
-  await printLspOnly(filename, args.values.lsp)
+  await printMetricsLogs(filename, args.values.lsp, args.values.scheduler)
   process.exit(0)
 }
 
@@ -94,7 +99,7 @@ db.exec("PRAGMA query_only = ON")
 try {
   if (!hasTable("session_v2") || !hasTable("session_message") || !hasTable("session_part")) {
     printNoData(`no data: ${filename} does not contain the session_v2/session_message/session_part tables`)
-    await printLspOnly(filename, args.values.lsp)
+    await printMetricsLogs(filename, args.values.lsp, args.values.scheduler)
     process.exit(0)
   }
 
@@ -102,7 +107,12 @@ try {
   const messages = loadMessages()
   const tools = loadToolCalls()
   const lspFile = args.values.lsp ?? path.join(path.dirname(filename), "metrics", "lsp.jsonl")
-  const report: Report = { ...buildReport(sessions, messages, tools), lsp: summarize(await read(lspFile)) }
+  const schedulerFile = args.values.scheduler ?? path.join(path.dirname(filename), "metrics", "scheduler.jsonl")
+  const report: Report = {
+    ...buildReport(sessions, messages, tools),
+    lsp: summarize(await read(lspFile)),
+    scheduler: scheduler.summarize(await scheduler.read(schedulerFile)),
+  }
 
   printReport(report)
 
@@ -209,6 +219,7 @@ interface Report {
   testRuns: { total: number; bySession: Array<{ id: string; title: string; calls: number; tokens: number; cost: number }> }
   sessionSummary: SessionSummary[]
   lsp?: Summary
+  scheduler?: ReturnType<typeof scheduler.summarize>
 }
 
 function loadSessions() {
@@ -400,12 +411,23 @@ function printReport(report: Report) {
     console.log("")
     console.log(render(report.lsp))
   }
+  if (report.scheduler) {
+    console.log("")
+    console.log(scheduler.render(report.scheduler))
+  }
 }
 
-async function printLspOnly(filename: string, override: string | undefined) {
-  const file = override ?? path.join(path.dirname(filename), "metrics", "lsp.jsonl")
+async function printMetricsLogs(
+  filename: string,
+  lspOverride: string | undefined,
+  schedulerOverride: string | undefined,
+) {
+  const lspFile = lspOverride ?? path.join(path.dirname(filename), "metrics", "lsp.jsonl")
+  const schedulerFile = schedulerOverride ?? path.join(path.dirname(filename), "metrics", "scheduler.jsonl")
   console.log("")
-  console.log(render(summarize(await read(file))))
+  console.log(render(summarize(await read(lspFile))))
+  console.log("")
+  console.log(scheduler.render(scheduler.summarize(await scheduler.read(schedulerFile))))
 }
 
 function printSearch(search: Report["search"]) {

@@ -1,7 +1,7 @@
 import path from "path"
 import fs from "fs/promises"
 import { describe, expect, test } from "bun:test"
-import { Arbitrary, Clock, Effect, Fiber, Layer, Logger, Schema, Stream, Tracer } from "effect"
+import { Arbitrary, Clock, Effect, Fiber, Layer, Logger, Option, Schema, Stream, Tracer } from "effect"
 import { TestClock } from "effect/testing"
 import { Config } from "@opencode/core/config"
 import { ConfigDiscovery } from "@opencode/core/config/discovery"
@@ -96,6 +96,25 @@ const provider = {
   body: {},
   models: {},
 }
+
+test("parses JSONC comments and trailing commas with orchestration config", () => {
+  const document = Config.parseInline(`{
+    // Scheduler limits
+    "orchestration": {
+      "scheduler": {
+        "max_concurrent": 5, /* one per provider */
+        "verification": "integration",
+      },
+      "tasks": {
+        "review": { "agent": "reviewer", "tier": "strong", },
+      },
+    },
+  }`)
+  if (Option.isNone(document)) throw new Error("expected parsed config")
+  expect(document.value.info.orchestration?.scheduler?.max_concurrent).toBe(5)
+  expect(document.value.info.orchestration?.scheduler?.verification).toBe("integration")
+  expect(document.value.info.orchestration?.tasks?.review?.tier).toBe("strong")
+})
 
 describe("Config", () => {
   it.live("excludes home-level claude and agents directories when global is disabled", () =>
@@ -2363,6 +2382,54 @@ describe("Config.update", () => {
           yield* update({ budget: null }, { scope: "project" })
           expect(parse(yield* read()).experimental).toEqual({ budget_guard: true })
           expect(yield* Effect.promise(() => Bun.file(path.join(global, "opencode.json")).exists())).toBe(false)
+        }).pipe(Effect.provide(layer))
+      }),
+    ),
+  )
+
+  it.live("writes and clears the orchestration block", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const global = path.join(tmp.path, "global")
+        const project = path.join(tmp.path, "project")
+        const file = path.join(project, ".opencode", "opencode.json")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(global, { recursive: true })
+          await fs.mkdir(path.dirname(file), { recursive: true })
+          await fs.writeFile(file, '{\n  // keep this comment\n  "shell": "bash"\n}\n')
+        })
+        const layer = testLayer(project, global)
+        yield* Effect.gen(function* () {
+          const config = yield* Config.Service
+          const update = config.update
+          if (!update) return yield* Effect.die(new Error("Config updates are unavailable"))
+          const read = () => Effect.promise(() => Bun.file(file).text())
+
+          yield* update(
+            {
+              orchestration: {
+                scheduler: { max_concurrent: 4 },
+                tasks: {
+                  review: { agent: "reviewer", model: "openai/big", verify: "typecheck" },
+                },
+              },
+            },
+            { scope: "project" },
+          )
+          const first = yield* read()
+          expect(first).toContain("// keep this comment")
+          expect(parse(first)).toEqual({
+            shell: "bash",
+            orchestration: {
+              scheduler: { max_concurrent: 4 },
+              tasks: {
+                review: { agent: "reviewer", model: "openai/big", verify: "typecheck" },
+              },
+            },
+          })
+
+          yield* update({ orchestration: null }, { scope: "project" })
+          expect(parse(yield* read())).toEqual({ shell: "bash" })
         }).pipe(Effect.provide(layer))
       }),
     ),

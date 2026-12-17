@@ -9,10 +9,36 @@ export const MAX_TASKS = 50
 export const Status = Schema.Literals(["pending", "active", "done", "blocked", "cancelled"])
 export type Status = typeof Status.Type
 
+export const VerificationMode = Schema.Literals(["off", "typecheck", "task", "integration"])
+export type VerificationMode = typeof VerificationMode.Type
+
+export const Tier = Schema.Literals(["small", "medium", "strong"])
+export type Tier = typeof Tier.Type
+
+export const Priority = Schema.Literals(["low", "normal", "high"])
+export type Priority = typeof Priority.Type
+
+export const MAX_PATHS = 64
+export const MAX_ACCEPTANCE = 500
+
 const Label = Schema.Trim.pipe(Schema.check(Schema.isNonEmpty()))
 const Bookmark = Schema.Trim.pipe(
   Schema.check(Schema.isNonEmpty()),
   Schema.check(Schema.isPattern(/^[^\s\x00-\x1f\x7f]+$/u)),
+)
+const ModelRef = Schema.Trim.pipe(
+  Schema.check(Schema.isNonEmpty()),
+  Schema.check(Schema.isPattern(/^[^\s\x00-\x1f\x7f]+$/u)),
+)
+const PathHint = Schema.Trim.pipe(
+  Schema.check(Schema.isNonEmpty()),
+  Schema.check(
+    Schema.isPattern(/^(?![\/\\])(?![A-Za-z]:)(?!.*(?:^|[\/\\])\.\.(?:[\/\\]|$))[^\x00-\x1f\x7f]+$/u),
+  ),
+)
+const Acceptance = Schema.Trim.pipe(
+  Schema.check(Schema.isNonEmpty()),
+  Schema.check(Schema.isMaxLength(MAX_ACCEPTANCE)),
 )
 
 export interface Task extends Schema.Schema.Type<typeof Task> {}
@@ -31,6 +57,33 @@ export const Task = Schema.Struct({
   }),
   reason: Label.pipe(optional).annotate({
     description: "Why the task is blocked, cancelled, or skipped",
+  }),
+  agent: Label.pipe(optional).annotate({
+    description: "Subagent name to run this task",
+  }),
+  profile: Label.pipe(optional).annotate({
+    description: "Named orchestration task profile",
+  }),
+  tier: Tier.pipe(optional).annotate({
+    description: "Model tier hint: small, medium, or strong",
+  }),
+  model: ModelRef.pipe(optional).annotate({
+    description: "Optional provider/model#variant model reference",
+  }),
+  paths: Schema.Array(PathHint)
+    .check(Schema.isMaxLength(MAX_PATHS))
+    .pipe(optional)
+    .annotate({
+      description: "Relative write-scope hints used to avoid parallel path conflicts",
+    }),
+  acceptance: Acceptance.pipe(optional).annotate({
+    description: "What must be true for this task to count as complete",
+  }),
+  verify: VerificationMode.pipe(optional).annotate({
+    description: "Verification mode required before marking the task done",
+  }),
+  priority: Priority.pipe(optional).annotate({
+    description: "Scheduling priority: low, normal, or high",
   }),
 }).annotate({ identifier: "TaskGraph.Task" })
 
@@ -104,6 +157,24 @@ export function summarize(tasks: ReadonlyArray<Task>) {
     .join(". ")
 }
 
+/** Normalizes a relative write-scope hint, or returns undefined when it is empty, absolute, or escapes the repository. */
+export function normalizePath(value: string): string | undefined {
+  const trimmed = value.trim()
+  if (trimmed === "") return undefined
+  const slash = trimmed.replaceAll("\\", "/")
+  if (slash.startsWith("/") || /^[A-Za-z]:/.test(slash)) return undefined
+  const segments = slash.split("/").filter((segment) => segment !== "" && segment !== ".")
+  if (segments.some((segment) => segment === "..")) return undefined
+  return segments.length === 0 ? "." : segments.join("/")
+}
+
+/** True when two normalized path hints overlap exactly or by directory prefix with a slash boundary. */
+export function pathsConflict(left: string, right: string): boolean {
+  if (left === "." || right === ".") return true
+  if (left === right) return true
+  return left.startsWith(`${right}/`) || right.startsWith(`${left}/`)
+}
+
 /** Returns a user-facing error when the declared graph is malformed, duplicate, or cyclic. */
 export function issues(tasks: ReadonlyArray<Task>): string | undefined {
   if (tasks.length > MAX_TASKS) return `A task graph is limited to ${MAX_TASKS} tasks (got ${tasks.length}).`
@@ -111,6 +182,18 @@ export function issues(tasks: ReadonlyArray<Task>): string | undefined {
   for (const task of tasks) {
     if (ids.has(task.id)) return `Task IDs must be unique: "${task.id}" appears more than once.`
     ids.add(task.id)
+  }
+  for (const task of tasks) {
+    if (task.paths === undefined) continue
+    if (task.paths.length > MAX_PATHS)
+      return `Task "${task.id}" is limited to ${MAX_PATHS} paths (got ${task.paths.length}).`
+    const paths = new Set<string>()
+    for (const raw of task.paths) {
+      const normalized = normalizePath(raw)
+      if (normalized === undefined) return `Task "${task.id}" has an invalid path "${raw}".`
+      if (paths.has(normalized)) return `Task "${task.id}" lists duplicate path "${normalized}".`
+      paths.add(normalized)
+    }
   }
   for (const task of tasks) {
     for (const dependency of task.dependsOn) {

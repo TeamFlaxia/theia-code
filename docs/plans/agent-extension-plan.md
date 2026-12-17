@@ -298,8 +298,10 @@ edit diagnostics: 1/4 attached (25%)
 3. **`@ast-grep/napi` は依存に追加しない**。`ast` は ast-grep バイナリがある場合のみ動く（供給網を増やさない）
 4. **`/roster` からの `tier` 変更を許す**。`config.update` の `agents` パッチ経由で書き込み、`/check` での確認を案内する
 5. **LSP サーバーはルートごとに分ける**。worktree 間で共有しない
-6. **`ultrawork` / `ulw` は Core の Goal ループを起動する**。先頭キーワードで `orchestration: true` の永続 Goal を作り、objective はキーワードを除いた指示にする。継続は GoalPlugin がアイドル時に reviewer / judge で判定し、`MAX_ROUNDS` / `MAX_STALLS` / 待機上限と `/goal` の停止・再開セマンティクスを共有する。`task-graph` 有効時は、タスクグラフが宣言済みで pending / active が無い場合を除き `done` を `continue` に変換する（blocked / cancelled は妨げない）。`task_scheduler` 有効時はスケジューラのタスク状態を完了判定に使い、アクティブまたは実行可能な pending タスクが残る間は待つ。`task-graph` 無効時は Goal の reviewer ループにフォールバックし、通常プロンプトと明示的な `/goal`・`/divide` は変えない
-7. **`task_scheduler` は Core の軽量スケジューラとして実装する**。`task-graph` を持つアクティブな `orchestration: true` Goal だけで動き、セッションごとの永続状態（KV）と最新グラフを統合して依存順に `general` 子エージェントを起動する（既定: 同時3、タイムアウト10分、最大試行3回）。失敗・中断・タイムアウトは上限まで再試行し、その後は理由付きで blocked にする。`verify_command` 有効時は子成功後に影響テストと最寄りの `typecheck` を Core が実行して検証結果を構造化記録し、失敗は再試行・blocked に反映する。子は標準 subagent 経路と親セッションの場所を使い、タスクごとの worktree はまだ導入しない
+6. **`ultrawork` / `ulw` は Core の Goal ループを起動する**。先頭キーワードで `orchestration: true` の永続 Goal を作り、objective はキーワードを除いた指示にする。継続は GoalPlugin がアイドル時に reviewer / judge で判定し、`MAX_ROUNDS` / `MAX_STALLS` / 待機上限と `/goal` の停止・再開セマンティクスを共有する。`task-graph` 有効時は、タスクグラフが宣言済みで pending / active が無い場合を除き `done` を `continue` に変換する（blocked / cancelled は妨げない）。`task_scheduler` 有効時はスケジューラのタスク状態を完了判定に使い、スケジューラ状態だけで待機・完了を決められる場合は LLM judge を呼ばずに判定し（judge イベントを `skipped` として記録）、曖昧な場合や空のグラフだけ reviewer にフォールバックする。`task-graph` 無効時は Goal の reviewer ループにフォールバックし、通常プロンプトと明示的な `/goal`・`/divide` は変えない
+7. **`task_scheduler` は Core の軽量スケジューラとして実装する**。`task-graph` を持つアクティブな `orchestration: true` Goal だけで動き、セッションごとの永続状態（KV）と最新グラフを統合して依存順に子エージェントを起動する。Core は完了の権威であり、モデル宣言の `done` は Core の検証が `passed` / `skipped` でない限り信頼しない。`orchestration.scheduler`（`max_concurrent` 3、`max_per_provider` 2、`task_timeout_minutes` 10、`max_attempts` 3、`verification` `"task"`、`max_parallel_verifications` 1、`allow_parallel_without_paths` true、任意の `max_cost_per_task` / `max_tokens_per_task`）と `orchestration.tasks`（`agent` / `tier` / `model` / `verify`）で設定でき、タスクの `agent` / `profile` / `tier` / `model` / `paths` / `acceptance` / `verify` / `priority` フィールドが解決順の先頭になる。優先度順・パス競合の直列化・プロバイダ別同時実行を守り、失敗・中断・タイムアウト・検証失敗・コスト/トークン上限超過・spawn 失敗は分類（`transient` / `verification` / `timeout` / `execution` / `spawn` / `unknown`）して `max_attempts` まで再試行し、その後は理由付きで blocked にする。検証は `off` / `typecheck` / `task` / `integration` を選べ、`integration` は全タスク確定後の Goal 単位の統合検証として記録・失敗時は Goal を起こす。子は標準 subagent 経路と親セッションの場所を使い、タスクごとの worktree / jj workspace はまだ導入しない
+8. **JSON 設定の支援とスキーマを生成物として持つ**。`https://opencode.ai/config.json` の `$schema` とローカル生成物 `packages/schema/schema/config.json` を用意し、`bun run config:schema` / `config:schema:check` で再生成・検証する。JSONC のコメントと末尾カンマを許容し、`orchestration` の未知キーは無視しつつ camelCase / kebab-case の誤りに正規の snake_case 名を提案する。`/setup` のプレビュー JSON はコピー可能で、`orchestration` ブロックと既定プロファイル（`research` / `implement` / `review` / `docs`）を含め、`/check` は `orchestration.tasks.<name>.model` / `.tier` も点検する
+9. **スケジューラの計測を JSONL に追加する**。タスクのライフサイクル（開始・完了・失敗・再試行・blocked・cancelled）、検証（モード別の成否）、judge の呼び出し/スキップ、spawn の成否、所要時間・トークン・コストを記録し、`cd packages/core && bun run metrics` の `=== 5. Scheduler ===` と `--scheduler <path>` で表示する。`OPENCODE_TEST_HOME` では書き込まず、`OPENCODE_METRICS_DIR` で保存先を上書きできる
 
 ## 残る未決事項
 
@@ -307,7 +309,10 @@ edit diagnostics: 1/4 attached (25%)
 
 ## 既知の制約
 
-- `task_scheduler` の子は親セッションと同じ場所で動き、タスクごとの worktree はまだ無い。同時実行数・タイムアウト・最大試行は設定項目ではなくコード内の定数で、`tick` の依存はテストから注入する
+- `task_scheduler` の子は親セッションと同じ場所で動き、タスクごとの worktree / jj workspace はまだ無い（C1–C3 は未実装）。同時実行数・プロバイダ別上限・タイムアウト・最大試行・検証モード・検証並列度・パス未宣言時の並列可否・任意のコスト/トークン上限は `orchestration.scheduler`、実行プロファイルは `orchestration.tasks` で設定できる。`tick` の依存はテストから注入する
+- 統合検証は Goal 単位で全タスク確定後に実行され、失敗しても個別タスクの再試行には還元されず Goal を起こすだけ（失敗後は passed / skipped になるまで次の tick で再実行され得る）。失敗したタスクを再実行すると統合検証の記録をクリアする
+- タスクの一時的失敗（transient）のフォールバックは `fallback` チェーンを使うが、`model_fallback` フラグでは gate されない（セッションの昇格チェーンとの差分）
+- `max_parallel_verifications` はプロセス内セマフォで、複数プロセス間の調整はしない
 - スケジューラの起動時復旧は KV の保存状態を1回のスキャンで読むためページング上限がある。結合は tick / プラグインテストで検証しており、実際の subagent を動かすライブ E2E はまだない
-- ultrawork の検証・証拠は reviewer のプロンプトと継続の契約で確認を促しており、`/verify` メッセージを必須にするハードゲートではない。`task_scheduler` と `verify_command` が有効なときだけ、Core が子タスク成功後に検証を自動実行してタスクへ記録する
+- ultrawork の検証・証拠は reviewer のプロンプトと継続の契約で確認を促しており、`/verify` メッセージを必須にするハードゲートではない。`task_scheduler` が有効なときだけ、Core が設定検証モードに従って検証を自動実行してタスクへ記録する（`verify_command` 無効時は `skipped`）
 - 複数タスクをまたぐ本格的な分散スケジューラやタスク別ワークスペースはまだ持たず、通常の並列委譲はモデルの判断と subagent / task graph に任せる
