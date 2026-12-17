@@ -11,6 +11,7 @@ import type { Agent } from "@opencode/schema/agent"
 import { Cause, Clock, Data, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect"
 import { SessionError } from "@opencode/schema/session-error"
 import { Bus } from "../../bus.js"
+import { PromptCache } from "../../metrics/prompt-cache.js"
 import { Permission } from "../../permission.js"
 import { Snapshot } from "../../snapshot.js"
 import { Tool } from "../../tool.js"
@@ -51,6 +52,8 @@ interface Input {
   readonly agent: Agent.ID
   readonly model: SessionRunnerModel.Resolved
   readonly prepared: Omit<SessionModelRequest.Prepared, "event">
+  /** Prompt size the runner estimated when preparing this attempt, for cache metrics diagnostics. */
+  readonly inputTokens?: { readonly measured: number; readonly estimated: number }
   /** Set when this attempt runs because an earlier one in the step scheduled a retry. */
   readonly retryAttempt?: number
   readonly retry: (
@@ -152,7 +155,7 @@ export const make = Effect.gen(function* () {
             cancel,
             fiber: yield* Effect.uninterruptibleMask((restore) =>
               restore(executeTool(event, cancel)).pipe(
-                Effect.flatMap(toolOutput.truncate),
+                Effect.flatMap((result) => toolOutput.truncate(result, { contextLimit: input.model.limit.context })),
                 Effect.flatMap((outcome) => {
                   if (input.endsTurnTool !== undefined && event.name === input.endsTurnTool) endsTurn = true
                   return publisher.toolExecution(event.id, event.name, outcome)
@@ -306,6 +309,20 @@ export const make = Effect.gen(function* () {
               : undefined
           const usage = record.finish ? SessionUsage.record(record.finish.usage, input.model.cost) : undefined
           if (usage) yield* Effect.annotateCurrentSpan("opencode.usage.cost_usd", usage.cost)
+          if (record.finish?.usage && usage) {
+            const latencyMs = (yield* Clock.currentTimeMillis) - started
+            PromptCache.record({
+              sessionID: input.sessionID,
+              providerID: input.model.ref.providerID,
+              modelID: input.model.ref.id,
+              kind: "step",
+              usage: usage.tokens,
+              latencyMs,
+              ...(input.inputTokens === undefined ? {} : { estimate: input.inputTokens }),
+              ...(input.retryAttempt === undefined ? {} : { retryAttempt: input.retryAttempt }),
+              finish: record.finish.finish,
+            })
+          }
           if (record.failure) yield* publisher.publishStepFailure({ ...usage, snapshot, files })
           if (record.finish && usage && !record.failure)
             yield* bus.publish(SessionEvent.Step.Ended, {

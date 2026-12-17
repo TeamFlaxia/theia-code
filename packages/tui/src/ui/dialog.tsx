@@ -6,6 +6,7 @@ import {
   createEffect,
   createSignal,
   For,
+  on,
   onCleanup,
   Show,
   useContext,
@@ -14,7 +15,7 @@ import {
 } from "solid-js"
 import { Keymap } from "../context/keymap"
 import { ThemeContextProvider, useTheme } from "../context/theme"
-import { InputRenderable, MouseButton, Renderable, RGBA, TextAttributes } from "@opentui/core"
+import { CliRenderEvents, InputRenderable, MouseButton, Renderable, RGBA, TextAttributes } from "@opentui/core"
 import { createStore } from "solid-js/store"
 import { useToast } from "./toast"
 import { useClipboard } from "../context/clipboard"
@@ -396,20 +397,18 @@ function init() {
   })
 
   let focus: Renderable | null
+  let focusTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => {
+    if (focusTimer) clearTimeout(focusTimer)
+  })
   function refocus() {
-    setTimeout(() => {
+    if (focusTimer) clearTimeout(focusTimer)
+    focusTimer = setTimeout(() => {
+      focusTimer = undefined
       if (store.stack.length > 0) return
       if (!focus) return
       if (focus.isDestroyed) return
-      function find(item: Renderable) {
-        for (const child of item.getChildren()) {
-          if (child === focus) return true
-          if (find(child)) return true
-        }
-        return false
-      }
-      const found = find(renderer.root)
-      if (!found) return
+      if (!within(renderer.root, focus)) return
       focus.focus()
     }, 1)
   }
@@ -510,6 +509,12 @@ function init() {
   }
 }
 
+function within(root: Renderable | undefined, node: Renderable | null | undefined): boolean {
+  if (!root || !node) return false
+  if (root === node) return true
+  return root.getChildren().some((child) => within(child, node))
+}
+
 export type DialogContext = ReturnType<typeof init>
 
 const ctx = createContext<DialogContext>()
@@ -523,10 +528,48 @@ export function DialogProvider(props: ParentProps) {
   const copyOnSelectEnabled = () =>
     (config.data.terminal?.copy ?? (process.platform === "win32" ? "manual" : "select")) === "select"
 
+  // Keep keyboard focus inside the dialog layer while a dialog is open. Background prompts and
+  // panes (terminals, panels) may try to reclaim focus as routes, plugins or tabs update; the
+  // dialog either gets its own last-focused control back or the contender is blurred.
+  let overlay: Renderable | undefined
+  let dialogFocus: Renderable | undefined
+  let trapping = false
+  const onFocused = () => {
+    if (value.stack.length === 0 || !overlay) return
+    const current = renderer.currentFocusedRenderable
+    if (!current) return
+    if (within(overlay, current)) {
+      dialogFocus = current
+      return
+    }
+    if (trapping) return
+    trapping = true
+    try {
+      if (dialogFocus && !dialogFocus.isDestroyed && within(overlay, dialogFocus)) dialogFocus.focus()
+      else current.blur()
+    } finally {
+      trapping = false
+    }
+  }
+  renderer.on(CliRenderEvents.FOCUSED_RENDERABLE, onFocused)
+  onCleanup(() => renderer.off(CliRenderEvents.FOCUSED_RENDERABLE, onFocused))
+  createEffect(
+    on(
+      () => value.stack.length,
+      (length) => {
+        if (length > 0) return
+        dialogFocus = undefined
+      },
+    ),
+  )
+
   return (
     <ctx.Provider value={value}>
       {props.children}
       <box
+        ref={(element: Renderable) => {
+          overlay = element
+        }}
         position="absolute"
         zIndex={3000}
         onMouseDown={(evt: { button: number; preventDefault(): void; stopPropagation(): void }) => {

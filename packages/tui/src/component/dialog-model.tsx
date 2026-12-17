@@ -1,5 +1,5 @@
 import type { ModelInfo } from "@opencode/client"
-import { createMemo, createSignal, Show } from "solid-js"
+import { createMemo, createSignal, For, Show } from "solid-js"
 import { useLocal } from "../context/local"
 import { DialogSelect } from "../ui/dialog-select"
 import { useDialog } from "../ui/dialog"
@@ -11,6 +11,8 @@ import { useData } from "../context/data"
 import { modelPreferenceKey } from "../model-preference"
 import { useLocation } from "../context/location"
 import { useNewDesigns } from "../config"
+import { useI18n } from "../i18n"
+import { useTheme } from "../context/theme"
 import { DialogFreeModels } from "./dialog-model-free"
 import { FavoriteMarker, isFreeModel, prioritizeFavorites, sortModelOptions } from "./model-options"
 
@@ -80,6 +82,7 @@ function DialogConnectedModels(props: {
   const newDesigns = useNewDesigns()
   const data = useData()
   const location = useLocation()
+  const { t } = useI18n()
   const [query, setQuery] = createSignal("")
   // Under new designs, favoriting does not reorder the list until the dialog is reopened.
   const favoritesAtOpen = [...local.model.favorite()]
@@ -131,6 +134,19 @@ function DialogConnectedModels(props: {
             description: newDesigns() ? undefined : favorite ? "(Favorite)" : undefined,
             category: connected() ? (freeGroup(model) ? "Free" : (provider?.name ?? model.providerID)) : undefined,
             footer: trailing(model, favorite),
+            detail: () => <ModelFacts model={model} />,
+            // Search matches model IDs, providers, modalities, reasoning, and free pricing in addition to names.
+            searchText: [
+              model.id,
+              model.family,
+              provider?.name,
+              ...model.capabilities.input,
+              ...(model.capabilities.input.includes("image") ? ["vision"] : []),
+              ...(model.variants.length > 0 ? ["reasoning"] : []),
+              ...(isFreeModel(model) ? ["free"] : []),
+            ]
+              .filter(Boolean)
+              .join(" "),
             // Search results name the provider inline. The trailing slot keeps the favorite marker instead of
             // falling back to the provider name.
             searchDescription: newDesigns() ? (provider?.name ?? model.providerID) : undefined,
@@ -150,7 +166,7 @@ function DialogConnectedModels(props: {
     if (needle)
       return prioritizeFavorites(
         sortModelOptions(
-          fuzzysort.go(needle, modelOptions(), { keys: ["title", "category"] }).map((item) => item.obj),
+          fuzzysort.go(needle, modelOptions(), { keys: ["title", "category", "searchText"] }).map((item) => item.obj),
           false,
         ),
         favoritePriority,
@@ -175,6 +191,7 @@ function DialogConnectedModels(props: {
             description: provider?.name ?? model.providerID,
             category,
             footer: trailing(model, isFavorite(item)),
+            detail: () => <ModelFacts model={model} />,
             onSelect: () => {
               props.onSelect(model.providerID, model.id)
             },
@@ -216,30 +233,32 @@ function DialogConnectedModels(props: {
     () =>
       (props.integrationID &&
         data.location.integration.list(location.ref)?.find((item) => item.id === props.integrationID)?.name) ||
-      "Select model",
+      t("Select model"),
   )
 
   return (
     <DialogSelect<ReturnType<typeof options>[number]["value"]>
       searchInTitle
-      titlePlaceholder="Search models"
+      titlePlaceholder={t("Search models")}
       options={options()}
       actions={[
         {
           command: "model.dialog.provider",
           title: newDesigns()
             ? connected()
-              ? "connect integration"
-              : "view all integrations"
+              ? t("connect integration")
+              : t("view all integrations")
             : connected()
-              ? "Connect an integration"
-              : "View all integrations",
+              ? t("Connect an integration")
+              : t("View all integrations"),
           selection: "none",
           onTrigger: props.onConnect,
         },
         {
           command: "model.dialog.favorite",
-          title: newDesigns() ? (option) => (isFavorite(option?.value) ? "unfavorite" : "favorite") : "Favorite",
+          title: newDesigns()
+            ? (option) => (isFavorite(option?.value) ? t("unfavorite") : t("favorite"))
+            : t("Favorite"),
           onTrigger: (option) => {
             local.model.toggleFavorite(option.value as { providerID: string; modelID: string })
           },
@@ -252,4 +271,60 @@ function DialogConnectedModels(props: {
       current={local.model.standard()}
     />
   )
+}
+
+function ModelFacts(props: { model: ModelInfo }) {
+  const { t } = useI18n()
+  const theme = useTheme().surface("dialog")
+  const price = () => {
+    if (isFreeModel(props.model)) return t("Free")
+    const cost = props.model.cost[0]
+    if (!cost) return ""
+    return `$${dollars(cost.input)}/$${dollars(cost.output)}`
+  }
+  const modality = (value: string) => {
+    if (value === "text") return t("Text")
+    if (value === "image") return t("Image")
+    if (value === "audio") return t("Audio")
+    if (value === "video") return t("Video")
+    if (value === "pdf") return t("PDF")
+    return value.charAt(0).toUpperCase() + value.slice(1)
+  }
+  const facts = () => {
+    const modalities = props.model.capabilities.input.map(modality)
+    return [
+      ...(modalities.length > 0 ? [modalities.join(", ")] : []),
+      t("{{tokens}} context", { tokens: tokens(props.model.limit.context) }),
+      ...(props.model.limit.input ? [t("{{tokens}} input", { tokens: tokens(props.model.limit.input) })] : []),
+      ...(props.model.variants.length > 0 ? [t("Reasoning")] : []),
+      ...(!props.model.capabilities.tools ? [t("No tools")] : []),
+    ]
+  }
+  return (
+    <box flexDirection="row" justifyContent="space-between" gap={2}>
+      <text fg={theme.text.muted} wrapMode="none" flexShrink={0}>
+        {price()}
+      </text>
+      <text fg={theme.text.muted} wrapMode="none" flexShrink={0}>
+        <For each={facts()}>
+          {(fact, index) => (
+            <>
+              {index() > 0 && <span style={{ fg: theme.hue.neutral[400] }}> · </span>}
+              {fact}
+            </>
+          )}
+        </For>
+      </text>
+    </box>
+  )
+}
+
+function dollars(value: number) {
+  return String(Number(value.toFixed(2)))
+}
+
+function tokens(value: number) {
+  if (value >= 1_000_000) return `${Number((value / 1_000_000).toFixed(1))}M`
+  if (value >= 1_000) return `${Math.round(value / 1_000)}K`
+  return String(value)
 }

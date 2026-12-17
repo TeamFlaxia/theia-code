@@ -15,6 +15,7 @@ import { useTheme } from "../context/theme"
 import { useUpdateNotification } from "../context/update-notification"
 import { useExit } from "../context/exit"
 import { FadeInText } from "../component/fade-in-text"
+import { HomeOnboarding } from "../component/home-onboarding"
 import { useI18n } from "../i18n"
 
 const placeholder = {
@@ -112,6 +113,9 @@ export function Home() {
             }}
             disabled={forms().length > 0}
           />
+        </box>
+        <box width="100%" maxWidth={90} flexShrink={0}>
+          <HomeOnboarding />
         </box>
         <box flexGrow={1} minHeight={0} />
       </box>

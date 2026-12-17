@@ -33,6 +33,7 @@ import { useDialog } from "../ui/dialog"
 import { DialogSelect } from "../ui/dialog-select"
 import { tint } from "../theme/color"
 import { Locale } from "../util/locale"
+import { errorMessage } from "../util/error"
 import { DialogProject } from "./dialog-project"
 
 const digits: Record<string, string[]> = {
@@ -535,7 +536,9 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
         {(error) => (
           <box flexGrow={1} minHeight={0} alignItems="center" justifyContent="center" flexDirection="column" gap={1}>
             <text fg={props.theme.text.feedback.error.base}>{t("Could not load project statistics.")}</text>
-            <text fg={props.theme.text.feedback.error.muted}>{String(error())}</text>
+            <text fg={props.theme.text.feedback.error.muted} wrapMode="word">
+              {errorMessage(error())}
+            </text>
             <text fg={props.theme.text.action.primary.base} onMouseUp={props.onRefresh}>
               {t("retry")}
             </text>

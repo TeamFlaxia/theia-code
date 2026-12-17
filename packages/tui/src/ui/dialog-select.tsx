@@ -277,11 +277,14 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   })
 
   const dimensions = useTerminalDimensions()
-  const limit = createMemo(() => Math.floor(dimensions().height / 2) - 6)
+  const limit = createMemo(() => Math.max(1, Math.floor(dimensions().height / 2) - 6))
   // Computed once here so per-row details do not each call useTerminalDimensions(),
   // which registers one renderer resize listener per mounted row.
   const detailsWidth = createMemo(() =>
-    dialogSelectContentWidth(Math.min(dialogWidth(dialog.size), dimensions().width)),
+    Math.max(
+      1,
+      dialogSelectContentWidth(Math.min(dialogWidth(dialog.size), Math.max(0, dimensions().width - 2))),
+    ),
   )
   const height = createMemo(() => Math.min(rows(), limit()))
 
@@ -825,6 +828,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                       footerColor={option.footerColor}
                       footerOverhang={option.footerOverhang}
                       titleWidth={option.titleWidth}
+                      contentWidth={detailsWidth()}
                       truncateTitle={option.truncateTitle}
                       description={
                         flatten()
@@ -905,6 +909,7 @@ function DialogSelectRow(props: {
   footerColor?: RGBA
   footerOverhang?: number
   titleWidth?: number
+  contentWidth: number
   truncateTitle?: boolean | "left"
   gutter?: (color: RGBA) => JSX.Element
   margin?: JSX.Element
@@ -926,6 +931,7 @@ function DialogSelectRow(props: {
     if (props.active) return text()
     return theme.text.muted
   }
+  const titleWidth = () => Math.max(1, props.titleWidth ?? props.contentWidth - 2)
 
   const row = () => (
     // A marker or gutter takes its cell plus the row gap out of the left padding,
@@ -967,8 +973,8 @@ function DialogSelectRow(props: {
           (props.truncateTitle === false
             ? t(props.title)
             : props.truncateTitle === "left"
-              ? Locale.truncateLeft(t(props.title), props.titleWidth ?? 61)
-              : Locale.truncate(t(props.title), props.titleWidth ?? 61))}
+              ? Locale.truncateLeft(t(props.title), titleWidth())
+              : Locale.truncate(t(props.title), titleWidth()))}
         <Show when={props.description}>
           <span style={{ fg: secondary() }}>{" " + t(props.description ?? "")}</span>
         </Show>

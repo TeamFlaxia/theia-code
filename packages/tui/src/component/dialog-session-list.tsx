@@ -51,7 +51,7 @@ export function DialogSessionList() {
     activeLocation.ref ??
     data.location.default()
 
-  const [searchResults, { mutate: setSearchResults }] = createResource(
+  const [searchResults, { mutate: setSearchResults, refetch: refetchSearchResults }] = createResource(
     () => ({
       query: search().trim(),
       allProjects: allProjects(),
@@ -120,12 +120,13 @@ export function DialogSessionList() {
     if (result?.query === query && result.error)
       return {
         message: query
-          ? t("Could not search sessions. Change the search to try again.")
-          : t("Could not load sessions."),
+          ? t("Could not search sessions on the server. Showing local sessions; retry to search again.")
+          : t("Could not load sessions from the server. Showing local sessions; retry to try again."),
         error: true,
       }
     return { message: query ? t("No sessions found") : t("No sessions available"), error: false }
   })
+  const retrySearch = () => void refetchSearchResults()
 
   const quickSwitchHint = createMemo(() => {
     if (sessionTabs.enabled()) return
@@ -239,12 +240,35 @@ export function DialogSessionList() {
             }).catch(() => {})
           },
         },
+        {
+          bind: "ctrl+r",
+          title: t("Retry search"),
+          group: "Dialog",
+          run: retrySearch,
+        },
       ]}
+      footer={
+        searchState().error && options().length > 0 ? (
+          <box flexDirection="row" gap={1} flexShrink={1}>
+            <text fg={theme.text.feedback.error.muted} wrapMode="word">
+              {searchState().message}
+            </text>
+            <box flexShrink={0} onMouseUp={retrySearch}>
+              <text fg={theme.text.action.primary.base}>{t("retry")}</text>
+            </box>
+          </box>
+        ) : undefined
+      }
       emptyView={
         <box paddingLeft={DIALOG_LIST_INSET} paddingRight={DIALOG_LIST_INSET}>
           <text fg={searchState().error ? theme.text.feedback.error.base : theme.text.muted}>
             {searchState().message}
           </text>
+          <Show when={searchState().error}>
+            <box onMouseUp={retrySearch}>
+              <text fg={theme.text.action.primary.base}>{t("retry")}</text>
+            </box>
+          </Show>
         </box>
       }
       noMatchView={
@@ -252,6 +276,11 @@ export function DialogSessionList() {
           <text fg={searchState().error ? theme.text.feedback.error.base : theme.text.muted}>
             {searchState().message}
           </text>
+          <Show when={searchState().error}>
+            <box onMouseUp={retrySearch}>
+              <text fg={theme.text.action.primary.base}>{t("retry")}</text>
+            </box>
+          </Show>
         </box>
       }
       onMove={() => setToDelete(undefined)}

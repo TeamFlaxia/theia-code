@@ -10,6 +10,9 @@ import { linkClicksStory } from "./link-clicks"
 import { highlightsStory } from "./highlights"
 import { todoStory } from "./todo"
 import { projectDashboardStory } from "./project-dashboard"
+import { helpBrowserStory } from "./help-browser"
+import { promptStatusStory } from "./prompt-status"
+import { permissionQueueStory } from "./permission-queue"
 
 /**
  * A story is a full-screen, fixture-driven simulation of a real production component. Stories own
@@ -21,7 +24,7 @@ export type Story = {
   render: (context: Plugin.Context) => JSX.Element
 }
 
-const stories: Story[] = [
+export const stories: Story[] = [
   mermanLayoutsStory,
   sessionTabsStory,
   sessionLocationMissingStory,
@@ -30,6 +33,9 @@ const stories: Story[] = [
   highlightsStory,
   todoStory,
   projectDashboardStory,
+  helpBrowserStory,
+  promptStatusStory,
+  permissionQueueStory,
 ]
 
 function Commands(props: { context: Plugin.Context }) {

@@ -27,6 +27,7 @@ import { SessionStore } from "@opencode/core/session/store"
 import { SessionStored } from "@opencode/core/session/stored"
 import { SessionBlob } from "@opencode/core/session/blob"
 import { Flag } from "@opencode/core/flag"
+import { Config } from "@opencode/core/config"
 import { Document, Info } from "@opencode/schema/config"
 import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { SessionHistory } from "@opencode/core/session/history"
@@ -2622,6 +2623,91 @@ describe("SessionProjector", () => {
       ).toEqual([[0, 1, 2], [0]])
       for (const row of yield* messageRows(db, sessionID))
         if (row.type === "assistant") expect(row.data).toMatchObject({ content: [] })
+    }),
+  )
+
+  it.effect("resolves experimental.part_rows once per projection batch", () =>
+    Effect.gen(function* () {
+      const db = yield* seedSession()
+      const bus = yield* Bus.Service
+      const calls = { entries: 0 }
+      const config = Layer.effect(
+        Config.Service,
+        Effect.succeed({
+          entries: () => {
+            calls.entries++
+            return Effect.succeed([
+              new Document({
+                type: "document",
+                info: new Info({ experimental: new ConfigExperimental.Info({ part_rows: true }) }),
+              }),
+            ])
+          },
+          compatibility: () => Effect.succeed({ claude: [], agents: [] }),
+          changes: () => Stream.empty,
+        } satisfies Config.Interface),
+      )
+      const first = SessionMessage.ID.make("msg_batch_first")
+      const second = SessionMessage.ID.make("msg_batch_second")
+      yield* bus
+        .publishAll([
+          [
+            SessionEvent.Step.Started,
+            { sessionID, assistantMessageID: first, agent: build, model, started: 1 },
+          ],
+          [
+            SessionEvent.Step.Started,
+            { sessionID, assistantMessageID: second, agent: build, model, started: 2 },
+          ],
+        ])
+        .pipe(Effect.provide(config))
+      expect(calls.entries).toBe(1)
+      expect(
+        yield* db
+          .select({ id: SessionMessageTable.id })
+          .from(SessionMessageTable)
+          .where(eq(SessionMessageTable.session_id, sessionID))
+          .all()
+          .pipe(Effect.orDie),
+      ).toHaveLength(2)
+    }),
+  )
+
+  it.effect("keeps batched session selection lookups current mid-batch", () =>
+    Effect.gen(function* () {
+      const db = yield* seedSession({ agent: Agent.ID.make("plan"), model: previousModel })
+      const bus = yield* Bus.Service
+      yield* bus.publishAll([
+        [SessionEvent.AgentSelected, { sessionID, agent: build }],
+        [SessionEvent.ModelSelected, { sessionID, model }],
+        [
+          SessionEvent.Moved,
+          {
+            sessionID,
+            location: { directory: AbsolutePath.make("/project"), workspaceID: undefined },
+            projectID: Project.ID.global,
+          },
+        ],
+      ])
+      const rows = yield* db
+        .select()
+        .from(SessionMessageTable)
+        .where(eq(SessionMessageTable.session_id, sessionID))
+        .orderBy(asc(SessionMessageTable.seq))
+        .all()
+        .pipe(Effect.orDie)
+      const messages = rows.map((row) =>
+        Schema.decodeUnknownSync(SessionMessage.Info)({ ...row.data, id: row.id, type: row.type }),
+      )
+      expect(messages).toMatchObject([
+        { type: "agent-switched", agent: build, previous: "plan" },
+        { type: "model-switched", model, previous: previousModel },
+        {
+          type: "location-switched",
+          location: { directory: "/project" },
+          previous: { location: { directory: "/project" }, projectID: Project.ID.global },
+        },
+      ])
     }),
   )
 })

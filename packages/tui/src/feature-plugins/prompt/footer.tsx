@@ -33,6 +33,23 @@ export function PromptFooter(props: {
   const scripts = createMemo(() => countLabel(counts().scripts, "script"))
   const subagents = createMemo(() => countLabel(counts().subagents, "subagent"))
   const shells = createMemo(() => countLabel(counts().shells, "shell"))
+  const pending = createMemo(() => {
+    if (!props.sessionID) return { queued: 0, steered: 0 }
+    const items = props.context.data.session.pending?.list(props.sessionID) ?? []
+    const users = items.filter((item) => item.type === "user")
+    return {
+      queued: users.filter((item) => item.delivery === "queue").length,
+      steered: users.filter((item) => item.delivery === "steer").length,
+    }
+  })
+  const queued = createMemo(() => {
+    const count = pending().queued
+    return count ? t("{{count}} queued", { count }) : undefined
+  })
+  const steered = createMemo(() => {
+    const count = pending().steered
+    return count ? t("{{count}} steered", { count }) : undefined
+  })
   const status = createMemo(() => {
     if (!props.sessionID) return []
     const session = props.context.data.session.get(props.sessionID)
@@ -48,7 +65,9 @@ export function PromptFooter(props: {
       cost > 0 ? money.format(cost) : undefined,
     ].filter((item): item is string => Boolean(item))
   })
-  const live = createMemo(() => [scripts(), subagents(), shells()].filter((item): item is string => Boolean(item)))
+  const live = createMemo(() =>
+    [scripts(), subagents(), shells(), queued(), steered()].filter((item): item is string => Boolean(item)),
+  )
   const goal = createGoal(props.context, () => props.sessionID)
   // Prompt hints read as disabled while the session does not own input, e.g. while a side panel is focused.
   const interactive = useInteractivity()
@@ -74,7 +93,14 @@ export function PromptFooter(props: {
                   flexShrink={0}
                   onMouseOver={() => setLiveHovered(true)}
                   onMouseOut={() => setLiveHovered(false)}
-                  onMouseUp={() => props.context.keymap.dispatch("session.child.first", busyTab(counts()))}
+                  onMouseUp={() => {
+                    const current = counts()
+                    if (current.scripts || current.subagents || current.shells) {
+                      props.context.keymap.dispatch("session.child.first", busyTab(current))
+                      return
+                    }
+                    props.context.keymap.dispatch("session.queued_prompts")
+                  }}
                 >
                   <text
                     fg={liveHovered() ? props.context.theme.text.base : props.context.theme.text.muted}
@@ -130,7 +156,7 @@ export function PromptFooter(props: {
         <text fg={props.context.theme.text.base} flexShrink={0}>
           esc{" "}
           <span style={{ fg: props.context.theme.text.muted }}>
-            {dimensions().width < 44 ? "shell" : "exit shell mode"}
+            {dimensions().width < 44 ? t("Shell") : t("exit shell mode")}
           </span>
         </text>
       </Match>

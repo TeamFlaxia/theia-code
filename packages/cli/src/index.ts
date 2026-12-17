@@ -1,23 +1,12 @@
 #!/usr/bin/env bun
 
-import { ensurePluginRuntime } from "@opencode/plugin/runtime"
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
-import { Cause, Effect } from "effect"
+import { Cause, Effect, Layer } from "effect"
 import { defaultTeardown, getErrorReported } from "effect/Runtime"
 import { Commands } from "./commands/commands"
 import { Runtime } from "./framework/runtime"
-import { Observability } from "@opencode/util/observability"
-import { Updater } from "./services/updater"
 import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_LOCAL, OPENCODE_VERSION } from "./version"
-import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Global } from "@opencode/util/global"
-import { AppProcess } from "@opencode/util/process"
-import { Config } from "./config"
-import { Npm } from "@opencode/util/npm"
-import { EffectFlock } from "@opencode/util/effect-flock"
-import { Heap } from "./heap"
-import { CpuProfile } from "./cpu-profile"
-import { ShutdownDeadline } from "./shutdown-deadline"
+import { isShortInvocation } from "./startup"
 
 // Keep requests to the local service off any proxy. Bun reads lowercase `no_proxy` alone whenever it is set, so both
 // spellings get the same merged list.
@@ -32,7 +21,19 @@ const noProxy = [
 process.env.NO_PROXY = noProxy
 process.env.no_proxy = noProxy
 
-ensurePluginRuntime()
+// `service set <key> <value>` and `service set env <name> <value>` carry secrets such as the password or a provider
+// key; keep values out of the logged arguments. Flags and their values may come first, so find the pair anywhere.
+const args = process.argv.slice(2)
+const set = args.findIndex((arg, index) => arg === "service" && args[index + 1] === "set")
+const kept = set === -1 ? args.length : set + (args[set + 2] === "env" ? 4 : 3)
+const loggedArgs = args.map((arg, index) => (index < kept ? arg : "<redacted>"))
+
+const short = isShortInvocation(args)
+
+if (!short) {
+  const { ensurePluginRuntime } = await import("@opencode/plugin/runtime")
+  ensurePluginRuntime()
+}
 
 if (process.env.OPENCODE_SSH_ASKPASS_PORT) {
   const { askpass } = await import("./ssh-askpass")
@@ -40,13 +41,6 @@ if (process.env.OPENCODE_SSH_ASKPASS_PORT) {
 }
 
 let terminated = false
-
-// `service set <key> <value>` and `service set env <name> <value>` carry secrets such as the password or a provider
-// key; keep values out of the logged arguments. Flags and their values may come first, so find the pair anywhere.
-const args = process.argv.slice(2)
-const set = args.findIndex((arg, index) => arg === "service" && args[index + 1] === "set")
-const kept = set === -1 ? args.length : set + (args[set + 2] === "env" ? 4 : 3)
-const loggedArgs = args.map((arg, index) => (index < kept ? arg : "<redacted>"))
 
 const Handlers = Runtime.handlers(Commands, {
   $: () => import("./commands/handlers/default"),
@@ -111,10 +105,61 @@ const Handlers = Runtime.handlers(Commands, {
   serve: () => import("./commands/handlers/serve"),
 })
 
-Effect.gen(function* () {
-  yield* Heap.listen
-  yield* CpuProfile.listen
-  yield* ShutdownDeadline.install()
+const configLayer = Layer.unwrap(
+  Effect.promise(() => import("./config")).pipe(Effect.map((module) => module.Config.layer)),
+)
+const updaterLayer = Layer.unwrap(
+  Effect.promise(() => import("./services/updater")).pipe(Effect.map((module) => module.Updater.layer)),
+)
+const baseLayer = Layer.unwrap(
+  Effect.promise(async () => {
+    const [layerNode, global, processModule, npm, flock] = await Promise.all([
+      import("@opencode/util/effect/layer-node"),
+      import("@opencode/util/global"),
+      import("@opencode/util/process"),
+      import("@opencode/util/npm"),
+      import("@opencode/util/effect-flock"),
+    ])
+    return layerNode.LayerNode.compile(
+      layerNode.LayerNode.group([
+        global.Global.node,
+        processModule.AppProcess.node,
+        npm.Npm.node,
+        flock.EffectFlock.node,
+      ]),
+      {
+        replacements: [
+          global.Global.node.replace(
+            global.Global.layerWith(process.env.OPENCODE_CONFIG_DIR ? { config: process.env.OPENCODE_CONFIG_DIR } : {}),
+          ),
+        ],
+      },
+    )
+  }),
+)
+const observabilityLayer = Layer.unwrap(
+  Effect.promise(() => import("@opencode/util/observability")).pipe(
+    Effect.map((module) =>
+      module.Observability.layer({
+        endpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
+        headers: process.env.OTEL_EXPORTER_OTLP_HEADERS,
+        client: process.env.OPENCODE_CLIENT ?? OPENCODE_ARTIFACT,
+        version: OPENCODE_VERSION,
+        channel: OPENCODE_CHANNEL,
+      }),
+    ),
+  ),
+)
+
+const full = Effect.gen(function* () {
+  const [heap, cpuProfile, shutdownDeadline] = yield* Effect.all([
+    Effect.promise(() => import("./heap")),
+    Effect.promise(() => import("./cpu-profile")),
+    Effect.promise(() => import("./shutdown-deadline")),
+  ])
+  yield* heap.Heap.listen
+  yield* cpuProfile.CpuProfile.listen
+  yield* shutdownDeadline.ShutdownDeadline.install()
   // runMain reports every signal interruption as 130; remember a SIGTERM so the exit code is 143.
   process.once("SIGTERM", () => {
     terminated = true
@@ -149,28 +194,30 @@ Effect.gen(function* () {
     }).pipe(Effect.andThen(Effect.failCause(cause))),
   ),
   Effect.annotateLogs({ role: "cli" }),
-  Effect.provide(Config.layer),
-  Effect.provide(Updater.layer),
-  Effect.provide(
-    LayerNode.compile(LayerNode.group([Global.node, AppProcess.node, Npm.node, EffectFlock.node]), {
-      replacements: [
-        Global.node.replace(
-          Global.layerWith(process.env.OPENCODE_CONFIG_DIR ? { config: process.env.OPENCODE_CONFIG_DIR } : {}),
-        ),
-      ],
-    }),
-  ),
-  Effect.provide(
-    Observability.layer({
-      endpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
-      headers: process.env.OTEL_EXPORTER_OTLP_HEADERS,
-      client: process.env.OPENCODE_CLIENT ?? OPENCODE_ARTIFACT,
-      version: OPENCODE_VERSION,
-      channel: OPENCODE_CHANNEL,
-    }),
-  ),
+  Effect.provide(configLayer),
+  Effect.provide(updaterLayer),
+  Effect.provide(baseLayer),
+  Effect.provide(observabilityLayer),
   Effect.provide(NodeServices.layer),
   Effect.scoped,
+)
+
+const shortRun = Effect.gen(function* () {
+  return yield* Runtime.run(Commands, Handlers, { version: OPENCODE_VERSION })
+}).pipe(
+  Effect.catchCause((cause) =>
+    Effect.sync(() => {
+      process.stderr.write(Cause.pretty(cause) + "\n")
+    }).pipe(Effect.andThen(Effect.failCause(cause))),
+  ),
+  Effect.annotateLogs({ role: "cli" }),
+  Effect.provide(NodeServices.layer),
+  Effect.scoped,
+)
+
+const program = short ? shortRun : full
+
+program.pipe(
   // runMain's default reporter logs the fatal cause to stdout. Write it to stderr instead: the
   // desktop and `Service.ensure` only capture stderr from `serve --service`, so this is the only
   // channel through which a startup failure's reason reaches the user.

@@ -112,6 +112,16 @@ test
     await setup.mockMouse.scroll(scroll.viewport.x + 2, scroll.viewport.y + 2, "up")
     await setup.waitForVisualIdle()
     expect(scroll.scrollTop).toBeLessThan(before)
+    const findTerminal = (root: Renderable): EmbeddedTerminalRenderable | undefined =>
+      root instanceof EmbeddedTerminalRenderable
+        ? root
+        : root.getChildren().map(findTerminal).find(Boolean)
+    const terminalTarget = findTerminal(setup.renderer.root)
+    if (!terminalTarget) throw new Error("Terminal was not rendered")
+    // Click the pane frame below the terminal, which is not covered by the split separator.
+    setup.mockMouse.click(terminalTarget.x + 2, terminalTarget.y + terminalTarget.height + 1)
+    await setup.waitForVisualIdle()
+    expect(setup.renderer.currentFocusedRenderable).toBe(terminalTarget)
     scroll.scrollTo(Infinity)
     await setup.waitForVisualIdle()
     setup.mockInput.pressKey("x", { ctrl: true })

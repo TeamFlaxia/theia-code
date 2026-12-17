@@ -107,7 +107,7 @@ describe("Bedrock Converse cache policy", () => {
           expect(prepared.body).toMatchObject({
             modelId: id,
             toolConfig: { tools: [{ toolSpec: { name: "lookup" } }, marker] },
-            system: [{ text: "Agent" }, marker, { text: "Project" }, marker],
+            system: [{ text: "Agent" }, { text: "Project" }, marker],
             messages: [{ role: "user", content: [{ text: "Question" }, marker] }],
           })
           if (ttlRequest === undefined || ttl === undefined)
@@ -142,7 +142,7 @@ describe("Bedrock Converse cache policy", () => {
           expect(prepared.body).toMatchObject({
             modelId: arn,
             toolConfig: { tools: [{ toolSpec: { name: "lookup" } }, marker] },
-            system: [{ text: "Agent" }, marker, { text: "Project" }, marker],
+            system: [{ text: "Agent" }, { text: "Project" }, marker],
             messages: [{ role: "user", content: [{ text: "Question" }, marker] }],
           })
           if (ttlRequest === undefined) expect(JSON.stringify(prepared.body)).not.toContain('"ttl"')

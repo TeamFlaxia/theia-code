@@ -65,6 +65,32 @@ test("preserves navigation across both user and assistant messages", () => {
   ).toEqual({ id: "assistant-1", y: 20, top: 19 })
 })
 
+test("reuses the message index and reacts to in-place transcript changes", () => {
+  const live = [...messages]
+  expect(
+    findMessageBoundary({
+      direction: "next",
+      children,
+      messages: live,
+      scrollTop: 0,
+      viewportY: 0,
+      userOnly: true,
+    }),
+  ).toEqual({ id: "user-2", y: 40, top: 40 })
+
+  live[2] = { type: "user", id: "user-2", text: " ", time: { created: 2 } }
+  expect(
+    findMessageBoundary({
+      direction: "next",
+      children,
+      messages: live,
+      scrollTop: 0,
+      viewportY: 0,
+      userOnly: true,
+    }),
+  ).toBeNull()
+})
+
 test("uses the selected message when the viewport is too tall to scroll", () => {
   expect(
     findMessageBoundary({

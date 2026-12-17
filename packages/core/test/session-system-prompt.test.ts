@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test"
 import { SessionSystemPrompt } from "@opencode/core/session/system-prompt"
 
-test("renders the default system prompt instructions", () => {
+test("keeps the default system prompt stable regardless of available tools", () => {
   const prompt = SessionSystemPrompt.make(["edit", "read", "shell"])
   expect(prompt).not.toContain("${OPENCODE_TOOL_GUIDANCE}")
-  expect(prompt).toContain("Use the edit tool for targeted changes to existing text files")
+  expect(prompt).toBe(SessionSystemPrompt.make())
+  expect(prompt).toBe(SessionSystemPrompt.make(["shell"]))
+  expect(prompt).toBe(SessionSystemPrompt.make(["write"]))
+  expect(prompt).toBe(SessionSystemPrompt.make(["edit"]))
 })

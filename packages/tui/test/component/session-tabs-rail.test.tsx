@@ -14,6 +14,50 @@ import { emptyThemeSource } from "../fixture/fixture"
 import { TestTuiContexts } from "../fixture/tui-environment"
 import { createTuiResolvedConfig } from "../fixture/tui-runtime"
 
+test("compact rail skips the hover tooltip when the terminal is narrower than the rail", async () => {
+  const controller = {
+    tabs: () => [
+      { sessionID: "first", title: "First session" },
+      { sessionID: "second", title: "Second session" },
+    ],
+    current: () => "first",
+    select() {},
+    close() {},
+    move() {},
+    detail: () => "project-alpha",
+    status: () => EMPTY_SESSION_TAB_STATUS,
+  } satisfies SessionTabsController
+  const app = await testRender(
+    () => (
+      <TestTuiContexts>
+        <ConfigProvider config={createTuiResolvedConfig({ tabs: { indicators: "status" } })}>
+          <Keymap.Provider>
+            <ThemeProvider mode="dark" source={emptyThemeSource}>
+              <SessionTabs
+                controller={controller}
+                orientation="vertical"
+                animations={false}
+                width={SESSION_TABS_COMPACT_WIDTH}
+              />
+            </ThemeProvider>
+          </Keymap.Provider>
+        </ConfigProvider>
+      </TestTuiContexts>
+    ),
+    { width: 4, height: 8 },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame((frame) => frame.includes("⌕"))
+    await app.mockMouse.moveTo(1, 4)
+    await app.waitForVisualIdle()
+    expect(app.captureCharFrame()).not.toContain("Second session")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
 test("compact rail renders and controls session tabs", async () => {
   const [active, setActive] = createSignal("first")
   const [items, setItems] = createSignal<SessionTab[]>([

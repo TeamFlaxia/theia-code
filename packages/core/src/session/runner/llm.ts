@@ -322,6 +322,7 @@ const layer = Layer.effect(
               // A tool call can arrive during a reload; its permission check reads the session's agent.
               executeTool: (call) => plugins.awaitActivation.pipe(Effect.andThen(prepared.executeTool(call))),
             },
+            inputTokens: estimate,
             ...(endsTurnTool === undefined ? {} : { endsTurnTool }),
             retryAttempt,
             retry: (cause, error, proposed) =>

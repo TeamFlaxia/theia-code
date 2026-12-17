@@ -114,6 +114,57 @@ describe("SessionModelRequest.trimToolResults", () => {
       tools.slice(12).filter((message) => JSON.stringify(message.content[0]!.result).includes("removed")),
     ).toHaveLength(0)
   })
+
+  test("advances the trim frontier in chunks, never backward, as new results arrive", () => {
+    const messages = Array.from({ length: 60 }, (_, index) => exchange(index)).flat()
+    const frontiers: number[] = []
+    for (let count = 25; count <= 60; count++) {
+      const trimmed = trimToolResults(messages.slice(0, count * 2), 20)
+      const removed = toolMessages(trimmed).filter((message) =>
+        JSON.stringify(message.content[0]!.result).includes("removed"),
+      ).length
+      expect(removed).toBe(Math.floor((count - 20) / 5) * 5)
+      frontiers.push(removed)
+    }
+    for (let index = 1; index < frontiers.length; index++) {
+      expect(frontiers[index]!).toBeGreaterThanOrEqual(frontiers[index - 1]!)
+    }
+    const transitions = frontiers.filter((frontier, index) => index > 0 && frontier !== frontiers[index - 1]).length
+    // The old sliding window rewrote a new position on every one of the 35 steps.
+    expect(transitions).toBe(7)
+  })
+
+  test("does not rewrite results that already carry the removal notice when keep drops", () => {
+    const messages = Array.from({ length: 40 }, (_, index) => exchange(index)).flat()
+    const originalTools = toolMessages(messages)
+    const first = trimToolResults(messages, 20)
+    const second = trimToolResults(first, 10)
+    const firstTools = toolMessages(first)
+    const secondTools = toolMessages(second)
+
+    expect(firstTools.slice(0, 20).every((message) => JSON.stringify(message.content[0]!.result).includes("removed")))
+      .toBe(true)
+    expect(secondTools.slice(0, 20).entries().every(([index, message]) => message === firstTools[index])).toBe(true)
+    expect(secondTools.slice(20, 30).map((message) => message.content[0]!.result)).toEqual(
+      Array.from({ length: 10 }, () => ({ type: "text", value: REMOVED })),
+    )
+    for (const [index, message] of secondTools.slice(30).entries()) {
+      expect(message).toBe(originalTools[index + 30])
+    }
+    expect(paired(second)).toBe(true)
+  })
+
+  test("keeps the newest keep results intact when the newest step is smaller than keep", () => {
+    const messages = [...Array.from({ length: 15 }, (_, index) => exchange(index)).flat(), ...parallel(4, 100)]
+    const originalTools = toolMessages(messages)
+    const trimmed = trimToolResults(messages, 10)
+    const tools = toolMessages(trimmed)
+
+    for (const [index, message] of tools.slice(-10).entries()) {
+      expect(message).toBe(originalTools[originalTools.length - 10 + index])
+    }
+    expect(paired(trimmed)).toBe(true)
+  })
 })
 
 describe("SessionModelRequest.trimKeep", () => {

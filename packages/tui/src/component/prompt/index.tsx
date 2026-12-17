@@ -489,6 +489,17 @@ export function Prompt(props: PromptProps) {
         },
       },
       {
+        title: "Exit shell mode",
+        name: "prompt.shell.exit",
+        category: "Prompt",
+        enabled: store.mode === "shell",
+        run: () => {
+          if (store.mode !== "shell") return
+          setStore("mode", "normal")
+          dialog.clear()
+        },
+      },
+      {
         title: "Remove editor context",
         name: "prompt.editor_context.clear",
         category: "Prompt",
@@ -534,15 +545,11 @@ export function Prompt(props: PromptProps) {
         name: "session.interrupt",
         category: "Session",
         palette: undefined,
-        enabled: status() === "running",
+        enabled: status() === "running" && store.mode !== "shell",
         run: () => {
           if (auto()?.visible) return
           if (!input.focused) return
-          // TODO: this should be its own command
-          if (store.mode === "shell") {
-            setStore("mode", "normal")
-            return
-          }
+          if (store.mode !== "normal") return
           if (!props.sessionID) return
 
           setStore("interrupt", store.interrupt + 1)
@@ -680,6 +687,12 @@ export function Prompt(props: PromptProps) {
     priority: 1,
     enabled: !disabled(),
     bindings: ["prompt.queue"],
+  }))
+
+  Keymap.createLayer(() => ({
+    priority: 2,
+    enabled: !disabled() && store.mode === "shell",
+    bindings: ["prompt.shell.exit"],
   }))
 
   Keymap.createLayer(() => ({
@@ -1818,7 +1831,7 @@ export function Prompt(props: PromptProps) {
                     }}
                   >
                     <text fg={theme.text.muted} wrapMode="none" truncate>
-                      +{imageAttachments().length - visibleImageAttachments().length} more
+                      {t("+{{count}} more", { count: imageAttachments().length - visibleImageAttachments().length })}
                     </text>
                   </box>
                 </Show>

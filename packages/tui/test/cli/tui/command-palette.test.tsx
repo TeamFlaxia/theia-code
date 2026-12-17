@@ -13,7 +13,7 @@ import { TestTuiContexts } from "../../fixture/tui-environment"
 import { emptyThemeSource } from "../../fixture/fixture"
 
 test("searches settings globally and opens the matching setting", async () => {
-  let current: Info = { experimental: { "new-designs": false } }
+  let current: Info = { experimental: { "new-designs": false }, keybinds: { "session.new": "f5" } }
   const service: Interface = {
     get: async () => current,
     update: async (update) => {
@@ -45,6 +45,10 @@ test("searches settings globally and opens the matching setting", async () => {
         },
       ],
     }))
+    Keymap.createLayer(() => ({
+      mode: "global",
+      bindings: ["session.new"],
+    }))
     onMount(() => dialog.replace(() => <CommandPaletteDialog />))
     return null
   }
@@ -71,6 +75,7 @@ test("searches settings globally and opens the matching setting", async () => {
 
   try {
     await app.waitForFrame((frame) => frame.includes("New session"))
+    expect(app.captureCharFrame()).toContain("f5")
     expect(app.captureCharFrame()).not.toContain("Animations")
     await app.waitFor(() => app.renderer.currentFocusedEditor instanceof InputRenderable)
 

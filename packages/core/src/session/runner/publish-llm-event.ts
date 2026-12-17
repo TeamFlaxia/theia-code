@@ -169,8 +169,10 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
   ) => {
     type Fragment = {
       readonly ordinal: number
-      readonly values: string[]
-      pending: string
+      /** Joined batches already published as deltas, or raw chunks when no delta is published. */
+      readonly batches: string[]
+      /** Chunks received since the last published batch; bounded by the batch interval. */
+      pending: string[]
       timer?: Fiber.Fiber<void>
       native?: SessionMessage.Native
     }
@@ -181,30 +183,32 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
         if (chunks.has(id)) return Effect.die(new Error(`Duplicate ${name} start: ${id}`))
         if (single && chunks.size > 0) return Effect.die(new Error(`${name} start before end: ${id}`))
         const ordinal = nextOrdinal++
-        chunks.set(id, { ordinal, values: [], pending: "", native })
+        chunks.set(id, { ordinal, batches: [], pending: [], native })
         return Effect.succeed(ordinal)
       })
     const publishDelta = Effect.fnUntraced(function* (id: string) {
       if (!delta) return undefined
       const current = chunks.get(id)
       if (!current) return yield* Effect.die(new Error(`${name} delta before start: ${id}`))
-      if (!current.pending) return undefined
-      const value = current.pending
+      if (current.pending.length === 0) return undefined
+      const pending = current.pending
+      current.pending = []
+      const value = pending.join("")
       // New chunks can arrive while the timer is publishing this batch.
-      current.pending = ""
+      current.batches.push(value)
       yield* delta(id, value, current.ordinal)
       return undefined
     }, Effect.uninterruptible)
     const append = Effect.fnUntraced(function* (id: string, value: string, native?: SessionMessage.Native) {
       const current = chunks.get(id)
       if (!current) return yield* Effect.die(new Error(`${name} delta before start: ${id}`))
-      current.values.push(value)
-      if (delta) current.pending += value
+      if (delta) current.pending.push(value)
+      else current.batches.push(value)
       if (native !== undefined) current.native = { ...current.native, ...native }
-      if (current.pending && !current.timer) {
+      if (delta && current.pending.length > 0 && !current.timer) {
         // Own the trailing flush in the provider fiber, even if no more chunks arrive.
         current.timer = yield* Effect.gen(function* () {
-          while (current.pending) {
+          while (current.pending.length > 0) {
             yield* Effect.sleep(deltaBatchInterval)
             yield* publishDelta(id)
           }
@@ -226,7 +230,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
       yield* publishDelta(id)
       yield* ended(
         id,
-        value ?? current.values.join(""),
+        value ?? current.batches.join(""),
         current.ordinal,
         native === undefined ? current.native : { ...current.native, ...native },
       )

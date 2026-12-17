@@ -43,26 +43,41 @@ const invalidCall = (event: ToolInputError) =>
 const withInvalidCalls = (message: AssistantMessage, calls: ReadonlyArray<ToolCallPart>) =>
   calls.length === 0 ? message : new AssistantMessage({ ...message, content: [...message.content, ...calls] })
 
+/** Append one step's assistant message and tool messages to a copy of `messages`, sharing existing message references. */
+const appendStepMessages = (
+  messages: ReadonlyArray<Message>,
+  response: LLMResponse,
+  calls: ReadonlyArray<PendingCall>,
+  results: ReadonlyArray<DispatchResult>,
+): Message[] => {
+  const next = messages.slice()
+  next.push(
+    withInvalidCalls(
+      response.message,
+      calls.flatMap((item) => (item.error === undefined ? [] : [item.call])),
+    ),
+  )
+  for (let index = 0; index < calls.length; index++) {
+    const item = calls[index]
+    next.push(
+      Message.tool({
+        id: item.call.id,
+        name: item.call.name,
+        namespace: item.call.namespace,
+        result: results[index].result,
+        providerMetadata: item.call.providerMetadata,
+      }),
+    )
+  }
+  return next
+}
+
 /** The step's assistant message followed by one tool message per call, in call order. */
 export const stepMessages = (
   response: LLMResponse,
   calls: ReadonlyArray<PendingCall>,
   results: ReadonlyArray<DispatchResult>,
-): ReadonlyArray<Message> => [
-  withInvalidCalls(
-    response.message,
-    calls.flatMap((item) => (item.error === undefined ? [] : [item.call])),
-  ),
-  ...calls.map((item, i) =>
-    Message.tool({
-      id: item.call.id,
-      name: item.call.name,
-      namespace: item.call.namespace,
-      result: results[i].result,
-      providerMetadata: item.call.providerMetadata,
-    }),
-  ),
-]
+): ReadonlyArray<Message> => appendStepMessages([], response, calls, results)
 
 /**
  * The request for the step after `response`, with its messages and tool results appended. A caller's forced
@@ -80,7 +95,7 @@ export const nextRequest = (
     !keepForcedChoice && (request.toolChoice?.type === "required" || request.toolChoice?.type === "tool")
       ? new ToolChoice({ type: "auto", disableParallelToolUse: request.toolChoice.disableParallelToolUse })
       : request.toolChoice,
-  messages: [...request.messages, ...stepMessages(response, calls, results)],
+  messages: appendStepMessages(request.messages, response, calls, results),
 })
 
 /** Sum usage across steps. */
@@ -150,10 +165,14 @@ export function collect<E, R>(
     let invalid: ReadonlyArray<ToolCallPart> = []
     let finish: Finish | undefined
     const close = (finish: FinishDetails, usage: Usage | undefined) => {
-      steps.push(ResponseFold.result(step.message, usage ?? step.usage, finish))
-      assistant = messages.push(step.message) - 1
-      invalid = step.events.filter(LLMEvent.is.toolInputError).map(invalidCall)
+      const closed = step
+      // Release the folded event buffer before retaining only the message and invalid-input calls.
       step = ResponseFold.empty()
+      steps.push(ResponseFold.result(closed.message, usage ?? closed.usage, finish))
+      assistant = messages.push(closed.message) - 1
+      const calls: ToolCallPart[] = []
+      for (const event of closed.events) if (LLMEvent.is.toolInputError(event)) calls.push(invalidCall(event))
+      invalid = calls
     }
     return Stream.runForEach(events, (event) =>
       Effect.sync(() => {

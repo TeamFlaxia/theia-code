@@ -479,19 +479,36 @@ it.effect("auto compaction estimates current content against the buffered prompt
     expect(yield* due(grown, { measured: 0, estimated: 0 })).toBe(false)
     expect(yield* due(input(1_000, contextLimited), { measured: 84_000, estimated: 0 })).toBe(true)
 
+    // A safety margin applies to estimated content after the anchor, not to measured tokens.
+    const margin = {
+      ...input(80_000, contextLimited),
+      messages: [
+        ...input(80_000, contextLimited).messages,
+        SessionMessage.User.make({
+          id: SessionMessage.ID.create(),
+          type: "user",
+          text: "x".repeat(15_200), // 3,800 estimated tokens, below the 84,000 ceiling without the margin.
+          time: { created: DateTime.makeUnsafe(0) },
+        }),
+      ],
+    }
+    expect(SessionCompaction.estimateContext(margin)).toBe(83_800)
+    expect(yield* due(margin)).toBe(true)
+    expect(yield* due(margin, { measured: 80_000, estimated: 3_800 })).toBe(true)
+
     const interrupted = { ...assistant, id: SessionMessage.ID.create(), tokens: undefined }
     expect(SessionCompaction.estimateContext({ ...grown, messages: [...grown.messages, interrupted] })).toBe(90_001)
-    // Without provider usage, include 20 tokens for the system prompt, instructions, and tool definition.
-    expect(SessionCompaction.estimateContext({ ...grown, messages: [interrupted] })).toBe(21)
+    // Without provider usage, include 23 tokens for the system prompt, instructions, and tool definition.
+    expect(SessionCompaction.estimateContext({ ...grown, messages: [interrupted] })).toBe(24)
     // Another provider's usage is not trusted either.
     const foreign = { ...assistant, model: { ...assistant.model, providerID: Provider.ID.make("other") } }
-    expect(SessionCompaction.estimateContext({ ...grown, messages: [foreign] })).toBe(21)
+    expect(SessionCompaction.estimateContext({ ...grown, messages: [foreign] })).toBe(24)
     expect(
       SessionCompaction.estimateContext({
         ...grown,
         messages: [{ ...interrupted, tokens: input(0, contextLimited).messages[0].tokens }],
       }),
-    ).toBe(21)
+    ).toBe(24)
 
     const media = [
       { type: "file", mime: "image/png", uri: `data:image/png;base64,${"a".repeat(100_000)}` },
@@ -510,16 +527,16 @@ it.effect("auto compaction estimates current content against the buffered prompt
     })
     expect(SessionCompaction.estimateContext({ ...grown, messages: [...messages, user] })).toBe(96_000)
     for (const [modalities, tokens, fallback] of [
-      [["text", "image"], 92_040, 1_520],
-      [["text", "pdf"], 93_042, 2_021],
-      [["text"], 89_082, 41],
+      [["text", "image"], 92_042, 1_521],
+      [["text", "pdf"], 93_044, 2_022],
+      [["text"], 89_086, 43],
     ] as const) {
       const selected = {
         ...grown,
         model: { ...grown.model, capabilities: { ...grown.model.capabilities, input: modalities } },
       }
       expect(SessionCompaction.estimateContext({ ...selected, messages: [...messages, user] })).toBe(tokens)
-      expect(SessionCompaction.estimateContext({ ...selected, messages: [user] })).toBe(fallback + 20)
+      expect(SessionCompaction.estimateContext({ ...selected, messages: [user] })).toBe(fallback + 23)
     }
 
     const checkpoint = Schema.decodeUnknownSync(SessionMessage.CompactionCompleted)({
@@ -531,6 +548,49 @@ it.effect("auto compaction estimates current content against the buffered prompt
       time: { created: 0, completed: 0 },
     })
     expect(yield* due({ ...grown, messages: [checkpoint] })).toBe(false)
+  }),
+)
+
+it.effect("prompt estimates are cached and invalidated when context inputs change", () =>
+  Effect.gen(function* () {
+    const session = yield* insertSession(Session.ID.make("ses_estimate_cache"))
+    const user = SessionMessage.User.make({
+      id: SessionMessage.ID.create(),
+      type: "user",
+      text: "plain text",
+      time: { created: DateTime.makeUnsafe(0) },
+    })
+    const base = loaded(session, [user])
+    const first = SessionCompaction.estimatePrompt(base)
+    expect(SessionCompaction.estimatePrompt({ ...base, messages: [...base.messages] })).toEqual(first)
+
+    const dense = SessionMessage.User.make({
+      id: user.id,
+      type: "user",
+      text: "{{{{{{{{{{",
+      time: { created: DateTime.makeUnsafe(0) },
+    })
+    expect(SessionCompaction.estimatePrompt({ ...base, messages: [dense] }).estimated).toBeGreaterThan(
+      first.estimated,
+    )
+
+    const system = SessionCompaction.estimatePrompt({
+      ...base,
+      agent: {
+        ...base.agent,
+        info: { ...base.agent.info, system: "x".repeat(4_000) },
+      },
+    })
+    expect(system.estimated).toBeGreaterThan(first.estimated)
+
+    const tools = SessionCompaction.estimatePrompt({
+      ...base,
+      tools: {
+        ...base.tools,
+        definitions: [ToolDefinition.make({ name: "read", description: "Read files", inputSchema: { type: "object" } })],
+      },
+    })
+    expect(tools.estimated).toBeGreaterThan(first.estimated)
   }),
 )
 

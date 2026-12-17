@@ -202,6 +202,76 @@ const freeCost = {
   cache: { read: 0, write: 0 },
 }
 
+test("shows selected model cost, context, and capability details", async () => {
+  await using setup = await renderLocal({
+    config: { experimental: { "new-designs": true } },
+    models: [
+      {
+        ...model("meta", ["high"]),
+        providerID: "ollama",
+        name: "Meta Model",
+        capabilities: { input: ["text", "image"], output: ["text"], tools: true },
+        cost: [{ input: 1.5, output: 6, cache: { read: 0.15, write: 0.6 } }],
+        limit: { context: 200000, input: 150000, output: 32000 },
+      },
+    ],
+    fetch: (url) => {
+      if (url.pathname === "/api/integration")
+        return json({
+          location: { directory },
+          data: [{ id: "ollama", name: "Ollama", methods: [{ type: "key" }], connections: [] }],
+        })
+      if (url.pathname === "/api/provider")
+        return json({
+          location: { directory },
+          data: [{ id: "ollama", name: "Ollama", activation: "enabled", package: "openai-compatible" }],
+        })
+    },
+  })
+  setup.dialog.replace(() => <DialogModel />)
+  await setup.renderOnce()
+  const frame = setup.captureCharFrame()
+  expect(frame).toContain("Meta Model")
+  expect(frame).toContain("$1.5/$6")
+  expect(frame).toContain("Text, Image")
+  expect(frame).toContain("200K context")
+  expect(frame).toContain("150K input")
+  expect(frame).toContain("Reasoning")
+})
+
+test("filters models by capability metadata", async () => {
+  await using setup = await renderLocal({
+    config: { experimental: { "new-designs": true } },
+    models: [
+      {
+        ...model("meta", ["high"]),
+        providerID: "ollama",
+        name: "Meta Model",
+        capabilities: { input: ["text", "image"], output: ["text"], tools: true },
+        cost: [freeCost],
+      },
+      { ...model("plain"), providerID: "ollama", name: "Plain Model", cost: [freeCost] },
+    ],
+    fetch: (url) => {
+      if (url.pathname === "/api/integration")
+        return json({
+          location: { directory },
+          data: [{ id: "ollama", name: "Ollama", methods: [{ type: "key" }], connections: [] }],
+        })
+      if (url.pathname === "/api/provider")
+        return json({
+          location: { directory },
+          data: [{ id: "ollama", name: "Ollama", activation: "enabled", package: "openai-compatible" }],
+        })
+    },
+  })
+  setup.dialog.replace(() => <DialogModel />)
+  await setup.renderOnce()
+  expect(setup.captureCharFrame()).toContain("Plain Model")
+  await setup.mockInput.typeText("vision")
+  await setup.waitForFrame((frame) => frame.includes("Meta Model") && !frame.includes("Plain Model"))
+})
+
 test("selects Gemini 4 Hydrogen at high right after a Google AI plan sign-in", async () => {
   await using setup = await renderLocal({
     models: [

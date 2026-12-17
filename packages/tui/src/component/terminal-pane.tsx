@@ -82,6 +82,11 @@ export function TerminalPane(props: {
     send(persistentPtyFrame(size))
   }
 
+  const focusTerminal = (target = terminal) => {
+    target?.focus()
+    interact()
+  }
+
   createEffect(() => {
     if (props.resizing) interact()
   })
@@ -272,8 +277,13 @@ export function TerminalPane(props: {
         size = { cols: Math.max(1, this.width - 2), rows: this.height }
         if (controller && restored) interact()
       }}
-      // TODO: Revisit when embedded terminal mouse handlers can compose without replacing its internal focus handler.
-      onMouseDown={() => interact()}
+      // EmbeddedTerminalRenderable focuses itself on left clicks inside the terminal, but passing mouse
+      // handlers through JSX replaces its internal handler. Focus from the pane frame instead so clicks
+      // on the gutter or letterboxed edges still hand keyboard focus to the terminal.
+      onMouseDown={(event) => {
+        if (event.button === 0) focusTerminal()
+        interact()
+      }}
     >
       <Show when={!failure()} fallback={<text fg={theme.text.feedback.error.base}>{failure()}</text>}>
         <>
@@ -281,10 +291,7 @@ export function TerminalPane(props: {
             transparentBackground={themes.currentTokens().background.raised.base.a === 0}
             ref={(value) => {
               terminal = value
-              props.onFocusRequest?.(() => {
-                value.focus()
-                interact()
-              })
+              props.onFocusRequest?.(() => focusTerminal(value))
               terminalSize = { cols: 80, rows: 24 }
               if (canonicalSize) {
                 value.width = canonicalSize.cols

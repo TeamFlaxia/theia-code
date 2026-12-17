@@ -20,7 +20,12 @@ import { createApi, createEventStream, createFetch, json } from "../../fixture/t
 import { TestTuiContexts } from "../../fixture/tui-environment"
 import { createTuiResolvedConfig } from "../../fixture/tui-runtime"
 
-async function mountPanes(root: string, render: () => JSX.Element, parentID?: string) {
+async function mountPanes(
+  root: string,
+  render: () => JSX.Element,
+  parentID?: string,
+  permissions?: PermissionRequest[],
+) {
   const [active, setActive] = createSignal(false)
   const replies: unknown[] = []
   const cancellations: string[] = []
@@ -42,6 +47,7 @@ async function mountPanes(root: string, render: () => JSX.Element, parentID?: st
           time: { created: 0, updated: 0 },
         },
       })
+    if (url.pathname === "/api/session/ses_scoped/permission") return json({ data: permissions ?? [] })
     if (url.pathname.endsWith("/reply"))
       return request.json().then((body) => {
         replies.push(body)
@@ -56,7 +62,12 @@ async function mountPanes(root: string, render: () => JSX.Element, parentID?: st
   function Panes() {
     const data = useData()
     keymap = Keymap.use()
-    onMount(() => void data.session.sync("ses_scoped").then(ready.resolve, ready.reject))
+    onMount(() =>
+      void Promise.all([
+        data.session.sync("ses_scoped"),
+        data.session.permission.sync("ses_scoped"),
+      ]).then(() => ready.resolve(), ready.reject),
+    )
     return (
       <box>
         <InteractivityProvider enabled={!active()}>
@@ -258,7 +269,8 @@ test("permission rejection text keeps its draft and regains focus when its scope
   const panes = await mountPanes(tmp.path, () => <PermissionPrompt request={request} />, "ses_parent")
   try {
     panes.setActive(true)
-    panes.app.mockInput.pressEscape()
+    panes.app.mockInput.pressArrow("right")
+    panes.app.mockInput.pressEnter()
     await panes.app.waitForFrame((frame) => frame.includes("Reject permission"))
     const input = panes.app.renderer.currentFocusedEditor
     expect(input).not.toBeNull()
@@ -276,6 +288,51 @@ test("permission rejection text keeps its draft and regains focus when its scope
     panes.app.mockInput.pressEnter()
     await panes.app.waitFor(() => panes.replies.length === 1)
     expect(panes.replies).toEqual([{ decision: "reject", message: "choose another command" }])
+  } finally {
+    panes.app.renderer.destroy()
+  }
+})
+
+test("permission escape never rejects immediately and cancel backs out of rejection", async () => {
+  await using tmp = await tmpdir()
+  const panes = await mountPanes(tmp.path, () => <PermissionPrompt request={request} />)
+  try {
+    panes.setActive(true)
+    panes.app.mockInput.pressEscape()
+    await panes.app.renderOnce()
+    expect(panes.replies).toEqual([])
+    expect(panes.app.captureCharFrame()).toContain("Permission required")
+
+    panes.app.mockInput.pressArrow("right")
+    panes.app.mockInput.pressEnter()
+    await panes.app.waitForFrame((frame) => frame.includes("Reject permission"))
+    expect(panes.replies).toEqual([])
+
+    panes.app.mockInput.pressEscape()
+    await panes.app.waitForFrame((frame) => frame.includes("Permission required") && !frame.includes("Reject permission"))
+    expect(panes.replies).toEqual([])
+
+    panes.app.mockInput.pressArrow("right")
+    panes.app.mockInput.pressEnter()
+    await panes.app.waitForFrame((frame) => frame.includes("Reject permission"))
+    panes.app.mockInput.pressEnter()
+    await panes.app.waitFor(() => panes.replies.length === 1)
+    expect(panes.replies).toEqual([{ decision: "reject" }])
+  } finally {
+    panes.app.renderer.destroy()
+  }
+})
+
+test("permission prompt shows the pending queue position", async () => {
+  await using tmp = await tmpdir()
+  const queued = [
+    { id: "per_before", sessionID: "ses_scoped", action: "read", resources: ["a.ts"] },
+    request,
+    { id: "per_after", sessionID: "ses_scoped", action: "read", resources: ["b.ts"] },
+  ] satisfies PermissionRequest[]
+  const panes = await mountPanes(tmp.path, () => <PermissionPrompt request={request} />, undefined, queued)
+  try {
+    await panes.app.waitForFrame((frame) => frame.includes("Permission 2 of 3"))
   } finally {
     panes.app.renderer.destroy()
   }

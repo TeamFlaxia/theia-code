@@ -20,6 +20,11 @@ import { AbsolutePath } from "@opencode/schema/schema"
 export type Subscriber<D extends Event.Definition = Event.Definition> = (event: Event.Payload<D>) => Effect.Effect<void>
 export type Unsubscribe = Effect.Effect<void>
 
+/** Per-transaction scratch space shared by the projectors of events projected together. */
+export class ProjectionMemo extends Context.Service<ProjectionMemo, Map<unknown, unknown>>()(
+  "@opencode/Bus/ProjectionMemo",
+) {}
+
 export const latestSequence = Effect.fn("Bus.latestSequence")(function* (
   db: Database.Interface["db"],
   aggregateID: string,
@@ -200,6 +205,13 @@ interface Options {
   readonly beforeAggregateRead?: (aggregateID: string) => Effect.Effect<void>
   /** Maximum durable rows read per page while replaying or tailing an aggregate log. */
   readonly logReadPageSize?: number
+  /**
+   * Maximum live events buffered per subscriber. Slow subscribers keep the newest
+   * events and drop the oldest instead of growing without bound. Durable state lives
+   * in the event log, and streamed blocks end with a full-value event, so losing
+   * intermediate live events does not corrupt state or text reconstruction.
+   */
+  readonly subscribeBufferSize?: number
   /** Retain durable event payloads for historical log reads and replay. */
   readonly persist?: boolean
 }
@@ -215,8 +227,14 @@ export function configured(options?: Options) {
         // bus → location → project → bus and hit the node bindings in TDZ.
         const { Location } = yield* Effect.promise(() => import("./location.js"))
         const { SessionTable } = yield* Effect.promise(() => import("./session/sql.js"))
+        const subscribeBufferSize = Math.max(1, options?.subscribeBufferSize ?? 1024)
+        // Live subscriptions are a volatile channel: bounded buffers apply backpressure
+        // by dropping the oldest undelivered event, never by stalling publishers or
+        // retaining unbounded memory for a subscriber that stops consuming. Use `log`
+        // for durable, ordered replay. Streaming publishers already batch deltas, and
+        // their Ended events carry the complete value, so the newest events suffice.
         const pubsub = {
-          live: yield* PubSub.unbounded<Event.Payload>(),
+          live: yield* PubSub.sliding<Event.Payload>(subscribeBufferSize),
           durable: new Map<string, Set<PubSub.PubSub<void>>>(),
           typed: new Map<string, Set<PubSub.PubSub<Event.Payload>>>(),
         }
@@ -235,23 +253,34 @@ export function configured(options?: Options) {
           Object.hasOwn(SessionEvent.All.cases, event.type)
 
         const prepareRoutes = Effect.fnUntraced(function* (events: readonly Event.Payload[]) {
-          const updates = new Map<SessionID, Location.Ref | undefined>()
-          const resolved = new Map<Event.Payload, readonly Location.Ref[]>()
+          // Most events need no route bookkeeping (non-session events, and session events
+          // carrying an envelope location). Allocate the maps only when there is work.
+          let updates: Map<SessionID, Location.Ref | undefined> | undefined
+          let resolved: Map<Event.Payload, readonly Location.Ref[]> | undefined
+          const setUpdates = (id: SessionID, ref: Location.Ref | undefined) => {
+            if (!updates) updates = new Map()
+            updates.set(id, ref)
+          }
+          const setResolved = (event: Event.Payload, refs: readonly Location.Ref[]) => {
+            if (!resolved) resolved = new Map()
+            resolved.set(event, refs)
+          }
           for (const event of events) {
             if (!isSessionEvent(event)) continue
             const id = event.data.sessionID
             if (event.type === "session.created") {
-              updates.set(id, event.data.location)
-              resolved.set(event, [event.location ?? event.data.location])
+              setUpdates(id, event.data.location)
+              setResolved(event, [event.location ?? event.data.location])
               continue
             }
             if (event.location && event.type !== "session.forked" && event.type !== "session.moved") {
-              if (event.type === "session.deleted") updates.set(id, undefined)
+              if (event.type === "session.deleted") setUpdates(id, undefined)
               continue
             }
             const owner = event.type === "session.forked" ? event.data.parentID : id
-            let ref = updates.has(owner) ? updates.get(owner) : sessions.get(owner)
-            if (!ref && !updates.has(owner)) {
+            const hasUpdate = updates !== undefined && updates.has(owner)
+            let ref = hasUpdate ? updates?.get(owner) : sessions.get(owner)
+            if (!ref && !hasUpdate) {
               const row = yield* db
                 .select({ directory: SessionTable.directory, workspaceID: SessionTable.workspace_id })
                 .from(SessionTable)
@@ -261,27 +290,34 @@ export function configured(options?: Options) {
               ref = row
                 ? { directory: AbsolutePath.make(row.directory), workspaceID: row.workspaceID ?? undefined }
                 : undefined
-              updates.set(owner, ref)
+              setUpdates(owner, ref)
             }
             if (event.type === "session.moved") {
               // Both owners need the transition, even if the producer supplied
               // an envelope location. Later events use only the destination.
-              updates.set(id, event.data.location)
-              resolved.set(event, ref ? [ref, event.data.location] : [event.data.location])
+              setUpdates(id, event.data.location)
+              setResolved(event, ref ? [ref, event.data.location] : [event.data.location])
               continue
             }
-            if (event.type === "session.forked") updates.set(id, ref)
-            resolved.set(event, event.location ? [event.location] : ref ? [ref] : [])
-            if (event.type === "session.deleted") updates.set(id, undefined)
+            if (event.type === "session.forked") setUpdates(id, ref)
+            setResolved(event, event.location ? [event.location] : ref ? [ref] : [])
+            if (event.type === "session.deleted") setUpdates(id, undefined)
           }
           // Apply only after the projection transaction commits. A failed move
           // must not redirect events away from the Session's actual location.
+          if (!updates && !resolved) return undefined
+          const updatesToApply = updates
+          const resolvedToApply = resolved
           return () => {
-            for (const [id, ref] of updates) {
-              if (ref) sessions.set(id, ref)
-              else sessions.delete(id)
+            if (updatesToApply) {
+              for (const [id, ref] of updatesToApply) {
+                if (ref) sessions.set(id, ref)
+                else sessions.delete(id)
+              }
             }
-            for (const [event, ref] of resolved) routes.set(event, ref)
+            if (resolvedToApply) {
+              for (const [event, ref] of resolvedToApply) routes.set(event, ref)
+            }
           }
         })
 
@@ -443,12 +479,12 @@ export function configured(options?: Options) {
                             .run()
                             .pipe(Effect.orDie)
                         return { aggregateID, seq, event: committed, route }
-                      }),
+                      }).pipe(Effect.provideService(ProjectionMemo, new Map())),
                     { behavior: "immediate" },
                   )
                   .pipe(Effect.catchIf(isSqlError, Effect.die))
                 if (committed) {
-                  committed.route()
+                  committed.route?.()
                   yield* Effect.forEach(
                     pubsub.durable.get(committed.aggregateID) ?? [],
                     (wake) => PubSub.publish(wake, undefined),
@@ -487,7 +523,7 @@ export function configured(options?: Options) {
               )
             }
             const route = yield* prepareRoutes([event as Event.Payload])
-            route()
+            route?.()
             yield* notify(event as Event.Payload, false)
             return event
           })
@@ -503,11 +539,12 @@ export function configured(options?: Options) {
 
         function notify(event: Event.Payload, isolateListeners: boolean) {
           return Effect.gen(function* () {
-            yield* Effect.forEach(
-              listeners,
-              (listener) => (isolateListeners ? observe(event, listener) : listener(event)),
-              { discard: true },
-            )
+            if (listeners.length > 0)
+              yield* Effect.forEach(
+                listeners,
+                (listener) => (isolateListeners ? observe(event, listener) : listener(event)),
+                { discard: true },
+              )
             // Type subscribers resume inline and may publish follow-up events, so live subscribers get this one first.
             yield* PubSub.publish(pubsub.live, event)
             const typed = pubsub.typed.get(event.type)
@@ -648,11 +685,11 @@ export function configured(options?: Options) {
                             .pipe(Effect.orDie)
                           if (persist) yield* db.insert(EventTable).values(rows).run().pipe(Effect.orDie)
                           return { events: queued, route }
-                        }),
+                        }).pipe(Effect.provideService(ProjectionMemo, new Map())),
                       { behavior: "immediate" },
                     )
                     .pipe(Effect.catchIf(isSqlError, Effect.die))
-                  committed.route()
+                  committed.route?.()
                   yield* Effect.forEach(
                     pubsub.durable.get(aggregateID) ?? [],
                     (wake) => PubSub.publish(wake, undefined),
@@ -753,11 +790,12 @@ export function configured(options?: Options) {
         function subscribe(input?: Event.Definition | readonly Event.Definition[]): Stream.Stream<Event.Payload> {
           if (input === undefined) return streamLive()
           const types = new Set((isDefinition(input) ? [input] : input).map((definition) => definition.type))
-          // One PubSub per subscription, registered under each type, keeps publish order across types.
+          // One bounded PubSub per subscription, registered under each type, keeps
+          // publish order across types while bounding buffering for slow consumers.
           return local(
             Stream.unwrap(
               Effect.acquireRelease(
-                PubSub.unbounded<Event.Payload>().pipe(
+                PubSub.sliding<Event.Payload>(subscribeBufferSize).pipe(
                   Effect.tap((subscriber) =>
                     Effect.sync(() => {
                       for (const type of types)

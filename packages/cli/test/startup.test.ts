@@ -1,0 +1,51 @@
+import { expect, test } from "bun:test"
+import { existsSync } from "node:fs"
+import { mkdtemp, rm } from "node:fs/promises"
+import path from "node:path"
+import { isShortInvocation } from "../src/startup"
+
+const cli = path.join(import.meta.dir, "../src/index.ts")
+
+test("detects help and version invocations without matching arguments after --", () => {
+  expect(isShortInvocation(["--help"])).toBe(true)
+  expect(isShortInvocation(["-h"])).toBe(true)
+  expect(isShortInvocation(["--version"])).toBe(true)
+  expect(isShortInvocation(["upgrade", "--help"])).toBe(true)
+  expect(isShortInvocation(["--completions", "zsh"])).toBe(true)
+  expect(isShortInvocation(["run", "--", "--help"])).toBe(false)
+  expect(isShortInvocation(["debug", "paths"])).toBe(false)
+})
+
+for (const args of [["--version"], ["--help"]]) {
+  test(`${args[0]} does not initialize global services or logging`, async () => {
+    const root = await mkdtemp(path.join(import.meta.dir, ".short-startup-"))
+    try {
+      const proc = Bun.spawn([process.execPath, "run", cli, ...args], {
+        cwd: path.join(import.meta.dir, ".."),
+        env: {
+          ...process.env,
+          XDG_CONFIG_HOME: path.join(root, "config"),
+          XDG_DATA_HOME: path.join(root, "data"),
+          XDG_CACHE_HOME: path.join(root, "cache"),
+          XDG_STATE_HOME: path.join(root, "state"),
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      const [code, stdout, stderr] = await Promise.all([
+        proc.exited,
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+      ])
+      expect(code).toBe(0)
+      expect(stderr).toBe("")
+      if (args[0] === "--version") expect(stdout).toContain("v")
+      else expect(stdout).toContain("Theia Code command line interface")
+      for (const name of ["config", "data", "cache", "state"]) {
+        expect(existsSync(path.join(root, name, "opencode"))).toBe(false)
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+}

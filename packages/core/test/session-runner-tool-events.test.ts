@@ -380,6 +380,32 @@ it.effect("batches text deltas and flushes pending text before the terminal even
   }),
 )
 
+for (const kind of ["text", "reasoning"] as const) {
+  it.effect(`joins batched ${kind} deltas into the ended value when the provider omits it`, () =>
+    Effect.gen(function* () {
+      const { published, publisher } = capture()
+      const delta = (text: string) =>
+        kind === "text" ? LLMEvent.textDelta({ id: kind, text }) : LLMEvent.reasoningDelta({ id: kind, text })
+      yield* publisher.publish(
+        kind === "text" ? LLMEvent.textStart({ id: kind }) : LLMEvent.reasoningStart({ id: kind }),
+      )
+      yield* publisher.publish(delta("one "))
+      yield* TestClock.adjust("100 millis")
+      yield* publisher.publish(delta("two "))
+      yield* TestClock.adjust("100 millis")
+      yield* publisher.publish(delta("three"))
+      yield* publisher.publish(kind === "text" ? LLMEvent.textEnd({ id: kind }) : LLMEvent.reasoningEnd({ id: kind }))
+
+      expect(
+        published.filter((event) => event.type === `session.${kind}.delta`).map((event) => event.data),
+      ).toMatchObject([{ delta: "one " }, { delta: "two " }, { delta: "three" }])
+      expect(published.find((event) => event.type === `session.${kind}.ended.1`)?.data).toMatchObject({
+        text: "one two three",
+      })
+    }),
+  )
+}
+
 it.effect("publishes batched deltas before the next block starts", () =>
   Effect.gen(function* () {
     const { published, publisher } = capture()

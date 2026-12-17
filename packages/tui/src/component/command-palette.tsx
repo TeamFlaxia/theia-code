@@ -24,7 +24,7 @@ export function CommandPaletteDialog() {
         title: t(command.title ?? command.id),
         description: command.description ? t(command.description) : undefined,
         category: command.group ? t(command.group) : undefined,
-        searchText: [command.id, command.description].filter(Boolean).join(" "),
+        searchText: [command.id, command.description, footer].filter(Boolean).join(" "),
         searchFooter: [command.group ? t(command.group) : undefined, footer].filter(Boolean).join(" · "),
         footer,
         value: command.id,
@@ -37,10 +37,11 @@ export function CommandPaletteDialog() {
     }),
   )
   const settingOptions = settings.map((setting) => ({
-    title: setting.title,
-    category: setting.category,
-    searchText: setting.keywords?.join(" "),
-    searchFooter: `Settings · ${setting.category}`,
+    title: t(setting.title),
+    description: t(setting.description),
+    category: t(setting.category),
+    searchText: [setting.keywords?.join(" "), setting.title, setting.category].filter(Boolean).join(" "),
+    searchFooter: [t("Settings"), t(setting.category)].join(" · "),
     value: `setting:${settingID(setting)}`,
     onSelect: (dialog: DialogContext) => {
       dialog.replace(() => <DialogConfig current={settingID(setting)} />)

@@ -401,7 +401,10 @@ test("surfaces project fetch failures in the dashboard error state", async () =>
   try {
     app.renderer.start()
     await app.waitForFrame((frame) => frame.includes("Could not load project statistics."))
-    expect(app.captureCharFrame()).toContain("Could not load project statistics.")
+    const frame = app.captureCharFrame()
+    expect(frame).toContain("Could not load project statistics.")
+    expect(frame).toContain("UnexpectedStatus: 500")
+    expect(frame).not.toContain("[object Object]")
   } finally {
     app.renderer.destroy()
   }

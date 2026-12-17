@@ -274,7 +274,95 @@ describe("ToolOutput", () => {
         const retained = { content, metadata: { truncated: false, source: "tool" } }
         expect(yield* output.truncate(truncated)).toBe(truncated)
         expect(yield* output.truncate(retained)).toBe(retained)
+        // A stored result is not re-truncated under a smaller model budget.
+        expect(yield* output.truncate(truncated, { contextLimit: 1_000 })).toBe(truncated)
+        expect(yield* output.truncate(retained, { contextLimit: 1_000 })).toBe(retained)
       }),
+    ),
+  )
+
+  it.live("scales the byte budget with the model context window", () =>
+    withStore((output, fs) =>
+      Effect.gen(function* () {
+        const text = "x".repeat(200_000)
+        const small = yield* output.truncate({ content: [{ type: "text", text }] }, { contextLimit: 8_000 })
+        expect(small.metadata?.truncated).toBe(true)
+        const outputPath = small.metadata?.outputPath
+        expect(typeof outputPath).toBe("string")
+        if (typeof outputPath !== "string") return
+        expect(small.content).toEqual([
+          { type: "text", text: text.slice(0, 2_048) },
+          {
+            type: "text",
+            text: `[showing lines 1-1 of 1 (last line cut); full output saved to ${outputPath}]`,
+          },
+        ])
+        expect(yield* fs.readFileString(outputPath)).toBe(text)
+        // A 200k-token model uses the default 50 KiB budget.
+        const standard = yield* output.truncate(
+          { content: [{ type: "text", text }] },
+          { contextLimit: 200_000 },
+        )
+        expect(standard.content[0]).toEqual({ type: "text", text: text.slice(0, ToolOutput.MAX_BYTES) })
+        // A large context window keeps the output without truncating it.
+        const large = yield* output.truncate({ content: [{ type: "text", text }] }, { contextLimit: 1_000_000 })
+        expect(large).toEqual({ content: [{ type: "text", text }], metadata: { truncated: false } })
+      }),
+    ),
+  )
+
+  it.live("scales the line budget with the model context window", () =>
+    withStore((output) =>
+      Effect.gen(function* () {
+        const lines = Array.from({ length: 100 }, (_, index) => `line ${index + 1}`)
+        const text = lines.join("\n")
+        const small = yield* output.truncate({ content: [{ type: "text", text }] }, { contextLimit: 8_000 })
+        expect(small.metadata?.truncated).toBe(true)
+        expect(small.content).toEqual([
+          { type: "text", text: lines.slice(0, 80).join("\n") },
+          { type: "text", text: expect.stringMatching(/^\[showing lines 1-80 of 100; full output saved to /) },
+        ])
+        const large = yield* output.truncate({ content: [{ type: "text", text }] }, { contextLimit: 1_000_000 })
+        expect(large).toEqual({ content: [{ type: "text", text }], metadata: { truncated: false } })
+      }),
+    ),
+  )
+
+  it.live("falls back to the default budget for unknown or invalid context limits", () =>
+    withStore((output) =>
+      Effect.gen(function* () {
+        const text = "x".repeat(ToolOutput.MAX_BYTES + 10)
+        for (const options of [
+          undefined,
+          {},
+          { contextLimit: undefined },
+          { contextLimit: 0 },
+          { contextLimit: -1 },
+          { contextLimit: Number.NaN },
+          { contextLimit: Number.POSITIVE_INFINITY },
+        ]) {
+          const result = yield* output.truncate({ content: [{ type: "text", text }] }, options)
+          expect(result.metadata?.truncated).toBe(true)
+          expect(result.content[0]).toEqual({ type: "text", text: text.slice(0, ToolOutput.MAX_BYTES) })
+          expect(result.content[1]).toEqual({
+            type: "text",
+            text: expect.stringMatching(/^\[showing lines 1-1 of 1 \(last line cut\); full output saved to /),
+          })
+        }
+      }),
+    ),
+  )
+
+  it.live("keeps explicit configured limits over the model budget", () =>
+    withStore(
+      (output) =>
+        Effect.gen(function* () {
+          const text = "x".repeat(100)
+          const result = yield* output.truncate({ content: [{ type: "text", text }] }, { contextLimit: 1_000_000 })
+          expect(result.metadata?.truncated).toBe(true)
+          expect(result.content[0]).toEqual({ type: "text", text: text.slice(0, 20) })
+        }),
+      { maxLines: 100, maxBytes: 20 },
     ),
   )
 

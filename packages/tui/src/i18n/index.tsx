@@ -7,7 +7,7 @@ export type TuiLocale = "ja" | "en"
  * Source-string dictionary: the English text is also the lookup key, so an untranslated
  * label keeps rendering in English instead of falling back to an identifier.
  */
-const ja: Record<string, string> = {
+export const ja: Record<string, string> = {
   // Generic dialog chrome
   Search: "検索",
   "No items available": "項目がありません",
@@ -267,6 +267,25 @@ const ja: Record<string, string> = {
   "Confirm rejection": "拒否を確定",
   "Cancel rejection": "拒否をキャンセル",
   "Permission choices": "権限の選択肢",
+  Reject: "拒否",
+  reject: "拒否",
+  "Cancel permission": "権限をキャンセル",
+  "Permission {{index}} of {{count}}": "権限 {{index}} / {{count}}",
+  fullscreen: "全画面",
+  minimize: "最小化",
+  Reasoning: "推論",
+  Text: "テキスト",
+  Audio: "音声",
+  Video: "動画",
+  PDF: "PDF",
+  "No tools": "ツールなし",
+  "{{tokens}} context": "{{tokens}} コンテキスト",
+  "{{tokens}} input": "{{tokens}} 入力",
+  "View all integrations": "すべての連携を表示",
+  "view all integrations": "すべての連携を表示",
+  "connect integration": "連携を接続",
+  Favorite: "お気に入り",
+  "(Favorite)": "（お気に入り）",
   Goal: "ゴール",
   "Base branch": "ベースブランチ",
   "Search local and remote branches": "ローカルとリモートのブランチを検索",
@@ -1493,6 +1512,96 @@ const ja: Record<string, string> = {
     "diagnostics ツールを有効にします。最も近いパッケージの typecheck スクリプトを実行し、指定したファイルに関する診断のみを返すため、モデルはエラーの貼り付けを待たずに自己修正できます。リリースビルドでは既定でオフです。",
   "Enable the experimental rewind route, which restores the files changed after a chosen message, drops the messages from it onward, or both.":
     "実験的な rewind ルートを有効にします。指定したメッセージ以降に変更されたファイルを復元するか、そのメッセージ以降のメッセージを削除するか、その両方を行います。",
+
+  // Find view
+  "Find in session...": "セッション内を検索...",
+  Find: "検索",
+  "{{index}} of {{count}}": "{{index}} / {{count}}",
+  next: "次へ",
+  previous: "前へ",
+  "Next match": "次の一致",
+  "Previous match": "前の一致",
+  "Close find": "検索を閉じる",
+
+  // Permission rejection
+  "Could not send permission reply: {{error}}": "権限の返信を送信できませんでした: {{error}}",
+
+  // Usage limits
+  "Workspace: {{name}}": "ワークスペース: {{name}}",
+  "Could not refresh usage: {{error}}": "使用量を更新できませんでした: {{error}}",
+  "Could not load usage: {{error}}": "使用量を読み込めませんでした: {{error}}",
+
+  // Task graph availability and refresh
+  "Task graph plugin unavailable": "タスクグラフのプラグインを利用できません",
+  "Task graph refresh failed": "タスクグラフの更新に失敗しました",
+
+  // Session search fallback
+  "Could not search sessions on the server. Showing local sessions; retry to search again.":
+    "サーバーでセッションを検索できませんでした。ローカルのセッションを表示しています。再試行してもう一度検索できます。",
+  "Could not load sessions from the server. Showing local sessions; retry to try again.":
+    "サーバーからセッションを読み込めませんでした。ローカルのセッションを表示しています。再試行してください。",
+  "Retry search": "検索を再試行",
+
+  // Help and prompt state
+  "Search keybindings": "キーバインドを検索",
+  Keybindings: "キーバインド",
+  Unbound: "未割り当て",
+  "No matching keybindings": "一致するキーバインドがありません",
+  Application: "アプリケーション",
+  Composer: "コンポーザー",
+  "Which-key": "Which-key",
+  "Normal mode": "通常モード",
+  "exit shell mode": "シェルモードを終了",
+  "{{count}} queued": "{{count}} 件キュー",
+  "{{count}} steered": "{{count}} 件ステア",
+  "+{{count}} more": "+{{count}} 件以上",
+  tabs: "タブ",
+
+  // Home onboarding and settings discoverability
+  "Quick setup": "クイック設定",
+  Customize: "カスタマイズ",
+  "Provider setup": "プロバイダー設定",
+  "Model router": "モデルルーター",
+  "Connect a model provider or integration": "モデルプロバイダーまたは連携を接続します",
+  "View and search every keybinding and shortcut": "すべてのキーバインドとショートカットを表示・検索します",
+  "←/→ toggles a flag, r resets it to its build default":
+    "←/→ でフラグを切り替え、r でビルドの既定値にリセットします",
+  "No experiments available": "利用可能な実験的機能はありません",
+  "Find in session": "セッション内を検索",
+  "Search the open session's messages with /find or <leader>f":
+    "開いているセッションのメッセージを /find または <leader>f で検索します",
+  "Let Core schedule ready tasks in an orchestrated goal's task graph as subagent children, verify completed tasks, and retry or block failed tasks.":
+    "オーケストレーションされたゴールのタスクグラフで、Core が準備完了タスクをサブエージェントの子としてスケジュールし、完了タスクを検証し、失敗タスクを再試行またはブロックできるようにします。",
+  "Add the librarian, architect, reviewer, designer, and observer built-in agents, give explore, librarian, and observer the provider's small model when they have none, and tell the primary agent when to delegate to each. Off by default in releases.":
+    "ライブラリアン、アーキテクト、レビュアー、デザイナー、オブザーバーの組み込みエージェントを追加し、explore・ライブラリアン・オブザーバーにプロバイダーの小型モデルが未設定なら割り当て、プライマリエージェントに各エージェントへ委任すべきタイミングを伝えます。リリースビルドでは既定でオフです。",
+  "Add the /verify command, which runs the affected tests and the nearest package typecheck together and reports both without creating a checkpoint. Off by default in releases.":
+    "影響範囲テストと最も近いパッケージの型チェックを一緒に実行し、チェックポイントを作成せずに両方の結果を報告する /verify コマンドを追加します。リリースビルドでは既定でオフです。",
+  "Add the /check command, which resolves every configured model reference against the available models and reports what would fail. Off by default in releases.":
+    "設定されたすべてのモデル参照を利用可能なモデルに対して解決し、失敗するものを報告する /check コマンドを追加します。リリースビルドでは既定でオフです。",
+  "Add the council tool, which asks several models the same question in parallel and returns each answer for the caller to compare. Explicit only: it runs once per call and never on its own. Off by default in releases.":
+    "同じ質問を複数のモデルに並行して尋ね、呼び出し元が比較できるよう各回答を返す council ツールを追加します。明示的な使用のみ: 呼び出しごとに 1 回実行され、自動では実行されません。リリースビルドでは既定でオフです。",
+  "Switch the models named in a configured preset with /preset, per request only and for this process. Off by default in releases.":
+    "設定されたプリセットで指定されたモデルを /preset で切り替えます。リクエスト単位かつこのプロセス内のみです。リリースビルドでは既定でオフです。",
+  "Recognize an orchestration keyword at the start of a prompt and prepend a plan-delegate-verify directive for that turn. Off by default in releases.":
+    "プロンプト先頭のオーケストレーションキーワードを認識し、そのターン用に plan-delegate-verify ディレクティブを先頭に付けます。リリースビルドでは既定でオフです。",
+  "Switch to the next model in the configured fallback chain when a request keeps failing, then retry. Off by default in releases.":
+    "リクエストが失敗し続けると設定されたフォールバックチェーンの次のモデルに切り替えて再試行します。リリースビルドでは既定でオフです。",
+  "Add the /setup command, which previews a starter agent, preset, fallback and council configuration from the models this installation can use, and can write it to a config document. Off by default in releases.":
+    "このインストールで利用可能なモデルからスターターエージェント・プリセット・フォールバック・council 設定をプレビューし、設定ドキュメントに書き込める /setup コマンドを追加します。リリースビルドでは既定でオフです。",
+  "Add the /spec command, which runs a short structured interview with the question tool and writes the agreed requirements to SPEC.md. Off by default in releases.":
+    "question ツールで短い構造化インタビューを行い、合意した要件を SPEC.md に書き込む /spec コマンドを追加します。リリースビルドでは既定でオフです。",
+  "Add the lsp tool, which starts the language server configured for a file's extension and returns its diagnostics. Off by default in releases.":
+    "ファイル拡張子に設定された言語サーバーを起動し、その診断を返す lsp ツールを追加します。リリースビルドでは既定でオフです。",
+  "Attach language-server diagnostics to edit, write and patch results, starting the server if needed. Off by default in releases.":
+    "必要ならサーバーを起動し、言語サーバーの診断を edit・write・patch の結果に添付します。リリースビルドでは既定でオフです。",
+  "Add the ast tool, which runs a structural ast-grep search when the ast-grep binary is installed. Off by default in releases.":
+    "ast-grep バイナリがインストールされている場合、構造的な ast-grep 検索を実行する ast ツールを追加します。リリースビルドでは既定でオフです。",
+  "Make read emit per-line anchors by default and let edit, write, and patch verify them.":
+    "既定で read が行ごとのアンカーを出力し、edit・write・patch がアンカーを検証できるようにします。",
+  "Return a short unchanged notice when a session reads the same unchanged file range again instead of repeating its content.":
+    "セッションが変更されていない同じファイル範囲を再び読んだとき、内容を繰り返す代わりに短い未変更通知を返します。",
+  "Keep a session's initial top-level tool declarations fixed and send late tool additions, removals and redefinitions as native Message.tools update markers where the route supports them, instead of rewriting the leading tool list.":
+    "セッションの最初のトップレベルツール宣言を固定し、後から追加・削除・再定義されたツールを、対応するルートでは先頭のツール一覧を書き換える代わりにネイティブの Message.tools 更新マーカーとして送信します。",
 }
 
 const Context = createContext<TuiI18n>({

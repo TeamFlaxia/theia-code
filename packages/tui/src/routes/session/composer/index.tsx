@@ -9,6 +9,7 @@ import { ScriptsTab } from "./scripts-tab"
 import { TerminalsTab } from "./terminals-tab"
 import { ComposerContext } from "./context"
 import { createComposerTabs } from "./tabs"
+import { useI18n } from "../../../i18n"
 
 export type ComposerProps = {
   sessionID: string
@@ -21,6 +22,7 @@ export type ComposerProps = {
 
 export function Composer(props: ComposerProps) {
   const theme = useTheme()
+  const { t } = useI18n()
 
   const tabs = createComposerTabs({ open: () => props.open, defaultTab: () => props.defaultTab })
   const tabList = tabs.list
@@ -129,7 +131,7 @@ export function Composer(props: ComposerProps) {
               <Show when={tabList().length > 1}>
                 <text>
                   <span style={{ fg: theme.text.base }}>
-                    <b>tabs</b>{" "}
+                    <b>{t("tabs")}</b>{" "}
                   </span>
                   <span style={{ fg: theme.text.muted }}>←/→</span>
                 </text>

@@ -70,6 +70,25 @@ describe("ai.loop", () => {
     }),
   )
 
+  it.effect("keeps each step's request history independent while sharing earlier messages", () =>
+    Effect.gen(function* () {
+      const client = yield* TestLLM.Test
+      yield* client.push(
+        TestLLM.toolCall("call-1", "read_file", { path: "a.txt" }),
+        TestLLM.toolCall("call-2", "read_file", { path: "b.txt" }),
+        TestLLM.text("Done.", "text-1"),
+      )
+
+      yield* collect()
+      const requests = yield* client.requests()
+
+      expect(requests.map((request) => request.messages.length)).toEqual([1, 3, 5])
+      expect(requests[0].messages[0]).toBe(requests[1].messages[0])
+      expect(requests[1].messages[1]).toBe(requests[2].messages[1])
+      expect(requests[1].messages.map((message) => message.role)).toEqual(["user", "assistant", "tool"])
+    }),
+  )
+
   it.effect("ends with one finish carrying the final reason and usage summed across steps", () =>
     Effect.gen(function* () {
       const client = yield* TestLLM.Test

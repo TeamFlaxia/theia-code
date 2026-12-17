@@ -98,6 +98,7 @@ async function mountSelect<T>(
     DialogSelectProps<T>,
     "flat" | "ref" | "onFilter" | "renderFilter" | "onCancel" | "focusTarget" | "search"
   >,
+  size: { width: number; height: number } = { width: 80, height: 24 },
 ) {
   const state = path.join(root, "state")
   await mkdir(state, { recursive: true })
@@ -164,7 +165,7 @@ async function mountSelect<T>(
     )
   }
 
-  const app = await testRender(() => <Harness />, { width: 80, height: 24, kittyKeyboard: true })
+  const app = await testRender(() => <Harness />, { ...size, kittyKeyboard: true })
   app.renderer.start()
   await app.waitForFrame((frame) => frame.includes("Mutable options"))
   if (select?.renderFilter !== false)
@@ -247,6 +248,28 @@ test("reveals a focus target that arrives below the viewport", async () => {
 test("budgets option content for constrained and full-width large dialogs", () => {
   expect(dialogSelectContentWidth(Math.min(dialogWidth("large"), 62 - 2)) - 7).toBe(41)
   expect(dialogSelectContentWidth(Math.min(dialogWidth("large"), 100 - 2)) - 7).toBe(69)
+})
+
+test("truncates long titles to the dialog width on a narrow, short terminal", async () => {
+  await using tmp = await tmpdir()
+  const title = "A very long option title that does not fit on a narrow terminal"
+  const select = await mountSelect(
+    tmp.path,
+    [{ title, value: "long" }],
+    undefined,
+    undefined,
+    undefined,
+    { width: 30, height: 10 },
+  )
+
+  try {
+    await select.app.waitForFrame((frame) => frame.includes("…"))
+    const row = select.app.captureCharFrame().split("\n").find((line) => line.includes("A very long"))
+    expect(row).toContain("…")
+    expect(row).not.toContain(title)
+  } finally {
+    select.app.renderer.destroy()
+  }
 })
 
 test("ctrl+c clears a dialog filter before closing the dialog", async () => {

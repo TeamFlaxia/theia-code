@@ -252,6 +252,54 @@ function findText(node: Renderable, text: string): TextRenderable | undefined {
     .find((found) => found !== undefined)
 }
 
+test("prompt footer shows queued and steered prompt counts", async () => {
+  const color = RGBA.fromInts(200, 200, 200)
+  const dispatched: [string, string | undefined][] = []
+  const context = {
+    location: { directory: "/workspace" },
+    theme: { text: { base: color, muted: color } },
+    keymap: {
+      shortcuts: () => [],
+      dispatch: (id: string, input?: string) => dispatched.push([id, input]),
+    },
+    client: { rpc: () => ({ get: () => Promise.resolve(null), events: { on: () => () => {} } }) },
+    data: {
+      on: () => () => {},
+      session: {
+        family: () => ["session"],
+        status: () => "running",
+        get: () => ({ id: "session", location: { directory: "/workspace" } }),
+        cost: () => 0,
+        message: { list: () => [] },
+        pending: {
+          list: () => [
+            { type: "user", delivery: "queue" },
+            { type: "user", delivery: "steer" },
+            { type: "user", delivery: "steer" },
+            { type: "synthetic", delivery: "queue" },
+          ],
+        },
+      },
+      job: { list: () => [] },
+      shell: { list: () => [] },
+      location: { model: { list: () => [] } },
+    },
+  } as unknown as Context
+  const app = await testRender(
+    () => <PromptFooter context={context} sessionID="session" mode="normal" showDetails={false} />,
+    { width: 80, height: 2 },
+  )
+
+  try {
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("1 queued · 2 steered")
+    await app.mockMouse.click(2, 0)
+    expect(dispatched).toEqual([["session.queued_prompts", undefined]])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
 test("prompt footer counts scripts, subagents with jobs, and shells and opens the scripts tab", async () => {
   const color = RGBA.fromInts(200, 200, 200)
   const dispatched: [string, string | undefined][] = []

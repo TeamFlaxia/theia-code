@@ -11,6 +11,7 @@ import { Location } from "@opencode/core/location"
 import { Image } from "@opencode/core/image"
 import { Permission } from "@opencode/core/permission"
 import { Session } from "@opencode/core/session"
+import { SessionMessage } from "@opencode/core/session/message"
 import { Skill } from "@opencode/core/skill"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Global } from "@opencode/util/global"
@@ -152,6 +153,12 @@ const hashAnchorsIt = testEffect(
 const noHashAnchorsIt = testEffect(
   readLayer(imageLayer).pipe(Layer.provide(Layer.succeed(Flag.Overrides, "-hash_anchors"))),
 )
+const readDedupIt = testEffect(
+  readLayer(imageLayer).pipe(Layer.provide(Layer.succeed(Flag.Overrides, "read_dedup"))),
+)
+const noReadDedupIt = testEffect(
+  readLayer(imageLayer).pipe(Layer.provide(Layer.succeed(Flag.Overrides, "-read_dedup"))),
+)
 // Real-file tests provide their own layer per temp folder.
 const live = testEffect(noFlagOverrides)
 // Reads through the real filesystem with the location at `directory`.
@@ -188,6 +195,19 @@ const write = (file: string) =>
   Effect.promise(() => fs.mkdir(path.dirname(file), { recursive: true }).then(() => fs.writeFile(file, "x\n")))
 const itWithoutResizer = testEffect(readLayer(unavailableImage).pipe(Layer.provide(noFlagOverrides)))
 const sessionID = Session.ID.make("ses_read_tool_test")
+
+const readWith = (
+  registry: Tool.Interface,
+  input: { path: string; offset?: number; limit?: number },
+  messageID: SessionMessage.ID,
+  id: string,
+) =>
+  executeTool(registry, {
+    sessionID,
+    ...toolIdentity,
+    messageID,
+    call: { type: "tool-call", id, name: "read", input },
+  })
 
 describe("ReadTool", () => {
   beforeEach(async () => {
@@ -258,6 +278,140 @@ describe("ReadTool", () => {
       expect(execution.status).toBe("completed")
       if (execution.status !== "completed") return
       expect(execution.content).toEqual([{ type: "text", text: "Read file README.md, lines 1-1\n1: hello" }])
+    }),
+  )
+
+  readDedupIt.effect("returns a compact unchanged notice for a repeated identical read in the same step", () =>
+    Effect.gen(function* () {
+      const registry = yield* Tool.Service
+      const messageID = SessionMessage.ID.make("msg_read_dedup_repeat")
+      const first = yield* readWith(registry, { path: "README.md" }, messageID, "call-dedup-first")
+      expect(first.status).toBe("completed")
+      if (first.status !== "completed") return
+      expect(first.output).toEqual({ type: "text", content: "hello", offset: 1 })
+      expect(first.content).toEqual([{ type: "text", text: "Read file README.md, lines 1-1\n1: hello" }])
+
+      const second = yield* readWith(registry, { path: "README.md" }, messageID, "call-dedup-second")
+      expect(second).toMatchObject({ status: "completed", metadata: { truncated: false } })
+      if (second.status !== "completed") return
+      const notice = "Read file README.md, lines 1-1: unchanged since the previous read; content not repeated."
+      expect(second.output).toEqual({ type: "text", offset: 1, content: notice })
+      expect(second.content).toEqual([{ type: "text", text: notice }])
+    }),
+  )
+
+  readDedupIt.effect("returns fresh content when the file changes between reads", () =>
+    Effect.gen(function* () {
+      const registry = yield* Tool.Service
+      const messageID = SessionMessage.ID.make("msg_read_dedup_changed")
+      yield* readWith(registry, { path: "README.md" }, messageID, "call-dedup-changed-1")
+      yield* seed(path.join(process.cwd(), "README.md"), "world")
+      const changed = yield* readWith(registry, { path: "README.md" }, messageID, "call-dedup-changed-2")
+      expect(changed.status).toBe("completed")
+      if (changed.status !== "completed") return
+      expect(changed.output).toEqual({ type: "text", content: "world", offset: 1 })
+      expect(changed.content).toEqual([{ type: "text", text: "Read file README.md, lines 1-1\n1: world" }])
+    }),
+  )
+
+  noReadDedupIt.effect("returns full content for repeated reads when read_dedup is off", () =>
+    Effect.gen(function* () {
+      const registry = yield* Tool.Service
+      const messageID = SessionMessage.ID.make("msg_read_dedup_disabled")
+      const first = yield* readWith(registry, { path: "README.md" }, messageID, "call-dedup-off-1")
+      const second = yield* readWith(registry, { path: "README.md" }, messageID, "call-dedup-off-2")
+      for (const result of [first, second]) {
+        expect(result.status).toBe("completed")
+        if (result.status !== "completed") continue
+        expect(result.output).toEqual({ type: "text", content: "hello", offset: 1 })
+        expect(result.content).toEqual([{ type: "text", text: "Read file README.md, lines 1-1\n1: hello" }])
+      }
+    }),
+  )
+
+  readDedupIt.effect("does not deduplicate a different range, path, or file with the same content", () =>
+    Effect.gen(function* () {
+      yield* seed(path.join(process.cwd(), "notes.txt"), "one\ntwo\n")
+      yield* seed(path.join(process.cwd(), "other.txt"), "hello")
+      const registry = yield* Tool.Service
+      const messageID = SessionMessage.ID.make("msg_read_dedup_range")
+      yield* readWith(registry, { path: "README.md" }, messageID, "call-range-first")
+      const other = yield* readWith(registry, { path: "other.txt" }, messageID, "call-range-other")
+      expect(other.status).toBe("completed")
+      if (other.status !== "completed") return
+      expect(other.content).toEqual([{ type: "text", text: "Read file other.txt, lines 1-1\n1: hello" }])
+      const full = yield* readWith(registry, { path: "notes.txt" }, messageID, "call-range-full")
+      expect(full.status).toBe("completed")
+      if (full.status !== "completed") return
+      expect(full.content).toEqual([{ type: "text", text: "Read file notes.txt, lines 1-2\n1: one\n2: two" }])
+      const ranged = yield* readWith(
+        registry,
+        { path: "notes.txt", offset: 2, limit: 1 },
+        messageID,
+        "call-range-ranged",
+      )
+      expect(ranged.status).toBe("completed")
+      if (ranged.status !== "completed") return
+      expect(ranged.content).toEqual([{ type: "text", text: "Read file notes.txt, lines 2-2\n2: two" }])
+    }),
+  )
+
+  readDedupIt.effect("returns full content when the same read repeats in a later message", () =>
+    Effect.gen(function* () {
+      const registry = yield* Tool.Service
+      const first = yield* readWith(
+        registry,
+        { path: "README.md" },
+        SessionMessage.ID.make("msg_read_dedup_later_1"),
+        "call-later-first",
+      )
+      const second = yield* readWith(
+        registry,
+        { path: "README.md" },
+        SessionMessage.ID.make("msg_read_dedup_later_2"),
+        "call-later-second",
+      )
+      expect(first.status).toBe("completed")
+      expect(second.status).toBe("completed")
+      if (second.status !== "completed") return
+      expect(second.output).toEqual({ type: "text", content: "hello", offset: 1 })
+      expect(second.content).toEqual([{ type: "text", text: "Read file README.md, lines 1-1\n1: hello" }])
+    }),
+  )
+
+  readDedupIt.effect("preserves continuation details in the unchanged notice", () =>
+    Effect.gen(function* () {
+      yield* seed(path.join(process.cwd(), "large.txt"), "a\nhello\nc\n")
+      const registry = yield* Tool.Service
+      const messageID = SessionMessage.ID.make("msg_read_dedup_truncated")
+      const input = { path: "large.txt", offset: 2, limit: 1 }
+      yield* readWith(registry, input, messageID, "call-truncated-first")
+      const second = yield* readWith(registry, input, messageID, "call-truncated-second")
+      expect(second).toMatchObject({ status: "completed", metadata: { truncated: true } })
+      if (second.status !== "completed") return
+      const notice =
+        "Read file large.txt, lines 2-2: unchanged since the previous read; content not repeated.\n[Output truncated. Continue reading with offset: 3]"
+      expect(second.output).toEqual({ type: "text", offset: 2, next: 3, content: notice })
+      expect(second.content).toEqual([{ type: "text", text: notice }])
+    }),
+  )
+
+  readDedupIt.effect("does not deduplicate media reads", () =>
+    Effect.gen(function* () {
+      const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+      readBytes = Buffer.from(png, "base64")
+      const registry = yield* Tool.Service
+      const messageID = SessionMessage.ID.make("msg_read_dedup_media")
+      const first = yield* readWith(registry, { path: "pixel.png" }, messageID, "call-media-first")
+      const second = yield* readWith(registry, { path: "pixel.png" }, messageID, "call-media-second")
+      for (const result of [first, second]) {
+        expect(result.status).toBe("completed")
+        if (result.status !== "completed") continue
+        expect(result.content).toEqual([
+          { type: "text", text: "Image read successfully" },
+          { type: "file", uri: `data:image/png;base64,${png}`, mime: "image/png", name: "pixel.png" },
+        ])
+      }
     }),
   )
 

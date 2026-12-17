@@ -29,6 +29,7 @@ import {
   permissionShift,
   type PermissionOption,
 } from "./permission.shared"
+import { errorMessage } from "../util/error"
 import { stringWidth } from "../util/string-width"
 import { toolFiletype } from "./tool"
 import { transparent, type RunBlockTheme, type RunFooterTheme } from "./theme"
@@ -143,6 +144,8 @@ export function RejectField(props: {
 
 export function RunPermissionBody(props: {
   request: MiniPermissionRequest
+  /** Queue position when several permissions are pending for the session. */
+  pending?: { index: number; count: number }
   directory?: () => string
   theme: RunFooterTheme
   block: RunBlockTheme
@@ -154,6 +157,7 @@ export function RunPermissionBody(props: {
   const width = () => size().width
   const compact = () => width() < 56 || size().height < 12
   const [state, setState] = createSignal(createPermissionBodyState(props.request))
+  const [submitError, setSubmitError] = createSignal<{ message: string; reply: PermissionReply }>()
   const stage = createMemo(() => state().stage)
   const info = createMemo(() => permissionInfo(props.request, props.directory?.(), props.mono))
   const ft = createMemo(() => toolFiletype(info().file))
@@ -170,10 +174,11 @@ export function RunPermissionBody(props: {
   )
   const busy = createMemo(() => state().submitting)
   const controlsWidth = () => opts().reduce((total, option) => total + stringWidth(permissionLabel(option)) + 3, -1)
+  const escapeHint = () => (stage() === "always" ? t("cancel") : t("reject"))
   const hint = () =>
     compact() && width() < 56
-      ? t("pgup/pgdn scroll")
-      : `${props.mono ? "left/right" : "⇆"} select  enter confirm  esc ${stage() === "always" ? "cancel" : "reject"}`
+      ? `${props.mono ? "left/right" : "⇆"} ${t("select")}  enter ${t("confirm")}`
+      : `${props.mono ? "left/right" : "⇆"} ${t("select")}  enter ${t("confirm")}  esc ${escapeHint()}`
   const inlineControls = () => controlsWidth() + stringWidth(hint()) + 1 <= width() - (compact() ? 0 : 5)
   const title = createMemo(() => {
     if (stage() === "always") {
@@ -194,6 +199,7 @@ export function RunPermissionBody(props: {
     }
 
     setState(createPermissionBodyState(props.request))
+    setSubmitError(undefined)
   })
 
   const shift = (dir: -1 | 1) => {
@@ -207,6 +213,7 @@ export function RunPermissionBody(props: {
   })
 
   const submit = async (next: PermissionReply) => {
+    setSubmitError(undefined)
     setState((prev) => ({
       ...prev,
       submitting: true,
@@ -214,12 +221,19 @@ export function RunPermissionBody(props: {
 
     try {
       await props.onReply(next)
-    } catch {
+    } catch (error) {
+      setSubmitError({ message: errorMessage(error), reply: next })
       setState((prev) => ({
         ...prev,
         submitting: false,
       }))
     }
+  }
+
+  const retry = () => {
+    const failed = submitError()
+    if (!failed) return
+    void submit(failed.reply)
   }
 
   const run = (option: PermissionOption) => {
@@ -286,6 +300,12 @@ export function RunPermissionBody(props: {
       return
     }
 
+    if (event.name === "r" && submitError()) {
+      retry()
+      event.preventDefault()
+      return
+    }
+
     if (event.name === "return") {
       run(state().selected)
       event.preventDefault()
@@ -322,9 +342,18 @@ export function RunPermissionBody(props: {
         <text height={1} fg={props.theme.text} wrapMode="none" truncate>
           <span style={{ fg: props.theme.permission }}>{props.mono ? "! " : "△ "}</span>
           {title()}
+          <Show when={(props.pending?.count ?? 0) > 1}>
+            <span style={{ fg: props.theme.muted }}>
+              {" "}
+              {t("Permission {{index}} of {{count}}", {
+                index: props.pending?.index ?? 1,
+                count: props.pending?.count ?? 1,
+              })}
+            </span>
+          </Show>
         </text>
         <Show when={!compact() && stage() === "reject"}>
-          <text fg={props.theme.muted}>Tell Theia Code what to do differently</text>
+          <text fg={props.theme.muted}>{t("Tell Theia Code what to do differently")}</text>
         </Show>
       </box>
 
@@ -369,10 +398,11 @@ export function RunPermissionBody(props: {
               >
                 <box flexDirection="row" flexWrap="wrap" columnGap={compact() ? 1 : 2} flexShrink={0}>
                   <text fg={props.theme.text} height={1} wrapMode="none" flexShrink={0}>
-                    enter <span style={{ fg: props.theme.muted }}>{compact() ? "reject" : "confirm"}</span>
+                    enter{" "}
+                    <span style={{ fg: props.theme.muted }}>{compact() ? t("reject") : t("confirm")}</span>
                   </text>
                   <text fg={props.theme.text} height={1} wrapMode="none" flexShrink={0}>
-                    esc <span style={{ fg: props.theme.muted }}>{compact() ? "back" : "cancel"}</span>
+                    esc <span style={{ fg: props.theme.muted }}>{compact() ? t("back") : t("cancel")}</span>
                   </text>
                 </box>
               </Show>
@@ -487,7 +517,7 @@ export function RunPermissionBody(props: {
                   </Show>
                   <Show when={!info().diff && !info().patch && info().lines.length === 0}>
                     <text width="100%" fg={props.theme.muted} flexShrink={0}>
-                      No diff provided
+                      {t("No diff provided")}
                     </text>
                   </Show>
                 </box>
@@ -506,6 +536,28 @@ export function RunPermissionBody(props: {
             </Switch>
           </scrollbox>
         </box>
+
+        <Show when={submitError()}>
+          {(failure) => (
+            <box
+              width="100%"
+              flexDirection="row"
+              gap={1}
+              paddingLeft={compact() ? 0 : 2}
+              paddingRight={compact() ? 0 : 3}
+              flexShrink={0}
+            >
+              <text fg={props.theme.error} wrapMode="word" flexGrow={1}>
+                {t("Could not send permission reply: {{error}}", { error: failure().message })}
+              </text>
+              <box flexShrink={0} onMouseUp={retry}>
+                <text fg={props.theme.text}>
+                  <b>r</b> <span style={{ fg: props.theme.muted }}>{t("retry")}</span>
+                </text>
+              </box>
+            </box>
+          )}
+        </Show>
 
         <box
           width="100%"
@@ -546,13 +598,15 @@ export function RunPermissionBody(props: {
                 fallback={
                   <>
                     {props.mono ? "left/right" : "⇆"}
-                    <span style={{ fg: props.theme.muted }}>{" select  "}</span>
-                    enter<span style={{ fg: props.theme.muted }}>{" confirm  "}</span>
-                    esc<span style={{ fg: props.theme.muted }}> {stage() === "always" ? "cancel" : "reject"}</span>
+                    <span style={{ fg: props.theme.muted }}>{` ${t("select")}  `}</span>
+                    enter<span style={{ fg: props.theme.muted }}>{` ${t("confirm")}  `}</span>
+                    esc<span style={{ fg: props.theme.muted }}>{` ${escapeHint()}`}</span>
                   </>
                 }
               >
-                pgup/pgdn<span style={{ fg: props.theme.muted }}> {t("scroll")}</span>
+                {props.mono ? "left/right" : "⇆"}
+                <span style={{ fg: props.theme.muted }}>{` ${t("select")}  `}</span>
+                enter<span style={{ fg: props.theme.muted }}>{` ${t("confirm")}`}</span>
               </Show>
             </text>
           </Show>

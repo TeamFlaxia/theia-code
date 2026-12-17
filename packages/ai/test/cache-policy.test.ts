@@ -60,7 +60,7 @@ describe("applyCachePolicy", () => {
     }),
   )
 
-  it.effect("'auto' marks the last tool, first and last system parts, and final message boundary on Anthropic", () =>
+  it.effect("'auto' marks the last tool, last system part, and final message boundary on Anthropic", () =>
     Effect.gen(function* () {
       const prepared = yield* compileRequest(
         ai.request({
@@ -81,10 +81,6 @@ describe("applyCachePolicy", () => {
 
       expect(prepared.body).toMatchObject({
         tools: [{ name: "t1", cache_control: { type: "ephemeral" } }],
-        system: [
-          { type: "text", text: "Base agent", cache_control: { type: "ephemeral" } },
-          { type: "text", text: "Project instructions", cache_control: { type: "ephemeral" } },
-        ],
         messages: [
           { role: "user", content: [{ type: "text", text: "first user" }] },
           { role: "assistant", content: [{ type: "text", text: "assistant reply" }] },
@@ -93,6 +89,15 @@ describe("applyCachePolicy", () => {
             content: [{ type: "text", text: "latest user message", cache_control: { type: "ephemeral" } }],
           },
         ],
+      })
+      const system = (prepared.body as { system: Array<{ type: string; text: string; cache_control?: unknown }> })
+        .system
+      expect(system[0]).toMatchObject({ type: "text", text: "Base agent" })
+      expect(system[0]?.cache_control).toBeUndefined()
+      expect(system[1]).toMatchObject({
+        type: "text",
+        text: "Project instructions",
+        cache_control: { type: "ephemeral" },
       })
     }),
   )
@@ -303,7 +308,6 @@ describe("applyCachePolicy", () => {
         },
         system: [
           { text: "Base agent" },
-          { cachePoint: { type: "default" } },
           { text: "Project instructions" },
           { cachePoint: { type: "default" } },
         ],
@@ -408,7 +412,7 @@ describe("applyCachePolicy", () => {
     }),
   )
 
-  it.effect("auto policy stays within the four-breakpoint cap when preserving manual hints", () =>
+  it.effect("auto policy frees the first system slot for the tail while preserving manual hints", () =>
     Effect.gen(function* () {
       const request = ai.request({
         model: anthropicModel,
@@ -427,9 +431,9 @@ describe("applyCachePolicy", () => {
       })
       const applied = applyCachePolicy(request)
       expect(applied.tools[0]?.cache).toBeDefined()
-      expect(applied.system.map((part) => part.cache !== undefined)).toEqual([true, true, true])
+      expect(applied.system.map((part) => part.cache !== undefined)).toEqual([false, true, true])
       const tail = applied.messages[0]!.content[0]!
-      expect("cache" in tail ? tail.cache : undefined).toBeUndefined()
+      expect("cache" in tail ? tail.cache : undefined).toBeDefined()
       expect(applyCachePolicy(applied)).toBe(applied)
 
       const prepared = yield* compileRequest(request)
@@ -445,10 +449,84 @@ describe("applyCachePolicy", () => {
         ...body.messages.flatMap((message) => message.content.map((part) => part.cache_control)),
       ].filter((cache) => cache !== undefined)
       expect(marked).toHaveLength(4)
+      expect(body.system[0]?.cache_control).toBeUndefined()
       expect(body.system[1]?.cache_control).toEqual({ type: "ephemeral", ttl: "1h" })
-      expect(body.messages[0]?.content[0]?.cache_control).toBeUndefined()
+      expect(body.system[2]?.cache_control).toEqual({ type: "ephemeral" })
+      expect(body.messages[0]?.content[0]?.cache_control).toEqual({ type: "ephemeral" })
     }),
   )
+
+  test("places one deterministic system breakpoint at the end of the system block", () => {
+    const request = ai.request({
+      model: anthropicModel,
+      system: [
+        { type: "text", text: "Base agent" },
+        { type: "text", text: "Project instructions" },
+      ],
+      tools: [{ name: "t1", description: "t1", inputSchema: { type: "object", properties: {} } }],
+      messages: [Message.user("first"), Message.assistant("reply"), Message.user("latest")],
+      cache: "auto",
+    })
+
+    const applied = applyCachePolicy(request)
+    expect(applied.tools[0]?.cache).toBeDefined()
+    expect(applied.system.map((part) => part.cache !== undefined)).toEqual([false, true])
+    expect(
+      applied.messages.map((message) =>
+        message.content.some((part) => "cache" in part && part.cache !== undefined),
+      ),
+    ).toEqual([false, false, true])
+
+    const repeated = applyCachePolicy(request)
+    expect(repeated.tools).toEqual(applied.tools)
+    expect(repeated.system).toEqual(applied.system)
+    expect(repeated.messages).toEqual(applied.messages)
+    expect(applyCachePolicy(applied)).toBe(applied)
+  })
+
+  test("keeps tool and system breakpoints fixed while the tail advances", () => {
+    const base = {
+      model: anthropicModel,
+      system: [
+        { type: "text" as const, text: "Base agent" },
+        { type: "text" as const, text: "Project instructions" },
+      ],
+      tools: [{ name: "t1", description: "t1", inputSchema: { type: "object", properties: {} } }],
+      cache: "auto" as const,
+    }
+    const first = applyCachePolicy(
+      ai.request({ ...base, messages: [Message.user("u1"), Message.assistant("a1")] }),
+    )
+    const second = applyCachePolicy(
+      ai.request({ ...base, messages: [Message.user("u1"), Message.assistant("a1"), Message.user("u2")] }),
+    )
+
+    expect(second.tools).toEqual(first.tools)
+    expect(second.system).toEqual(first.system)
+    expect(first.messages.at(-1)?.content[0]).toHaveProperty("cache", { type: "ephemeral" })
+    expect(second.messages.at(-1)?.content[0]).toHaveProperty("cache", { type: "ephemeral" })
+    expect(second.messages[1]?.content[0]).not.toHaveProperty("cache")
+  })
+
+  test("a manual hint on the last system part covers the system prefix without another system marker", () => {
+    const request = ai.request({
+      model: anthropicModel,
+      system: [
+        { type: "text", text: "Base agent" },
+        { type: "text", text: "Manual instructions", cache: new CacheHint({ type: "ephemeral", ttl: "1h" }) },
+      ],
+      tools: [{ name: "t1", description: "t1", inputSchema: { type: "object", properties: {} } }],
+      messages: [Message.user("hi")],
+      cache: "auto",
+    })
+
+    const applied = applyCachePolicy(request)
+    expect(applied.system.map((part) => part.cache !== undefined)).toEqual([false, true])
+    expect(applied.system[1]?.cache).toEqual({ type: "ephemeral", ttl: "1h" })
+    expect(applied.tools[0]?.cache).toBeDefined()
+    expect(applied.messages[0]?.content[0]).toHaveProperty("cache", { type: "ephemeral" })
+    expect(applyCachePolicy(applied)).toBe(applied)
+  })
 
   test("marks the final leaf inside a tool namespace", () => {
     const request = ai.request({

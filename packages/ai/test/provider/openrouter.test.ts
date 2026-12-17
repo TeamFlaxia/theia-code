@@ -32,7 +32,7 @@ describe("OpenRouter", () => {
     }),
   )
 
-  it.effect("places default cache breakpoints on tools, system boundaries, and the conversation tail", () =>
+  it.effect("places default cache breakpoints on tools, the end of the system block, and the conversation tail", () =>
     Effect.gen(function* () {
       const prepared = yield* compileRequest(
         ai.request({
@@ -55,7 +55,7 @@ describe("OpenRouter", () => {
         {
           role: "system",
           content: [
-            { text: "Base agent", cache_control: { type: "ephemeral" } },
+            { text: "Base agent" },
             { text: "Model details" },
             { text: "Project instructions", cache_control: { type: "ephemeral" } },
           ],

@@ -13,6 +13,7 @@ import { SessionInstructions } from "../../session/instructions.js"
 import { AbsolutePath } from "../../schema.js"
 import { Skill } from "../../skill.js"
 import { ReadToolFileSystem } from "../read-filesystem.js"
+import { ReadDedup } from "../read-dedup.js"
 import { anchorOf } from "../line-anchor.js"
 import { Environment } from "../../environment/index.js"
 
@@ -60,6 +61,7 @@ export const Plugin = {
     const currentWorkingDirectory = yield* Environment.workingDirectoryResolver
     const flags = yield* Flag.Service
     const discovery = yield* InstructionDiscovery.Service
+    const dedup = ReadDedup.createTracker()
 
     yield* ctx.tool
       .transform((editor) =>
@@ -127,7 +129,7 @@ export const Plugin = {
                     () => Effect.fail(new ToolFailure({ message: `File not found: ${input.path}` })),
                   ),
                 )
-                return { output, path: input.path }
+                return { output, path: input.path, target: undefined }
               }
 
               const read = (target: FileAccess.Target) =>
@@ -178,7 +180,7 @@ export const Plugin = {
                   Effect.catch(() => Effect.void),
                   Effect.catchDefect(() => Effect.void),
                 )
-              return { output: result.content, path: result.path }
+              return { output: result.content, path: result.path, target: result.target }
             }).pipe(
               Effect.flatMap((result) =>
                 Effect.gen(function* () {
@@ -188,13 +190,47 @@ export const Plugin = {
                   // A script gets exact file text, so a line too large for a page fails its read instead.
                   if (page?.oversized && context.codemode)
                     return yield* new ToolFailure({ message: tooLarge(page.oversized, page.next) })
+                  const metadata = {
+                    truncated: result.output.type !== "media" && (result.output.next !== undefined || !!page?.oversized),
+                  }
+                  // Only deduplicate text reads made directly by the model within one message. That result is in
+                  // the newest step, which prompt trimming always keeps, and compaction only runs between steps.
+                  // Code Mode scripts and automations need exact content, and media is never compacted.
+                  if (
+                    page &&
+                    !context.codemode &&
+                    context.automation === undefined &&
+                    (yield* flags.enabled("read_dedup"))
+                  ) {
+                    const target = result.target
+                    const identity = [
+                      target ? `${target.environment.id}\u0000${target.absolute}` : `virtual\u0000${result.path}`,
+                      result.path,
+                      input.offset ?? "",
+                      input.limit ?? "",
+                      anchors ? "anchors" : "numbered",
+                    ].join("\u0000")
+                    const hash = new Bun.CryptoHasher("sha256")
+                      .update(JSON.stringify([page.offset, page.next ?? null, page.content, page.lineCount]))
+                      .digest("hex")
+                    if (dedup.seen({ sessionID: context.sessionID, messageID: context.messageID, identity, hash })) {
+                      const notice = unchangedNotice(result.path, input.offset, page)
+                      return {
+                        output: {
+                          type: "text" as const,
+                          offset: page.offset,
+                          ...(page.next === undefined ? {} : { next: page.next }),
+                          content: notice,
+                        },
+                        content: notice,
+                        metadata,
+                      }
+                    }
+                  }
                   return {
                     output: toOutput(result.output),
                     content: toModelContent(result.path, input.offset, result.output, anchors),
-                    metadata: {
-                      truncated:
-                        result.output.type !== "media" && (result.output.next !== undefined || !!page?.oversized),
-                    },
+                    metadata,
                   }
                 }),
               ),
@@ -383,6 +419,27 @@ const size = (bytes: number) =>
 const tooLarge = (line: ReadToolFileSystem.OversizedLine, next: number | undefined) =>
   `Line ${line.line} is ${size(line.bytes)}, more than the ${size(ReadToolFileSystem.MAX_READ_BYTES)} one read returns, so it isn't shown.` +
   (next === undefined ? "" : ` Continue reading with offset: ${next}.`)
+
+const unchangedNotice = (path: string, offset: number | undefined, output: ReadToolFileSystem.TextPage) => {
+  if (output.oversized) {
+    const notice = `Read file ${path}, line ${output.oversized.line}: unchanged since the previous read; content not repeated.`
+    return output.next === undefined
+      ? notice
+      : `${notice}\n[Output truncated. Continue reading with offset: ${output.next}]`
+  }
+  const start = output.offset
+  // A page that starts before the requested offset is the file's tail, returned for an offset past the end.
+  const pastEnd = offset !== undefined && start < offset
+  const lines = output.lineCount === 0 ? [] : output.content.split("\n").slice(0, output.lineCount)
+  const total = start + lines.length - 1
+  const heading =
+    (lines.length === 0 ? `Read file ${path}, 0 lines` : `Read file ${path}, lines ${start}-${total}`) +
+    (pastEnd ? ` (offset ${offset} is past the end; the file has ${total} ${total === 1 ? "line" : "lines"})` : "")
+  const notice = `${heading}: unchanged since the previous read; content not repeated.`
+  return output.next === undefined
+    ? notice
+    : `${notice}\n[Output truncated. Continue reading with offset: ${output.next}]`
+}
 
 export const toModelContent = (
   path: string,

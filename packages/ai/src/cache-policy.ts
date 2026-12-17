@@ -2,11 +2,12 @@
 // the policy designates. Runs once at compile time, before the per-protocol
 // body builder, so the existing inline-hint lowering path handles the rest.
 //
-// The default `"auto"` shape places breakpoints at the last tool definition,
-// the first and last distinct system parts, and the conversation tail. This
-// exposes reusable tool, base-agent, project, and session prefixes while
-// advancing the tail after each tool result keeps recent conversation prefixes
-// reusable during long agent runs.
+// The default `"auto"` shape places breakpoints at the last tool definition, the
+// end of the system block, and the conversation tail. A single marker on the
+// last system part caches the whole system prefix, so an extra marker on the
+// first system part would spend a scarce breakpoint for no additional cached
+// prefix. Advancing the tail after each tool result keeps recent conversation
+// prefixes reusable during long agent runs.
 //
 // Manual `cache: CacheHint` placements on individual parts are preserved and
 // count against the four-breakpoint budget; auto only fills remaining slots.
@@ -36,7 +37,7 @@ const BREAKPOINT_CAP = 4
 
 // Resolution rules:
 //   - undefined   → "auto" — caching is on by default.
-//   - "auto"      → tools + first/last system + final message boundary.
+//   - "auto"      → tools + last system part + final message boundary.
 //   - "none"      → no auto placement; manual `CacheHint`s still flow.
 //   - `{ ttl }`   → "auto" with that lifetime.
 //   - object form → exactly what the caller asked for.
@@ -115,16 +116,18 @@ const countToolHints = (tools: ReadonlyArray<ToolEntry>): number =>
     0,
   )
 
+// A breakpoint on the last system part covers the whole system prefix, including
+// any earlier parts, so one marker is enough. If the last part already carries a
+// manual hint, that hint already covers the prefix.
 const markSystemBoundaries = (system: LLMRequest["system"], hint: CacheHint, budget: Budget): LLMRequest["system"] => {
-  if (system.length === 0) return system
-  let changed = false
-  const next = system.map((part, index) => {
-    if ((index !== 0 && index !== system.length - 1) || part.cache || budget.remaining === 0) return part
-    budget.remaining -= 1
-    changed = true
-    return { ...part, cache: hint }
-  })
-  return changed ? next : system
+  const index = system.length - 1
+  if (index < 0) return system
+  const last = system[index]!
+  if (last.cache || budget.remaining === 0) return system
+  budget.remaining -= 1
+  const next = system.slice()
+  next[index] = { ...last, cache: hint }
+  return next
 }
 
 const lastIndexOfRole = (messages: ReadonlyArray<Message>, role: Message["role"]): number =>

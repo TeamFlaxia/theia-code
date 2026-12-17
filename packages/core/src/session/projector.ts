@@ -1,7 +1,7 @@
 export * as SessionProjector from "./projector.js"
 
 import { castDraft, produce, type WritableDraft } from "immer"
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, getTableColumns, gt, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm"
 import { DateTime, Effect, Layer, Option, Schema, Stream } from "effect"
 import path from "path"
 import { Config } from "../config.js"
@@ -50,6 +50,90 @@ type Usage = {
 
 const ForkBatchSize = 500
 
+const PartRowsMemoKey = Symbol("part_rows")
+const SessionLookupMemoKey = Symbol("session_lookup")
+
+type UsageRow = {
+  cost: number
+  input: number
+  output: number
+  reasoning: number
+  cacheRead: number
+  cacheWrite: number
+}
+
+type UsageEvent = {
+  readonly id: SessionEvent.DurableEvent["id"]
+  readonly data: { readonly sessionID: SessionSchema.ID }
+}
+
+const sessionLookupColumns = {
+  agent: SessionTable.agent,
+  model: SessionTable.model,
+  directory: SessionTable.directory,
+  workspace_id: SessionTable.workspace_id,
+  project_id: SessionTable.project_id,
+  path: SessionTable.path,
+}
+
+type SessionLookupRow = Pick<typeof SessionTable.$inferSelect, keyof typeof sessionLookupColumns>
+
+class SessionLookupMemo {
+  readonly rows = new Map<SessionSchema.ID, SessionLookupRow | null>()
+}
+
+const sessionLookupMemo = (memo: Map<unknown, unknown>) => {
+  const existing = memo.get(SessionLookupMemoKey)
+  if (existing instanceof SessionLookupMemo) return existing
+  const created = new SessionLookupMemo()
+  memo.set(SessionLookupMemoKey, created)
+  return created
+}
+
+const loadSessionLookup = (db: DatabaseService, memo: Map<unknown, unknown>, sessionID: SessionSchema.ID) =>
+  Effect.gen(function* () {
+    const cache = sessionLookupMemo(memo)
+    if (cache.rows.has(sessionID)) return cache.rows.get(sessionID) ?? undefined
+    const row = yield* db
+      .select(sessionLookupColumns)
+      .from(SessionTable)
+      .where(eq(SessionTable.id, sessionID))
+      .get()
+      .pipe(Effect.orDie)
+    cache.rows.set(sessionID, row ?? null)
+    return row ?? undefined
+  })
+
+const updateSessionLookupMemo = (
+  sessionID: SessionSchema.ID,
+  update: Partial<SessionLookupRow> | "invalidate",
+) =>
+  Effect.serviceOption(Bus.ProjectionMemo).pipe(
+    Effect.tap((memo) =>
+      Effect.sync(() => {
+        if (Option.isNone(memo)) return
+        const current = memo.value.get(SessionLookupMemoKey)
+        if (!(current instanceof SessionLookupMemo)) return
+        if (update === "invalidate") {
+          current.rows.delete(sessionID)
+          return
+        }
+        const row = current.rows.get(sessionID)
+        if (row) Object.assign(row, update)
+      }),
+    ),
+  )
+
+const rememberSessionLookup = (sessionID: SessionSchema.ID, row: SessionLookupRow) =>
+  Effect.serviceOption(Bus.ProjectionMemo).pipe(
+    Effect.tap((memo) =>
+      Effect.sync(() => {
+        if (Option.isNone(memo)) return
+        sessionLookupMemo(memo.value).rows.set(sessionID, row)
+      }),
+    ),
+  )
+
 const insertParts = (db: DatabaseService, rows: ReadonlyArray<typeof SessionPartTable.$inferInsert>) =>
   Effect.forEach(
     DatabaseBatch.insertBatches(SessionPartTable, rows),
@@ -64,37 +148,53 @@ const forkTitle = (value?: string) => {
   return `${value} (fork #1)`
 }
 
+const sessionLookupFields = ["agent", "model", "directory", "workspace_id", "project_id", "path"] as const
+const touchesSessionLookup = (values: SQLiteUpdateSetSource<typeof SessionTable>) =>
+  sessionLookupFields.some((field) => field in values)
+
 function setSession(
   db: DatabaseService,
   sessionID: SessionSchema.ID,
   values: SQLiteUpdateSetSource<typeof SessionTable>,
+  lookup?: Partial<SessionLookupRow>,
 ) {
-  return db.update(SessionTable).set(values).where(eq(SessionTable.id, sessionID)).run().pipe(Effect.orDie)
+  return db
+    .update(SessionTable)
+    .set(values)
+    .where(eq(SessionTable.id, sessionID))
+    .run()
+    .pipe(
+      Effect.orDie,
+      Effect.tap(() =>
+        lookup !== undefined
+          ? updateSessionLookupMemo(sessionID, lookup)
+          : touchesSessionLookup(values)
+            ? updateSessionLookupMemo(sessionID, "invalidate")
+            : Effect.void,
+      ),
+    )
 }
 
-function applyUsage(db: DatabaseService, sessionID: SessionSchema.ID, value: Usage, timeUpdated?: number) {
-  return setSession(db, sessionID, {
-    cost: sql`${SessionTable.cost} + ${value.cost}`,
-    tokens_input: sql`${SessionTable.tokens_input} + ${value.tokens.input}`,
-    tokens_output: sql`${SessionTable.tokens_output} + ${value.tokens.output}`,
-    tokens_reasoning: sql`${SessionTable.tokens_reasoning} + ${value.tokens.reasoning}`,
-    tokens_cache_read: sql`${SessionTable.tokens_cache_read} + ${value.tokens.cache.read}`,
-    tokens_cache_write: sql`${SessionTable.tokens_cache_write} + ${value.tokens.cache.write}`,
-    time_updated: timeUpdated ?? sql`${SessionTable.time_updated}`,
-  })
-}
-
-function touch(db: DatabaseService, event: MessageEvent) {
-  return setSession(db, event.data.sessionID, { time_updated: event.created })
-}
-
-const publishSessionUsage = Effect.fn("SessionProjector.publishUsage")(function* (
+function applyUsage(
   db: DatabaseService,
-  bus: Bus.Interface,
   sessionID: SessionSchema.ID,
+  value: Usage,
+  timeUpdated?: number,
+  record?: (row: UsageRow) => void,
 ) {
-  const row = yield* db
-    .select({
+  return db
+    .update(SessionTable)
+    .set({
+      cost: sql`${SessionTable.cost} + ${value.cost}`,
+      tokens_input: sql`${SessionTable.tokens_input} + ${value.tokens.input}`,
+      tokens_output: sql`${SessionTable.tokens_output} + ${value.tokens.output}`,
+      tokens_reasoning: sql`${SessionTable.tokens_reasoning} + ${value.tokens.reasoning}`,
+      tokens_cache_read: sql`${SessionTable.tokens_cache_read} + ${value.tokens.cache.read}`,
+      tokens_cache_write: sql`${SessionTable.tokens_cache_write} + ${value.tokens.cache.write}`,
+      time_updated: timeUpdated ?? sql`${SessionTable.time_updated}`,
+    })
+    .where(eq(SessionTable.id, sessionID))
+    .returning({
       cost: SessionTable.cost,
       input: SessionTable.tokens_input,
       output: SessionTable.tokens_output,
@@ -102,13 +202,30 @@ const publishSessionUsage = Effect.fn("SessionProjector.publishUsage")(function*
       cacheRead: SessionTable.tokens_cache_read,
       cacheWrite: SessionTable.tokens_cache_write,
     })
-    .from(SessionTable)
-    .where(eq(SessionTable.id, sessionID))
     .get()
-    .pipe(Effect.orDie)
+    .pipe(
+      Effect.orDie,
+      Effect.tap((row) => {
+        if (row && record) record(row)
+        return Effect.void
+      }),
+    )
+}
+
+function touch(db: DatabaseService, event: MessageEvent) {
+  return setSession(db, event.data.sessionID, { time_updated: event.created })
+}
+
+const publishSessionUsage = Effect.fn("SessionProjector.publishUsage")(function* (
+  bus: Bus.Interface,
+  event: UsageEvent,
+  recorded: Map<UsageEvent["id"], UsageRow>,
+) {
+  const row = recorded.get(event.id)
+  recorded.delete(event.id)
   if (!row) return
   yield* bus.publish(SessionEvent.UsageUpdated, {
-    sessionID,
+    sessionID: event.data.sessionID,
     cost: Money.USD.make(row.cost),
     tokens: {
       input: row.input,
@@ -192,6 +309,14 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
     .get()
     .pipe(Effect.orDie)
   if (!stored) return yield* Effect.die(new SessionAlreadyProjected())
+  yield* rememberSessionLookup(event.data.sessionID, {
+    agent: parent.agent,
+    model: parent.model,
+    directory: parent.directory,
+    workspace_id: parent.workspace_id,
+    project_id: parent.project_id,
+    path: parent.path,
+  })
 
   if (event.data.instructionEntries)
     yield* InstructionEntry.initialize(db, event.data.sessionID, event.data.instructionEntries, event.created)
@@ -275,15 +400,25 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
     const assistantRows = rows.filter((row) => row.type === "assistant")
     if (assistantRows.length > 0) {
       const idMap = new Map(assistantRows.map((row) => [row.id, forkedID(row.seq)]))
-      const storedParts = yield* Effect.forEach(DatabaseBatch.batches([...idMap.keys()], 1, 1), (ids) =>
-        db
-          .select()
-          .from(SessionPartTable)
-          .where(and(eq(SessionPartTable.session_id, event.data.parentID), inArray(SessionPartTable.message_id, ids)))
-          .orderBy(asc(SessionPartTable.message_id), asc(SessionPartTable.ordinal))
-          .all()
-          .pipe(Effect.orDie),
-      ).pipe(Effect.map((batches) => batches.flat()))
+      const storedParts = yield* db
+        .select(getTableColumns(SessionPartTable))
+        .from(SessionPartTable)
+        .innerJoin(SessionMessageTable, eq(SessionPartTable.message_id, SessionMessageTable.id))
+        .where(
+          and(
+            eq(SessionMessageTable.session_id, event.data.parentID),
+            eq(SessionMessageTable.type, "assistant"),
+            gte(SessionMessageTable.seq, rows[0]!.seq),
+            lte(SessionMessageTable.seq, rows.at(-1)!.seq),
+            sql`json_extract(${SessionMessageTable.data}, '$.time.completed') is not null`,
+          ),
+        )
+        .orderBy(asc(SessionPartTable.message_id), asc(SessionPartTable.ordinal))
+        .all()
+        .pipe(
+          Effect.orDie,
+          Effect.map((parts) => parts.filter((part) => idMap.has(part.message_id))),
+        )
       const partValues: Array<typeof SessionPartTable.$inferInsert> = yield* Effect.forEach(storedParts, (part) =>
         Effect.gen(function* () {
           const data = media ? SessionBlob.split(part.data) : undefined
@@ -322,14 +457,20 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
 })
 
 /**
- * Reads `experimental.part_rows` from the Config in scope on every call. Part rows are on unless a config sets it to
- * false, which keeps the whole-message write path as an escape hatch; without a Config they are on.
+ * Reads `experimental.part_rows` from the Config in scope once per projection transaction, caching the result in the
+ * projection memo. Part rows are on unless a config sets it to false, which keeps the whole-message write path as an
+ * escape hatch; without a Config they are on.
  */
-const partRowsEnabled = Effect.gen(function* () {
-  const config = yield* Effect.serviceOption(Config.Service)
-  if (Option.isNone(config)) return true
-  return Config.latest(yield* config.value.entries(), "experimental")?.part_rows !== false
-})
+const partRowsEnabled = (memo: Map<unknown, unknown>) =>
+  Effect.gen(function* () {
+    const cached = memo.get(PartRowsMemoKey)
+    if (typeof cached === "boolean") return cached
+    const config = yield* Effect.serviceOption(Config.Service)
+    const enabled =
+      Option.isNone(config) || Config.latest(yield* config.value.entries(), "experimental")?.part_rows !== false
+    memo.set(PartRowsMemoKey, enabled)
+    return enabled
+  })
 
 type MessageRow = typeof SessionMessageTable.$inferSelect
 type PartRow = typeof SessionPartTable.$inferSelect
@@ -347,57 +488,35 @@ type Writes = Pick<
 
 function run(db: DatabaseService, event: MessageEvent) {
   return Effect.gen(function* () {
-    const writes = (yield* partRowsEnabled) ? partRowWrites(db, event) : messageWrites(db, event)
+    const memo = Option.getOrElse(yield* Effect.serviceOption(Bus.ProjectionMemo), () => new Map<unknown, unknown>())
+    const writes = (yield* partRowsEnabled(memo)) ? partRowWrites(db, event) : messageWrites(db, event)
     const adapter: SessionMessageUpdater.Adapter = {
       ...writes,
       getAgent() {
-        return db
-          .select({ agent: SessionTable.agent })
-          .from(SessionTable)
-          .where(eq(SessionTable.id, event.data.sessionID))
-          .get()
-          .pipe(
-            Effect.orDie,
-            Effect.map((row) => row?.agent ?? undefined),
-          )
+        return loadSessionLookup(db, memo, event.data.sessionID).pipe(
+          Effect.map((row) => row?.agent ?? undefined),
+        )
       },
       getModel() {
-        return db
-          .select({ model: SessionTable.model })
-          .from(SessionTable)
-          .where(eq(SessionTable.id, event.data.sessionID))
-          .get()
-          .pipe(
-            Effect.orDie,
-            Effect.map((row) => (row?.model ? Schema.decodeUnknownSync(Model.Ref)(row.model) : undefined)),
-          )
+        return loadSessionLookup(db, memo, event.data.sessionID).pipe(
+          Effect.map((row) => (row?.model ? Schema.decodeUnknownSync(Model.Ref)(row.model) : undefined)),
+        )
       },
       getLocation() {
-        return db
-          .select({
-            directory: SessionTable.directory,
-            workspaceID: SessionTable.workspace_id,
-            projectID: SessionTable.project_id,
-            subpath: SessionTable.path,
-          })
-          .from(SessionTable)
-          .where(eq(SessionTable.id, event.data.sessionID))
-          .get()
-          .pipe(
-            Effect.orDie,
-            Effect.map((row) =>
-              row
-                ? {
-                    location: {
-                      directory: AbsolutePath.make(row.directory),
-                      workspaceID: row.workspaceID ?? undefined,
-                    },
-                    projectID: row.projectID,
-                    subpath: row.subpath === null ? undefined : RelativePath.make(row.subpath),
-                  }
-                : undefined,
-            ),
-          )
+        return loadSessionLookup(db, memo, event.data.sessionID).pipe(
+          Effect.map((row) =>
+            row
+              ? {
+                  location: {
+                    directory: AbsolutePath.make(row.directory),
+                    workspaceID: row.workspace_id ?? undefined,
+                  },
+                  projectID: row.project_id,
+                  subpath: row.path === null ? undefined : RelativePath.make(row.path),
+                }
+              : undefined,
+          ),
+        )
       },
       getShell(shellID) {
         return Effect.gen(function* () {
@@ -877,6 +996,7 @@ const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const bus = yield* Bus.Service
     const db = (yield* Database.Service).db
+    const usageUpdates = new Map<UsageEvent["id"], UsageRow>()
     // Sessions whose ownership came from the directory's previous resolution
     // follow its new identity. Location, transcript, instructions, and recency
     // are untouched: the session did not move, its directory got identified.
@@ -921,12 +1041,18 @@ const layer = Layer.effectDiscard(
               ? row.canonical
               : AbsolutePath.make(path.resolve(row.directory))
             if (!FSUtil.contains(event.data.directory, directory)) return Effect.void
-            return setSession(db, row.id, {
-              project_id: event.data.projectID,
-              path: RelativePath.make(path.relative(event.data.directory, directory).replaceAll("\\", "/")),
-              // Self-assignment suppresses the column's $onUpdate: adoption is not activity.
-              time_updated: sql`${SessionTable.time_updated}`,
-            })
+            const subpath = RelativePath.make(path.relative(event.data.directory, directory).replaceAll("\\", "/"))
+            return setSession(
+              db,
+              row.id,
+              {
+                project_id: event.data.projectID,
+                path: subpath,
+                // Self-assignment suppresses the column's $onUpdate: adoption is not activity.
+                time_updated: sql`${SessionTable.time_updated}`,
+              },
+              { project_id: event.data.projectID, path: subpath },
+            )
           },
           { discard: true },
         )
@@ -934,7 +1060,7 @@ const layer = Layer.effectDiscard(
     )
     yield* Effect.forEach(
       SessionEvent.DurableDefinitions,
-      (definition) => bus.project(definition, (event) => projectSession(db, event)),
+      (definition) => bus.project(definition, (event) => projectSession(db, event, usageUpdates)),
       { discard: true },
     )
     yield* bus.subscribe([SessionEvent.Step.Ended, SessionEvent.Step.Failed, SessionEvent.UsageRecorded]).pipe(
@@ -944,14 +1070,18 @@ const layer = Layer.effectDiscard(
           (event.data.cost === undefined || event.data.tokens === undefined)
         )
           return Effect.void
-        return publishSessionUsage(db, bus, event.data.sessionID)
+        return publishSessionUsage(bus, event, usageUpdates)
       }),
       Effect.forkScoped({ startImmediately: true }),
     )
   }),
 )
 
-function projectSession(db: DatabaseService, event: SessionEvent.DurableEvent): Effect.Effect<void> {
+function projectSession(
+  db: DatabaseService,
+  event: SessionEvent.DurableEvent,
+  usageUpdates: Map<UsageEvent["id"], UsageRow>,
+): Effect.Effect<void> {
   switch (event.type) {
     case SessionEvent.Created.type:
       return Effect.gen(function* () {
@@ -979,32 +1109,61 @@ function projectSession(db: DatabaseService, event: SessionEvent.DurableEvent): 
           .get()
           .pipe(Effect.orDie)
         if (!stored) return yield* Effect.die(new SessionAlreadyProjected())
+        yield* rememberSessionLookup(event.data.sessionID, {
+          agent: event.data.agent ?? null,
+          model: event.data.model ?? null,
+          directory: event.data.location.directory,
+          workspace_id: event.data.location.workspaceID ?? null,
+          project_id: event.data.projectID,
+          path: event.data.subpath ?? null,
+        })
       })
     case SessionEvent.Moved.type:
       return Effect.gen(function* () {
         yield* run(db, event)
-        yield* setSession(db, event.data.sessionID, {
-          directory: event.data.location.directory,
-          path: event.data.subpath,
-          ...(event.data.projectID ? { project_id: event.data.projectID } : {}),
-          workspace_id: event.data.location.workspaceID ?? null,
-          time_updated: event.created,
-        })
+        yield* setSession(
+          db,
+          event.data.sessionID,
+          {
+            directory: event.data.location.directory,
+            path: event.data.subpath,
+            ...(event.data.projectID ? { project_id: event.data.projectID } : {}),
+            workspace_id: event.data.location.workspaceID ?? null,
+            time_updated: event.created,
+          },
+          {
+            directory: event.data.location.directory,
+            path: event.data.subpath ?? null,
+            ...(event.data.projectID ? { project_id: event.data.projectID } : {}),
+            workspace_id: event.data.location.workspaceID ?? null,
+          },
+        )
       })
     case SessionEvent.Deleted.type:
       return Effect.gen(function* () {
         yield* SessionBlob.releaseSession(db, event.data.sessionID)
         yield* db.delete(SessionTable).where(eq(SessionTable.id, event.data.sessionID)).run().pipe(Effect.orDie)
+        yield* updateSessionLookupMemo(event.data.sessionID, "invalidate")
       })
     case SessionEvent.AgentSelected.type:
       return Effect.gen(function* () {
         yield* run(db, event)
-        yield* setSession(db, event.data.sessionID, { agent: event.data.agent, time_updated: event.created })
+        yield* setSession(
+          db,
+          event.data.sessionID,
+          { agent: event.data.agent, time_updated: event.created },
+          { agent: event.data.agent },
+        )
       })
     case SessionEvent.ModelSelected.type:
       return Effect.gen(function* () {
         yield* run(db, event)
-        yield* setSession(db, event.data.sessionID, { model: event.data.model, time_updated: event.created })
+        yield* setSession(
+          db,
+          event.data.sessionID,
+          { model: event.data.model, time_updated: event.created },
+          { model: event.data.model },
+        )
       })
     case SessionEvent.Renamed.type:
       return setSession(db, event.data.sessionID, { title: event.data.title, time_updated: event.created })
@@ -1032,7 +1191,7 @@ function projectSession(db: DatabaseService, event: SessionEvent.DurableEvent): 
     case SessionEvent.Unarchived.type:
       return setSession(db, event.data.sessionID, { time_archived: null, time_updated: event.created })
     case SessionEvent.UsageRecorded.type:
-      return applyUsage(db, event.data.sessionID, event.data)
+      return applyUsage(db, event.data.sessionID, event.data, undefined, (row) => usageUpdates.set(event.id, row))
     case SessionEvent.Forked.type:
       return projectFork(db, event)
     case SessionEvent.InboxDelivered.type:
@@ -1107,7 +1266,9 @@ function projectSession(db: DatabaseService, event: SessionEvent.DurableEvent): 
     case SessionEvent.Step.Ended.type:
       return Effect.gen(function* () {
         yield* run(db, event)
-        yield* applyUsage(db, event.data.sessionID, event.data, event.created)
+        yield* applyUsage(db, event.data.sessionID, event.data, event.created, (row) =>
+          usageUpdates.set(event.id, row),
+        )
       })
     case SessionEvent.Step.Failed.type:
       return Effect.gen(function* () {
@@ -1118,6 +1279,7 @@ function projectSession(db: DatabaseService, event: SessionEvent.DurableEvent): 
             event.data.sessionID,
             { cost: event.data.cost, tokens: event.data.tokens },
             event.created,
+            (row) => usageUpdates.set(event.id, row),
           )
         else yield* touch(db, event)
       })

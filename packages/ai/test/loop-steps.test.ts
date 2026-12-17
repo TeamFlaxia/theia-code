@@ -55,6 +55,23 @@ describe("nextRequest", () => {
     )
   })
 
+  test("builds a new history without mutating earlier requests and shares existing messages", () => {
+    const request = LLM.request({ model, prompt: "Read the file." })
+    const response = step(read)
+    const results = [{ result: { type: "text", value: "hello" } as const, events: [] }]
+    const next = nextRequest(request, response, [{ call: read }], results, false)
+    const second = nextRequest(next, step(), [], [], false)
+
+    expect(next.messages).not.toBe(request.messages)
+    expect(request.messages).toHaveLength(1)
+    expect(next.messages[0]).toBe(request.messages[0])
+    expect(next.messages).toHaveLength(3)
+    expect(second.messages).toHaveLength(4)
+    expect(second.messages.slice(0, 3)).toEqual(next.messages)
+    expect(second.messages[0]).toBe(request.messages[0])
+    expect(next.messages).toHaveLength(3)
+  })
+
   test("resets a forced toolChoice unless it is kept, and adds the replayed call for invalid input", () => {
     const request = LLM.request({ model, prompt: "Read the file.", toolChoice: "required" })
     const response = step(invalid)

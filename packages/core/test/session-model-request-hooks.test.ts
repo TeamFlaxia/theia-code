@@ -1,10 +1,11 @@
 import { describe, expect } from "bun:test"
-import { ToolDefinition } from "@opencode/ai/effect"
+import { Message, ToolDefinition } from "@opencode/ai/effect"
 import { OpenAIChat } from "@opencode/ai/protocols"
 import { Agent } from "@opencode/schema/agent"
 import { Money } from "@opencode/schema/money"
 import { Session } from "@opencode/schema/session"
 import type { SessionRequestKind } from "@opencode/plugin/effect/session"
+import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { Project } from "@opencode/core/project"
@@ -55,6 +56,7 @@ describe("SessionModelRequest HTTP hooks", () => {
         ),
         execute: () => Effect.die("unused tool execution"),
       }
+      const sorted = [...formats].sort((a, b) => (a.type < b.type ? -1 : a.type > b.type ? 1 : 0))
       const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
       const cases: Array<typeof model.capabilities.freeform> = [undefined, [], ["text", "lark"], ["regex"]]
       for (const supported of cases) {
@@ -68,7 +70,7 @@ describe("SessionModelRequest HTTP hooks", () => {
         })
         expect(
           prepared.request.tools.map((tool) => tool.type === "tool" && [tool.name, tool.inputSchema, tool.freeform]),
-        ).toEqual(formats.map((format) => [format.type, inputSchema, format]))
+        ).toEqual(sorted.map((format) => [format.type, inputSchema, format]))
       }
     }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
   )
@@ -172,8 +174,9 @@ describe("SessionModelRequest HTTP hooks", () => {
       )
       const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
       const inputSchema = { type: "object", properties: { id: { type: "string" } }, required: ["id"] }
+      const definition = new ToolDefinition({ name: "lookup", description: "Lookup", inputSchema })
       const tools = {
-        definitions: [new ToolDefinition({ name: "lookup", description: "Lookup", inputSchema })],
+        definitions: [definition],
         execute: () => Effect.die("unused tool execution"),
       }
 
@@ -181,6 +184,7 @@ describe("SessionModelRequest HTTP hooks", () => {
         requests.primary({ session, agent: Agent.ID.make("build"), model, system: [], messages: [], tools }).pipe(
           Effect.map((prepared) => {
             const tool = prepared.request.tools[0]
+            expect(tool?.type === "tool" && tool.inputSchema).not.toBe(definition.inputSchema)
             return tool?.type === "tool" ? tool.inputSchema.required : undefined
           }),
         ),
@@ -190,7 +194,91 @@ describe("SessionModelRequest HTTP hooks", () => {
         ["id", "extra"],
         ["id", "extra"],
       ])
-      expect(inputSchema.required).toEqual(["id"])
+      expect(definition.inputSchema.required).toEqual(["id"])
+    }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+  )
+
+  it.effect("shares tool schemas when no hook mutates them and sorts tools by name", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      const seenOrders: string[][] = []
+      yield* hooks.register("session", "context", (event) =>
+        Effect.sync(() => {
+          seenOrders.push(Object.keys(event.tools))
+          void event.tools.beta!.input
+        }),
+      )
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+      const alphaSchema = { type: "object", properties: { a: { type: "string" } }, required: ["a"] }
+      const betaSchema = { type: "object", properties: { b: { type: "number" } }, required: ["b"] }
+      const prepare = (order: Array<"alpha" | "beta">) => {
+        const definitions = order.map(
+          (name) =>
+            new ToolDefinition({
+              name,
+              description: name,
+              inputSchema: name === "alpha" ? alphaSchema : betaSchema,
+            }),
+        )
+        return requests
+          .primary({
+            session,
+            agent: Agent.ID.make("build"),
+            model,
+            system: [],
+            messages: [],
+            tools: { definitions, execute: () => Effect.die("unused tool execution") },
+          })
+          .pipe(Effect.map((prepared) => ({ prepared, definitions })))
+      }
+
+      const first = yield* prepare(["beta", "alpha"])
+      const second = yield* prepare(["alpha", "beta"])
+      const names = (prepared: typeof first.prepared) =>
+        prepared.request.tools.map((tool) => (tool.type === "tool" ? tool.name : ""))
+      expect(names(first.prepared)).toEqual(["alpha", "beta"])
+      expect(names(second.prepared)).toEqual(["alpha", "beta"])
+      expect(seenOrders).toEqual([
+        ["alpha", "beta"],
+        ["alpha", "beta"],
+      ])
+      for (const { prepared, definitions } of [first, second]) {
+        for (const name of ["alpha", "beta"]) {
+          const outgoing = prepared.request.tools.find((tool) => tool.type === "tool" && tool.name === name)
+          const original = definitions.find((definition) => definition.name === name)
+          expect(original).toBeDefined()
+          expect(outgoing?.type === "tool" ? outgoing.inputSchema : undefined).toEqual(original?.inputSchema)
+        }
+      }
+      expect(alphaSchema.required).toEqual(["a"])
+      expect(betaSchema.required).toEqual(["b"])
+    }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+  )
+
+  it.effect("preserves hook renames and drops while sorting tools by name", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      yield* hooks.register("session", "context", (event) =>
+        Effect.sync(() => {
+          event.tools.zeta = event.tools.alpha!
+          delete event.tools.alpha
+          delete event.tools.drop
+        }),
+      )
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+      const definitions = ["drop", "alpha", "middle"].map(
+        (name) => new ToolDefinition({ name, description: name, inputSchema: { type: "object" } }),
+      )
+      const prepared = yield* requests.primary({
+        session,
+        agent: Agent.ID.make("build"),
+        model,
+        system: [],
+        messages: [],
+        tools: { definitions, execute: () => Effect.die("unused tool execution") },
+      })
+
+      expect(prepared.request.tools.map((tool) => (tool.type === "tool" ? tool.name : ""))).toEqual(["middle", "zeta"])
     }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
   )
 
@@ -265,6 +353,154 @@ describe("SessionModelRequest HTTP hooks", () => {
         "send:primary:create",
         "receive:primary:created",
       ])
+    }),
+  )
+
+  it.effect("keeps the initial tool declaration fixed and emits markers for late hook changes", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      let active = ["read", "edit", "alpha"]
+      let renamed = false
+      yield* hooks.register("session", "context", (event) =>
+        Effect.sync(() => {
+          for (const name of Object.keys(event.tools)) {
+            if (name === "alpha") {
+              if (renamed) {
+                event.tools.zeta = event.tools.alpha!
+                delete event.tools.alpha
+              }
+              continue
+            }
+            if (!active.includes(name)) delete event.tools[name]
+          }
+        }),
+      )
+      const toolSession = Session.Info.make({
+        ...session,
+        id: Session.ID.make("ses_tool_update_markers"),
+      })
+      const definitions = ["read", "edit", "write", "alpha"].map(
+        (name) => new ToolDefinition({ name, description: name, inputSchema: { type: "object" } }),
+      )
+      const flags = yield* Flag.Service
+      const enabled = Flag.Service.of({
+        current: flags.current,
+        changes: flags.changes,
+        all: flags.all,
+        enabled: (key) => (key === "native_tool_updates" ? Effect.succeed(true) : flags.enabled(key)),
+      })
+      const requests = yield* SessionModelRequest.Service.pipe(
+        Effect.provide(SessionModelRequest.layer),
+        Effect.provideService(SessionModelTransport.Service, transport),
+        Effect.provideService(Flag.Service, enabled),
+      )
+      const prepare = (messages: ReadonlyArray<Message>) =>
+        requests.primary({
+          session: toolSession,
+          agent: Agent.ID.make("build"),
+          model,
+          system: [],
+          messages: [...messages],
+          tools: { definitions, execute: () => Effect.die("unused tool execution") },
+        })
+      const names = (prepared: SessionModelRequest.Prepared) =>
+        prepared.request.tools.map((tool) => (tool.type === "tool" ? tool.name : ""))
+      const markers = (prepared: SessionModelRequest.Prepared) =>
+        prepared.request.messages.flatMap((message) =>
+          message.role === "system" && message.tools !== undefined
+            ? [
+                {
+                  add: message.tools.add.map((tool) => tool.name),
+                  remove: [...message.tools.remove],
+                },
+              ]
+            : [],
+        )
+
+      const first = yield* prepare([Message.user("One.")])
+      expect(names(first)).toEqual(["alpha", "edit", "read"])
+
+      active = ["read", "write", "alpha"]
+      const second = yield* prepare([Message.user("One."), Message.assistant("Reply."), Message.user("Two.")])
+      expect(names(second)).toEqual(["alpha", "edit", "read"])
+      expect(markers(second)).toEqual([{ add: ["write"], remove: ["edit"] }])
+
+      const third = yield* prepare([
+        Message.user("One."),
+        Message.assistant("Reply."),
+        Message.user("Two."),
+        Message.assistant("Reply two."),
+        Message.user("Three."),
+      ])
+      expect(names(third)).toEqual(["alpha", "edit", "read"])
+      expect(markers(third)).toEqual([{ add: ["write"], remove: ["edit"] }])
+      expect(third.request.messages[3]?.role).toBe("system")
+
+      active = ["read", "write"]
+      renamed = true
+      const fourth = yield* prepare([
+        Message.user("One."),
+        Message.assistant("Reply."),
+        Message.user("Two."),
+        Message.assistant("Reply two."),
+        Message.user("Three."),
+        Message.assistant("Reply three."),
+        Message.user("Four."),
+      ])
+      expect(names(fourth)).toEqual(["alpha", "edit", "read"])
+      expect(markers(fourth)).toEqual([
+        { add: ["write"], remove: ["edit"] },
+        { add: ["zeta"], remove: ["alpha"] },
+      ])
+    }),
+  )
+
+  it.effect("leaves the current tools in the leading declaration when native_tool_updates is disabled", () =>
+    Effect.gen(function* () {
+      const flags = yield* Flag.Service
+      const disabled = Flag.Service.of({
+        current: flags.current,
+        changes: flags.changes,
+        all: flags.all,
+        enabled: (key) => (key === "native_tool_updates" ? Effect.succeed(false) : flags.enabled(key)),
+      })
+      const toolSession = Session.Info.make({
+        ...session,
+        id: Session.ID.make("ses_tool_update_disabled"),
+      })
+      const definitions = (toolNames: ReadonlyArray<string>) =>
+        toolNames.map((name) => new ToolDefinition({ name, description: name, inputSchema: { type: "object" } }))
+      const requests = yield* SessionModelRequest.Service.pipe(
+        Effect.provide(SessionModelRequest.layer),
+        Effect.provideService(SessionModelTransport.Service, transport),
+        Effect.provideService(Flag.Service, disabled),
+      )
+      const names = (prepared: SessionModelRequest.Prepared) =>
+        prepared.request.tools.map((tool) => (tool.type === "tool" ? tool.name : ""))
+      const hasMarker = (prepared: SessionModelRequest.Prepared) =>
+        prepared.request.messages.some((message) => message.role === "system" && message.tools !== undefined)
+
+      const first = yield* requests.primary({
+        session: toolSession,
+        agent: Agent.ID.make("build"),
+        model,
+        system: [],
+        messages: [Message.user("One.")],
+        tools: { definitions: definitions(["read", "edit"]), execute: () => Effect.die("unused tool execution") },
+      })
+      expect(names(first)).toEqual(["edit", "read"])
+      expect(hasMarker(first)).toBe(false)
+
+      const second = yield* requests.primary({
+        session: toolSession,
+        agent: Agent.ID.make("build"),
+        model,
+        system: [],
+        messages: [Message.user("One."), Message.assistant("Reply."), Message.user("Two.")],
+        tools: { definitions: definitions(["read", "write"]), execute: () => Effect.die("unused tool execution") },
+      })
+      expect(names(second)).toEqual(["read", "write"])
+      expect(hasMarker(second)).toBe(false)
     }),
   )
 })

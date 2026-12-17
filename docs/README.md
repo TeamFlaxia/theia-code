@@ -48,6 +48,7 @@ opencode v2（上流ブランチ `upstream`）を出発点に、開発体験を�
 - [plans/agent-extension-plan.md](plans/agent-extension-plan.md) — エージェント基盤の大規模拡張計画（LSP・アンカー・仕様・点検）と決定事項（タスクワークスペース隔離を含む）
 - [plans/implementation-plan.md](plans/implementation-plan.md) — 「今後の候補」の実装計画（履歴・完了済み）
 - [plans/harness-improvements.md](plans/harness-improvements.md) — Command Code との比較から決めたハーネス改良 H1–H4（引数エイリアス修復、読み取り専用シェル高速路、圧縮トリム、diagnostics ツール）
+- [plans/performance-ux-plan.md](plans/performance-ux-plan.md) — メモリ・速度・プロンプト効率・キャッシュヒット率・軽量性・TUI の使いやすさとバグ修正を扱う最終計画（2026-12-17 提案）
 
 ### archive/
 
@@ -103,7 +104,9 @@ TUI の組み込み既定値は、日本語、ダークテーマ、縦タブ、�
 
 実装したものは「現在の機能」へ移してここから外します。
 
-2026-12-04 時点: 元の候補 #2〜#6 は全て実装済み（上の表へ移動。マルチエージェント編成は C2-min → C2-auto → C3 → 統合レビューまで完了）。「#1 コードインテリジェンス層」は**実装しない**（実測の grep 空振り率 10.1% で十分な探索精度が実証され、opencode の軽量性を優先する方針として下の非目標へ移動）。**残る候補なし** — 新たな提案はここに追加する。
+2026-12-04 時点: 元の候補 #2〜#6 は全て実装済み（上の表へ移動。マルチエージェント編成は C2-min → C2-auto → C3 → 統合レビューまで完了）。「#1 コードインテリジェンス層」は**実装しない**（実測の grep 空振り率 10.1% で十分な探索精度が実証され、opencode の軽量性を優先する方針として下の非目標へ移動）。
+
+2026-12-17 提案: 性能・UI/UX 最適化の最終計画を [plans/performance-ux-plan.md](plans/performance-ux-plan.md) にまとめた。実装はフェーズ 0（計測基盤）から順に進める。
 
 実装の進め方・フェーズ分割・撤退条件は [plans/implementation-plan.md](plans/implementation-plan.md)（履歴・完了済み）にまとめている。
 

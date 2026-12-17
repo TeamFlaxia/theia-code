@@ -368,7 +368,7 @@ export const layer = Layer.effect(
       const estimate = given ?? estimatePrompt(context)
       const first = context.messages.find((message) => hasMeasuredPrompt(message, context.model.ref))
       const cycleStart = first?.type === "assistant" && first.tokens ? promptTokens(first.tokens) : 0
-      if (total(estimate) < ceiling - Math.min(PRECOMPUTE_LEAD, (ceiling - cycleStart) / 2)) return
+      if (guarded(estimate) < ceiling - Math.min(PRECOMPUTE_LEAD, (ceiling - cycleStart) / 2)) return
 
       const anchorIndex = context.messages.findLastIndex((message) => hasMeasuredPrompt(message, context.model.ref))
       const anchor = context.messages[anchorIndex]
@@ -471,7 +471,7 @@ export const layer = Layer.effect(
       // An encrypted native window estimates as nothing, so wait for a response to measure it.
       const measured = messages.findLastIndex((message) => hasMeasuredPrompt(message, context.model.ref))
       if (measured < messages.findLastIndex(SessionHistory.isNativeCompaction)) return false
-      return total(estimate ?? estimatePrompt(context)) >= ceiling
+      return guarded(estimate ?? estimatePrompt(context)) >= ceiling
     }
 
     /**
@@ -1174,12 +1174,105 @@ export const recentUserMessages = (
 }
 
 const total = (estimate: Estimate) => estimate.measured + estimate.estimated
+/** The estimate plus a conservative margin over the part that was not provider-measured. */
+const guarded = (estimate: Estimate) => estimate.measured + Token.withMargin(estimate.estimated)
 
 export const estimateContext = (context: SessionContext.Loaded) => total(estimatePrompt(context))
 
-/** The size of the prompt `context` sends. */
+const ESTIMATE_CACHE_LIMIT = 32
+type EstimateCacheEntry = {
+  readonly key: string
+  readonly estimate: Estimate
+}
+const estimateCache = new Map<SessionContext.Loaded["session"]["id"], EstimateCacheEntry>()
+
+/** Fingerprints the context fields that shape `estimatePrompt`, without materializing the request transcript. */
+const estimateKey = (context: SessionContext.Loaded, anchorIndex: number) => {
+  const hash = { first: 2166136261, second: 0x9e3779b9 }
+  const mix = (code: number) => {
+    hash.first = Math.imul(hash.first ^ code, 0x01000193) >>> 0
+    hash.second = Math.imul(hash.second ^ code, 0x85ebca6b) >>> 0
+  }
+  const text = (value: string) => {
+    mix(value.length)
+    for (let index = 0; index < value.length; index++) mix(value.charCodeAt(index))
+  }
+  const walk = (value: unknown, key?: string): void => {
+    if (value === null || value === undefined) {
+      mix(value === null ? 1 : 2)
+      return
+    }
+    if (typeof value === "string") {
+      // Media payloads and native compaction windows are large and never contribute their bytes to the estimate.
+      if (key === "data" || key === "uri" || key === "native") {
+        mix(3)
+        mix(value.length)
+        return
+      }
+      mix(4)
+      text(value)
+      return
+    }
+    if (typeof value === "number") {
+      mix(5)
+      text(String(value))
+      return
+    }
+    if (typeof value === "boolean") {
+      mix(6)
+      mix(value ? 1 : 0)
+      return
+    }
+    if (Array.isArray(value)) {
+      mix(7)
+      mix(value.length)
+      for (const item of value) walk(item)
+      return
+    }
+    if (typeof value === "object") {
+      mix(8)
+      const keys = Object.keys(value).sort()
+      mix(keys.length)
+      for (const childKey of keys) {
+        text(childKey)
+        walk((value as Record<string, unknown>)[childKey], childKey)
+      }
+      return
+    }
+    mix(9)
+  }
+  mix(anchorIndex)
+  text(context.session.id)
+  text(context.model.ref.providerID)
+  text(context.model.ref.id)
+  text(context.model.ref.variant ?? "")
+  text(context.model.model.route.providerMetadataKey ?? context.model.model.provider)
+  walk(context.model.capabilities)
+  text(context.agent.id)
+  text(context.agent.info.system ?? "")
+  walk(context.initial)
+  walk(context.tools.definitions)
+  walk(context.messages.slice(Math.max(0, anchorIndex)))
+  return `${hash.first.toString(36)}:${hash.second.toString(36)}`
+}
+
+/** The size of the prompt `context` sends, memoized while the anchor, messages, system, and tool definitions agree. */
 export const estimatePrompt = (context: SessionContext.Loaded): Estimate => {
   const anchorIndex = context.messages.findLastIndex((message) => hasMeasuredPrompt(message, context.model.ref))
+  const key = estimateKey(context, anchorIndex)
+  const cached = estimateCache.get(context.session.id)
+  if (cached && cached.key === key) return { ...cached.estimate }
+  const estimate = computeEstimate(context, anchorIndex)
+  estimateCache.delete(context.session.id)
+  estimateCache.set(context.session.id, { key, estimate })
+  if (estimateCache.size > ESTIMATE_CACHE_LIMIT) {
+    const oldest = estimateCache.keys().next().value
+    if (oldest !== undefined) estimateCache.delete(oldest)
+  }
+  return estimate
+}
+
+const computeEstimate = (context: SessionContext.Loaded, anchorIndex: number): Estimate => {
   const anchor = context.messages[anchorIndex]
   const base = transcript(context, context.messages.slice(Math.max(0, anchorIndex)))
   // TODO: Pass compaction history the runner has already shaped. This and `recentUserMessages` repeat the

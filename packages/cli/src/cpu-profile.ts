@@ -2,7 +2,7 @@ export * as CpuProfile from "./cpu-profile"
 
 import { Global } from "@opencode/util/global"
 import { Effect, FileSystem, Queue } from "effect"
-import { Session } from "node:inspector"
+import type { Session } from "node:inspector"
 import path from "node:path"
 
 export const listen = Effect.gen(function* () {
@@ -36,7 +36,8 @@ function run<A, E, R>(file: string, effect: Effect.Effect<A, E, R>) {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       yield* fs.makeDirectory(path.dirname(target), { recursive: true })
-      const session = new Session()
+      const inspector = yield* Effect.promise(() => import("node:inspector"))
+      const session = new inspector.Session()
       session.connect()
       yield* command(session, "Profiler.enable")
       yield* command(session, "Profiler.start")

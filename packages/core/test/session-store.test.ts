@@ -460,6 +460,74 @@ describe("SessionStore", () => {
     }).pipe(Effect.provide(partRows)),
   )
 
+  it.effect("loads parts and decodes history across bounded batches in sequence and ordinal order", () =>
+    Effect.gen(function* () {
+      const sessionID = Session.ID.make("ses_history_parts_batches")
+      yield* seedSessions([{ id: sessionID, updated: 0 }])
+      const database = yield* Database.Service
+      const ids = Array.from({ length: 105 }, (_, index) => SessionMessage.ID.make(`msg_batch_${index}`))
+      yield* Effect.forEach(
+        Array.from({ length: 105 }, (_, index) => index),
+        (index) =>
+          insertAssistant({
+            sessionID,
+            id: `msg_batch_${index}`,
+            seq: index + 1,
+            text: `part ${index}`,
+            completed: true,
+          }),
+      )
+      // A second part on each side of the 100-message batch boundary stays after ordinal 0.
+      yield* Effect.forEach([0, 104], (index) =>
+        database.db
+          .insert(SessionPartTable)
+          .values({
+            message_id: ids[index]!,
+            session_id: sessionID,
+            ordinal: 1,
+            type: "text",
+            time_created: 1000 + index,
+            time_updated: 1000 + index,
+            data: SessionHistory.encodePart({ type: "text", text: `second ${index}` }),
+          })
+          .run()
+          .pipe(Effect.orDie),
+      )
+      const rows = yield* database.db
+        .select()
+        .from(SessionMessageTable)
+        .where(eq(SessionMessageTable.session_id, sessionID))
+        .orderBy(asc(SessionMessageTable.seq))
+        .all()
+        .pipe(Effect.orDie)
+      const withParts = yield* SessionHistory.withParts(database.db, rows)
+      expect(withParts.map((row) => ("content" in row.data ? row.data.content : undefined))).toEqual(
+        ids.map((_, index) =>
+          index === 0 || index === 104
+            ? [
+                { type: "text", text: `part ${index}` },
+                { type: "text", text: `second ${index}` },
+              ]
+            : [{ type: "text", text: `part ${index}` }],
+        ),
+      )
+      const messages = yield* SessionHistory.load(database.db, sessionID, "latest")
+      expect(messages.map((message) => message.id)).toEqual(ids)
+      expect(messages[0]).toMatchObject({
+        content: [
+          { type: "text", text: "part 0" },
+          { type: "text", text: "second 0" },
+        ],
+      })
+      expect(messages[104]).toMatchObject({
+        content: [
+          { type: "text", text: "part 104" },
+          { type: "text", text: "second 104" },
+        ],
+      })
+    }),
+  )
+
   it.effect(
     "lastAssistantAfter returns the newest completed error-free assistant after the boundary with parts hydrated",
     () =>

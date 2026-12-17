@@ -24,16 +24,35 @@ type Limits = {
   maxBytes: number
 }
 
+// Configured limits are overrides; unset fields derive from the active model's context window.
+type Settings = Partial<Limits>
+
 export type Editor = {
   configure: (limits: Partial<Limits>) => void
 }
 
+export interface TruncateOptions {
+  /**
+   * Active model context window in tokens. Missing or invalid values fall back to `MAX_LINES` and `MAX_BYTES`.
+   * Explicitly configured `maxLines`/`maxBytes` still take precedence.
+   */
+  readonly contextLimit?: number
+}
+
 export interface Interface extends State.Transformable<Editor> {
-  readonly truncate: (result: Result) => Effect.Effect<Result>
+  /** Truncates `result` once; results that already report a truncation state are returned unchanged. */
+  readonly truncate: (result: Result, options?: TruncateOptions) => Effect.Effect<Result>
   /** Writes bytes the model cannot receive inline to a retained file and returns its path. */
   readonly save: (bytes: Uint8Array, extension: string) => Effect.Effect<string>
   readonly cleanup: () => Effect.Effect<void>
 }
+
+// The defaults are budgeted for a 200k-token context (about 6.4% of the window at 4 bytes per token).
+const REFERENCE_CONTEXT = 200_000
+const MIN_MODEL_BYTES = 1_024
+const MAX_MODEL_BYTES = 256 * 1024
+const MIN_MODEL_LINES = 50
+const MAX_MODEL_LINES = 4_000
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/ToolOutput") {}
 
@@ -69,9 +88,9 @@ const layer = Layer.effect(
     const global = yield* Global.Service
     const sweeper = yield* Cleanup
     const directory = path.join(global.data, DIRECTORY)
-    const state = State.create<Limits, Editor>({
+    const state = State.create<Settings, Editor>({
       name: "tool-output",
-      initial: () => ({ maxLines: MAX_LINES, maxBytes: MAX_BYTES }),
+      initial: () => ({}),
       editor: (editor) => ({
         configure: (limits) => {
           if (limits.maxLines !== undefined) editor.maxLines = limits.maxLines
@@ -80,7 +99,9 @@ const layer = Layer.effect(
       }),
     })
 
-    const truncate = Effect.fnUntraced(function* (result: Result) {
+    const truncate = Effect.fnUntraced(function* (result: Result, options?: TruncateOptions) {
+      // A result already reports its final truncation state: re-truncating a stored result under a later model budget
+      // would alter history, and the full output is already retained on disk.
       if (result.metadata?.truncated !== undefined) return result
       const content = result.content
       // A line break joins text parts unless the text before already ends in one.
@@ -93,7 +114,12 @@ const layer = Layer.effect(
               : `${joined}\n${item.text}`,
         "",
       )
-      const limits = state.get()
+      const configured = state.get()
+      const scaled = modelLimits(options?.contextLimit)
+      const limits = {
+        maxLines: configured.maxLines ?? scaled?.maxLines ?? MAX_LINES,
+        maxBytes: configured.maxBytes ?? scaled?.maxBytes ?? MAX_BYTES,
+      }
       const totalLines = countLines(text)
       if (totalLines <= limits.maxLines && Buffer.byteLength(text, "utf-8") <= limits.maxBytes)
         return { ...result, metadata: { ...result.metadata, truncated: false } }
@@ -201,6 +227,18 @@ export const node = makeLocationNode({
   layer,
   deps: [FSUtil.node, Global.node, cleanupNode],
 })
+
+/** Budgets output to a fraction of the model's context window, matching the defaults at 200k tokens. */
+function modelLimits(contextLimit: number | undefined): Limits | undefined {
+  if (contextLimit === undefined || !Number.isFinite(contextLimit) || contextLimit <= 0) return undefined
+  const scale = contextLimit / REFERENCE_CONTEXT
+  return {
+    maxLines: clamp(Math.floor(MAX_LINES * scale), MIN_MODEL_LINES, MAX_MODEL_LINES),
+    maxBytes: clamp(Math.floor(MAX_BYTES * scale), MIN_MODEL_BYTES, MAX_MODEL_BYTES),
+  }
+}
+
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
 /** How many lines `text` has, not counting an empty one after a final line break. Counts without splitting. */
 function countLines(text: string) {

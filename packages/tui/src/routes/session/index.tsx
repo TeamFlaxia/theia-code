@@ -130,7 +130,7 @@ import { defaultVerbosity, type GroupKind, type SessionEntry } from "./grouping/
 import { SessionGroupView } from "./group-view"
 import { useEntryAnchor } from "./anchor-view"
 import { containsAnchor, createTimelineAnchors, groupID } from "./anchors"
-import { rowsAfter, rowsBefore, rowWeight } from "./mount-budget"
+import { rowWeight } from "./mount-budget"
 import { findMatches, findParts, findPattern, sameFindMatch, type FindMatch } from "./find"
 import { FindBar, FindText, useFindHighlight } from "./find-view"
 export { InlineToolRow } from "./message-parts"
@@ -431,16 +431,29 @@ export function Session(props: {
   // at the bottom the hidden span follows appends; leaving the bottom pins it to preserve the viewport.
   const [hiddenRows, setHiddenRows] = createSignal<number>()
   const [visibleRowsEnd, setVisibleRowsEnd] = createSignal<number>()
-  const weights = createMemo(() =>
-    rows.map((row) =>
-      rowWeight(row, {
-        expanded: groupExpanded,
-        grouped: groupedKind,
-      }),
-    ),
-  )
+  // Walk only the rows a budget needs instead of mapping every row weight whenever rows change.
+  const weightAt = (index: number) => {
+    const row = rows[index]
+    if (!row) return 0
+    return rowWeight(row, {
+      expanded: groupExpanded,
+      grouped: groupedKind,
+    })
+  }
+  const budgetBefore = (end: number, budget: number) => {
+    let index = end
+    let spent = 0
+    while (index > 0 && spent < budget) spent += weightAt(--index)
+    return index
+  }
+  const budgetAfter = (start: number, budget: number) => {
+    let index = start
+    let spent = 0
+    while (index < rows.length && spent < budget) spent += weightAt(index++)
+    return index
+  }
   const hidden = createMemo(() =>
-    Math.min(hiddenRows() ?? Infinity, rowsBefore(weights(), rows.length, TRANSCRIPT_TAIL_ROWS)),
+    Math.min(hiddenRows() ?? Infinity, budgetBefore(rows.length, TRANSCRIPT_TAIL_ROWS)),
   )
   const visibleEnd = createMemo(() => Math.max(hidden(), Math.min(visibleRowsEnd() ?? rows.length, rows.length)))
   const visibleRows = createMemo(() => rows.slice(hidden(), visibleEnd()))
@@ -475,7 +488,7 @@ export function Session(props: {
     revealingOlderRows = true
     scroll.stickyScroll = false
     pinAbove()
-    setHiddenRows(rowsBefore(weights(), current, TRANSCRIPT_BACKFILL_CHUNK))
+    setHiddenRows(budgetBefore(current, TRANSCRIPT_BACKFILL_CHUNK))
     afterLayout(() => {
       scroll.scrollBy(scrollBy)
       scroll.stickyScroll = !navigationMessage()
@@ -495,7 +508,7 @@ export function Session(props: {
     )
       return false
     revealingNewerRows = true
-    const next = rowsAfter(weights(), current, TRANSCRIPT_BACKFILL_CHUNK)
+    const next = budgetAfter(current, TRANSCRIPT_BACKFILL_CHUNK)
     setVisibleRowsEnd(next === rows.length ? undefined : next)
     afterLayout(() => {
       revealingNewerRows = false
@@ -595,8 +608,8 @@ export function Session(props: {
       setAwayFromBottom(false)
       return
     }
-    setHiddenRows(rowsBefore(weights(), index, TRANSCRIPT_BACKFILL_CHUNK))
-    const end = rowsAfter(weights(), index, TRANSCRIPT_BACKFILL_CHUNK)
+    setHiddenRows(budgetBefore(index, TRANSCRIPT_BACKFILL_CHUNK))
+    const end = budgetAfter(index, TRANSCRIPT_BACKFILL_CHUNK)
     setVisibleRowsEnd(end === rows.length ? undefined : end)
     scroll.stickyScroll = false
     const restore = () =>
@@ -613,7 +626,7 @@ export function Session(props: {
         const target = contentY - anchor.screenY
         const maximum = Math.max(0, scroll.scrollHeight - scroll.viewport.height)
         if (target > maximum && visibleEnd() < rows.length) {
-          const next = rowsAfter(weights(), visibleEnd(), TRANSCRIPT_BACKFILL_CHUNK)
+          const next = budgetAfter(visibleEnd(), TRANSCRIPT_BACKFILL_CHUNK)
           setVisibleRowsEnd(next === rows.length ? undefined : next)
           restore()
           return

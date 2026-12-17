@@ -235,13 +235,26 @@ test("preserves current navigation defaults", () => {
   expect(config.keybinds.get("session.tab.previous_unread")).toMatchObject([{ key: "alt+shift+up" }])
   expect(config.keybinds.get("session.tab.reopen")).toMatchObject([{ key: "ctrl+shift+t" }])
   expect(config.keybinds.get("session.tab.select.10")).toMatchObject([{ key: "<leader>0,ctrl+0" }])
-  expect(config.keybinds.get("session.message.next")).toEqual([])
-  expect(config.keybinds.get("session.message.previous")).toEqual([])
-  expect(config.keybinds.get("session.message.user.next")).toEqual([])
-  expect(config.keybinds.get("session.message.user.previous")).toEqual([])
+  expect(config.keybinds.get("session.message.next")).toMatchObject([{ key: "alt+j" }])
+  expect(config.keybinds.get("session.message.previous")).toMatchObject([{ key: "alt+k" }])
+  expect(config.keybinds.get("session.message.user.next")).toMatchObject([{ key: "alt+shift+j" }])
+  expect(config.keybinds.get("session.message.user.previous")).toMatchObject([{ key: "alt+shift+k" }])
   expect(config.keybinds.get("input.buffer.home")).toEqual([])
   expect(config.keybinds.get("input.buffer.end")).toEqual([])
   expect(config.keybinds.get("prompt.images.view")).toMatchObject([{ key: "<leader>i" }])
+})
+
+test("binds discoverable help and core action shortcuts", () => {
+  const config = resolve({}, { terminalSuspend: true })
+
+  expect(config.keybinds.get("help.show")).toMatchObject([{ key: "f1,<leader>h" }])
+  expect(config.keybinds.get("theme.switch")).toMatchObject([{ key: "f3,<leader>k" }])
+  expect(config.keybinds.get("diff.open")).toMatchObject([{ key: "f4,<leader>o" }])
+  expect(config.keybinds.get("session.copy")).toMatchObject([{ key: "ctrl+alt+c" }])
+  expect(config.keybinds.get("session.copy.id")).toMatchObject([{ key: "ctrl+alt+i" }])
+  expect(config.keybinds.get("session.toggle.thinking")).toMatchObject([{ key: "ctrl+alt+t" }])
+  expect(config.keybinds.get("prompt.shell.exit")).toMatchObject([{ key: "escape" }])
+  expect(config.keybinds.get("session.interrupt")).toMatchObject([{ key: "escape" }])
 })
 
 test("preserves migrated v1 keybind defaults", () => {

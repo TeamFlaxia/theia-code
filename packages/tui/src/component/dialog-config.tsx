@@ -6,6 +6,8 @@ import { DialogSelect, DialogSelectChoice } from "../ui/dialog-select"
 import { useToast } from "../ui/toast"
 import { DialogThemeList } from "./dialog-theme-list"
 import { DialogFeatureFlags } from "./dialog-feature-flags"
+import { DialogIntegration } from "./dialog-integration"
+import { DialogHelp } from "../ui/dialog-help"
 import { features } from "./features"
 import { useI18n } from "../i18n"
 
@@ -51,6 +53,16 @@ export const settings: Setting[] = [
     values: ["ja", "en"],
     labels: ["日本語", "English"],
     keywords: ["language", "locale", "japanese", "english"],
+  },
+  {
+    title: "Connect provider",
+    category: "Models",
+    path: ["providers", "connect"],
+    description: "Connect a model provider or integration",
+    default: false,
+    format: () => "open",
+    keywords: ["provider", "model", "api key", "login", "connect", "integration"],
+    action: (dialog) => dialog.replace(() => <DialogIntegration />),
   },
   {
     title: "Color mode",
@@ -417,6 +429,16 @@ export const settings: Setting[] = [
       keywords: feature.keywords,
     }),
   ),
+  {
+    title: "Keybindings",
+    category: "Help",
+    path: ["help", "keybindings"],
+    description: "View and search every keybinding and shortcut",
+    default: false,
+    format: () => "open",
+    keywords: ["help", "shortcuts", "keys", "keybinding", "keybindings"],
+    action: (dialog) => dialog.replace(() => <DialogHelp />),
+  },
 ]
 
 export function settingID(setting: Setting) {

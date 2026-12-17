@@ -21,6 +21,7 @@ import { useToast } from "../../ui/toast"
 type PermissionStage = "permission" | "reject"
 
 function EditBody(props: { file?: string; diff?: string; patch?: string }) {
+  const { t } = useI18n()
   const theme = useTheme()
   const themes = useThemes()
   const syntax = themes.currentSyntax
@@ -80,7 +81,7 @@ function EditBody(props: { file?: string; diff?: string; patch?: string }) {
           when={props.patch}
           fallback={
             <box paddingLeft={1}>
-              <text fg={theme.text.muted}>No diff provided</text>
+              <text fg={theme.text.muted}>{t("No diff provided")}</text>
             </box>
           }
         >
@@ -119,7 +120,11 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
     stage: "permission" as PermissionStage,
   })
   const pathFormatter = usePathFormatter()
-  const session = createMemo(() => data.session.get(props.request.sessionID))
+  const pending = createMemo(() => {
+    const list = data.session.permission.list(props.request.sessionID) ?? []
+    const index = list.findIndex((item) => item.id === props.request.id)
+    return { index: index >= 0 ? index + 1 : 1, count: Math.max(list.length, 1) }
+  })
 
   const source = createMemo(() => {
     const tool = props.request.source
@@ -147,8 +152,9 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
         <RejectPrompt
           action={props.request.action}
           instance={props.request.id}
+          pending={pending()}
           onConfirm={(message) => {
-            reply("reject", message || undefined)
+            reply("reject", message.trim() || undefined)
           }}
           onCancel={() => {
             setStore("stage", "permission")
@@ -173,7 +179,7 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
             ) : props.request.action === "external_directory" ? (
               <Show when={current.lines.length > 0}>
                 <box paddingLeft={1} gap={1}>
-                  <text fg={theme.text.muted}>Patterns</text>
+                  <text fg={theme.text.muted}>{t("Patterns")}</text>
                   <box>
                     <For each={current.lines}>{(line) => <text fg={theme.text.base}>{line}</text>}</For>
                   </box>
@@ -213,6 +219,11 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
                   <text fg={theme.text.base}>{current.title}</text>
                 </box>
               </Show>
+              <Show when={pending().count > 1}>
+                <box paddingLeft={2} flexShrink={0}>
+                  <text fg={theme.text.muted}>{t("Permission {{index}} of {{count}}", pending())}</text>
+                </box>
+              </Show>
             </box>
           )
 
@@ -240,7 +251,8 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
                     }
                   : { once: t(permissionOptionLabel("once")), reject: t(permissionOptionLabel("reject")) }
               }
-              escapeKey="reject"
+              onEscape={() => {}}
+              escapeTitle={t("Cancel permission")}
               fullscreen
               onSelect={(option) => {
                 if (option === "always") {
@@ -248,11 +260,7 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
                   return
                 }
                 if (option === "reject") {
-                  if (session()?.parentID) {
-                    setStore("stage", "reject")
-                    return
-                  }
-                  reply("reject")
+                  setStore("stage", "reject")
                   return
                 }
                 reply("once")
@@ -274,9 +282,11 @@ export function permissionSemanticLabel(action: string, title?: string) {
 function RejectPrompt(props: {
   action: string
   instance: string
+  pending: { index: number; count: number }
   onConfirm: (message: string) => void
   onCancel: () => void
 }) {
+  const { t } = useI18n()
   let input: TextareaRenderable
   const enabled = useInteractivity()
   const theme = useTheme()
@@ -288,7 +298,7 @@ function RejectPrompt(props: {
     commands: [
       {
         id: "app.exit",
-        title: "Cancel permission rejection",
+        title: t("Cancel permission rejection"),
         group: "Permission",
         run(_input, event) {
           if (event?.ctrl && event.name === "c" && input.plainText) {
@@ -298,10 +308,10 @@ function RejectPrompt(props: {
           props.onCancel()
         },
       },
-      { bind: "escape", title: "Cancel permission rejection", group: "Permission", run: () => props.onCancel() },
+      { bind: "escape", title: t("Cancel permission rejection"), group: "Permission", run: () => props.onCancel() },
       {
         bind: "return",
-        title: "Confirm permission rejection",
+        title: t("Confirm permission rejection"),
         group: "Permission",
         run: () => props.onConfirm(input.plainText),
       },
@@ -324,11 +334,16 @@ function RejectPrompt(props: {
       <box gap={1} paddingLeft={1} paddingRight={3} paddingTop={1} paddingBottom={1}>
         <box flexDirection="row" gap={1} paddingLeft={1}>
           <text fg={theme.text.feedback.error.base}>{"△"}</text>
-          <text fg={theme.text.base}>Reject permission</text>
+          <text fg={theme.text.base}>{t("Reject permission")}</text>
         </box>
         <box paddingLeft={1}>
-          <text fg={theme.text.muted}>Tell Theia Code what to do differently</text>
+          <text fg={theme.text.muted}>{t("Tell Theia Code what to do differently")}</text>
         </box>
+        <Show when={props.pending.count > 1}>
+          <box paddingLeft={1}>
+            <text fg={theme.text.muted}>{t("Permission {{index}} of {{count}}", props.pending)}</text>
+          </box>
+        </Show>
       </box>
       <box
         flexDirection={narrow() ? "column" : "row"}
@@ -383,7 +398,7 @@ function RejectPrompt(props: {
             onMouseUp={() => props.onConfirm(input.plainText)}
           >
             <text fg={theme.text.base}>
-              enter <span style={{ fg: theme.text.muted }}>confirm</span>
+              enter <span style={{ fg: theme.text.muted }}>{t("confirm")}</span>
             </text>
           </box>
           <box
@@ -397,7 +412,7 @@ function RejectPrompt(props: {
             onMouseUp={props.onCancel}
           >
             <text fg={theme.text.base}>
-              esc <span style={{ fg: theme.text.muted }}>cancel</span>
+              esc <span style={{ fg: theme.text.muted }}>{t("cancel")}</span>
             </text>
           </box>
         </box>
@@ -417,9 +432,14 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
   body: JSX.Element | ((option: keyof T) => JSX.Element)
   options: T
   escapeKey?: keyof T
+  /** Safe escape action when escaping should cancel or go back without choosing an option. */
+  onEscape?: () => void
+  escapeTitle?: string
+  escapeHint?: string
   fullscreen?: boolean
   onSelect: (option: keyof T) => void
 }) {
+  const { t } = useI18n()
   const theme = useTheme()
   const dimensions = useTerminalDimensions()
   const keys = Object.keys(props.options) as (keyof T)[]
@@ -431,9 +451,16 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
   const shortcuts = Keymap.useShortcuts()
   const id = () => props.id ?? "session.permission"
   const group = () => props.group ?? "Permission"
+  const hasEscape = () => props.escapeKey !== undefined || props.onEscape !== undefined
+  const escapeTitle = () =>
+    props.escapeTitle ?? (props.escapeKey !== undefined ? t("Reject permission") : t("Cancel permission"))
   const dismiss = () => {
     if (store.expanded) {
       setStore("expanded", false)
+      return
+    }
+    if (props.onEscape) {
+      props.onEscape()
       return
     }
     if (props.escapeKey) props.onSelect(props.escapeKey)
@@ -442,11 +469,11 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
   Keymap.createLayer(() => ({
     mode: "base",
     commands: [
-      ...(props.escapeKey
+      ...(hasEscape()
         ? [
             {
               id: "app.exit",
-              title: "Reject permission",
+              title: escapeTitle(),
               group: group(),
               bind: false as const,
               run: dismiss,
@@ -457,7 +484,7 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
         ? [
             {
               id: "permission.prompt.fullscreen",
-              title: "Toggle permission fullscreen",
+              title: t("Toggle permission fullscreen"),
               group: group(),
               bind: false as const,
               run: () => setStore("expanded", (value) => !value),
@@ -468,7 +495,7 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
         ? [
             {
               bind: "left,h",
-              title: "Previous option",
+              title: t("Previous option"),
               group: group(),
               run: () => {
                 const index = keys.indexOf(store.selected)
@@ -477,7 +504,7 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
             },
             {
               bind: "right,l",
-              title: "Next option",
+              title: t("Next option"),
               group: group(),
               run: () => {
                 const index = keys.indexOf(store.selected)
@@ -488,16 +515,16 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
         : []),
       {
         bind: "return",
-        title: "Select option",
+        title: t("Select option"),
         group: group(),
         run: () => props.onSelect(store.selected),
       },
-      ...(props.escapeKey ? [{ bind: "escape", title: "Reject permission", group: group(), run: dismiss }] : []),
+      ...(hasEscape() ? [{ bind: "escape", title: escapeTitle(), group: group(), run: dismiss }] : []),
     ],
-    bindings: [...(props.escapeKey ? ["app.exit"] : []), ...(props.fullscreen ? ["permission.prompt.fullscreen"] : [])],
+    bindings: [...(hasEscape() ? ["app.exit"] : []), ...(props.fullscreen ? ["permission.prompt.fullscreen"] : [])],
   }))
 
-  const hint = createMemo(() => (store.expanded ? "minimize" : "fullscreen"))
+  const hint = createMemo(() => (store.expanded ? t("minimize") : t("fullscreen")))
   useRenderer()
 
   const content = () => (
@@ -605,12 +632,17 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
           </Show>
           <Show when={keys.length > 1}>
             <text fg={theme.text.base}>
-              {"⇆"} <span style={{ fg: theme.text.muted }}>select</span>
+              {"⇆"} <span style={{ fg: theme.text.muted }}>{t("select")}</span>
             </text>
           </Show>
           <text fg={theme.text.base}>
-            enter <span style={{ fg: theme.text.muted }}>confirm</span>
+            enter <span style={{ fg: theme.text.muted }}>{t("confirm")}</span>
           </text>
+          <Show when={props.escapeHint}>
+            <text fg={theme.text.base}>
+              esc <span style={{ fg: theme.text.muted }}>{props.escapeHint}</span>
+            </text>
+          </Show>
         </box>
       </box>
     </box>

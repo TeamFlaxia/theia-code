@@ -52,6 +52,21 @@ describe("Provider", () => {
     )
   })
 
+  test("bounds the provider package cache while keeping concurrent loads safe", async () => {
+    const specifiers = [...Provider.builtinPackages].slice(0, Provider.PACKAGE_CACHE_LIMIT + 8)
+    expect(specifiers.length).toBeGreaterThan(Provider.PACKAGE_CACHE_LIMIT)
+    const loaded = await Promise.all(
+      specifiers.map((specifier) => Effect.runPromise(Provider.loadPackage(specifier))),
+    )
+    expect(loaded.every((module) => typeof module.model === "function")).toBe(true)
+    expect(Provider.packageCacheSize()).toBeLessThanOrEqual(Provider.PACKAGE_CACHE_LIMIT)
+
+    for (const specifier of specifiers) {
+      expect((await Effect.runPromise(Provider.loadPackage(specifier))).model).toBeFunction()
+    }
+    expect(Provider.packageCacheSize()).toBeLessThanOrEqual(Provider.PACKAGE_CACHE_LIMIT)
+  })
+
   test("keeps loading the hyphenated provider paths existing configs reference", async () => {
     for (const name of ["google-vertex-messages", "openai-compatible-responses"]) {
       const specifier = `@opencode/ai/providers/${name}`

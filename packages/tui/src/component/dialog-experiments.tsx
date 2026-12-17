@@ -34,8 +34,9 @@ export function DialogExperiments() {
   const options = createMemo(() =>
     experiments.map((experiment) => ({
       title: t(experiment.title),
-      searchText: [experiment.description, ...experiment.keywords].join(" "),
-      footer: enabled(experiment) ? "on" : "off",
+      detail: t(experiment.description),
+      searchText: [t(experiment.description), ...experiment.keywords].join(" "),
+      footer: t(enabled(experiment) ? "on" : "off"),
       value: experiment,
     })),
   )
@@ -57,30 +58,30 @@ export function DialogExperiments() {
 
   return (
     <DialogSelect
-      title="Experiments"
+      title={t("Experiments")}
       options={options()}
       renderFilter={experiments.length > 0}
       onMove={(option) => setSelected(option.value)}
       onSelect={(option) => void change(option.value)}
       emptyView={
         <box paddingLeft={DIALOG_LIST_INSET} paddingRight={DIALOG_LIST_INSET}>
-          <text fg={theme.text.muted}>No experiments available</text>
+          <text fg={theme.text.muted}>{t("No experiments available")}</text>
         </box>
       }
-      footerHints={experiments.length > 0 && !newDesigns() ? [{ title: "change", label: "←/→" }] : []}
+      footerHints={experiments.length > 0 && !newDesigns() ? [{ title: t("change"), label: "←/→" }] : []}
       bindings={
         experiments.length > 0
           ? [
               {
                 bind: "left",
-                title: "Previous value",
-                group: "Experiments",
+                title: t("Previous value"),
+                group: t("Experiments"),
                 run: () => void change(),
               },
               {
                 bind: "right",
-                title: "Next value",
-                group: "Experiments",
+                title: t("Next value"),
+                group: t("Experiments"),
                 run: () => void change(),
               },
             ]

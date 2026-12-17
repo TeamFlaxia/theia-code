@@ -120,6 +120,7 @@ export function DialogFeatureFlags() {
           ? t("Feature flags")
           : t("Feature flags ({{channel}})", { channel: channel() ?? "" })
       }
+      description={t("←/→ toggles a flag, r resets it to its build default")}
       options={options()}
       renderFilter={options().length > 0}
       onMove={(option) => {

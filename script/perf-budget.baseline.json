@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-17T23:05:59.778Z",
+  "machine": {
+    "platform": "linux",
+    "arch": "x64",
+    "bunVersion": "1.4.4",
+    "cpuModel": "Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz",
+    "cpuCount": 12
+  },
+  "config": {
+    "historyMessages": 4000,
+    "historyRuns": 5,
+    "startupRuns": 3
+  },
+  "tolerances": {
+    "timePct": 25,
+    "rssPct": 15
+  },
+  "metrics": {
+    "cliWarmStartupMs": 351.09,
+    "cliColdStartupMs": 377.17,
+    "cliBaselineRssMb": 92.91,
+    "historyMedianMs": 53.046,
+    "historyMessages": 4000,
+    "historyMsPerMessage": 0.0133,
+    "historyQueries": 25
+  }
+}

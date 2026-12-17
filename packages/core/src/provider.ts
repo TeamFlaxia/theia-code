@@ -27,7 +27,56 @@ export class LoadError extends Schema.TaggedError<LoadError>()("Provider.LoadErr
   cause: Schema.Defect(),
 }) {}
 
-const packages = new Map<string, Promise<unknown>>()
+/** Maximum number of loaded provider packages retained in the process-wide package cache. */
+export const PACKAGE_CACHE_LIMIT = 32
+
+interface PackageEntry {
+  readonly promise: Promise<unknown>
+  pending: boolean
+}
+
+// Process-wide LRU of loaded provider modules. Eviction skips in-flight loads so concurrent resolution shares one
+// promise, and keeps the newest entry; callers keep a resolved module usable after its cache entry is gone.
+const packages = new Map<string, PackageEntry>()
+
+/** Internal: current number of provider packages retained in the cache; intended for diagnostics and tests. */
+export const packageCacheSize = () => packages.size
+
+const trimPackages = (keep: string) => {
+  if (packages.size <= PACKAGE_CACHE_LIMIT) return
+  for (const [entrypoint, entry] of packages) {
+    if (packages.size <= PACKAGE_CACHE_LIMIT) return
+    if (entrypoint === keep || entry.pending) continue
+    packages.delete(entrypoint)
+  }
+}
+
+const cachedPackage = (entrypoint: string, load: () => Promise<unknown>) => {
+  const existing = packages.get(entrypoint)
+  if (existing) {
+    // Refresh recency without disturbing the promise concurrent callers may be sharing.
+    packages.delete(entrypoint)
+    packages.set(entrypoint, existing)
+    return existing.promise
+  }
+  const promise = load()
+  const entry: PackageEntry = { promise, pending: true }
+  packages.set(entrypoint, entry)
+  trimPackages(entrypoint)
+  promise.then(
+    () => {
+      entry.pending = false
+      trimPackages(entrypoint)
+    },
+    () => {
+      entry.pending = false
+      // Failed loads are not cached, so a later attempt can retry after the cause is fixed.
+      if (packages.get(entrypoint) === entry) packages.delete(entrypoint)
+    },
+  )
+  return promise
+}
+
 const builtins = new Map<string, () => Promise<unknown>>([
   ["@opencode/ai/providers/alibaba", () => import("@opencode/ai/providers/alibaba")],
   ["@opencode/ai/providers/alibaba/chat", () => import("@opencode/ai/providers/alibaba/chat")],
@@ -546,13 +595,7 @@ const importPackage = Effect.fn("Provider.importPackage")(function* (
   load = () => importModule(entrypoint),
 ) {
   const module = yield* Effect.tryPromise({
-    try: () => {
-      const existing = packages.get(entrypoint)
-      if (existing) return existing
-      const loaded = load()
-      packages.set(entrypoint, loaded)
-      return loaded
-    },
+    try: () => cachedPackage(entrypoint, load),
     catch: (cause) => new LoadError({ package: specifier, cause }),
   })
   if (typeof module !== "object" || module === null || typeof (module as { model?: unknown }).model !== "function") {

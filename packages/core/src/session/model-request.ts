@@ -35,6 +35,7 @@ import { Cause, Context, Effect, Layer, Result, Stream } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { App } from "../app.js"
+import { Flag } from "../flag.js"
 import { Instructions } from "../instructions/index.js"
 import { Permission } from "../permission.js"
 import { PluginHooks } from "../plugin/hooks.js"
@@ -46,6 +47,7 @@ import { SessionModelTransport } from "./model-transport.js"
 import { SessionRunnerModel } from "./runner/model.js"
 import { SessionSchema } from "./schema.js"
 import { SessionSystemPrompt } from "./system-prompt.js"
+import { SessionToolDeclarations } from "./tool-declarations.js"
 import { toLLMMessages } from "./runner/to-llm-message.js"
 import type { SessionMessage } from "./message.js"
 
@@ -73,6 +75,9 @@ const TRIM_KEEP_2 = 10
 const TRIM_THRESHOLD_1 = 0.5
 // Prompt fill, as a share of the window, where fewer tool results are kept.
 const TRIM_THRESHOLD_2 = 0.8
+// Trim the frontier in fixed chunks so it holds still while new tool results arrive instead of advancing on every
+// step and rewriting a prompt cache prefix each time.
+const TRIM_CHUNK = 5
 const TOOL_RESULT_REMOVED =
   "[An earlier tool result was removed to reduce the request size and is no longer visible. Re-run the tool if you need it again.]"
 
@@ -147,10 +152,27 @@ const estimatePart = (part: ContentPart) => {
 const estimateMessages = (messages: LLMRequest["messages"]) =>
   messages.reduce((sum, message) => sum + message.content.reduce((parts, part) => parts + estimatePart(part), 0), 0)
 
+const isRemovedToolResult = (part: ToolResultPart) => {
+  const result = part.result
+  return (
+    typeof result === "object" &&
+    result !== null &&
+    "type" in result &&
+    result.type === "text" &&
+    "value" in result &&
+    result.value === TOOL_RESULT_REMOVED
+  )
+}
+
 /**
- * Replaces the content of every tool result older than the newest `keep` with a notice, except results from the
+ * Replaces old tool results with a notice, keeping at least the newest `keep` results and every result from the
  * newest step, which the model is about to reason over. Messages stay in place, so call/result pairing and message
  * indices survive; the model still sees a result for every call.
+ *
+ * The cut advances only in chunks of `TRIM_CHUNK` old results and never moves backward. Holding the frontier still
+ * while new results arrive keeps the request prefix, and with it the provider prompt cache, stable across steps
+ * instead of rewriting one more early result each time. Results that already carry the notice are left untouched,
+ * so lowering `keep` from the first threshold to the second rewrites only the results it newly removes.
  */
 export const trimToolResults = (messages: LLMRequest["messages"], keep: number): LLMRequest["messages"] => {
   const indices = messages.flatMap((message, index) => (message.role === "tool" ? [index] : []))
@@ -158,21 +180,137 @@ export const trimToolResults = (messages: LLMRequest["messages"], keep: number):
   const newestStep = messages.findLastIndex(
     (message) => message.role === "assistant" && message.content.some((part) => part.type === "tool-call"),
   )
-  const cut = new Set(
-    indices
-      .slice(0, Math.max(0, indices.length - keep))
-      .filter((index) => newestStep < 0 || index < newestStep),
-  )
-  if (cut.size === 0) return messages
-  return messages.map((message, index) => {
+  const eligible = indices.filter((index) => newestStep < 0 || index < newestStep)
+  const newest = indices.length - eligible.length
+  const wanted = Math.max(0, keep)
+  // When the newest step alone fills the keep count, every older result can be replaced. Otherwise stop at the
+  // newest `wanted` results and round down to a chunk, keeping any results the chunk cannot yet justify removing.
+  const maxCut =
+    newest >= wanted ? eligible.length : Math.min(eligible.length, Math.max(0, indices.length - wanted))
+  const cutCount = newest >= wanted ? maxCut : Math.floor(maxCut / TRIM_CHUNK) * TRIM_CHUNK
+  if (cutCount === 0) return messages
+  const cut = new Set(eligible.slice(0, cutCount))
+  let changed = false
+  const next = messages.map((message, index) => {
     if (message.role !== "tool" || !cut.has(index)) return message
-    return new ToolMessage({
-      ...message,
-      content: message.content.map((part) =>
-        ToolResultPart.make({ ...part, result: TOOL_RESULT_REMOVED, resultType: "text" }),
-      ),
-    })
+    const content = message.content.map((part) =>
+      isRemovedToolResult(part)
+        ? part
+        : ToolResultPart.make({ ...part, result: TOOL_RESULT_REMOVED, resultType: "text" }),
+    )
+    if (content.every((part, position) => part === message.content[position])) return message
+    changed = true
+    return new ToolMessage({ ...message, content })
   })
+  return changed ? next : messages
+}
+
+const compareToolNames = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
+interface SchemaCow {
+  readonly source: object
+  live: object | undefined
+}
+
+interface SchemaProxy {
+  readonly cow: SchemaCow
+  readonly path: ReadonlyArray<PropertyKey>
+}
+
+const schemaProxies = new WeakMap<object, SchemaProxy>()
+
+const schemaRecord = (node: object) => node as Record<PropertyKey, unknown>
+
+const schemaNodeAt = (root: object, path: ReadonlyArray<PropertyKey>): unknown => {
+  let node: unknown = root
+  for (const key of path) {
+    if (typeof node !== "object" || node === null) return undefined
+    node = schemaRecord(node)[key]
+  }
+  return node
+}
+
+const schemaNode = (cow: SchemaCow, path: ReadonlyArray<PropertyKey>) =>
+  schemaNodeAt(cow.live ?? cow.source, path)
+
+const cloneSchema = (cow: SchemaCow) => {
+  cow.live ??= structuredClone(cow.source)
+  return cow.live
+}
+
+const unwrapSchema = (value: unknown): unknown => {
+  if (typeof value !== "object" || value === null) return value
+  const proxy = schemaProxies.get(value)
+  return proxy ? schemaNode(proxy.cow, proxy.path) : value
+}
+
+const schemaOwnKeys = (node: object): Array<string | symbol> => [
+  ...Object.getOwnPropertyNames(node),
+  ...Object.getOwnPropertySymbols(node),
+]
+
+/**
+ * Gives a hook a mutable view of a shared tool schema without copying it up front. Reads share
+ * the original object and the first write clones the whole schema with structuredClone, so an
+ * untouched tool keeps its schema identity and every request sees only its own hook edits.
+ */
+const editableSchema = <T>(schema: T): T => {
+  if (typeof schema !== "object" || schema === null) return schema
+  const cow: SchemaCow = { source: schema, live: undefined }
+  const wrap = (path: ReadonlyArray<PropertyKey>, target: object): object => {
+    const proxy = new Proxy(target, {
+      get(_target, prop) {
+        const node = schemaNode(cow, path)
+        if (typeof node !== "object" || node === null) return undefined
+        const value = schemaRecord(node)[prop]
+        if (typeof value !== "object" || value === null) return value
+        return wrap([...path, prop], value)
+      },
+      set(_target, prop, value) {
+        const live = cloneSchema(cow)
+        const node = schemaNodeAt(live, path)
+        if (typeof node !== "object" || node === null) return false
+        schemaRecord(node)[prop] = unwrapSchema(value)
+        return true
+      },
+      deleteProperty(_target, prop) {
+        const live = cloneSchema(cow)
+        const node = schemaNodeAt(live, path)
+        if (typeof node !== "object" || node === null) return false
+        return delete schemaRecord(node)[prop]
+      },
+      defineProperty(_target, prop, descriptor) {
+        const live = cloneSchema(cow)
+        const node = schemaNodeAt(live, path)
+        if (typeof node !== "object" || node === null) return false
+        Object.defineProperty(node, prop, descriptor)
+        return true
+      },
+      has(_target, prop) {
+        const node = schemaNode(cow, path)
+        return typeof node === "object" && node !== null ? prop in node : false
+      },
+      ownKeys() {
+        const node = schemaNode(cow, path)
+        return typeof node === "object" && node !== null ? schemaOwnKeys(node) : []
+      },
+      getOwnPropertyDescriptor(_target, prop) {
+        const node = schemaNode(cow, path)
+        if (typeof node !== "object" || node === null) return undefined
+        return Object.getOwnPropertyDescriptor(node, prop)
+      },
+    })
+    schemaProxies.set(proxy, { cow, path })
+    return proxy
+  }
+  return wrap([], schema) as T
+}
+
+/** Returns the shared schema when untouched, or the hook's clone after an in-place edit. */
+const materializeSchema = <T>(schema: T): T => {
+  if (typeof schema !== "object" || schema === null) return schema
+  const proxy = schemaProxies.get(schema)
+  return proxy ? (schemaNode(proxy.cow, proxy.path) as T) : schema
 }
 
 export const baseTranscript = (input: {
@@ -187,11 +325,7 @@ export const baseTranscript = (input: {
   return {
     providerMetadataKey,
     system: [
-      SystemPart.make(
-        input.agent.system
-          ? input.agent.system
-          : SessionSystemPrompt.make(input.tools.definitions.map((tool) => tool.name)),
-      ),
+      SystemPart.make(input.agent.system ? input.agent.system : SessionSystemPrompt.make()),
       {
         ...SystemPart.make(Instructions.join(input.initial)),
         metadata: { experimental: { instructions: input.initial } },
@@ -341,6 +475,8 @@ export const layer = Layer.effect(
     const hooks = yield* PluginHooks.Service
     const transport = yield* SessionModelTransport.Service
     const app = yield* App.Service
+    const flags = yield* Flag.Service
+    const toolDeclarations = SessionToolDeclarations.make()
     const prepare = Effect.fn("SessionModelRequest.prepare")(function* <
       S extends SessionRequest & { tools?: Definitions },
     >(kind: SessionRequestKind, input: Input, shape: (draft: SessionRequest, tools: Definitions) => Effect.Effect<S>) {
@@ -354,11 +490,15 @@ export const layer = Layer.effect(
       // Remember which tool each definition object came from. Hooks rename a tool by moving
       // its definition to a new key, so after the hook we find the tool by object identity.
       // Definitions are shared across steps and sessions, and hooks may edit schemas in place,
-      // so each hook gets a deep copy.
+      // so each hook gets a copy-on-write view: untouched schemas keep their identity and only
+      // an actual mutation clones one. Sort by name so registration or discovery order does
+      // not change the prompt cache prefix or the tools advertised in the request.
+      const definitions = [...tools.definitions].sort((a, b) => compareToolNames(a.name, b.name))
       const given = new Map(
-        tools.definitions.map(
-          (t) => [{ description: t.description, input: JSON.parse(JSON.stringify(t.inputSchema)) }, t] as const,
-        ),
+        definitions.map((t) => {
+          const d = { description: t.description, input: editableSchema(t.inputSchema) }
+          return [d, t] as const
+        }),
       )
       // Hooks see the default output limit and may change or remove it. Titles and generate keep the provider default,
       // because their reasoning is hard to budget.
@@ -379,13 +519,16 @@ export const layer = Layer.effect(
       )
       // Match by identity first, then by key. Entries matching neither were invented by a
       // hook and are dropped. `t.name` stays the real name so execution can map renames back.
-      const byName = new Map(tools.definitions.map((t) => [t.name, t]))
-      const hooked = new Map(
-        Object.entries(shaped.tools ?? {}).flatMap(([name, d]) => {
+      const byName = new Map(definitions.map((t) => [t.name, t]))
+      const hookedEntries = Object.entries(shaped.tools ?? {})
+        .flatMap(([name, d]) => {
           const t = given.get(d) ?? byName.get(name)
-          return t ? [[name, { ...t, description: d.description, inputSchema: d.input }] as const] : []
-        }),
-      )
+          return t
+            ? [[name, { ...t, description: d.description, inputSchema: materializeSchema(d.input) }] as const]
+            : []
+        })
+        .sort((left, right) => compareToolNames(left[0], right[0]))
+      const hooked = new Map(hookedEntries)
       const entries = Object.entries(shaped.options)
       const generation = Object.fromEntries(entries.filter(([k]) => GENERATION_KEYS.has(k))) as GenerationOptionsFields
       const providerOptions = Object.fromEntries(entries.filter(([k]) => !GENERATION_KEYS.has(k)))
@@ -401,6 +544,15 @@ export const layer = Layer.effect(
       // Trim old tool results before bounding images, so the media scan sees less data. The trim is request-only:
       // stored history keeps every result.
       const messages = keep === undefined ? stripped : trimToolResults(stripped, keep)
+      const wireMessages = boundImages(unsupportedParts(messages, model.capabilities, model.model.provider))
+      const toolEntries = Array.from(hooked, ([name, t]) => ({ ...t, name }))
+      // Keep the first turn's top-level tools fixed and let the AI layer send late changes as native
+      // `Message.tools` markers (or fold them for routes that cannot). Compaction and auxiliary requests
+      // keep the current tools directly.
+      const declarations =
+        kind === "primary" && (yield* flags.enabled("native_tool_updates"))
+          ? toolDeclarations.plan(session.id, toolEntries, wireMessages)
+          : undefined
       const base = ai.request({
         model: model.model,
         http: {
@@ -420,8 +572,8 @@ export const layer = Layer.effect(
         affinity: /^ses_[0-9a-f]{64}$/.test(affinity) ? affinity.slice(4) : affinity,
         cache: model.cache?.ttl === undefined ? undefined : { ttl: model.cache.ttl },
         system: shaped.system,
-        messages: boundImages(unsupportedParts(messages, model.capabilities, model.model.provider)),
-        tools: Array.from(hooked, ([name, t]) => ({ ...t, name })),
+        messages: declarations?.messages ?? wireMessages,
+        tools: declarations?.tools ?? toolEntries,
         toolChoice: input.toolChoice,
         ...generation,
         providerOptions: Object.keys(providerOptions).length === 0 ? undefined : providerOptions,
@@ -546,5 +698,5 @@ export const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [PluginHooks.node, SessionModelTransport.node, App.node],
+  deps: [PluginHooks.node, SessionModelTransport.node, App.node, Flag.node],
 })

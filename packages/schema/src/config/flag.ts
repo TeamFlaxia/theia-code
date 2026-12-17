@@ -49,6 +49,8 @@ export const registry = {
     "Mark content fetched from the web (webfetch and websearch results) as untrusted in model messages, wrapped in clear delimiters, so instructions inside fetched pages are not mistaken for the user's own.",
   prompt_trim:
     "Replace old tool results in model requests with a short notice once the prompt fills half the model window, keeping the newest 20, and keep only the newest 10 past four fifths, so less is sent without the request being summarized.",
+  native_tool_updates:
+    "Keep a session's initial top-level tool declarations fixed and send late tool additions, removals and redefinitions as native Message.tools update markers where the route supports them, instead of rewriting the leading tool list.",
   shell_readonly:
     "Skip the default permission ask for a shell command the portable scanner can prove read-only, such as ls, git status, rg, or a pipeline of read-only commands. Explicit allow, ask, and deny rules for the command still win.",
   agent_workspaces:
@@ -85,6 +87,8 @@ export const registry = {
     "Add the ast tool, which runs a structural ast-grep search when the ast-grep binary is installed. Off by default in releases.",
   hash_anchors:
     "Make read emit per-line anchors by default and let edit, write, and patch verify them.",
+  read_dedup:
+    "Return a short unchanged notice when a session reads the same unchanged file range again instead of repeating its content.",
 } as const satisfies Record<string, string>
 export type Key = keyof typeof registry
 
@@ -104,6 +108,7 @@ export const forkOnly: ReadonlySet<Key> = new Set([
   "test_loop",
   "prompt_spotlight",
   "prompt_trim",
+  "native_tool_updates",
   "shell_readonly",
   "agent_workspaces",
   "integration_review",
@@ -122,4 +127,5 @@ export const forkOnly: ReadonlySet<Key> = new Set([
   "lsp_after_edit",
   "ast_tool",
   "hash_anchors",
+  "read_dedup",
 ])

@@ -100,6 +100,8 @@ export const withParts = Effect.fnUntraced(function* (
   const assistantIDs = rows.flatMap((row) => (row.type === "assistant" ? [row.id] : []))
   if (assistantIDs.length === 0) return rows
   const partsByMessage = new Map<SessionMessage.ID, Array<(typeof SessionPartTable.$inferSelect)["data"]>>()
+  // `batches` takes the parameter count per item, so each query binds at most MaxBoundParameters
+  // message IDs: history reads issue one query per 100 assistants, never one query per assistant.
   for (const ids of DatabaseBatch.batches(assistantIDs, 1)) {
     const partRows = yield* db
       .select()
@@ -156,7 +158,7 @@ export const decodeMessageRows = Effect.fnUntraced(function* (
   rows: ReadonlyArray<typeof SessionMessageTable.$inferSelect>,
 ) {
   return yield* Effect.forEach(yield* SessionBlob.hydrate(db, yield* withParts(db, rows)), decodeMessageRow, {
-    concurrency: 1,
+    concurrency: "unbounded",
   })
 })
 
@@ -186,20 +188,263 @@ export const decodeMessageRowsWithRefs = Effect.fnUntraced(function* (
             : message,
         ),
       ),
-    { concurrency: 1 },
+    { concurrency: "unbounded" },
   )
 })
 
-const messageEntries = Effect.fnUntraced(function* (
+type Entry = { readonly seq: number; readonly message: SessionMessage.Info }
+
+const decodeEntries = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  rows: ReadonlyArray<typeof SessionMessageTable.$inferSelect>,
+) {
+  return yield* Effect.forEach(
+    yield* SessionBlob.hydrate(db, yield* withParts(db, rows)),
+    (row) => decodeMessageRow(row).pipe(Effect.map((message) => ({ seq: row.seq, message }))),
+    { concurrency: "unbounded" },
+  )
+})
+
+const filterEntries = (entries: ReadonlyArray<Entry>, boundary: Boundary, epochStart: number | undefined) => {
+  // Re-expansion may cross a native checkpoint whose completion already advanced the instruction
+  // epoch: the baseline supersedes the chronological updates before it. Forks seed their baseline
+  // at sequence 0 but retain parent sequences, so the copied checkpoint still retires them.
+  const native = entries.findLast((entry) => isNativeCompaction(entry.message))
+  // The instruction baseline covers every update before its epoch. A committed revert that removes an
+  // update clears the state, so the next baseline is rendered fresh and covers every surviving update.
+  const epoch = epochStart ?? Number.POSITIVE_INFINITY
+  // Skipped native checkpoints are not textual summaries. Their original transcript remains available.
+  return entries.filter(
+    (entry) =>
+      !(entry.message.type === "system" && native && entry.seq < native.seq) &&
+      !(entry.message.type === "system" && entry.message.metadata?.notice === "instructions" && entry.seq < epoch) &&
+      replayable(entry.message, boundary),
+  )
+}
+
+interface MessageFingerprint {
+  readonly count: number
+  readonly maxSeq: number | null
+  readonly sumSeq: number
+  readonly maxUpdated: number
+  readonly sumUpdated: number
+  readonly sumDataLength: number
+  readonly sumDataSample: number
+  readonly sumIDLength: number
+  readonly maxID: string
+}
+
+interface PartFingerprint {
+  readonly count: number
+  readonly maxUpdated: number
+  readonly sumUpdated: number
+  readonly sumOrdinal: number
+  readonly sumDataLength: number
+  readonly maxDataLength: number
+  readonly sumDataSample: number
+}
+
+// Cheap SQLite-side validation: aggregate metadata only, never message JSON or part data. In-place
+// updates touch `time_updated` (through Drizzle's `$onUpdate` or the projector's explicit writes), and
+// rewinds delete or replace rows, so changes to the existing prefix break the fingerprint.
+const messageFingerprint = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  through?: number,
+) {
+  const row = yield* db
+    .select({
+      count: sql<number>`count(*)`,
+      maxSeq: sql<number | null>`max(${SessionMessageTable.seq})`,
+      sumSeq: sql<number>`coalesce(sum(${SessionMessageTable.seq}), 0)`,
+      maxUpdated: sql<number>`coalesce(max(${SessionMessageTable.time_updated}), 0)`,
+      sumUpdated: sql<number>`coalesce(sum(${SessionMessageTable.time_updated} % 999983), 0)`,
+      sumDataLength: sql<number>`coalesce(sum(length(${SessionMessageTable.data})), 0)`,
+      sumDataSample: sql<number>`coalesce(sum(
+        unicode(substr(${SessionMessageTable.data}, 1, 1)) +
+        unicode(substr(${SessionMessageTable.data}, 1 + length(${SessionMessageTable.data}) / 4, 1)) +
+        unicode(substr(${SessionMessageTable.data}, 1 + length(${SessionMessageTable.data}) / 2, 1)) +
+        unicode(substr(${SessionMessageTable.data}, 1 + length(${SessionMessageTable.data}) * 3 / 4, 1)) +
+        unicode(substr(${SessionMessageTable.data}, length(${SessionMessageTable.data}), 1))
+      ), 0)`,
+      sumIDLength: sql<number>`coalesce(sum(length(${SessionMessageTable.id})), 0)`,
+      maxID: sql<string>`coalesce(max(${SessionMessageTable.id}), '')`,
+    })
+    .from(SessionMessageTable)
+    .where(
+      and(
+        eq(SessionMessageTable.session_id, sessionID),
+        through === undefined ? undefined : sql`${SessionMessageTable.seq} <= ${through}`,
+      ),
+    )
+    .get()
+    .pipe(Effect.orDie)
+  const result: MessageFingerprint = {
+    count: Number(row?.count ?? 0),
+    maxSeq: row?.maxSeq === null || row?.maxSeq === undefined ? null : Number(row.maxSeq),
+    sumSeq: Number(row?.sumSeq ?? 0),
+    maxUpdated: Number(row?.maxUpdated ?? 0),
+    sumUpdated: Number(row?.sumUpdated ?? 0),
+    sumDataLength: Number(row?.sumDataLength ?? 0),
+    sumDataSample: Number(row?.sumDataSample ?? 0),
+    sumIDLength: Number(row?.sumIDLength ?? 0),
+    maxID: row?.maxID ?? "",
+  }
+  return result
+})
+
+const partFingerprint = Effect.fnUntraced(function* (db: DatabaseService, sessionID: SessionSchema.ID, through?: number) {
+  const row = yield* db
+    .select({
+      count: sql<number>`count(*)`,
+      maxUpdated: sql<number>`coalesce(max(${SessionPartTable.time_updated}), 0)`,
+      sumUpdated: sql<number>`coalesce(sum(${SessionPartTable.time_updated} % 999983), 0)`,
+      sumOrdinal: sql<number>`coalesce(sum(${SessionPartTable.ordinal}), 0)`,
+      sumDataLength: sql<number>`coalesce(sum(length(${SessionPartTable.data})), 0)`,
+      maxDataLength: sql<number>`coalesce(max(length(${SessionPartTable.data})), 0)`,
+      sumDataSample: sql<number>`coalesce(sum(
+        unicode(substr(${SessionPartTable.data}, 1, 1)) +
+        unicode(substr(${SessionPartTable.data}, 1 + length(${SessionPartTable.data}) / 2, 1)) +
+        unicode(substr(${SessionPartTable.data}, length(${SessionPartTable.data}), 1))
+      ), 0)`,
+    })
+    .from(SessionPartTable)
+    .innerJoin(SessionMessageTable, eq(SessionPartTable.message_id, SessionMessageTable.id))
+    .where(
+      and(
+        eq(SessionPartTable.session_id, sessionID),
+        through === undefined ? undefined : sql`${SessionMessageTable.seq} <= ${through}`,
+      ),
+    )
+    .get()
+    .pipe(Effect.orDie)
+  const result: PartFingerprint = {
+    count: Number(row?.count ?? 0),
+    maxUpdated: Number(row?.maxUpdated ?? 0),
+    sumUpdated: Number(row?.sumUpdated ?? 0),
+    sumOrdinal: Number(row?.sumOrdinal ?? 0),
+    sumDataLength: Number(row?.sumDataLength ?? 0),
+    maxDataLength: Number(row?.maxDataLength ?? 0),
+    sumDataSample: Number(row?.sumDataSample ?? 0),
+  }
+  return result
+})
+
+const sameMessageFingerprint = (left: MessageFingerprint, right: MessageFingerprint) =>
+  left.count === right.count &&
+  left.maxSeq === right.maxSeq &&
+  left.sumSeq === right.sumSeq &&
+  left.maxUpdated === right.maxUpdated &&
+  left.sumUpdated === right.sumUpdated &&
+  left.sumDataLength === right.sumDataLength &&
+  left.sumDataSample === right.sumDataSample &&
+  left.sumIDLength === right.sumIDLength &&
+  left.maxID === right.maxID
+
+const samePartFingerprint = (left: PartFingerprint, right: PartFingerprint) =>
+  left.count === right.count &&
+  left.maxUpdated === right.maxUpdated &&
+  left.sumUpdated === right.sumUpdated &&
+  left.sumOrdinal === right.sumOrdinal &&
+  left.sumDataLength === right.sumDataLength &&
+  left.maxDataLength === right.maxDataLength &&
+  left.sumDataSample === right.sumDataSample
+
+// Keep decoded history bounded and per database instance. The WeakMap key is the layer's database
+// object, so separate test layers and fresh databases never share entries and GC releases the cache
+// with the layer. LRU eviction bounds sessions; media-bearing and oversized histories are not cached.
+const MAX_CACHED_SESSIONS = 16
+const MAX_CACHED_ENTRIES = 500
+const MAX_CACHED_CHARS = 1_000_000
+const MAX_CACHED_ENTRY_CHARS = 262_144
+
+interface CachedHistory {
+  readonly baselineSeq: number | undefined
+  readonly epoch: number | undefined
+  readonly lastSeq: number
+  readonly messages: MessageFingerprint
+  readonly parts: PartFingerprint
+  readonly entries: ReadonlyArray<Entry>
+  readonly chars: number
+}
+
+interface DatabaseCache {
+  readonly sessions: Map<string, CachedHistory>
+}
+
+const caches = new WeakMap<object, DatabaseCache>()
+
+const cacheFor = (db: DatabaseService): DatabaseCache => {
+  const existing = caches.get(db)
+  if (existing) return existing
+  const created: DatabaseCache = { sessions: new Map() }
+  caches.set(db, created)
+  return created
+}
+
+const boundaryKey = (boundary: Boundary) =>
+  typeof boundary === "string" ? boundary : `${boundary.providerID}\0${boundary.id}`
+
+const readCache = (cache: DatabaseCache, key: string) => {
+  const found = cache.sessions.get(key)
+  if (!found) return undefined
+  cache.sessions.delete(key)
+  cache.sessions.set(key, found)
+  return found
+}
+
+const deleteCache = (cache: DatabaseCache, key: string) => {
+  cache.sessions.delete(key)
+}
+
+const writeCache = (cache: DatabaseCache, key: string, value: CachedHistory) => {
+  cache.sessions.delete(key)
+  cache.sessions.set(key, value)
+  while (cache.sessions.size > MAX_CACHED_SESSIONS) {
+    const oldest = cache.sessions.keys().next().value
+    if (oldest === undefined) break
+    cache.sessions.delete(oldest)
+  }
+}
+
+const cacheableMessage = (message: SessionMessage.Info) => {
+  // Hydration inlines blob bytes into file attachments and tool content. Never retain those in the
+  // long-lived cache; sessions carrying media simply reload.
+  if (message.type === "user" && message.files?.length) return false
+  if (message.type === "assistant") {
+    for (const part of message.content) {
+      if (part.type !== "tool") continue
+      if (part.state.status !== "completed" && part.state.status !== "error") continue
+      if (part.state.content?.some((item) => item.type === "file")) return false
+    }
+  }
+  // Native compaction windows can be large JSON transcripts; keep them out of the cache too.
+  if (isNativeCompaction(message)) return false
+  return true
+}
+
+const entryChars = (entry: Entry) => JSON.stringify(entry.message)?.length ?? Number.POSITIVE_INFINITY
+
+const measureCacheable = (entries: ReadonlyArray<Entry>) => {
+  if (entries.length > MAX_CACHED_ENTRIES) return undefined
+  let chars = 0
+  for (const entry of entries) {
+    if (!cacheableMessage(entry.message)) return undefined
+    const size = entryChars(entry)
+    if (size > MAX_CACHED_ENTRY_CHARS) return undefined
+    chars += size
+    if (chars > MAX_CACHED_CHARS) return undefined
+  }
+  return chars
+}
+
+const loadMessageEntries = Effect.fnUntraced(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
   boundary: Boundary,
-  before?: number,
-): Effect.fn.Return<
-  ReadonlyArray<{ readonly seq: number; readonly message: SessionMessage.Info }>,
-  MessageDecodeError
-> {
-  const compaction = yield* latestCompaction(db, sessionID, boundary, before)
+  compaction: { readonly seq: number } | undefined,
+  epochStart: number | undefined,
+): Effect.fn.Return<{ readonly entries: ReadonlyArray<Entry>; readonly maxSeq: number | undefined }, MessageDecodeError> {
   const rows = yield* db
     .select()
     .from(SessionMessageTable)
@@ -212,30 +457,119 @@ const messageEntries = Effect.fnUntraced(function* (
     .orderBy(asc(SessionMessageTable.seq))
     .all()
     .pipe(Effect.orDie)
-  const decoded = yield* Effect.forEach(
-    yield* SessionBlob.hydrate(db, yield* withParts(db, rows)),
-    (row) => decodeMessageRow(row).pipe(Effect.map((message) => ({ seq: row.seq, message }))),
-    { concurrency: 1 },
-  )
+  const maxSeq = rows.at(-1)?.seq
+  const decoded = yield* decodeEntries(db, rows)
   // A window that cannot replay leaves nothing to start from, so read from the compaction before it.
   const start = decoded[0]
-  if (compaction && start && !replayable(start.message, boundary))
-    return yield* messageEntries(db, sessionID, boundary, compaction.seq)
-  const entries = compaction ? yield* withRecentText(db, sessionID, decoded) : decoded
-  // Re-expansion may cross a native checkpoint whose completion already advanced the instruction
-  // epoch: the baseline supersedes the chronological updates before it. Forks seed their baseline
-  // at sequence 0 but retain parent sequences, so the copied checkpoint still retires them.
-  const native = entries.findLast((entry) => isNativeCompaction(entry.message))
-  // The instruction baseline covers every update before its epoch. A committed revert that removes an
-  // update clears the state, so the next baseline is rendered fresh and covers every surviving update.
-  const epoch = (yield* InstructionState.epochStart(db, sessionID)) ?? Number.POSITIVE_INFINITY
-  // Skipped native checkpoints are not textual summaries. Their original transcript remains available.
-  return entries.filter(
-    (entry) =>
-      !(entry.message.type === "system" && native && entry.seq < native.seq) &&
-      !(entry.message.type === "system" && entry.message.metadata?.notice === "instructions" && entry.seq < epoch) &&
-      replayable(entry.message, boundary),
+  if (compaction && start && !replayable(start.message, boundary)) {
+    const previous = yield* latestCompaction(db, sessionID, boundary, compaction.seq)
+    return yield* loadMessageEntries(db, sessionID, boundary, previous, epochStart)
+  }
+  const entries = filterEntries(compaction ? yield* withRecentText(db, sessionID, decoded) : decoded, boundary, epochStart)
+  return { entries, maxSeq }
+})
+
+const cachedMessageEntries = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  boundary: Boundary,
+  compaction: { readonly seq: number } | undefined,
+  epochStart: number | undefined,
+): Effect.fn.Return<ReadonlyArray<Entry>, MessageDecodeError> {
+  const key = `${sessionID}\0${boundaryKey(boundary)}`
+  const cache = cacheFor(db)
+  const cached = readCache(cache, key)
+  const baselineSeq = compaction?.seq
+  const messages = yield* messageFingerprint(db, sessionID)
+  const parts = yield* partFingerprint(db, sessionID)
+  if (
+    cached &&
+    cached.baselineSeq === baselineSeq &&
+    cached.epoch === epochStart &&
+    sameMessageFingerprint(cached.messages, messages) &&
+    samePartFingerprint(cached.parts, parts)
   )
+    return cached.entries
+  if (
+    cached &&
+    cached.baselineSeq === baselineSeq &&
+    cached.epoch === epochStart &&
+    messages.maxSeq !== null &&
+    messages.maxSeq > cached.lastSeq &&
+    messages.count > cached.messages.count
+  ) {
+    const prefixMessages = yield* messageFingerprint(db, sessionID, cached.lastSeq)
+    const prefixParts = yield* partFingerprint(db, sessionID, cached.lastSeq)
+    if (sameMessageFingerprint(prefixMessages, cached.messages) && samePartFingerprint(prefixParts, cached.parts)) {
+      const rows = yield* db
+        .select()
+        .from(SessionMessageTable)
+        .where(
+          and(
+            eq(SessionMessageTable.session_id, sessionID),
+            sql`${SessionMessageTable.seq} > ${cached.lastSeq}`,
+          ),
+        )
+        .orderBy(asc(SessionMessageTable.seq))
+        .all()
+        .pipe(Effect.orDie)
+      if (rows.length > 0) {
+        const decoded = yield* decodeEntries(db, rows)
+        // A new native checkpoint changes how older system rows are filtered, so fall back to a full reload.
+        if (!decoded.some((entry) => isNativeCompaction(entry.message))) {
+          const added = filterEntries(decoded, boundary, epochStart)
+          const entries = [...cached.entries, ...added]
+          const lastSeq = rows[rows.length - 1]!.seq
+          const measured = measureCacheable(added)
+          const chars = measured === undefined ? undefined : cached.chars + measured
+          if (chars !== undefined && entries.length <= MAX_CACHED_ENTRIES && chars <= MAX_CACHED_CHARS) {
+            writeCache(cache, key, {
+              baselineSeq,
+              epoch: epochStart,
+              lastSeq,
+              messages,
+              parts,
+              entries,
+              chars,
+            })
+          } else deleteCache(cache, key)
+          return entries
+        }
+      }
+    }
+  }
+  const loaded = yield* loadMessageEntries(db, sessionID, boundary, compaction, epochStart)
+  // Only cache when the snapshot used for validation still matches the rows we decoded. A concurrent
+  // writer in between makes this a cache miss next time instead of returning mixed state.
+  if (loaded.maxSeq !== undefined && loaded.maxSeq === messages.maxSeq && loaded.entries.length > 0) {
+    const chars = measureCacheable(loaded.entries)
+    if (chars !== undefined) {
+      writeCache(cache, key, {
+        baselineSeq,
+        epoch: epochStart,
+        lastSeq: loaded.maxSeq,
+        messages,
+        parts,
+        entries: loaded.entries,
+        chars,
+      })
+    } else deleteCache(cache, key)
+  } else deleteCache(cache, key)
+  return loaded.entries
+})
+
+const messageEntries = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  boundary: Boundary,
+  before?: number,
+): Effect.fn.Return<ReadonlyArray<Entry>, MessageDecodeError> {
+  const compaction = yield* latestCompaction(db, sessionID, boundary, before)
+  const epochStart = yield* InstructionState.epochStart(db, sessionID)
+  if (before !== undefined) {
+    return (yield* loadMessageEntries(db, sessionID, boundary, compaction, epochStart)).entries
+  }
+  return yield* cachedMessageEntries(db, sessionID, boundary, compaction, epochStart)
 })
 
 /**
@@ -274,7 +608,7 @@ const withRecentText = Effect.fnUntraced(function* (
     .all()
     .pipe(Effect.orDie)
   // The recent text names attachments by mime and name only, so their bytes are never read.
-  const kept = yield* Effect.forEach(yield* withParts(db, rows), decodeStoredRow, { concurrency: 1 })
+  const kept = yield* Effect.forEach(yield* withParts(db, rows), decodeStoredRow, { concurrency: "unbounded" })
   const recent = kept.map(SessionRecentText.messageToText).filter(Boolean).join("\n\n")
   return [{ ...first, message: { ...compaction, metadata: { ...compaction.metadata, recent } } }, ...entries.slice(1)]
 })
@@ -355,7 +689,7 @@ export const synthetics = Effect.fn("SessionHistory.synthetics")(function* (
     .orderBy(asc(SessionMessageTable.seq))
     .all()
     .pipe(Effect.orDie)
-  return yield* Effect.forEach(rows, decodeMessageRow, { concurrency: 1 })
+  return yield* Effect.forEach(rows, decodeMessageRow, { concurrency: "unbounded" })
 })
 
 /**

@@ -128,6 +128,13 @@ export function PromptMetadataRow(props: {
           </box>
         </Show>
       </Show>
+      <text
+        flexShrink={0}
+        fg={props.mode === "shell" ? theme.text.feedback.warning.base : theme.text.muted}
+        wrapMode="none"
+      >
+        {t(props.mode === "shell" ? "Shell mode" : "Normal mode")}
+      </text>
     </box>
   )
 }

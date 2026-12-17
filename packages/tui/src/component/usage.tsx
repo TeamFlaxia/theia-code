@@ -12,6 +12,7 @@ import { DIALOG_LIST_INSET, DialogHeader, DialogLayout, useDialog } from "../ui/
 import { DialogSelect } from "../ui/dialog-select"
 import { useToast } from "../ui/toast"
 import { useI18n } from "../i18n"
+import { errorMessage } from "../util/error"
 import {
   formatDollars,
   formatReset,
@@ -36,6 +37,7 @@ export function useUsageLimits() {
   const ref = () => location.ref ?? data.location.default()
   const providers = createMemo(() => new Map((data.location.provider.list(ref()) ?? []).map((item) => [item.id, item])))
   const info = () => data.location.usage.limits(ref())
+  const [error, setError] = createSignal<string>()
   const usage = (model: ModelInfo) => {
     const value = info()
     return value ? modelUsage(value, model, providers().get(model.providerID)) : undefined
@@ -43,9 +45,14 @@ export function useUsageLimits() {
   return {
     /** Undefined until loaded, and null when the location isn't signed in to OpenCode Console. */
     info,
+    error,
     load: (refresh = false) => {
       if (refresh) data.location.usage.invalidate(ref())
-      void data.location.usage.sync(ref()).catch(() => undefined)
+      setError(undefined)
+      return data.location.usage.sync(ref()).then(
+        () => setError(undefined),
+        (cause) => setError(errorMessage(cause)),
+      )
     },
     models: () => data.location.model.list(ref()) ?? [],
     usage,
@@ -95,14 +102,28 @@ export function DialogUsage() {
       <Match when={limits.info()}>
         {(info) => (
           <DialogSelect
-            title="Usage"
+            title={t("Usage")}
             description={[
-              info().workspace.name ? `Workspace: ${info().workspace.name}` : undefined,
-              rows().length > 0 ? `Resets ${formatReset(resets())}` : undefined,
+              info().workspace.name ? t("Workspace: {{name}}", { name: info().workspace.name ?? "" }) : undefined,
+              rows().length > 0 ? t("Resets {{time}}", { time: formatReset(resets()) }) : undefined,
             ]
               .filter(Boolean)
               .join(" · ")}
-            placeholder="Search models"
+            placeholder={t("Search models")}
+            footer={
+              limits.error()
+                ? (
+                    <box flexDirection="row" gap={1} flexShrink={1}>
+                      <text fg={theme.text.feedback.error.muted} wrapMode="word">
+                        {t("Could not refresh usage: {{error}}", { error: limits.error()! })}
+                      </text>
+                      <box flexShrink={0} onMouseUp={() => void limits.load(true)}>
+                        <text fg={theme.text.action.primary.base}>{t("retry")}</text>
+                      </box>
+                    </box>
+                  )
+                : undefined
+            }
             options={rows().map((row) => ({
               title: row.model.name,
               value: key(row.model),
@@ -125,14 +146,28 @@ export function DialogUsage() {
         )}
       </Match>
       <Match when={limits.info() === null}>
-        <DialogLayout header={<DialogHeader title="Usage" />}>
+        <DialogLayout header={<DialogHeader title={t("Usage")} />}>
           <text fg={theme.text.muted} wrapMode="word">
             {t("Sign in to OpenCode Console with /connect to see your workspace's usage limits.")}
           </text>
         </DialogLayout>
       </Match>
+      <Match when={limits.error()}>
+        {(failure) => (
+          <DialogLayout header={<DialogHeader title={t("Usage")} />}>
+            <box gap={1}>
+              <text fg={theme.text.feedback.error.base} wrapMode="word">
+                {t("Could not load usage: {{error}}", { error: failure() })}
+              </text>
+              <box onMouseUp={() => void limits.load(true)}>
+                <text fg={theme.text.action.primary.base}>{t("retry")}</text>
+              </box>
+            </box>
+          </DialogLayout>
+        )}
+      </Match>
       <Match when={true}>
-        <DialogLayout header={<DialogHeader title="Usage" />}>
+        <DialogLayout header={<DialogHeader title={t("Usage")} />}>
           <text fg={theme.text.muted}>{t("Loading…")}</text>
         </DialogLayout>
       </Match>

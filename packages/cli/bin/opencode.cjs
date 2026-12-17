@@ -31,7 +31,8 @@ function run(target) {
 }
 
 const envPath = process.env.OPENCODE_BIN_PATH
-const scriptDir = path.dirname(fs.realpathSync(__filename))
+const scriptPath = fs.realpathSync(__filename)
+const scriptDir = path.dirname(scriptPath)
 const command = path.basename(__filename).replace(/\.cjs$/, "")
 const nodeBuild = command === "opencode-node"
 const sourceCommand = nodeBuild ? "opencode2-node" : "opencode"
@@ -40,6 +41,66 @@ const platform = { darwin: "darwin", linux: "linux", win32: "windows" }[os.platf
 const arch = { x64: "x64", arm64: "arm64", arm: "arm" }[os.arch()] || os.arch()
 const base = `theiacode${nodeBuild ? "-node" : ""}-` + platform + "-" + arch
 const binary = platform === "windows" ? `${sourceCommand}.exe` : sourceCommand
+
+const probeCacheVersion = 1
+const probeCacheFile = (() => {
+  const home = os.homedir()
+  const root =
+    platform === "windows"
+      ? process.env.LOCALAPPDATA || (home ? path.join(home, "AppData", "Local") : undefined)
+      : process.env.XDG_CACHE_HOME || (home ? path.join(home, ".cache") : undefined)
+  return root ? path.join(root, "opencode", "launcher-probes.json") : undefined
+})()
+const launcherIdentity = (() => {
+  try {
+    const stat = fs.statSync(scriptPath)
+    return `${stat.size}:${Math.trunc(stat.mtimeMs)}`
+  } catch {
+    return "unknown"
+  }
+})()
+
+function readProbeCache() {
+  if (!probeCacheFile) return
+  try {
+    const data = JSON.parse(fs.readFileSync(probeCacheFile, "utf8"))
+    if (!data || typeof data !== "object") return
+    if (data.version !== probeCacheVersion) return
+    if (data.platform !== platform || data.arch !== arch) return
+    if (data.launcher !== launcherIdentity) return
+    if (typeof data.avx2 !== "boolean" || typeof data.musl !== "boolean") return
+    return { avx2: data.avx2, musl: data.musl }
+  } catch {
+    return
+  }
+}
+
+function writeProbeCache(probes) {
+  if (!probeCacheFile) return
+  let temporary
+  try {
+    fs.mkdirSync(path.dirname(probeCacheFile), { recursive: true })
+    temporary = `${probeCacheFile}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
+    fs.writeFileSync(
+      temporary,
+      JSON.stringify({
+        version: probeCacheVersion,
+        platform,
+        arch,
+        launcher: launcherIdentity,
+        avx2: probes.avx2,
+        musl: probes.musl,
+      }),
+    )
+    fs.renameSync(temporary, probeCacheFile)
+  } catch {
+    if (temporary) {
+      try {
+        fs.unlinkSync(temporary)
+      } catch {}
+    }
+  }
+}
 
 function supportsAvx2() {
   if (arch !== "x64") return false
@@ -80,20 +141,34 @@ function supportsAvx2() {
   return false
 }
 
+function supportsMusl() {
+  try {
+    if (fs.existsSync("/etc/alpine-release")) return true
+    const result = childProcess.spawnSync("ldd", ["--version"], { encoding: "utf8" })
+    return ((result.stdout || "") + (result.stderr || "")).toLowerCase().includes("musl")
+  } catch {
+    return false
+  }
+}
+
+const probes = (() => {
+  if (nodeBuild) return { avx2: false, musl: false }
+  if (arch !== "x64" && platform !== "linux") return { avx2: false, musl: false }
+  const cachedProbes = readProbeCache()
+  if (cachedProbes) return cachedProbes
+  const next = {
+    avx2: arch === "x64" ? supportsAvx2() : false,
+    musl: platform === "linux" ? supportsMusl() : false,
+  }
+  writeProbeCache(next)
+  return next
+})()
+
 const names = (() => {
   if (nodeBuild) return [base]
-  const baseline = arch === "x64" && !supportsAvx2()
+  const baseline = arch === "x64" && !probes.avx2
   if (platform === "linux") {
-    const musl = (() => {
-      try {
-        if (fs.existsSync("/etc/alpine-release")) return true
-        const result = childProcess.spawnSync("ldd", ["--version"], { encoding: "utf8" })
-        return ((result.stdout || "") + (result.stderr || "")).toLowerCase().includes("musl")
-      } catch {
-        return false
-      }
-    })()
-    if (musl)
+    if (probes.musl)
       return arch === "x64"
         ? baseline
           ? [`${base}-baseline-musl`, `${base}-musl`, `${base}-baseline`, base]

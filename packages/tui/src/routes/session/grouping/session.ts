@@ -114,10 +114,12 @@ export function append(
   index = rows.length,
   verbosity = defaultVerbosity,
 ) {
+  const rowIndex = currentRowRefIndex(rows)
   const [node] = groupEntries<SessionEntry, GroupKind>([{ type: "part", ref }], () => partPath(part, verbosity))
   if (node.type === "entry") {
     completePrevious(rows, index)
     rows.splice(index, 0, node.entry)
+    recordPartRef(rowIndex, rows, ref)
     return
   }
   const previous = rows[index - 1]
@@ -125,12 +127,17 @@ export function append(
     // Permission-blocked tools remain at the end, just as the former refs/pending
     // partition did. Inserting a new ref must precede those blocked tools.
     const pending = previous.kind === "exploration" ? previous.pending.length : 0
-    const [left, right] = splitGroups([previous], previous.size - pending)
+    const [left, right]: readonly [
+      readonly GroupNode<SessionEntry, GroupKind>[],
+      readonly GroupNode<SessionEntry, GroupKind>[],
+    ] =
+      pending === 0 ? [[previous], []] : splitGroups([previous], previous.size - pending)
     const [merged] = mergeGroups(mergeGroups(left, [node]), right)
     if (merged.type !== "group") throw new Error("Expected merged session group")
     previous.children = merged.children
     previous.size = merged.size
     if (part.type === "reasoning") previous.completed &&= part.time?.completed !== undefined
+    recordPartRef(rowIndex, rows, ref)
     return
   }
   completePrevious(rows, index)
@@ -139,6 +146,7 @@ export function append(
     0,
     sessionGroup(node, node.kind === "reasoning" && part.type === "reasoning" && part.time?.completed !== undefined),
   )
+  recordPartRef(rowIndex, rows, ref)
 }
 
 export function completePrevious(rows: SessionRow[], index = rows.length) {
@@ -146,18 +154,142 @@ export function completePrevious(rows: SessionRow[], index = rows.length) {
   if (previous?.type === "group") previous.completed = true
 }
 
+type SessionGroupNode = Extract<GroupNode<SessionEntry, GroupKind>, { type: "group" }>
+
+type GroupRefs = {
+  readonly epoch: number
+  readonly kind: GroupKind
+  readonly children: readonly GroupNode<SessionEntry, GroupKind>[]
+  readonly refs: PartRef[]
+  readonly keys: Set<string>
+  readonly byPartID: Map<string, number[]>
+}
+
+type GroupView = {
+  readonly epoch: number
+  readonly kind: "exploration" | "activity"
+  readonly children: readonly GroupNode<SessionEntry, GroupKind>[]
+  readonly pending: readonly PartRef[]
+  readonly refs: PartRef[]
+  readonly keys: Set<string>
+}
+
+type RowRefIndex = {
+  readonly epoch: number
+  length: number
+  readonly keys: Set<string>
+}
+
+let cacheEpoch = 0
+const groupRefsCache = new WeakMap<SessionGroupNode, GroupRefs>()
+const groupViewCache = new WeakMap<SessionGroupNode, GroupView>()
+const rowRefIndexes = new WeakMap<readonly SessionRow[], RowRefIndex>()
+
+/** Invalidate cached indexes after rows are replaced or reconciled in place. */
+export function invalidateGroupingCaches() {
+  cacheEpoch++
+}
+
+function refKey(ref: PartRef) {
+  return `${ref.messageID}\u0000${ref.partID}`
+}
+
+function groupNodeRefs(node: SessionGroupNode): GroupRefs {
+  const cached = groupRefsCache.get(node)
+  if (
+    cached &&
+    cached.epoch === cacheEpoch &&
+    cached.kind === node.kind &&
+    cached.children === node.children
+  )
+    return cached
+  const refs: PartRef[] = []
+  const keys = new Set<string>()
+  const byPartID = new Map<string, number[]>()
+  const appendRef = (ref: PartRef) => {
+    const position = refs.length
+    refs.push(ref)
+    keys.add(refKey(ref))
+    const positions = byPartID.get(ref.partID)
+    if (positions) {
+      positions.push(position)
+      return
+    }
+    byPartID.set(ref.partID, [position])
+  }
+  node.children.forEach((child) => {
+    if (child.type === "group") {
+      groupNodeRefs(child).refs.forEach(appendRef)
+      return
+    }
+    if (child.entry.type !== "part") return
+    appendRef(child.entry.ref)
+  })
+  const entry = { epoch: cacheEpoch, kind: node.kind, children: node.children, refs, keys, byPartID }
+  groupRefsCache.set(node, entry)
+  return entry
+}
+
+function visibleGroupRefs(
+  node: SessionGroupNode,
+  kind: "exploration" | "activity",
+  pending: readonly PartRef[],
+) {
+  const cached = groupViewCache.get(node)
+  if (
+    cached &&
+    cached.epoch === cacheEpoch &&
+    cached.kind === kind &&
+    cached.children === node.children &&
+    cached.pending === pending
+  )
+    return cached
+  const all = groupNodeRefs(node)
+  const excluded = new Set(pending.map(refKey))
+  const refs = excluded.size === 0 ? all.refs : all.refs.filter((ref) => !excluded.has(refKey(ref)))
+  const keys = excluded.size === 0 ? all.keys : new Set(refs.map(refKey))
+  const entry = { epoch: cacheEpoch, kind, children: node.children, pending, refs, keys }
+  groupViewCache.set(node, entry)
+  return entry
+}
+
+function pendingGroup(row: SessionGroup): row is SessionGroup & { kind: "exploration" | "activity"; pending: PartRef[] } {
+  return row.kind === "exploration" || row.kind === "activity"
+}
+
 /** Part references for an existing production subgroup, not a flat timeline. */
 export function groupRefs(row: SessionGroup, includePending = false): PartRef[] {
-  const pending = !includePending && (row.kind === "exploration" || row.kind === "activity") ? row.pending : []
-  const visit = (nodes: readonly GroupNode<SessionEntry, GroupKind>[]): PartRef[] =>
-    nodes.flatMap((node) => {
-      if (node.type === "group") return visit(node.children)
-      if (node.entry.type !== "part") return []
-      const ref = node.entry.ref
-      if (pending.some((item) => item.messageID === ref.messageID && item.partID === ref.partID)) return []
-      return [ref]
-    })
-  return visit(row.children)
+  if (!includePending && pendingGroup(row) && row.pending.length > 0)
+    return visibleGroupRefs(row, row.kind, row.pending).refs
+  return groupNodeRefs(row).refs
+}
+
+export function firstGroupRef(row: SessionGroup): PartRef | undefined {
+  return groupRefs(row)[0]
+}
+
+export function groupHasRef(row: SessionGroup, ref: PartRef, includePending = false) {
+  const key = refKey(ref)
+  if (includePending || !pendingGroup(row) || row.pending.length === 0)
+    return groupNodeRefs(row).keys.has(key)
+  return visibleGroupRefs(row, row.kind, row.pending).keys.has(key)
+}
+
+function pendingRefs(row: SessionGroupNode, pending: Set<string>) {
+  if (pending.size === 0) return []
+  const refs = groupNodeRefs(row)
+  const matched: { order: number; ref: PartRef }[] = []
+  for (const partID of pending) {
+    const positions = refs.byPartID.get(partID)
+    if (!positions) continue
+    for (const order of positions) {
+      const ref = refs.refs[order]
+      if (ref) matched.push({ order, ref })
+    }
+  }
+  if (matched.length < 2) return matched.map((item) => item.ref)
+  matched.sort((a, b) => a.order - b.order)
+  return matched.map((item) => item.ref)
 }
 
 export function partitionPending(rows: SessionRow[], pending: Set<string>) {
@@ -166,19 +298,49 @@ export function partitionPending(rows: SessionRow[], pending: Set<string>) {
     // The production exploration rule creates direct part children. Preserve the
     // existing stable partition order when permissions are admitted or dismissed.
     // Activity groups render blocked tools outside the summary without reordering.
-    if (row.kind === "exploration") {
+    if (row.kind === "exploration" && pending.size > 0) {
       const blocked = (node: GroupNode<SessionEntry, GroupKind>) =>
         node.type === "entry" && node.entry.type === "part" && pending.has(node.entry.ref.partID)
-      row.children = [...row.children.filter((node) => !blocked(node)), ...row.children.filter(blocked)]
+      const visible: GroupNode<SessionEntry, GroupKind>[] = []
+      const deferred: GroupNode<SessionEntry, GroupKind>[] = []
+      row.children.forEach((node) => {
+        if (blocked(node)) deferred.push(node)
+        else visible.push(node)
+      })
+      row.children = [...visible, ...deferred]
     }
-    row.pending = groupRefs(row, true).filter((ref) => pending.has(ref.partID))
+    row.pending = pendingRefs(row, pending)
   })
 }
 
-export function hasPart(rows: SessionRow[], ref: PartRef) {
-  return rows.some((row) => {
-    if (row.type === "part") return row.ref.messageID === ref.messageID && row.ref.partID === ref.partID
-    if (row.type !== "group") return false
-    return groupRefs(row, true).some((item) => item.messageID === ref.messageID && item.partID === ref.partID)
+function currentRowRefIndex(rows: readonly SessionRow[]) {
+  const cached = rowRefIndexes.get(rows)
+  return cached && cached.epoch === cacheEpoch && cached.length === rows.length ? cached : undefined
+}
+
+function recordPartRef(index: RowRefIndex | undefined, rows: readonly SessionRow[], ref: PartRef) {
+  if (!index) return
+  index.keys.add(refKey(ref))
+  index.length = rows.length
+}
+
+function rowRefIndex(rows: readonly SessionRow[]) {
+  const cached = currentRowRefIndex(rows)
+  if (cached) return cached
+  const keys = new Set<string>()
+  rows.forEach((row) => {
+    if (row.type === "part") {
+      keys.add(refKey(row.ref))
+      return
+    }
+    if (row.type !== "group") return
+    groupNodeRefs(row).keys.forEach((key) => keys.add(key))
   })
+  const entry: RowRefIndex = { epoch: cacheEpoch, length: rows.length, keys }
+  rowRefIndexes.set(rows, entry)
+  return entry
+}
+
+export function hasPart(rows: SessionRow[], ref: PartRef) {
+  return rowRefIndex(rows).keys.has(refKey(ref))
 }
