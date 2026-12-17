@@ -208,6 +208,11 @@ describe("orchestration config", () => {
           allow_parallel_without_paths: false,
           max_cost_per_task: 1.25,
           max_tokens_per_task: 100_000,
+          isolation: "worktree",
+          workspace_root: "../worktrees",
+          workspace_ttl_minutes: 30,
+          workspace_setup: ["bun install", "bun run build"],
+          keep_failed_workspaces: false,
         },
         tasks: {
           review: {
@@ -229,6 +234,9 @@ describe("orchestration config", () => {
       verification: "task",
       max_parallel_verifications: 1,
       allow_parallel_without_paths: true,
+      isolation: "none",
+      workspace_ttl_minutes: 60,
+      keep_failed_workspaces: true,
     })
     expect(Schema.encodeSync(Config.Info)(decoded)).toEqual(input)
   })
@@ -252,6 +260,16 @@ describe("orchestration config", () => {
       { scheduler: { max_tokens_per_task: 0 } },
       { scheduler: { verification: "manual" } },
       { scheduler: { allow_parallel_without_paths: "yes" } },
+      { scheduler: { isolation: "container" } },
+      { scheduler: { workspace_root: "  " } },
+      { scheduler: { workspace_root: 1 } },
+      { scheduler: { workspace_ttl_minutes: 0 } },
+      { scheduler: { workspace_setup: "bun install" } },
+      { scheduler: { workspace_setup: [""] } },
+      { scheduler: { workspace_setup: ["   "] } },
+      { scheduler: { workspace_setup: [`${"x".repeat(501)}`] } },
+      { scheduler: { workspace_setup: Array.from({ length: 9 }, () => "bun install") } },
+      { scheduler: { keep_failed_workspaces: "yes" } },
       { tasks: { review: { tier: "huge" } } },
       { tasks: { review: { model: 1 } } },
       { tasks: { review: [] } },
@@ -274,6 +292,14 @@ describe("orchestration config", () => {
       allow_parallel_without_paths: { type: "boolean" },
       max_cost_per_task: { type: "number", minimum: 0 },
       max_tokens_per_task: { type: "integer", exclusiveMinimum: 0 },
+      isolation: { type: "string", enum: ["none", "auto", "worktree", "jj"] },
+      workspace_root: { type: "string" },
+      workspace_ttl_minutes: { type: "integer", exclusiveMinimum: 0 },
+      workspace_setup: { type: "array" },
+      keep_failed_workspaces: { type: "boolean" },
+    })
+    expect(orchestration?.properties?.scheduler?.properties?.workspace_setup).toMatchObject({
+      items: { type: "string" },
     })
     expect(orchestration?.properties?.tasks).toBeDefined()
   })

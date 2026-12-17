@@ -252,8 +252,20 @@ export const Plugin = define({
           return
         }
         if (
+          scheduler.tasks.some(
+            (task) =>
+              task.workspace !== undefined &&
+              task.workspace.state !== "integrated" &&
+              task.workspace.state !== "removed",
+          )
+        ) {
+          record({ type: "judge", kind: "skipped", reason: "scheduler-workspace" })
+          return
+        }
+        if (
           Scheduler.ready(scheduler, settings.maxConcurrent, {
             allowParallelWithoutPaths: settings.allowParallelWithoutPaths,
+            isolated: (task) => SchedulerPlugin.isIsolatedTask(task, settings),
           }).length > 0
         ) {
           record({ type: "judge", kind: "skipped", reason: "scheduler-ready" })

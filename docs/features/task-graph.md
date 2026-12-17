@@ -127,11 +127,17 @@ may declare how the scheduler should run and verify it:
 | `acceptance` | What must be true for the task to count as complete (up to 500 characters). |
 | `verify` | Verification mode for this task: `off`, `typecheck`, `task`, or `integration`. |
 | `priority` | Scheduling priority: `low`, `normal` (default), or `high`. |
+| `isolation` | Isolated workspace mode for this task: `share`, `worktree`, `jj`, or `auto`. Overrides `orchestration.scheduler.isolation`; omitted uses the scheduler default, and config `"none"` maps to `share`. |
+| `merge` | How the task workspace is integrated after completion: `manual` (default) or `auto`. |
 
 `paths` entries must be relative (no leading `/`, drive letter, or `..`). Paths conflict
 when they are equal or one is a directory prefix of the other; conflicting ready tasks
 are not started concurrently. When a task declares no paths, `allow_parallel_without_paths`
-(default `true`) controls whether it can run beside other tasks.
+(default `true`) controls whether it can run beside other tasks. Tasks that both request
+an isolated workspace may run concurrently even when their `paths` overlap, because each
+has its own working copy. A shared task and an isolated task with overlapping paths
+still serialize, and tasks without `paths` keep the `allow_parallel_without_paths` rule
+regardless of isolation.
 
 When several tasks are ready, higher `priority` starts first; tasks with the same
 priority keep their graph order. A completed task's bounded `result` summary (up to
@@ -221,9 +227,20 @@ declaration is demoted, or kept active while its child is still running. Core-ow
   provider of the agent or parent model. Explicit models must parse and be available;
   transient retries advance through the configured `fallback` chain even though the
   scheduler's fallback use is not gated by `model_fallback`.
-- **Children** — spawned through the standard subagent path in the parent session's
-  location, recording a SubagentJob and preventing duplicate spawns for an
-  already-active task. `agent_workspaces` worktrees are not used in this phase.
+- **Children** — spawned through the standard subagent path, recording a SubagentJob
+  and preventing duplicate spawns for an already-active task. Shared tasks stay in the
+  parent session's location. Isolated tasks are pinned and moved into their task
+  workspace before the child prompt is sent, and the prompt reports the workspace path,
+  kind, branch/bookmark/change, base revision, previous result revision, and merge mode.
+  Explicit or configured non-shared isolation requires the opt-in `agent_workspaces`
+  flag; when it is off, an isolated task is blocked with a reason instead of silently
+  falling back to the shared tree. The default scheduler isolation `"none"` keeps the
+  shared behavior and works without that flag.
+- **Workspace isolation** — when a task's effective isolation is not `share`
+  (task `isolation` first, otherwise `orchestration.scheduler.isolation`, where
+  `"none"` means shared), the scheduler creates or reuses a `git-worktree` or
+  `jj-workspace` (see [Task workspaces](#task-workspaces)). Provisioning, setup,
+  finalization, integration, cleanup, and workspace state transitions are durable.
 - **Observation and wake-up** — child execution success/failure/interrupted events,
   `session.step.ended`, deadline timers, and SubagentJob recovery drive ticks. The parent
   is woken with a synthetic resume message when a task settles, and the scheduler
@@ -241,8 +258,11 @@ declaration is demoted, or kept active while its child is still running. Core-ow
   re-running a task clears the integration record.
 - **Runtime state** — each task tracks `attempts`, `childSessionID`, `startedAt`,
   `deadlineAt`, `execution` (`agent`, `model`, `provider`), `verification`, `result` /
-  `resultAt` handoff, and `lastFailure`. Goal state records `integration` when any task
-  defers to integration.
+  `resultAt` handoff, `lastFailure`, and optional `workspace` metadata (`kind`, `state`,
+  `path`, `name`, `root`, `repository`, `taskID`, `branch`, `bookmark`, `change`,
+  `baseRevision`, `resultRevision`, `integratedAt`, `removedAt`, `manualNotifiedAt`,
+  `conflictFiles`, `reason`, `createdAt`, `updatedAt`). Goal state records `integration`
+  when any task defers to integration.
 - **Failure taxonomy** — failures are classified as `transient` (rate limits and
   retryable provider errors), `verification`, `timeout`, `execution`, `spawn`, or
   `unknown`.
@@ -254,19 +274,143 @@ declaration is demoted, or kept active while its child is still running. Core-ow
   not prevent goal completion. Creating a new goal or `/goal clear` clears stale
   scheduler state.
 
+### Task workspaces
+
+Isolated task execution is implemented in `packages/core/src/session/task-workspace.ts`
+and wired into the scheduler in `packages/core/src/plugin/scheduler.ts`. It requires
+both `task_scheduler` and the opt-in `agent_workspaces` flag when any task resolves to a
+non-shared mode.
+
+**Configuration** (`orchestration.scheduler`):
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `isolation` | `"none"` | Default for tasks without `isolation`: `none` (shared), `auto`, `worktree`, or `jj`. |
+| `workspace_root` | `<data>/task-workspace` | Directory for task workspaces. It is created if needed, resolved with realpath, and must be outside the repository. |
+| `workspace_ttl_minutes` | `60` | How long an unused failed, blocked workspace is kept before TTL cleanup. |
+| `workspace_setup` | none | Up to 8 sequential setup commands, each at most 500 characters. |
+| `keep_failed_workspaces` | `true` | Keep a failed workspace for inspection instead of removing it when the task blocks. |
+
+**Detection, naming, and setup**:
+
+- `auto` detects the repository: jj repositories (including colocated jj + git) use a
+  `jj-workspace`, and git repositories use a `git-worktree`. Explicit `worktree` in a
+  jj repository and explicit `jj` in a git repository fail as unsupported preflight.
+  Mercurial and directories without Git/jj are rejected.
+- Names are deterministic and traversal-safe: a slug of the task ID or requested name
+  (lowercase alphanumerics and hyphens, bounded to 40 characters, fallback `task`) plus
+  an 8-character SHA-256 digest; collisions add `-2`, `-3`, … up to 100 attempts. Git
+  branches and jj bookmarks use `task/<name>`.
+- `workspace_root` and every workspace path must be outside the repository. Metadata is
+  written under `<root>/.opencode-task-workspaces/<name>.json`.
+- Commands in `workspace_setup` run sequentially in the new workspace with a clean
+  environment allowlist, a 120-second per-command timeout, and rollback of the worktree
+  / jj workspace, branch, and metadata if a command fails. Setup runs only when creating
+  a workspace; a retry that reuses an existing workspace does not rerun it.
+- Repository-scoped locks serialize create/finalize/integrate/remove operations for the
+  same repository. Deterministic preflight errors (unsupported VCS, invalid root,
+  missing base revision, etc.) block immediately; transient setup failures retry under
+  `max_attempts`.
+
+**Git and jj behavior**:
+
+- Git uses `git worktree add -b task/<name> <revision>` and finalizes by committing all
+  changes (`git add -A` plus a commit with the built-in `OpenCode
+  <opencode@local>` author when the tree is dirty). With no changes it does not create
+  an empty commit and leaves `resultRevision` at the base/HEAD revision.
+- jj creates the workspace with `jj workspace add --name <name> --revision <base> -- <path>`,
+  records the `@` change ID, and finalizes by updating stale state, describing `@` when
+  there are changes or an explicit message is supplied, and setting the `task/<name>`
+  bookmark only when the change is non-empty. An empty `@` keeps the base
+  `resultRevision`, drops the transient change ID, and sets no task bookmark.
+- Base revisions are the repository's current detection revision at workspace creation.
+  Dependent tasks start after predecessors settle, so a workspace created after a
+  predecessor's automatic integration starts from the target state that includes it.
+
+**Finalize, integrate, and conflicts**:
+
+- After the child succeeds, the scheduler finalizes the workspace (recording
+  `resultRevision` and, for jj, `change`) and verifies in the workspace directory. Task
+  execution/verification retries reuse the existing workspace rather than creating a
+  new one; if the recorded directory is missing before a retry, its metadata is cleaned
+  and a fresh workspace is created.
+- `merge` defaults to `manual`. After verification, a manual workspace stays `verified`
+  and the task stays `active` (with no active child or deadline) until the parent tree
+  integrates it. The scheduler reports the workspace path, branch/bookmark/change, and
+  result revision to the parent once (`manualNotifiedAt`), then detects integration on a
+  later tick with `isIntegrated` (Git: `git merge-base --is-ancestor`; jj: whether the
+  change/revision is in `::@`) and marks the task done.
+- `merge: "auto"` merges the Git task branch into the target with a merge commit, or
+  rebases the jj task change onto the target `@` and edits it as the new working copy.
+  Integration is idempotent and reports `alreadyIntegrated` when the result is already
+  present. No remote fetch/push is performed; only local VCS state is used.
+- If the target tree is dirty, auto integration returns `target-dirty` without touching
+  it. Git checks `git status --porcelain`; jj checks `jj diff --summary`. This means in a
+  colocated jj repository any uncommitted target `@` content is treated as target-dirty.
+  The task stays `verified` and the scheduler retries integration on later ticks without
+  spawning the task again.
+- A merge/rebase conflict restores the target (Git aborts the merge and resets to the
+  original HEAD; jj restores the prior operation) and records `conflict` plus bounded
+  `conflictFiles` and reason. The task is blocked immediately, the workspace is kept for
+  inspection, and the Task graph details pane shows the conflict files.
+- On successful automatic integration the workspace is marked `integrated` and then
+  removed (`removed`); if cleanup fails, it stays `integrated` with a cleanup reason.
+- A blocked/failed workspace is kept when `keep_failed_workspaces` is true; when false,
+  the scheduler attempts forced removal when the task blocks. Failed blocked workspaces
+  older than `workspace_ttl_minutes` are force-removed by TTL cleanup and marked
+  `removed` (`Workspace removed after TTL`). Conflict workspaces are retained.
+- Recovery inspects managed workspaces. Only owned orphans (metadata present in the
+  managed root but path missing) are removed; unowned/foreign VCS workspaces under the
+  root are listed but never removed. A missing active workspace on recovery interrupts
+  the child and blocks the task with a failed workspace.
+
+**States and lifecycle**: `creating` → `ready` → `active` → `verified` → `integrated`
+→ `removed`, with `conflict` or `failed` side states. Blocked/failed tasks can retain a
+workspace for retry, inspection, or TTL cleanup; cancelled tasks detach their workspace.
+
+**RPC, TUI, and metrics**:
+
+- `TaskScheduler.Definition` defines the read-only `opencode.scheduler` RPC: method
+  `get({ sessionID })` returns the persisted scheduler state or `null`, and event
+  `changed({ sessionID, state })` is emitted whenever state changes. It is registered
+  only while the scheduler plugin is active (`task_scheduler` enabled).
+- The TUI subscribes to `changed`, fetches state with `get` (including on goal changes,
+  reconnect, and refresh), and matches workspace metadata by task ID. The task chart's
+  details pane shows declared `Isolation` / `Merge` / `Bookmark` / `Change` metadata and
+  a Workspace section with state/kind, branch, bookmark, change, bounded path, reason,
+  bounded conflict-files summary, and integration status (`integrated`,
+  `pending (manual)`, or `pending (auto)`). The goal line includes integration status
+  when present. When the RPC fails or returns `null` (server without the plugin or flag),
+  workspace sections stay hidden.
+- Scheduler metrics record `workspace` events with `action` (`created`, `finalized`,
+  `integrated`, `conflict`, `target-dirty`, `removed`, `cleanup-failed`,
+  `orphan-removed`, `setup-failed`), optional `kind` (`git-worktree` / `jj-workspace`),
+  `taskId`, `ok`, `ms`, and `reason`. `bun run metrics` summarizes counts per action,
+  ok/failed results, success rate, and median/p90 duration in `=== 5. Scheduler ===`.
+
+**Goal completion gating**: the Goal judge is skipped with reason
+`scheduler-workspace` while any task has workspace metadata whose state is not
+`integrated` or `removed`. A verified workspace awaiting manual integration, a
+conflict, or a kept failure therefore keeps the goal open until integrated/removed or
+the block is otherwise resolved.
+
 Status:
 
 | Phase | Status | Notes |
 | --- | --- | --- |
-| Lightweight Core scheduler (dependency order, concurrency, retries, verification) | Implemented (`task_scheduler`) | Runs children in the parent location; no per-task workspaces |
-| C1 — run one task in a `jj workspace` with a linked session | Planned | Not implemented |
-| C2 — run a subagent in a task workspace and report completion to the parent | Planned | Not implemented |
-| C3 — schedule independent tasks in parallel workspaces | Planned | Not implemented |
+| Lightweight Core scheduler (dependency order, concurrency, retries, verification) | Implemented (`task_scheduler`) | Shared tasks run in the parent location |
+| C1 — run one task in a `jj workspace` with a linked session | Implemented | Also Git worktrees; opt-in via `agent_workspaces` |
+| C2 — run a subagent in a task workspace and report completion to the parent | Implemented | Child session pinned and moved; finalize/verify in workspace; manual notify once |
+| C3 — schedule independent tasks in parallel workspaces | Implemented | Overlapping isolated paths may run in parallel; shared-vs-isolated paths still serialize; durable lifecycle and cleanup |
 
-Remaining limits: no task worktrees or jj workspaces yet; startup recovery scans KV
-state in one pass without pagination; integration verification is goal-level and cannot
-be retried separately; scheduler fallback is not gated by `model_fallback`; and
-integration is verified through tick/plugin tests, not a live subagent end-to-end run.
+Remaining limits: task workspaces are local only (no fetch/push/remote synchronization),
+there is no special handling for Git LFS or submodules (the underlying VCS behavior
+applies), Mercurial is unsupported, jj colocated targets treat any non-empty target `@`
+as dirty, `workspace_setup` has an 8-command/500-character limit, startup recovery scans
+KV state in one pass without pagination, integration verification is goal-level and
+cannot be retried separately, scheduler fallback is not gated by `model_fallback`, and
+workspace + scheduler behavior is covered by unit, tick/plugin, and TUI tests rather
+than a live subagent end-to-end sandbox run.
 
 ## Goal integration
 
@@ -275,6 +419,10 @@ continuation includes the current graph and asks the model to update it as work 
 finishes, or becomes blocked. For `/goal` (non-orchestrated), the model owns task
 statuses; for an orchestrated goal with `task_scheduler` on, Core owns execution status
 transitions and the judge consumes those statuses.
+
+For an orchestrated goal using task workspaces, completion also waits until every
+workspace is `integrated` or `removed`; a verified manual workspace, a conflict, or a
+kept failed workspace keeps the goal open.
 
 When the goal completes, unfinished tasks display as skipped. When it pauses, an active
 task displays as stalled with the goal's reason.
@@ -300,8 +448,10 @@ task displays as stalled with the goal's reason.
 - Declared tasks come from `TaskGraph.latest(...)` in `@opencode/schema/task-graph`.
 - Observed nodes are derived in `packages/tui/src/util/task-graph.ts`; they are never
   persisted.
-- The TUI subscribes to the existing data store, so updates are event-driven. The view
-  preserves the selected node ID and only scrolls when the selection leaves the
+- The TUI subscribes to the existing data store, so updates are event-driven. It also
+  subscribes to the `opencode.scheduler` RPC (`get` and `changed`) for workspace state
+  when the scheduler plugin is active, and hides that state gracefully when unavailable.
+  The view preserves the selected node ID and only scrolls when the selection leaves the
   viewport.
 - TUI-created jj bindings live in `opencode.tasklinks`, keyed by session and task. The
   store is merged with the taskwrite fields using the `updatedAt` timestamp.

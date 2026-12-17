@@ -2379,6 +2379,7 @@ const EndpointExperimentalConfigUpdate = (raw: RawClient["server.config"]) => (i
         presets: input?.["presets"],
         council: input?.["council"],
         fallback: input?.["fallback"],
+        orchestration: input?.["orchestration"],
       },
     }).pipe(Effect.mapError(mapClientError)),
   )

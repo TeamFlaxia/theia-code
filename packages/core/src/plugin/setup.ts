@@ -200,6 +200,8 @@ export function render(plan: Plan, available: readonly Available[], applied: str
       ? "Preview only. Run `/setup apply` to merge this into your global config, `/setup apply project` for the project document, or add `--pinned` to write concrete model ids."
       : `Merged into the ${applied} configuration document.`,
     "",
+    "Workspace isolation is opt-in: set `orchestration.scheduler.isolation` to `auto`, `worktree`, or `jj` with the `agent_workspaces` flag enabled, and add `workspace_setup` commands to prepare dependencies in isolated workspaces.",
+    "",
     "```json",
     JSON.stringify(starterConfig(plan), null, 2),
     "```",

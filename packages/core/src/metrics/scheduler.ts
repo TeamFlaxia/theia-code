@@ -14,6 +14,17 @@ export type TaskEvent = "started" | "completed" | "failed" | "retried" | "blocke
 export type VerifyMode = "off" | "typecheck" | "task" | "integration"
 export type VerifyStatus = "passed" | "failed" | "skipped"
 export type JudgeKind = "called" | "skipped"
+export type WorkspaceAction =
+  | "created"
+  | "finalized"
+  | "integrated"
+  | "conflict"
+  | "target-dirty"
+  | "removed"
+  | "cleanup-failed"
+  | "orphan-removed"
+  | "setup-failed"
+export type WorkspaceKind = "git-worktree" | "jj-workspace"
 
 export type Event =
   | {
@@ -46,6 +57,16 @@ export type Event =
       readonly agent?: string
       readonly model?: string
       readonly taskId?: string
+    }
+  | {
+      readonly type: "workspace"
+      readonly at: number
+      readonly action: WorkspaceAction
+      readonly kind?: WorkspaceKind
+      readonly taskId?: string
+      readonly ok?: boolean
+      readonly ms?: number
+      readonly reason?: string
     }
 
 export interface VerifySummary {
@@ -81,6 +102,23 @@ export interface Summary {
   }
   readonly spawn: {
     readonly total: number
+    readonly ok: number
+    readonly failed: number
+    readonly successRate: number | undefined
+    readonly medianMs: number | undefined
+    readonly p90Ms: number | undefined
+  }
+  readonly workspace: {
+    readonly total: number
+    readonly created: number
+    readonly finalized: number
+    readonly integrated: number
+    readonly conflict: number
+    readonly targetDirty: number
+    readonly removed: number
+    readonly cleanupFailed: number
+    readonly orphanRemoved: number
+    readonly setupFailed: number
     readonly ok: number
     readonly failed: number
     readonly successRate: number | undefined
@@ -148,6 +186,7 @@ export function summarize(events: readonly Event[]): Summary {
   const verifies = events.filter((event): event is Extract<Event, { type: "verify" }> => event.type === "verify")
   const judges = events.filter((event): event is Extract<Event, { type: "judge" }> => event.type === "judge")
   const spawns = events.filter((event): event is Extract<Event, { type: "spawn" }> => event.type === "spawn")
+  const workspaces = events.filter((event): event is Extract<Event, { type: "workspace" }> => event.type === "workspace")
 
   const countTask = (name: TaskEvent) => tasks.filter((event) => event.event === name).length
   const started = countTask("started")
@@ -160,6 +199,10 @@ export function summarize(events: readonly Event[]): Summary {
   const judgeMs = numbers(judges.map((event) => event.ms))
   const spawnMs = numbers(spawns.map((event) => event.ms))
   const spawnOk = spawns.filter((event) => event.ok).length
+  const countWorkspace = (action: WorkspaceAction) => workspaces.filter((event) => event.action === action).length
+  const workspaceOk = workspaces.filter((event) => event.ok === true).length
+  const workspaceFailed = workspaces.filter((event) => event.ok === false).length
+  const workspaceMs = numbers(workspaces.map((event) => event.ms))
 
   const byMode = {
     off: { passed: 0, failed: 0, skipped: 0 },
@@ -210,6 +253,23 @@ export function summarize(events: readonly Event[]): Summary {
       medianMs: percentile(spawnMs, 0.5),
       p90Ms: percentile(spawnMs, 0.9),
     },
+    workspace: {
+      total: workspaces.length,
+      created: countWorkspace("created"),
+      finalized: countWorkspace("finalized"),
+      integrated: countWorkspace("integrated"),
+      conflict: countWorkspace("conflict"),
+      targetDirty: countWorkspace("target-dirty"),
+      removed: countWorkspace("removed"),
+      cleanupFailed: countWorkspace("cleanup-failed"),
+      orphanRemoved: countWorkspace("orphan-removed"),
+      setupFailed: countWorkspace("setup-failed"),
+      ok: workspaceOk,
+      failed: workspaceFailed,
+      successRate: rate(workspaceOk, workspaceOk + workspaceFailed),
+      medianMs: percentile(workspaceMs, 0.5),
+      p90Ms: percentile(workspaceMs, 0.9),
+    },
   }
 }
 
@@ -229,7 +289,8 @@ export function render(summary: Summary) {
       0 ||
     summary.verify.total > 0 ||
     summary.judge.called + summary.judge.skipped > 0 ||
-    summary.spawn.total > 0
+    summary.spawn.total > 0 ||
+    summary.workspace.total > 0
   if (!hasData) return ["=== 5. Scheduler ===", "no data"].join("\n")
 
   const modes = (["off", "typecheck", "task", "integration"] as const).flatMap((mode) => {
@@ -254,5 +315,13 @@ export function render(summary: Summary) {
     `spawn: ok=${summary.spawn.ok} failed=${summary.spawn.failed} ` +
       `(${formatPercent(summary.spawn.successRate)}); ` +
       formatDurationPair(summary.spawn.medianMs, summary.spawn.p90Ms),
+    `workspaces: created=${summary.workspace.created} finalized=${summary.workspace.finalized} ` +
+      `integrated=${summary.workspace.integrated} conflict=${summary.workspace.conflict} ` +
+      `target-dirty=${summary.workspace.targetDirty} removed=${summary.workspace.removed} ` +
+      `cleanup-failed=${summary.workspace.cleanupFailed} orphan-removed=${summary.workspace.orphanRemoved} ` +
+      `setup-failed=${summary.workspace.setupFailed}; ` +
+      formatDurationPair(summary.workspace.medianMs, summary.workspace.p90Ms),
+    `workspace results: ok=${summary.workspace.ok} failed=${summary.workspace.failed} ` +
+      `(${formatPercent(summary.workspace.successRate)})`,
   ].join("\n")
 }

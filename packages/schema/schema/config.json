@@ -250,6 +250,38 @@
               "maximum": 9007199254740991,
               "exclusiveMinimum": 0,
               "description": "Maximum total tokens for one task (input + output + reasoning + cache). (default: unlimited)"
+            },
+            "isolation": {
+              "type": "string",
+              "enum": [
+                "none",
+                "auto",
+                "worktree",
+                "jj"
+              ],
+              "description": "Default workspace isolation mode for tasks that do not declare one: none, auto, worktree, or jj. \"none\" runs in the shared tree. (default: \"none\")"
+            },
+            "workspace_root": {
+              "type": "string",
+              "description": "Directory under which isolated task workspaces are created"
+            },
+            "workspace_ttl_minutes": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0,
+              "description": "Minutes an unused isolated task workspace is retained before cleanup. (default: 60)"
+            },
+            "workspace_setup": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 8,
+              "description": "Commands run to prepare each isolated task workspace (up to 8 commands of 500 characters each)"
+            },
+            "keep_failed_workspaces": {
+              "type": "boolean",
+              "description": "Keep isolated task workspaces after a task failure for inspection. (default: true)"
             }
           },
           "additionalProperties": false,

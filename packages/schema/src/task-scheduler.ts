@@ -1,6 +1,7 @@
 export * as TaskScheduler from "./task-scheduler.js"
 
 import { Schema } from "effect"
+import { Rpc } from "./rpc.js"
 import { NonNegativeInt, optional } from "./schema.js"
 import { Session } from "./session.js"
 import { TaskGraph } from "./task-graph.js"
@@ -13,6 +14,21 @@ export type VerificationStatus = typeof VerificationStatus.Type
 
 export const FailureKind = Schema.Literals(["transient", "verification", "timeout", "execution", "spawn", "unknown"])
 export type FailureKind = typeof FailureKind.Type
+
+export const WorkspaceKind = Schema.Literals(["git-worktree", "jj-workspace"])
+export type WorkspaceKind = typeof WorkspaceKind.Type
+
+export const WorkspaceState = Schema.Literals([
+  "creating",
+  "ready",
+  "active",
+  "verified",
+  "integrated",
+  "conflict",
+  "failed",
+  "removed",
+])
+export type WorkspaceState = typeof WorkspaceState.Type
 
 export const MAX_RESULT = 2_000
 const ResultText = Schema.Trim.pipe(Schema.check(Schema.isNonEmpty()), Schema.check(Schema.isMaxLength(MAX_RESULT)))
@@ -38,6 +54,45 @@ export const Integration = Schema.Struct({
   detail: optional(Schema.String).annotate({ description: "Why integration verification passed, failed, or was skipped" }),
   attempts: optional(NonNegativeInt).annotate({ description: "Number of times integration verification has run" }),
 }).annotate({ identifier: "TaskScheduler.Integration" })
+
+export interface Workspace extends Schema.Schema.Type<typeof Workspace> {}
+export const Workspace = Schema.Struct({
+  kind: WorkspaceKind.annotate({ description: "Workspace isolation mechanism: git-worktree or jj-workspace" }),
+  state: WorkspaceState.annotate({ description: "Lifecycle state of the task workspace" }),
+  path: Schema.Trim.pipe(Schema.check(Schema.isNonEmpty())).annotate({
+    description: "Filesystem path of the task workspace",
+  }),
+  name: optional(Schema.String).annotate({ description: "Workspace name when one was assigned" }),
+  root: optional(Schema.String).annotate({
+    description: "Managed workspace root directory, retained for recovery",
+  }),
+  repository: optional(Schema.String).annotate({
+    description: "Repository root the workspace belongs to, retained for recovery",
+  }),
+  taskID: optional(Schema.String).annotate({
+    description: "Task ID the workspace was created for, retained for recovery",
+  }),
+  branch: optional(Schema.String).annotate({ description: "Git branch created for the task workspace" }),
+  bookmark: optional(Schema.String).annotate({ description: "Jujutsu bookmark associated with the task workspace" }),
+  change: optional(Schema.String).annotate({ description: "Jujutsu change ID produced by the task workspace" }),
+  baseRevision: optional(Schema.String).annotate({ description: "Revision the workspace started from" }),
+  resultRevision: optional(Schema.String).annotate({ description: "Revision produced by the task workspace" }),
+  integratedAt: optional(Schema.Number).annotate({
+    description: "When the workspace was integrated, in epoch milliseconds",
+  }),
+  removedAt: optional(Schema.Number).annotate({
+    description: "When the workspace directory was removed, in epoch milliseconds",
+  }),
+  manualNotifiedAt: optional(Schema.Number).annotate({
+    description: "When manual integration was last reported to the parent session, in epoch milliseconds",
+  }),
+  conflictFiles: optional(Schema.Array(Schema.String)).annotate({
+    description: "Files reported conflicted when the most recent automatic integration failed",
+  }),
+  reason: optional(Schema.String).annotate({ description: "Why the workspace is in its current state" }),
+  createdAt: Schema.Number.annotate({ description: "When the workspace was created, in epoch milliseconds" }),
+  updatedAt: Schema.Number.annotate({ description: "When the workspace was last updated, in epoch milliseconds" }),
+}).annotate({ identifier: "TaskScheduler.Workspace" })
 
 export interface Failure extends Schema.Schema.Type<typeof Failure> {}
 export const Failure = Schema.Struct({
@@ -65,6 +120,7 @@ export const Task = Schema.Struct({
     description: "When the result summary was recorded, in epoch milliseconds",
   }),
   lastFailure: optional(Failure).annotate({ description: "Most recent failure classification and reason" }),
+  workspace: optional(Workspace).annotate({ description: "Workspace isolation metadata for this task" }),
 }).annotate({ identifier: "TaskScheduler.Task" })
 
 export interface State extends Schema.Schema.Type<typeof State> {}
@@ -80,3 +136,23 @@ export const State = Schema.Struct({
 export const StateJson = Schema.toCodecJson(State)
 export const decodeState = Schema.decodeUnknownOption(StateJson)
 export const encodeState = Schema.encodeSync(StateJson)
+
+/**
+ * The task scheduler plugin's read-only RPC. Clients read a Session's runtime scheduler state with `get` and follow
+ * `changed`, which the plugin publishes whenever it persists a state update. It is available only when the scheduler
+ * plugin is active.
+ */
+export const Definition = Rpc.define({
+  id: "opencode.scheduler",
+  methods: {
+    get: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: Schema.String })),
+      output: Schema.toStandardSchemaV1(Schema.NullOr(State)),
+    },
+  },
+  events: {
+    changed: {
+      schema: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: Schema.String, state: Schema.NullOr(State) })),
+    },
+  },
+})

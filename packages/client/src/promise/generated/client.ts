@@ -2285,6 +2285,7 @@ export function make(options: ClientOptions) {
                 presets: input?.["presets"],
                 council: input?.["council"],
                 fallback: input?.["fallback"],
+                orchestration: input?.["orchestration"],
               },
               successStatus: 204,
               declaredStatuses: [400, 401, 404],

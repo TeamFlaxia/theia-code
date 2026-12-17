@@ -8,6 +8,8 @@ import { TaskGraph } from "@opencode/schema/task-graph"
 import { TaskScheduler } from "@opencode/schema/task-scheduler"
 import { TokenUsage } from "@opencode/schema/token-usage"
 import { Cause, Clock, Duration, Effect, FiberMap, Option, Schema, Semaphore, Stream } from "effect"
+import fs from "node:fs/promises"
+import path from "node:path"
 import { Agent } from "../agent.js"
 import { Config } from "../config.js"
 import { KeyedMutex } from "../effect/keyed-mutex.js"
@@ -16,8 +18,11 @@ import { KV } from "../kv.js"
 import { record } from "../metrics/scheduler.js"
 import { Model } from "../model.js"
 import { Permission } from "../permission.js"
+import { AbsolutePath } from "../schema.js"
 import { Scheduler } from "../scheduler.js"
 import { Session } from "../session.js"
+import { TaskWorkspace } from "../session/task-workspace.js"
+import { SessionWorkspace } from "../session-workspace.js"
 import { SubagentDepth } from "../session/subagent-depth.js"
 import { SubagentJob } from "../session/subagent-job.js"
 import { SessionSchema } from "../session/schema.js"
@@ -51,6 +56,11 @@ export interface SchedulerSettings {
   readonly verification: VerificationMode
   readonly maxParallelVerifications: number
   readonly allowParallelWithoutPaths: boolean
+  readonly isolation: ConfigOrchestration.Isolation
+  readonly workspaceRoot?: string
+  readonly workspaceTtlMs: number
+  readonly workspaceSetup: ReadonlyArray<string>
+  readonly keepFailedWorkspaces: boolean
   readonly maxCostPerTask?: number
   readonly maxTokensPerTask?: number
   readonly profiles: Readonly<Record<string, TaskProfile>>
@@ -68,10 +78,36 @@ export function resolveSettings(orchestration: ConfigOrchestration.Info | undefi
     verification: scheduler?.verification ?? defaults.verification,
     maxParallelVerifications: scheduler?.max_parallel_verifications ?? defaults.max_parallel_verifications,
     allowParallelWithoutPaths: scheduler?.allow_parallel_without_paths ?? defaults.allow_parallel_without_paths,
+    isolation: scheduler?.isolation ?? defaults.isolation,
+    ...(scheduler?.workspace_root === undefined ? {} : { workspaceRoot: scheduler.workspace_root }),
+    workspaceTtlMs: (scheduler?.workspace_ttl_minutes ?? defaults.workspace_ttl_minutes) * 60_000,
+    workspaceSetup: scheduler?.workspace_setup ?? [],
+    keepFailedWorkspaces: scheduler?.keep_failed_workspaces ?? defaults.keep_failed_workspaces,
     ...(scheduler?.max_cost_per_task === undefined ? {} : { maxCostPerTask: scheduler.max_cost_per_task }),
     ...(scheduler?.max_tokens_per_task === undefined ? {} : { maxTokensPerTask: scheduler.max_tokens_per_task }),
     profiles: orchestration?.tasks ?? {},
   }
+}
+
+/** Resolves one task's isolation mode from the task override and the scheduler's configured default. */
+export function effectiveIsolation(
+  task: Pick<TaskGraph.Task, "isolation">,
+  settings: Pick<SchedulerSettings, "isolation">,
+): TaskGraph.Isolation {
+  if (task.isolation !== undefined) return task.isolation
+  if (settings.isolation === "none") return "share"
+  return settings.isolation
+}
+
+export function isIsolatedTask(
+  task: Pick<TaskGraph.Task, "isolation">,
+  settings: Pick<SchedulerSettings, "isolation">,
+): boolean {
+  return effectiveIsolation(task, settings) !== "share"
+}
+
+export function mergeMode(task: Pick<TaskGraph.Task, "merge">): TaskGraph.MergeMode {
+  return task.merge ?? "manual"
 }
 
 /** Resolves the verification level for one task: task override, profile override, then scheduler default. */
@@ -229,6 +265,53 @@ export interface SchedulerTickInput {
   readonly trigger?: "outcome" | "idle" | "taskwrite" | "timer" | "recovery" | "parent" | "deleted"
 }
 
+export interface WorkspaceFailure {
+  readonly code: string
+  readonly reason: string
+  readonly conflictFiles?: ReadonlyArray<string>
+}
+
+export interface SchedulerWorkspaceOps {
+  readonly create: (input: {
+    readonly directory: string
+    readonly taskID: string
+    readonly preferred: "auto" | "worktree" | "jj"
+    readonly root?: string
+    readonly setup?: ReadonlyArray<string>
+    readonly baseRevision?: string
+    readonly task: Task
+  }) => Effect.Effect<TaskScheduler.Workspace, WorkspaceFailure>
+  readonly finalize: (input: {
+    readonly workspace: TaskScheduler.Workspace
+    readonly message?: string
+  }) => Effect.Effect<TaskScheduler.Workspace, WorkspaceFailure>
+  readonly integrateAuto: (input: {
+    readonly workspace: TaskScheduler.Workspace
+    readonly directory: string
+    readonly message?: string
+  }) => Effect.Effect<
+    {
+      readonly workspace: TaskScheduler.Workspace
+      readonly integrated: boolean
+      readonly alreadyIntegrated: boolean
+    },
+    WorkspaceFailure
+  >
+  readonly isIntegrated: (input: {
+    readonly workspace: TaskScheduler.Workspace
+    readonly directory: string
+  }) => Effect.Effect<boolean, WorkspaceFailure>
+  readonly remove: (input: {
+    readonly workspace: TaskScheduler.Workspace
+    readonly force?: boolean
+  }) => Effect.Effect<void, WorkspaceFailure>
+  readonly inspect: (input: {
+    readonly directory: string
+    readonly root?: string
+  }) => Effect.Effect<ReadonlyArray<TaskWorkspace.InspectedWorkspace>, WorkspaceFailure>
+  readonly exists?: (input: { readonly workspace: TaskScheduler.Workspace }) => Effect.Effect<boolean>
+}
+
 export interface SchedulerTickDeps {
   readonly now: Effect.Effect<number>
   readonly readGoal: (sessionID: SessionSchema.ID) => Effect.Effect<Goal.State | undefined>
@@ -240,16 +323,24 @@ export interface SchedulerTickDeps {
     readonly task: Task
     readonly execution?: Execution
     readonly dependencies?: ReadonlyArray<Scheduler.DependencyBrief>
+    readonly workspace?: TaskScheduler.Workspace
+    readonly isolation?: TaskGraph.Isolation
+    readonly merge?: TaskGraph.MergeMode
   }) => Effect.Effect<SessionSchema.ID | undefined>
   readonly interrupt: (sessionID: SessionSchema.ID, childSessionID: SessionSchema.ID) => Effect.Effect<void>
   readonly verify: (input: {
     readonly sessionID: SessionSchema.ID
     readonly task: Task
     readonly mode?: VerificationMode
+    readonly directory?: string
   }) => Effect.Effect<Scheduler.VerificationOutcome>
   readonly wake: (sessionID: SessionSchema.ID, reason?: string) => Effect.Effect<void>
   readonly resolveExecution?: (input: { readonly sessionID: SessionSchema.ID; readonly task: Task }) => Effect.Effect<Execution | undefined>
   readonly usage?: (childSessionID: SessionSchema.ID) => Effect.Effect<{ readonly cost: number; readonly tokens: number } | undefined>
+  readonly childResult?: (childSessionID: SessionSchema.ID) => Effect.Effect<string | undefined>
+  readonly workspaceDirectory?: (sessionID: SessionSchema.ID) => Effect.Effect<string>
+  readonly workspaceOps?: SchedulerWorkspaceOps
+  readonly agentWorkspaces?: boolean
   readonly verifyCommand: boolean
   readonly maxConcurrent?: number
   readonly timeoutMs?: number
@@ -258,6 +349,11 @@ export interface SchedulerTickDeps {
   readonly verification?: VerificationMode
   readonly maxParallelVerifications?: number
   readonly allowParallelWithoutPaths?: boolean
+  readonly isolation?: ConfigOrchestration.Isolation
+  readonly workspaceRoot?: string
+  readonly workspaceTtlMs?: number
+  readonly workspaceSetup?: ReadonlyArray<string>
+  readonly keepFailedWorkspaces?: boolean
   readonly maxCostPerTask?: number
   readonly maxTokensPerTask?: number
   readonly profiles?: Readonly<Record<string, TaskProfile>>
@@ -339,6 +435,173 @@ const recordTask = (
     ...(input.tokens === undefined ? {} : { tokens: input.tokens }),
   })
 
+type WorkspaceAction =
+  | "created"
+  | "finalized"
+  | "integrated"
+  | "conflict"
+  | "target-dirty"
+  | "removed"
+  | "cleanup-failed"
+  | "orphan-removed"
+  | "setup-failed"
+
+const recordWorkspaceEvent = (
+  action: WorkspaceAction,
+  input: {
+    readonly kind?: TaskScheduler.WorkspaceKind | undefined
+    readonly taskId?: string | undefined
+    readonly ok?: boolean | undefined
+    readonly ms?: number | undefined
+    readonly reason?: string | undefined
+  },
+) =>
+  record({
+    type: "workspace",
+    action,
+    ...(input.kind === undefined ? {} : { kind: input.kind }),
+    ...(input.taskId === undefined ? {} : { taskId: input.taskId }),
+    ...(input.ok === undefined ? {} : { ok: input.ok }),
+    ...(input.ms === undefined ? {} : { ms: Math.max(0, Math.round(input.ms)) }),
+    ...(input.reason === undefined ? {} : { reason: input.reason }),
+  })
+
+const deterministicWorkspaceErrors = new Set([
+  "invalid-directory",
+  "no-vcs",
+  "unsupported-vcs",
+  "binary-missing",
+  "invalid-root",
+  "root-inside-repo",
+  "already-exists",
+  "no-base",
+  "vcs-failed",
+  "repo-mismatch",
+  "foreign",
+  "metadata-invalid",
+])
+
+const isDeterministicWorkspaceError = (error: WorkspaceFailure) => deterministicWorkspaceErrors.has(error.code)
+
+const workspaceWithState = (
+  workspace: TaskScheduler.Workspace,
+  state: TaskScheduler.WorkspaceState,
+  updatedAt: number,
+  extra: Partial<
+    Pick<
+      TaskScheduler.Workspace,
+      | "reason"
+      | "integratedAt"
+      | "removedAt"
+      | "manualNotifiedAt"
+      | "conflictFiles"
+      | "resultRevision"
+      | "change"
+      | "baseRevision"
+      | "branch"
+      | "bookmark"
+    >
+  > = {},
+): TaskScheduler.Workspace => {
+  const { reason: _reason, conflictFiles: _conflictFiles, ...rest } = workspace
+  return { ...rest, state, updatedAt, ...extra }
+}
+
+const mergeWorkspace = (
+  current: TaskScheduler.Workspace,
+  next: TaskScheduler.Workspace,
+  updatedAt: number,
+): TaskScheduler.Workspace => {
+  const { change: _currentChange, ...currentWithoutChange } = current
+  return {
+    ...(next.change === undefined ? currentWithoutChange : { ...currentWithoutChange, change: next.change }),
+    ...next,
+    ...(next.name === undefined && current.name !== undefined ? { name: current.name } : {}),
+    updatedAt,
+  }
+}
+
+const withoutActiveChild = (task: Task): Task => {
+  const { childSessionID: _childSessionID, deadlineAt: _deadlineAt, ...rest } = task
+  return rest
+}
+
+const clipWorkspaceReason = (text: string) => {
+  const trimmed = text.trim()
+  return trimmed.length <= MAX_DETAIL ? trimmed : trimmed.slice(0, MAX_DETAIL - 1) + "…"
+}
+
+const parseWorkspaceTime = (value: string | undefined, fallback: number) => {
+  if (value === undefined) return fallback
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) ? parsed : fallback
+}
+
+const workspaceFailure = (error: TaskWorkspace.WorkspaceError): WorkspaceFailure => ({
+  code: error.code,
+  reason: error.reason,
+  ...(error.conflictFiles === undefined ? {} : { conflictFiles: error.conflictFiles }),
+})
+
+const schedulerWorkspaceFromTask = (
+  workspace: TaskWorkspace.Workspace,
+  state: TaskScheduler.WorkspaceState,
+  at: number,
+): TaskScheduler.Workspace => ({
+  kind: workspace.kind,
+  state,
+  path: String(workspace.path),
+  name: workspace.name,
+  root: String(workspace.root),
+  repository: String(workspace.repository),
+  ...(workspace.taskID === undefined ? {} : { taskID: workspace.taskID }),
+  ...(workspace.branch === undefined ? {} : { branch: workspace.branch }),
+  ...(workspace.bookmark === undefined ? {} : { bookmark: workspace.bookmark }),
+  ...(workspace.change === undefined ? {} : { change: workspace.change }),
+  ...(workspace.baseRevision === undefined ? {} : { baseRevision: workspace.baseRevision }),
+  ...(workspace.resultRevision === undefined ? {} : { resultRevision: workspace.resultRevision }),
+  ...(workspace.integratedAt === undefined
+    ? {}
+    : { integratedAt: parseWorkspaceTime(workspace.integratedAt, at) }),
+  createdAt: parseWorkspaceTime(workspace.createdAt, at),
+  updatedAt: parseWorkspaceTime(workspace.updatedAt, at),
+})
+
+const taskWorkspaceFromScheduler = (
+  workspace: TaskScheduler.Workspace,
+): TaskWorkspace.Workspace | undefined => {
+  if (workspace.root === undefined || workspace.repository === undefined) return undefined
+  return {
+    kind: workspace.kind,
+    path: AbsolutePath.make(workspace.path),
+    name: workspace.name ?? path.basename(workspace.path),
+    root: AbsolutePath.make(workspace.root),
+    repository: AbsolutePath.make(workspace.repository),
+    ...(workspace.taskID === undefined ? {} : { taskID: workspace.taskID }),
+    ...(workspace.branch === undefined ? {} : { branch: workspace.branch }),
+    ...(workspace.bookmark === undefined ? {} : { bookmark: workspace.bookmark }),
+    ...(workspace.change === undefined ? {} : { change: workspace.change }),
+    ...(workspace.baseRevision === undefined ? {} : { baseRevision: workspace.baseRevision }),
+    ...(workspace.resultRevision === undefined ? {} : { resultRevision: workspace.resultRevision }),
+    ...(workspace.integratedAt === undefined
+      ? {}
+      : { integratedAt: new Date(workspace.integratedAt).toISOString() }),
+    createdAt: new Date(workspace.createdAt).toISOString(),
+    updatedAt: new Date(workspace.updatedAt).toISOString(),
+  }
+}
+
+const manualIntegrationMessage = (task: Task, workspace: TaskScheduler.Workspace) =>
+  [
+    `Task ${task.id} ("${task.title}") finished in an isolated workspace and needs manual integration.`,
+    `Workspace: ${workspace.path} (${workspace.kind})`,
+    ...(workspace.branch === undefined ? [] : [`Branch: ${workspace.branch}`]),
+    ...(workspace.bookmark === undefined ? [] : [`Bookmark: ${workspace.bookmark}`]),
+    ...(workspace.change === undefined ? [] : [`Change: ${workspace.change}`]),
+    ...(workspace.resultRevision === undefined ? [] : [`Result revision: ${workspace.resultRevision}`]),
+    "Integrate the workspace changes into the main tree; the scheduler detects integration on its next tick and then marks the task done.",
+  ].join("\n")
+
 /**
  * Reconciles one orchestrated goal's scheduler state: observes a child outcome, enforces deadlines, starts ready
  * tasks up to the concurrency and provider limits, verifies completions, and runs deferred integration verification
@@ -353,6 +616,7 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
     const loaded = yield* deps.loadState(input.sessionID)
     const now = yield* deps.now
     const synced = syncState(graph, loaded, now)
+    const detachedWorkspaces: Array<{ readonly task: Task; readonly reason: string }> = []
     for (const prior of loaded?.tasks ?? []) {
       if (prior.status !== "active" || prior.childSessionID === undefined) continue
       const next = synced.tasks.find((task) => task.id === prior.id)
@@ -360,11 +624,20 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
       if (next === undefined) {
         yield* deps.interrupt(input.sessionID, prior.childSessionID).pipe(Effect.ignore)
         recordTask("cancelled", { taskID: prior.id, sessionID: input.sessionID, task: prior })
+        if (prior.workspace !== undefined) {
+          detachedWorkspaces.push({ task: prior, reason: "Task cancelled" })
+        }
         continue
       }
       yield* deps.interrupt(input.sessionID, prior.childSessionID).pipe(Effect.ignore)
-      if (next.status === "cancelled")
+      if (next.status === "cancelled") {
         recordTask("cancelled", { taskID: prior.id, sessionID: input.sessionID, task: prior })
+        if (prior.workspace !== undefined) {
+          detachedWorkspaces.push({ task: prior, reason: "Task cancelled" })
+        }
+      } else if (prior.workspace !== undefined) {
+        detachedWorkspaces.push({ task: prior, reason: next.reason ?? "Task blocked" })
+      }
     }
     const maxAttempts = deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS
     const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS
@@ -376,8 +649,21 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
     const profiles = deps.profiles ?? {}
     const maxCostPerTask = deps.maxCostPerTask
     const maxTokensPerTask = deps.maxTokensPerTask
-    const settings = { verification, profiles }
+    const isolation = deps.isolation ?? ConfigOrchestration.SchedulerDefaults.isolation
+    const settings = { verification, profiles, isolation }
+    const isolationSettings = { isolation }
+    const workspaceRoot = deps.workspaceRoot
+    const workspaceTtlMs =
+      deps.workspaceTtlMs ?? ConfigOrchestration.SchedulerDefaults.workspace_ttl_minutes * 60_000
+    const workspaceSetup = deps.workspaceSetup ?? []
+    const keepFailedWorkspaces =
+      deps.keepFailedWorkspaces ?? ConfigOrchestration.SchedulerDefaults.keep_failed_workspaces
+    const workspaceOps = deps.workspaceOps
+    const agentWorkspaces = deps.agentWorkspaces ?? false
+    const isolationFor = (task: Task) => effectiveIsolation(task, isolationSettings)
+    const isolatedFor = (task: Task) => isIsolatedTask(task, isolationSettings)
     const modeFor = (task: Task) => verificationMode(task, settings)
+    const mergeFor = (task: Task) => mergeMode(task)
     let state = loaded !== undefined && tasksSignature(loaded) === tasksSignature(synced) ? loaded : synced
     if (state.integration !== undefined && state.tasks.some((task) => task.status === "pending" || task.status === "active")) {
       state = withoutIntegration(state, state.updatedAt)
@@ -390,27 +676,491 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
       persisted = next
       yield* deps.saveState(input.sessionID, state)
     })
+    let cachedDirectory: string | undefined
+    const parentDirectory = () =>
+      Effect.gen(function* () {
+        if (cachedDirectory !== undefined) return cachedDirectory
+        cachedDirectory = yield* (deps.workspaceDirectory === undefined
+          ? Effect.succeed(process.cwd())
+          : deps.workspaceDirectory(input.sessionID))
+        return cachedDirectory
+      })
+    const setWorkspace = (taskID: string, workspace: TaskScheduler.Workspace, at: number) => {
+      state = Scheduler.recordWorkspace(state, taskID, workspace, at)
+    }
+    const recordVerification = (
+      taskID: string,
+      verification: Scheduler.VerificationOutcome,
+      at: number,
+    ) => {
+      state = {
+        ...state,
+        updatedAt: at,
+        tasks: state.tasks.map((item) =>
+          item.id === taskID
+            ? {
+                ...item,
+                verification: {
+                  status: verification.status,
+                  at,
+                  ...(verification.detail === undefined ? {} : { detail: verification.detail }),
+                },
+              }
+            : item,
+        ),
+      }
+    }
+    const cleanupBlockedWorkspace = (
+      task: Task,
+      workspace: TaskScheduler.Workspace,
+      at: number,
+    ): Effect.Effect<TaskScheduler.Workspace> =>
+      Effect.gen(function* () {
+        if (keepFailedWorkspaces || workspaceOps === undefined) return workspace
+        const removed = yield* workspaceOps.remove({ workspace, force: true }).pipe(
+          Effect.map(() => ({ ok: true as const })),
+          Effect.catch((error: WorkspaceFailure) => Effect.succeed({ ok: false as const, error })),
+        )
+        if (removed.ok) {
+          const next = workspaceWithState(workspace, "removed", at, {
+            removedAt: at,
+            reason: "Failed workspace removed by cleanup policy",
+          })
+          recordWorkspaceEvent("removed", { kind: workspace.kind, taskId: task.id, ok: true })
+          return next
+        }
+        recordWorkspaceEvent("cleanup-failed", {
+          kind: workspace.kind,
+          taskId: task.id,
+          ok: false,
+          reason: removed.error.reason,
+        })
+        return workspaceWithState(workspace, "failed", at, {
+          reason: `Workspace cleanup failed: ${removed.error.reason}`,
+        })
+      })
 
     yield* saveIfChanged
     let wakeNeeded = false
     let wakeReason: string | undefined
 
+    for (const detached of detachedWorkspaces) {
+      const workspace = detached.task.workspace
+      if (
+        workspace === undefined ||
+        workspace.state === "removed" ||
+        workspace.state === "integrated" ||
+        workspace.state === "conflict"
+      )
+        continue
+      const at = yield* deps.now
+      let ws = workspaceWithState(workspace, "failed", at, {
+        reason: clipWorkspaceReason(detached.reason),
+      })
+      ws = yield* cleanupBlockedWorkspace(detached.task, ws, at)
+      setWorkspace(detached.task.id, ws, at)
+      yield* saveIfChanged
+    }
+    for (const task of [...state.tasks]) {
+      const workspace = task.workspace
+      if (workspace === undefined) continue
+      if (task.status !== "cancelled" && task.status !== "blocked") continue
+      if (
+        workspace.state === "failed" ||
+        workspace.state === "removed" ||
+        workspace.state === "integrated" ||
+        workspace.state === "conflict"
+      )
+        continue
+      const at = yield* deps.now
+      const reason =
+        task.reason ?? (task.status === "cancelled" ? "Task cancelled" : "Task blocked")
+      let ws = workspaceWithState(workspace, "failed", at, {
+        reason: clipWorkspaceReason(reason),
+      })
+      ws = yield* cleanupBlockedWorkspace(task, ws, at)
+      setWorkspace(task.id, ws, at)
+      yield* saveIfChanged
+    }
+
+    const handledTaskIDs = new Set<string>()
     if (input.outcome !== undefined) {
       const outcome = input.outcome.outcome
-      const task = state.tasks.find(
-        (item) => item.status === "active" && item.childSessionID === input.outcome!.childSessionID,
-      )
+      const childSessionID = input.outcome.childSessionID
+      const task = state.tasks.find((item) => item.status === "active" && item.childSessionID === childSessionID)
       if (task !== undefined) {
+        handledTaskIDs.add(task.id)
         const observedAt = yield* deps.now
         const usage =
           deps.usage === undefined
             ? undefined
-            : yield* deps.usage(input.outcome.childSessionID).pipe(Effect.orElseSucceed(() => undefined))
+            : yield* deps.usage(childSessionID).pipe(Effect.orElseSucceed(() => undefined))
         const overCost = maxCostPerTask !== undefined && usage !== undefined && usage.cost > maxCostPerTask
         const overTokens = maxTokensPerTask !== undefined && usage !== undefined && usage.tokens > maxTokensPerTask
-        let result: Scheduler.SettleResult
+        const duration = task.startedAt === undefined ? undefined : observedAt - task.startedAt
+        const capturedResult =
+          outcome.type === "success" && deps.childResult !== undefined
+            ? yield* deps.childResult(childSessionID).pipe(Effect.orElseSucceed(() => undefined))
+            : undefined
+        const recordFailure = (result: Extract<Scheduler.SettleResult, { ok: true }>, failed: boolean) => {
+          if (failed)
+            recordTask("failed", {
+              taskID: task.id,
+              sessionID: input.sessionID,
+              task,
+              ms: duration,
+              ...(usage === undefined ? {} : { cost: usage.cost, tokens: usage.tokens }),
+            })
+          if (result.decision === "done") {
+            recordTask("completed", {
+              taskID: task.id,
+              sessionID: input.sessionID,
+              task: result.task,
+              attempts: result.task.attempts,
+              ms: duration,
+              ...(usage === undefined ? {} : { cost: usage.cost, tokens: usage.tokens }),
+            })
+          } else if (result.decision === "retry") {
+            recordTask("retried", {
+              taskID: task.id,
+              sessionID: input.sessionID,
+              task: result.task,
+              attempts: result.task.attempts,
+              ms: duration,
+              ...(usage === undefined ? {} : { cost: usage.cost, tokens: usage.tokens }),
+            })
+          } else {
+            recordTask("blocked", {
+              taskID: task.id,
+              sessionID: input.sessionID,
+              task: result.task,
+              attempts: result.task.attempts,
+              ms: duration,
+              ...(usage === undefined ? {} : { cost: usage.cost, tokens: usage.tokens }),
+            })
+            wakeReason = result.task.reason
+          }
+          if (result.decision !== "retry") wakeNeeded = true
+        }
+        const workspaceTask = task.workspace !== undefined || isolatedFor(task)
         const mode = modeFor(task)
-        if (outcome.type === "success") {
+        if (outcome.type === "success" && workspaceTask) {
+          const workspace = task.workspace
+          if (workspace === undefined || workspaceOps === undefined) {
+            const reason =
+              workspace === undefined
+                ? "Task workspace metadata is missing for an isolated task"
+                : "Task workspace operations are unavailable"
+            const settled = Scheduler.settle(
+              state,
+              task.id,
+              { type: "failure", reason, failureKind: "execution" },
+              observedAt,
+              { maxAttempts: 0 },
+            )
+            if (settled.ok) {
+              state = settled.state
+              recordFailure(settled, true)
+              yield* saveIfChanged
+            }
+          } else if (overCost || overTokens) {
+            const reason = overCost
+              ? `Task exceeded cost budget (${usage!.cost.toFixed(4)} > ${maxCostPerTask})`
+              : `Task exceeded token budget (${usage!.tokens} > ${maxTokensPerTask})`
+            let ws = workspaceWithState(workspace, "failed", observedAt, { reason: clipWorkspaceReason(reason) })
+            setWorkspace(task.id, ws, observedAt)
+            const settled = Scheduler.settle(
+              state,
+              task.id,
+              { type: "failure", reason, failureKind: "execution" },
+              observedAt,
+              { maxAttempts: 0 },
+            )
+            if (settled.ok) {
+              state = settled.state
+              ws = yield* cleanupBlockedWorkspace(settled.task, ws, observedAt)
+              setWorkspace(task.id, ws, observedAt)
+              recordFailure(settled, true)
+              yield* saveIfChanged
+            }
+          } else {
+            const finalizeStartedAt = yield* deps.now
+            const finalized = yield* workspaceOps
+              .finalize({
+                workspace,
+                message: `Task ${task.id}: ${task.title}`,
+              })
+              .pipe(
+                Effect.map((value) => ({ ok: true as const, value })),
+                Effect.catch((error: WorkspaceFailure) => Effect.succeed({ ok: false as const, error })),
+              )
+            const finalizeMs = (yield* deps.now) - finalizeStartedAt
+            if (!finalized.ok) {
+              const reason = `Workspace finalize failed: ${finalized.error.reason}`
+              recordWorkspaceEvent("finalized", {
+                kind: workspace.kind,
+                taskId: task.id,
+                ok: false,
+                ms: finalizeMs,
+                reason: finalized.error.reason,
+              })
+              let ws = workspaceWithState(workspace, "failed", observedAt, {
+                reason: clipWorkspaceReason(reason),
+              })
+              setWorkspace(task.id, ws, observedAt)
+              const settled = Scheduler.settle(
+                state,
+                task.id,
+                { type: "failure", reason, failureKind: "execution" },
+                observedAt,
+                { maxAttempts },
+              )
+              if (settled.ok) {
+                state = settled.state
+                if (settled.decision === "blocked") {
+                  ws = yield* cleanupBlockedWorkspace(settled.task, ws, observedAt)
+                  setWorkspace(task.id, ws, observedAt)
+                }
+                recordFailure(settled, true)
+                yield* saveIfChanged
+              }
+            } else {
+              const finalizedWorkspace = mergeWorkspace(workspace, finalized.value, observedAt)
+              recordWorkspaceEvent("finalized", {
+                kind: finalizedWorkspace.kind,
+                taskId: task.id,
+                ok: true,
+                ms: finalizeMs,
+              })
+              let ws = workspaceWithState(finalizedWorkspace, "active", observedAt)
+              setWorkspace(task.id, ws, observedAt)
+              yield* saveIfChanged
+              let verificationOutcome: Scheduler.VerificationOutcome
+              let verifyMs = 0
+              if (!deps.verifyCommand) {
+                verificationOutcome = { status: "skipped", detail: "Verification is disabled (verify_command)" }
+              } else if (mode === "off") {
+                verificationOutcome = { status: "skipped", detail: "verification disabled/off" }
+              } else if (mode === "integration") {
+                verificationOutcome = { status: "skipped", detail: "Integration verification deferred" }
+              } else {
+                const startedAt = yield* deps.now
+                verificationOutcome = yield* deps.verify({
+                  sessionID: input.sessionID,
+                  task: state.tasks.find((item) => item.id === task.id) ?? task,
+                  mode,
+                  directory: ws.path,
+                })
+                verifyMs = (yield* deps.now) - startedAt
+              }
+              record({
+                type: "verify",
+                mode,
+                status: verificationOutcome.status,
+                ms: Math.max(0, Math.round(verifyMs)),
+                taskId: task.id,
+              })
+              if (verificationOutcome.status === "failed") {
+                const reason =
+                  verificationOutcome.detail === undefined
+                    ? "Verification failed"
+                    : `Verification failed: ${verificationOutcome.detail}`
+                ws = workspaceWithState(ws, "failed", observedAt, { reason: clipWorkspaceReason(reason) })
+                setWorkspace(task.id, ws, observedAt)
+                const settled = Scheduler.verificationOutcome(state, task.id, verificationOutcome, observedAt, {
+                  maxAttempts,
+                })
+                if (settled.ok) {
+                  state = settled.state
+                  if (settled.decision === "blocked") {
+                    ws = yield* cleanupBlockedWorkspace(settled.task, ws, observedAt)
+                    setWorkspace(task.id, ws, observedAt)
+                  }
+                  recordFailure(settled, true)
+                  yield* saveIfChanged
+                }
+              } else {
+                ws = workspaceWithState(ws, "verified", observedAt)
+                setWorkspace(task.id, ws, observedAt)
+                recordVerification(task.id, verificationOutcome, observedAt)
+                if (capturedResult !== undefined) {
+                  state = Scheduler.recordResult(state, task.id, capturedResult, observedAt)
+                }
+                const directory = yield* parentDirectory()
+                if (mergeFor(task) === "auto") {
+                  const integrateStartedAt = yield* deps.now
+                  const integrated = yield* workspaceOps
+                    .integrateAuto({
+                      workspace: ws,
+                      directory,
+                      message: `Integrate task ${task.id}: ${task.title}`,
+                    })
+                    .pipe(
+                      Effect.map((value) => ({ ok: true as const, value })),
+                      Effect.catch((error: WorkspaceFailure) => Effect.succeed({ ok: false as const, error })),
+                    )
+                  const integrateMs = (yield* deps.now) - integrateStartedAt
+                  if (integrated.ok) {
+                    recordWorkspaceEvent("integrated", {
+                      kind: ws.kind,
+                      taskId: task.id,
+                      ok: true,
+                      ms: integrateMs,
+                    })
+                    let nextWs = mergeWorkspace(ws, integrated.value.workspace, observedAt)
+                    const integratedAt = nextWs.integratedAt ?? observedAt
+                    nextWs = workspaceWithState(nextWs, "integrated", observedAt, { integratedAt })
+                    setWorkspace(task.id, nextWs, observedAt)
+                    const settled = Scheduler.settle(
+                      state,
+                      task.id,
+                      {
+                        type: "success",
+                        verification: verificationOutcome,
+                        ...(capturedResult === undefined ? {} : { result: capturedResult }),
+                      },
+                      observedAt,
+                      { maxAttempts },
+                    )
+                    if (settled.ok) {
+                      state = settled.state
+                      const cleaned = yield* workspaceOps.remove({ workspace: nextWs, force: true }).pipe(
+                        Effect.map(() => ({ ok: true as const })),
+                        Effect.catch((error: WorkspaceFailure) =>
+                          Effect.succeed({ ok: false as const, error }),
+                        ),
+                      )
+                      if (cleaned.ok) {
+                        recordWorkspaceEvent("removed", { kind: ws.kind, taskId: task.id, ok: true })
+                        const removedWs = workspaceWithState(nextWs, "removed", observedAt, {
+                          integratedAt,
+                          removedAt: observedAt,
+                          reason: "Workspace removed after integration",
+                        })
+                        setWorkspace(task.id, removedWs, observedAt)
+                      } else {
+                        recordWorkspaceEvent("cleanup-failed", {
+                          kind: ws.kind,
+                          taskId: task.id,
+                          ok: false,
+                          reason: cleaned.error.reason,
+                        })
+                        const failedCleanup = workspaceWithState(nextWs, "integrated", observedAt, {
+                          integratedAt,
+                          reason: clipWorkspaceReason(`Workspace cleanup failed: ${cleaned.error.reason}`),
+                        })
+                        setWorkspace(task.id, failedCleanup, observedAt)
+                      }
+                      if (state.integration?.status === "passed") state = withoutIntegration(state, observedAt)
+                      recordFailure(settled, false)
+                      yield* saveIfChanged
+                    }
+                  } else if (integrated.error.code === "target-dirty") {
+                    recordWorkspaceEvent("target-dirty", {
+                      kind: ws.kind,
+                      taskId: task.id,
+                      ok: false,
+                      ms: integrateMs,
+                      reason: integrated.error.reason,
+                    })
+                    const waitingWs = workspaceWithState(ws, "verified", observedAt, {
+                      reason: clipWorkspaceReason(integrated.error.reason),
+                    })
+                    setWorkspace(task.id, waitingWs, observedAt)
+                    state = {
+                      ...state,
+                      updatedAt: observedAt,
+                      tasks: state.tasks.map((item) =>
+                        item.id === task.id ? withoutActiveChild(item) : item,
+                      ),
+                    }
+                    if (capturedResult !== undefined) {
+                      state = Scheduler.recordResult(state, task.id, capturedResult, observedAt)
+                    }
+                    yield* saveIfChanged
+                  } else if (integrated.error.code === "conflict") {
+                    const conflictFiles = integrated.error.conflictFiles ?? []
+                    const reason =
+                      conflictFiles.length > 0
+                        ? `${integrated.error.reason}: ${conflictFiles.join(", ")}`
+                        : integrated.error.reason
+                    recordWorkspaceEvent("conflict", {
+                      kind: ws.kind,
+                      taskId: task.id,
+                      ok: false,
+                      ms: integrateMs,
+                      reason,
+                    })
+                    const conflictWs = workspaceWithState(ws, "conflict", observedAt, {
+                      reason: clipWorkspaceReason(reason),
+                      ...(conflictFiles.length === 0 ? {} : { conflictFiles: [...conflictFiles] }),
+                    })
+                    setWorkspace(task.id, conflictWs, observedAt)
+                    const settled = Scheduler.settle(
+                      state,
+                      task.id,
+                      { type: "failure", reason, failureKind: "execution" },
+                      observedAt,
+                      { maxAttempts: 0 },
+                    )
+                    if (settled.ok) {
+                      state = settled.state
+                      recordFailure(settled, true)
+                      yield* saveIfChanged
+                    }
+                  } else {
+                    const reason = `Workspace integration failed: ${integrated.error.reason}`
+                    const failedWs = workspaceWithState(ws, "failed", observedAt, {
+                      reason: clipWorkspaceReason(reason),
+                    })
+                    setWorkspace(task.id, failedWs, observedAt)
+                    const settled = Scheduler.settle(
+                      state,
+                      task.id,
+                      { type: "failure", reason, failureKind: "execution" },
+                      observedAt,
+                      {
+                        maxAttempts: isDeterministicWorkspaceError(integrated.error) ? 0 : maxAttempts,
+                      },
+                    )
+                    if (settled.ok) {
+                      state = settled.state
+                      let next = failedWs
+                      if (settled.decision === "blocked") {
+                        next = yield* cleanupBlockedWorkspace(settled.task, failedWs, observedAt)
+                        setWorkspace(task.id, next, observedAt)
+                      }
+                      recordFailure(settled, true)
+                      yield* saveIfChanged
+                    }
+                  }
+                } else {
+                  let nextWs = ws
+                  if (ws.manualNotifiedAt === undefined) {
+                    nextWs = workspaceWithState(ws, "verified", observedAt, {
+                      manualNotifiedAt: observedAt,
+                      reason: "Awaiting manual integration",
+                    })
+                    setWorkspace(task.id, nextWs, observedAt)
+                    yield* deps.wake(input.sessionID, manualIntegrationMessage(task, nextWs))
+                  }
+                  if (capturedResult !== undefined) {
+                    state = Scheduler.recordResult(state, task.id, capturedResult, observedAt)
+                  }
+                  state = {
+                    ...state,
+                    updatedAt: observedAt,
+                    tasks: state.tasks.map((item) =>
+                      item.id === task.id ? withoutActiveChild(item) : item,
+                    ),
+                  }
+                  yield* saveIfChanged
+                }
+              }
+            }
+          }
+        } else if (outcome.type === "success") {
+          let result: Scheduler.SettleResult
           if (overCost || overTokens) {
             const reason = overCost
               ? `Task exceeded cost budget (${usage!.cost.toFixed(4)} > ${maxCostPerTask})`
@@ -445,57 +1195,42 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
             })
             result = Scheduler.verificationOutcome(state, task.id, verificationOutcome, observedAt, { maxAttempts })
           }
+          if (result.ok) {
+            const failed =
+              result.task.verification?.status === "failed" || overCost || overTokens
+            state = result.state
+            if (result.decision === "done" && state.integration?.status === "passed") {
+              state = withoutIntegration(state, observedAt)
+            }
+            recordFailure(result, failed)
+            yield* saveIfChanged
+          }
         } else {
           const failureKind =
             outcome.failureKind ??
             (outcome.type === "timeout" ? "timeout" : classifyFailure(outcome.reason))
-          result = Scheduler.settle(
+          const result = Scheduler.settle(
             state,
             task.id,
             { ...outcome, failureKind },
             observedAt,
             { maxAttempts },
           )
-        }
-        if (result.ok) {
-          const duration = task.startedAt === undefined ? undefined : observedAt - task.startedAt
-          const failed = outcome.type !== "success" || result.task.verification?.status === "failed" || (overCost || overTokens)
-          state = result.state
-          if (result.decision === "done" && state.integration?.status === "passed") {
-            state = withoutIntegration(state, observedAt)
+          if (result.ok) {
+            state = result.state
+            if (task.workspace !== undefined) {
+              const reason = result.task.reason ?? failureKind
+              let ws = workspaceWithState(task.workspace, "failed", observedAt, {
+                reason: clipWorkspaceReason(reason),
+              })
+              if (result.decision === "blocked") {
+                ws = yield* cleanupBlockedWorkspace(result.task, ws, observedAt)
+              }
+              setWorkspace(task.id, ws, observedAt)
+            }
+            recordFailure(result, true)
+            yield* saveIfChanged
           }
-          if (failed) recordTask("failed", { taskID: task.id, sessionID: input.sessionID, task, ms: duration, ...(usage === undefined ? {} : { cost: usage.cost, tokens: usage.tokens }) })
-          if (result.decision === "done") {
-            recordTask("completed", {
-              taskID: task.id,
-              sessionID: input.sessionID,
-              task: result.task,
-              attempts: result.task.attempts,
-              ms: duration,
-              ...(usage === undefined ? {} : { cost: usage.cost, tokens: usage.tokens }),
-            })
-          } else if (result.decision === "retry") {
-            recordTask("retried", {
-              taskID: task.id,
-              sessionID: input.sessionID,
-              task: result.task,
-              attempts: result.task.attempts,
-              ms: duration,
-              ...(usage === undefined ? {} : { cost: usage.cost, tokens: usage.tokens }),
-            })
-          } else {
-            recordTask("blocked", {
-              taskID: task.id,
-              sessionID: input.sessionID,
-              task: result.task,
-              attempts: result.task.attempts,
-              ms: duration,
-              ...(usage === undefined ? {} : { cost: usage.cost, tokens: usage.tokens }),
-            })
-            wakeReason = result.task.reason
-          }
-          if (result.decision !== "retry") wakeNeeded = true
-          yield* saveIfChanged
         }
       }
     }
@@ -509,6 +1244,15 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
       if (!result.ok) continue
       const duration = expired.startedAt === undefined ? undefined : expiredAt - expired.startedAt
       state = result.state
+      if (expired.workspace !== undefined) {
+        let ws = workspaceWithState(expired.workspace, "failed", expiredAt, {
+          reason: clipWorkspaceReason(result.task.reason ?? "Child task timed out"),
+        })
+        if (result.decision === "blocked") {
+          ws = yield* cleanupBlockedWorkspace(result.task, ws, expiredAt)
+        }
+        setWorkspace(expired.id, ws, expiredAt)
+      }
       recordTask("failed", {
         taskID: expired.id,
         sessionID: input.sessionID,
@@ -539,9 +1283,444 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
       yield* saveIfChanged
     }
 
+    let inspectedWorkspaces: ReadonlyArray<TaskWorkspace.InspectedWorkspace> | undefined
+    if (
+      workspaceOps !== undefined &&
+      (input.trigger === "recovery" || input.trigger === "timer")
+    ) {
+      const directory = yield* parentDirectory()
+      const inspected = yield* workspaceOps
+        .inspect({
+          directory,
+          ...(workspaceRoot === undefined ? {} : { root: workspaceRoot }),
+        })
+        .pipe(
+          Effect.map((value) => ({ ok: true as const, value })),
+          Effect.catch((error: WorkspaceFailure) => Effect.succeed({ ok: false as const, error })),
+        )
+      if (inspected.ok) inspectedWorkspaces = inspected.value
+    }
+
+    if (input.trigger === "recovery" && inspectedWorkspaces !== undefined && workspaceOps !== undefined) {
+      const byPath = new Map(
+        inspectedWorkspaces.map((entry) => [path.resolve(String(entry.path)), entry] as const),
+      )
+      for (const task of [...state.tasks]) {
+        const workspace = task.workspace
+        if (workspace === undefined || workspace.state === "removed" || workspace.state === "integrated") continue
+        const entry = byPath.get(path.resolve(workspace.path))
+        if (entry !== undefined && entry.exists) continue
+        const at = yield* deps.now
+        const reason =
+          entry === undefined
+            ? `Task workspace is missing from disk: ${workspace.path}`
+            : `Task workspace directory does not exist: ${workspace.path}`
+        let failedWs = workspaceWithState(workspace, "failed", at, {
+          reason: clipWorkspaceReason(reason),
+        })
+        if (task.status === "active") {
+          if (task.childSessionID !== undefined) {
+            yield* deps.interrupt(input.sessionID, task.childSessionID).pipe(Effect.ignore)
+          }
+          setWorkspace(task.id, failedWs, at)
+          const settled = Scheduler.settle(
+            state,
+            task.id,
+            { type: "failure", reason, failureKind: "execution" },
+            at,
+            { maxAttempts: 0 },
+          )
+          if (settled.ok) {
+            state = settled.state
+            failedWs = yield* cleanupBlockedWorkspace(settled.task, failedWs, at)
+            setWorkspace(task.id, failedWs, at)
+            recordTask("failed", {
+              taskID: task.id,
+              sessionID: input.sessionID,
+              task,
+              attempts: settled.task.attempts,
+            })
+            recordTask("blocked", {
+              taskID: task.id,
+              sessionID: input.sessionID,
+              task: settled.task,
+              attempts: settled.task.attempts,
+            })
+            wakeReason = settled.task.reason
+            wakeNeeded = true
+            yield* saveIfChanged
+          }
+        } else {
+          setWorkspace(task.id, failedWs, at)
+          yield* saveIfChanged
+        }
+      }
+    }
+
+    if (workspaceOps !== undefined) {
+      const at = yield* deps.now
+      for (const task of [...state.tasks]) {
+        const workspace = task.workspace
+        if (workspace === undefined || workspace.state !== "failed" || task.status !== "blocked") continue
+        if (at - workspace.updatedAt < workspaceTtlMs) continue
+        const removed = yield* workspaceOps.remove({ workspace, force: true }).pipe(
+          Effect.map(() => ({ ok: true as const })),
+          Effect.catch((error: WorkspaceFailure) => Effect.succeed({ ok: false as const, error })),
+        )
+        if (removed.ok) {
+          recordWorkspaceEvent("removed", {
+            kind: workspace.kind,
+            taskId: task.id,
+            ok: true,
+            reason: "ttl",
+          })
+          setWorkspace(
+            task.id,
+            workspaceWithState(workspace, "removed", at, {
+              removedAt: at,
+              reason: "Workspace removed after TTL",
+            }),
+            at,
+          )
+        } else {
+          recordWorkspaceEvent("cleanup-failed", {
+            kind: workspace.kind,
+            taskId: task.id,
+            ok: false,
+            reason: removed.error.reason,
+          })
+          setWorkspace(
+            task.id,
+            workspaceWithState(workspace, "failed", at, {
+              reason: clipWorkspaceReason(`Workspace cleanup failed: ${removed.error.reason}`),
+            }),
+            at,
+          )
+        }
+        yield* saveIfChanged
+      }
+    }
+
+    if (inspectedWorkspaces !== undefined && workspaceOps !== undefined) {
+      for (const entry of inspectedWorkspaces) {
+        if (!entry.owned || !entry.orphan) continue
+        const at = yield* deps.now
+        const orphan: TaskScheduler.Workspace = {
+          kind: entry.kind,
+          state: "failed",
+          path: String(entry.path),
+          name: entry.name,
+          root: String(entry.root),
+          repository: String(entry.repository),
+          ...(entry.taskID === undefined ? {} : { taskID: entry.taskID }),
+          ...(entry.branch === undefined ? {} : { branch: entry.branch }),
+          ...(entry.bookmark === undefined ? {} : { bookmark: entry.bookmark }),
+          ...(entry.change === undefined ? {} : { change: entry.change }),
+          ...(entry.baseRevision === undefined ? {} : { baseRevision: entry.baseRevision }),
+          ...(entry.resultRevision === undefined ? {} : { resultRevision: entry.resultRevision }),
+          ...(entry.integratedAt === undefined
+            ? {}
+            : { integratedAt: parseWorkspaceTime(entry.integratedAt, at) }),
+          createdAt: parseWorkspaceTime(entry.createdAt, at),
+          updatedAt: parseWorkspaceTime(entry.updatedAt, at),
+        }
+        const removed = yield* workspaceOps.remove({ workspace: orphan, force: true }).pipe(
+          Effect.map(() => ({ ok: true as const })),
+          Effect.catch((error: WorkspaceFailure) => Effect.succeed({ ok: false as const, error })),
+        )
+        if (removed.ok) {
+          recordWorkspaceEvent("orphan-removed", {
+            kind: entry.kind,
+            ...(entry.taskID === undefined ? {} : { taskId: entry.taskID }),
+            ok: true,
+          })
+          for (const task of state.tasks) {
+            if (task.workspace === undefined) continue
+            if (path.resolve(task.workspace.path) !== path.resolve(String(entry.path))) continue
+            setWorkspace(
+              task.id,
+              workspaceWithState(task.workspace, "removed", at, {
+                removedAt: at,
+                reason: "orphan-removed",
+              }),
+              at,
+            )
+          }
+        } else {
+          recordWorkspaceEvent("cleanup-failed", {
+            kind: entry.kind,
+            ...(entry.taskID === undefined ? {} : { taskId: entry.taskID }),
+            ok: false,
+            reason: removed.error.reason,
+          })
+        }
+        yield* saveIfChanged
+      }
+    }
+
+    const waitingIntegrations = state.tasks.filter(
+      (task) =>
+        task.status === "active" &&
+        task.childSessionID === undefined &&
+        task.workspace?.state === "verified" &&
+        !handledTaskIDs.has(task.id),
+    )
+    for (const task of waitingIntegrations) {
+      const workspace = task.workspace
+      if (workspace === undefined || workspaceOps === undefined) continue
+      const observedAt = yield* deps.now
+      const verification: Scheduler.VerificationOutcome = {
+        status: task.verification?.status === "skipped" ? "skipped" : "passed",
+        ...(task.verification?.detail === undefined ? {} : { detail: task.verification.detail }),
+      }
+      const directory = yield* parentDirectory()
+      if (mergeFor(task) === "auto") {
+        const integrateStartedAt = yield* deps.now
+        const integrated = yield* workspaceOps
+          .integrateAuto({
+            workspace,
+            directory,
+            message: `Integrate task ${task.id}: ${task.title}`,
+          })
+          .pipe(
+            Effect.map((value) => ({ ok: true as const, value })),
+            Effect.catch((error: WorkspaceFailure) => Effect.succeed({ ok: false as const, error })),
+          )
+        const integrateMs = (yield* deps.now) - integrateStartedAt
+        if (integrated.ok) {
+          recordWorkspaceEvent("integrated", {
+            kind: workspace.kind,
+            taskId: task.id,
+            ok: true,
+            ms: integrateMs,
+          })
+          let nextWs = mergeWorkspace(workspace, integrated.value.workspace, observedAt)
+          const integratedAt = nextWs.integratedAt ?? observedAt
+          nextWs = workspaceWithState(nextWs, "integrated", observedAt, { integratedAt })
+          setWorkspace(task.id, nextWs, observedAt)
+          const settled = Scheduler.settle(
+            state,
+            task.id,
+            { type: "success", verification },
+            observedAt,
+            { maxAttempts, ...(task.result === undefined ? {} : { result: task.result }) },
+          )
+          if (settled.ok) {
+            state = settled.state
+            const cleaned = yield* workspaceOps.remove({ workspace: nextWs, force: true }).pipe(
+              Effect.map(() => ({ ok: true as const })),
+              Effect.catch((error: WorkspaceFailure) => Effect.succeed({ ok: false as const, error })),
+            )
+            if (cleaned.ok) {
+              recordWorkspaceEvent("removed", { kind: workspace.kind, taskId: task.id, ok: true })
+              setWorkspace(
+                task.id,
+                workspaceWithState(nextWs, "removed", observedAt, {
+                  integratedAt,
+                  removedAt: observedAt,
+                  reason: "Workspace removed after integration",
+                }),
+                observedAt,
+              )
+            } else {
+              recordWorkspaceEvent("cleanup-failed", {
+                kind: workspace.kind,
+                taskId: task.id,
+                ok: false,
+                reason: cleaned.error.reason,
+              })
+              setWorkspace(
+                task.id,
+                workspaceWithState(nextWs, "integrated", observedAt, {
+                  integratedAt,
+                  reason: clipWorkspaceReason(`Workspace cleanup failed: ${cleaned.error.reason}`),
+                }),
+                observedAt,
+              )
+            }
+            if (state.integration?.status === "passed") state = withoutIntegration(state, observedAt)
+            recordTask("completed", {
+              taskID: task.id,
+              sessionID: input.sessionID,
+              task: settled.task,
+              attempts: settled.task.attempts,
+              ...(task.startedAt === undefined ? {} : { ms: observedAt - task.startedAt }),
+            })
+            wakeNeeded = true
+            yield* saveIfChanged
+          }
+        } else if (integrated.error.code === "target-dirty") {
+          recordWorkspaceEvent("target-dirty", {
+            kind: workspace.kind,
+            taskId: task.id,
+            ok: false,
+            ms: integrateMs,
+            reason: integrated.error.reason,
+          })
+          const waitingWs = workspaceWithState(workspace, "verified", observedAt, {
+            reason: clipWorkspaceReason(integrated.error.reason),
+          })
+          setWorkspace(task.id, waitingWs, observedAt)
+          yield* saveIfChanged
+        } else if (integrated.error.code === "conflict") {
+          const conflictFiles = integrated.error.conflictFiles ?? []
+          const reason =
+            conflictFiles.length > 0
+              ? `${integrated.error.reason}: ${conflictFiles.join(", ")}`
+              : integrated.error.reason
+          recordWorkspaceEvent("conflict", {
+            kind: workspace.kind,
+            taskId: task.id,
+            ok: false,
+            ms: integrateMs,
+            reason,
+          })
+          const conflictWs = workspaceWithState(workspace, "conflict", observedAt, {
+            reason: clipWorkspaceReason(reason),
+            ...(conflictFiles.length === 0 ? {} : { conflictFiles: [...conflictFiles] }),
+          })
+          setWorkspace(task.id, conflictWs, observedAt)
+          const settled = Scheduler.settle(
+            state,
+            task.id,
+            { type: "failure", reason, failureKind: "execution" },
+            observedAt,
+            { maxAttempts: 0 },
+          )
+          if (settled.ok) {
+            state = settled.state
+            recordTask("failed", { taskID: task.id, sessionID: input.sessionID, task, attempts: settled.task.attempts })
+            recordTask("blocked", {
+              taskID: task.id,
+              sessionID: input.sessionID,
+              task: settled.task,
+              attempts: settled.task.attempts,
+            })
+            wakeReason = settled.task.reason
+            wakeNeeded = true
+            yield* saveIfChanged
+          }
+        } else {
+          const reason = `Workspace integration failed: ${integrated.error.reason}`
+          const failedWs = workspaceWithState(workspace, "failed", observedAt, {
+            reason: clipWorkspaceReason(reason),
+          })
+          setWorkspace(task.id, failedWs, observedAt)
+          const settled = Scheduler.settle(
+            state,
+            task.id,
+            { type: "failure", reason, failureKind: "execution" },
+            observedAt,
+            { maxAttempts: isDeterministicWorkspaceError(integrated.error) ? 0 : maxAttempts },
+          )
+          if (settled.ok) {
+            state = settled.state
+            let nextWs = failedWs
+            if (settled.decision === "blocked") {
+              nextWs = yield* cleanupBlockedWorkspace(settled.task, failedWs, observedAt)
+              setWorkspace(task.id, nextWs, observedAt)
+            }
+            recordTask("failed", { taskID: task.id, sessionID: input.sessionID, task, attempts: settled.task.attempts })
+            if (settled.decision === "retry") {
+              recordTask("retried", {
+                taskID: task.id,
+                sessionID: input.sessionID,
+                task: settled.task,
+                attempts: settled.task.attempts,
+              })
+            } else if (settled.decision === "blocked") {
+              recordTask("blocked", {
+                taskID: task.id,
+                sessionID: input.sessionID,
+                task: settled.task,
+                attempts: settled.task.attempts,
+              })
+              wakeReason = settled.task.reason
+            }
+            if (settled.decision !== "retry") wakeNeeded = true
+            yield* saveIfChanged
+          }
+        }
+      } else {
+        const checked = yield* workspaceOps.isIntegrated({ workspace, directory }).pipe(
+          Effect.map((value) => ({ ok: true as const, value })),
+          Effect.catch((error: WorkspaceFailure) => Effect.succeed({ ok: false as const, error })),
+        )
+        if (checked.ok && checked.value) {
+          recordWorkspaceEvent("integrated", { kind: workspace.kind, taskId: task.id, ok: true })
+          const nextWs = workspaceWithState(workspace, "integrated", observedAt, {
+            integratedAt: workspace.integratedAt ?? observedAt,
+          })
+          setWorkspace(task.id, nextWs, observedAt)
+          const settled = Scheduler.settle(
+            state,
+            task.id,
+            { type: "success", verification },
+            observedAt,
+            { maxAttempts, ...(task.result === undefined ? {} : { result: task.result }) },
+          )
+          if (settled.ok) {
+            state = settled.state
+            if (state.integration?.status === "passed") state = withoutIntegration(state, observedAt)
+            const cleaned = yield* workspaceOps.remove({ workspace: nextWs, force: true }).pipe(
+              Effect.map(() => ({ ok: true as const })),
+              Effect.catch((error: WorkspaceFailure) => Effect.succeed({ ok: false as const, error })),
+            )
+            if (cleaned.ok) {
+              recordWorkspaceEvent("removed", { kind: workspace.kind, taskId: task.id, ok: true })
+              setWorkspace(
+                task.id,
+                workspaceWithState(nextWs, "removed", observedAt, {
+                  integratedAt: nextWs.integratedAt ?? observedAt,
+                  removedAt: observedAt,
+                  reason: "Workspace removed after integration",
+                }),
+                observedAt,
+              )
+            } else {
+              recordWorkspaceEvent("cleanup-failed", {
+                kind: workspace.kind,
+                taskId: task.id,
+                ok: false,
+                reason: cleaned.error.reason,
+              })
+              setWorkspace(
+                task.id,
+                workspaceWithState(nextWs, "integrated", observedAt, {
+                  integratedAt: nextWs.integratedAt ?? observedAt,
+                  reason: clipWorkspaceReason(`Workspace cleanup failed: ${cleaned.error.reason}`),
+                }),
+                observedAt,
+              )
+            }
+            recordTask("completed", {
+              taskID: task.id,
+              sessionID: input.sessionID,
+              task: settled.task,
+              attempts: settled.task.attempts,
+              ...(task.startedAt === undefined ? {} : { ms: observedAt - task.startedAt }),
+            })
+            wakeNeeded = true
+            yield* saveIfChanged
+          }
+        } else if (checked.ok && workspace.manualNotifiedAt === undefined) {
+          const nextWs = workspaceWithState(workspace, "verified", observedAt, {
+            manualNotifiedAt: observedAt,
+            reason: "Awaiting manual integration",
+          })
+          setWorkspace(task.id, nextWs, observedAt)
+          yield* deps.wake(input.sessionID, manualIntegrationMessage(task, nextWs))
+          yield* saveIfChanged
+        }
+      }
+    }
+
     const attempted = new Set<string>()
     for (;;) {
-      const ready = Scheduler.ready(state, maxConcurrent, { allowParallelWithoutPaths })
+      const ready = Scheduler.ready(state, maxConcurrent, {
+        allowParallelWithoutPaths,
+        isolated: isolatedFor,
+      })
       if (ready.length === 0) break
       const counts = providerCounts(state)
       let spawned = false
@@ -560,6 +1739,153 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
           (counts.get(provider) ?? 0) >= maxPerProvider
         )
           continue
+        const isolated = isolatedFor(task)
+        let workspace: TaskScheduler.Workspace | undefined = task.workspace
+        if (isolated) {
+          const blocked = (reason: string, failureKind: Scheduler.FailureKind, immediate: boolean) =>
+            Effect.gen(function* () {
+              const at = yield* deps.now
+              const provisional = Scheduler.start(
+                state,
+                task.id,
+                SessionSchema.ID.make("ses_scheduler_workspace_failed"),
+                at,
+                timeoutMs,
+                execution,
+              )
+              if (!provisional.ok) return
+              const result = Scheduler.settle(
+                provisional.state,
+                task.id,
+                { type: "failure", reason, failureKind },
+                at,
+                { maxAttempts: immediate ? 0 : maxAttempts },
+              )
+              if (!result.ok) return
+              state = result.state
+              if (workspace !== undefined) {
+                let ws = workspaceWithState(workspace, "failed", at, {
+                  reason: clipWorkspaceReason(reason),
+                })
+                if (result.decision === "blocked") {
+                  ws = yield* cleanupBlockedWorkspace(result.task, ws, at)
+                }
+                setWorkspace(task.id, ws, at)
+              }
+              recordTask("failed", {
+                taskID: task.id,
+                sessionID: input.sessionID,
+                task: result.task,
+                attempts: result.task.attempts,
+              })
+              if (result.decision === "retry") {
+                recordTask("retried", {
+                  taskID: task.id,
+                  sessionID: input.sessionID,
+                  task: result.task,
+                  attempts: result.task.attempts,
+                })
+              } else if (result.decision === "blocked") {
+                recordTask("blocked", {
+                  taskID: task.id,
+                  sessionID: input.sessionID,
+                  task: result.task,
+                  attempts: result.task.attempts,
+                })
+                wakeReason = result.task.reason
+              }
+              if (result.decision !== "retry") wakeNeeded = true
+              yield* saveIfChanged
+            })
+          if (!agentWorkspaces) {
+            yield* blocked(
+              'Task requests isolated workspace execution, but the "agent_workspaces" flag is disabled. Enable it with OPENCODE_FLAGS=agent_workspaces or experimental.agent_workspaces: true.',
+              "execution",
+              true,
+            )
+            continue
+          }
+          if (workspaceOps === undefined) {
+            yield* blocked("Task workspace operations are unavailable in this build", "execution", true)
+            continue
+          }
+          if (workspace !== undefined && workspace.state === "removed") workspace = undefined
+          if (workspace !== undefined && workspaceOps.exists !== undefined) {
+            const exists = yield* workspaceOps
+              .exists({ workspace })
+              .pipe(Effect.orElseSucceed(() => false))
+            if (!exists) {
+              const at = yield* deps.now
+              const cleaned = yield* workspaceOps.remove({ workspace, force: true }).pipe(
+                Effect.map(() => ({ ok: true as const })),
+                Effect.catch((error: WorkspaceFailure) => Effect.succeed({ ok: false as const, error })),
+              )
+              recordWorkspaceEvent(cleaned.ok ? "removed" : "cleanup-failed", {
+                kind: workspace.kind,
+                taskId: task.id,
+                ok: cleaned.ok,
+                ...(cleaned.ok ? { reason: "missing-before-retry" } : { reason: cleaned.error.reason }),
+              })
+              state = Scheduler.recordWorkspace(state, task.id, undefined, at)
+              workspace = undefined
+              yield* saveIfChanged
+            }
+          }
+          if (workspace === undefined) {
+            const directory = yield* parentDirectory()
+            const isolation = isolationFor(task)
+            const preferred = isolation === "auto" ? "auto" : isolation === "jj" ? "jj" : "worktree"
+            const createStartedAt = yield* deps.now
+            const created = yield* workspaceOps
+              .create({
+                directory,
+                taskID: task.id,
+                preferred,
+                ...(workspaceRoot === undefined ? {} : { root: workspaceRoot }),
+                ...(workspaceSetup.length === 0 ? {} : { setup: workspaceSetup }),
+                task,
+              })
+              .pipe(
+                Effect.map((value) => ({ ok: true as const, value })),
+                Effect.catch((error: WorkspaceFailure) => Effect.succeed({ ok: false as const, error })),
+              )
+            const createMs = (yield* deps.now) - createStartedAt
+            if (!created.ok) {
+              recordWorkspaceEvent("setup-failed", {
+                taskId: task.id,
+                ok: false,
+                ms: createMs,
+                reason: created.error.reason,
+              })
+              const deterministic = isDeterministicWorkspaceError(created.error)
+              const reason = deterministic
+                ? `Task workspace preflight failed (${created.error.code}): ${created.error.reason}`
+                : `Task workspace setup failed (${created.error.code}): ${created.error.reason}`
+              yield* blocked(reason, "execution", deterministic)
+              continue
+            }
+            const at = yield* deps.now
+            workspace = {
+              ...created.value,
+              state: "creating",
+              taskID: task.id,
+              updatedAt: created.value.updatedAt ?? at,
+              createdAt: created.value.createdAt ?? at,
+            }
+            recordWorkspaceEvent("created", {
+              kind: workspace.kind,
+              taskId: task.id,
+              ok: true,
+              ms: createMs,
+            })
+            setWorkspace(task.id, workspace, at)
+            yield* saveIfChanged
+          }
+          const readyAt = yield* deps.now
+          workspace = workspaceWithState(workspace, "ready", readyAt)
+          setWorkspace(task.id, workspace, readyAt)
+          yield* saveIfChanged
+        }
         const startedAt = yield* deps.now
         const childSessionID =
           deps.resolveExecution !== undefined && execution === undefined
@@ -569,6 +1895,8 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
                 task,
                 ...(execution === undefined ? {} : { execution }),
                 dependencies: Scheduler.dependenciesBrief(state, task.id),
+                ...(workspace === undefined ? {} : { workspace }),
+                ...(isolated ? { isolation: isolationFor(task), merge: mergeFor(task) } : {}),
               })
         record({
           type: "spawn",
@@ -597,6 +1925,15 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
             )
             if (result.ok) {
               state = result.state
+              if (workspace !== undefined) {
+                let ws = workspaceWithState(workspace, "failed", startedAt, {
+                  reason: "Failed to spawn a subagent for the task",
+                })
+                if (result.decision === "blocked") {
+                  ws = yield* cleanupBlockedWorkspace(result.task, ws, startedAt)
+                }
+                setWorkspace(task.id, ws, startedAt)
+              }
               recordTask("failed", {
                 taskID: task.id,
                 sessionID: input.sessionID,
@@ -628,6 +1965,13 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
         const started = Scheduler.start(state, task.id, childSessionID, startedAt, timeoutMs, execution)
         if (!started.ok) continue
         state = started.state
+        if (workspace !== undefined) {
+          setWorkspace(
+            task.id,
+            workspaceWithState(workspace, "active", startedAt),
+            startedAt,
+          )
+        }
         if (state.integration !== undefined) state = withoutIntegration(state, startedAt)
         recordTask("started", {
           taskID: task.id,
@@ -735,7 +2079,17 @@ const verifyTypecheckDirectory = (directory: string) =>
 const verifyForMode = (directory: string, mode: VerificationMode | undefined) =>
   mode === "typecheck" ? verifyTypecheckDirectory(directory) : verifyDirectory(directory)
 
-export const taskPrompt = (task: Task, dependencies: ReadonlyArray<Scheduler.DependencyBrief>) =>
+export interface TaskPromptOptions {
+  readonly workspace?: TaskScheduler.Workspace
+  readonly isolation?: TaskGraph.Isolation
+  readonly merge?: TaskGraph.MergeMode
+}
+
+export const taskPrompt = (
+  task: Task,
+  dependencies: ReadonlyArray<Scheduler.DependencyBrief>,
+  options: TaskPromptOptions = {},
+) =>
   [
     "You are a subagent working on one task from the parent session's task graph.",
     `Task ID: ${task.id}`,
@@ -749,6 +2103,28 @@ export const taskPrompt = (task: Task, dependencies: ReadonlyArray<Scheduler.Dep
     ...(task.verification?.status === "failed" && task.verification.detail
       ? [`Previous verification failed: ${task.verification.detail}`]
       : []),
+    ...(options.workspace === undefined
+      ? options.isolation === "share"
+        ? [
+            "",
+            "Isolation: shared working tree. Keep edits within the task's declared paths and do not touch unrelated files.",
+          ]
+        : []
+      : [
+          "",
+          `Isolation: ${options.isolation ?? "worktree"} workspace (${options.workspace.kind}).`,
+          `Workspace path: ${options.workspace.path}`,
+          ...(options.workspace.branch === undefined ? [] : [`Branch: ${options.workspace.branch}`]),
+          ...(options.workspace.bookmark === undefined ? [] : [`Bookmark: ${options.workspace.bookmark}`]),
+          ...(options.workspace.change === undefined ? [] : [`Change: ${options.workspace.change}`]),
+          ...(options.workspace.baseRevision === undefined
+            ? []
+            : [`Base revision: ${options.workspace.baseRevision}`]),
+          ...(options.workspace.resultRevision === undefined
+            ? []
+            : [`Previous result revision: ${options.workspace.resultRevision}`]),
+          `Work only inside ${options.workspace.path}; edits there do not touch the parent working tree. The scheduler finalizes and integrates your workspace changes (${options.merge ?? "manual"}).`,
+        ]),
     ...(dependencies.length === 0
       ? []
       : [
@@ -801,10 +2177,22 @@ export const Plugin = define({
         .get(GOAL_PREFIX + sessionID)
         .pipe(Effect.map((value) => Option.getOrUndefined(decodeGoal(value))), Effect.orElseSucceed(() => undefined))
 
-    const readStored = (sessionID: SessionSchema.ID) =>
+    const readStored = (sessionID: string) =>
       ctx.storage
         .get(Scheduler.key(sessionID))
         .pipe(Effect.map((value) => Scheduler.decodeState(value)), Effect.orElseSucceed(() => undefined))
+
+    const rpc = yield* ctx.rpc
+      .register(TaskScheduler.Definition, {
+        get: (input) => readStored(input.sessionID).pipe(Effect.map((state) => state ?? null)),
+      })
+      .pipe(Effect.orDie)
+    const publish = (sessionID: string, state: State | undefined) =>
+      rpc.events
+        .emit("changed", { sessionID, state: state ?? null })
+        .pipe(
+          Effect.catchCause((cause) => Effect.logWarning("failed to publish scheduler state", { sessionID, cause })),
+        )
 
     const readOrchestration = Effect.fnUntraced(function* () {
       const entries = yield* config.entries()
@@ -829,6 +2217,9 @@ export const Plugin = define({
       readonly task: Task
       readonly execution?: Execution
       readonly dependencies?: ReadonlyArray<Scheduler.DependencyBrief>
+      readonly workspace?: TaskScheduler.Workspace
+      readonly isolation?: TaskGraph.Isolation
+      readonly merge?: TaskGraph.MergeMode
     }): Effect.Effect<SessionSchema.ID | undefined> =>
       Effect.gen(function* () {
         const parent = yield* sessions.get(input.sessionID)
@@ -855,9 +2246,36 @@ export const Plugin = define({
           model: selected,
         })
         childParents.set(child.id, parent.id)
+        if (input.workspace !== undefined) {
+          const workspace = taskWorkspaceFromScheduler(input.workspace)
+          const sessionWorkspace = Option.getOrUndefined(yield* Effect.serviceOption(SessionWorkspace.Service))
+          if (workspace === undefined || sessionWorkspace === undefined) {
+            yield* sessions.interrupt(child.id).pipe(Effect.ignore)
+            return yield* Effect.fail(new Error("Task workspace attach services are unavailable"))
+          }
+          yield* TaskWorkspace.attach(
+            { workspace, sessionID: child.id },
+            {
+              pin: sessionWorkspace.pin,
+              unpin: sessionWorkspace.unpin,
+              move: (request) => sessions.move(request),
+            },
+          ).pipe(
+            Effect.catch((error: unknown) => {
+              return sessions.interrupt(child.id).pipe(
+                Effect.ignore,
+                Effect.andThen(Effect.fail(error)),
+              )
+            }),
+          )
+        }
         yield* sessions.prompt({
           sessionID: child.id,
-          text: taskPrompt(input.task, input.dependencies ?? []),
+          text: taskPrompt(input.task, input.dependencies ?? [], {
+            ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
+            ...(input.isolation === undefined ? {} : { isolation: input.isolation }),
+            ...(input.merge === undefined ? {} : { merge: input.merge }),
+          }),
           resume: false,
         })
         yield* subagentJobs.start({
@@ -905,7 +2323,9 @@ export const Plugin = define({
           .pipe(Effect.map((messages) => TaskGraph.latest(messages)), Effect.orElseSucceed(() => [])),
       loadState: readStored,
       saveState: (sessionID, state) =>
-        ctx.storage.set(Scheduler.key(sessionID), Scheduler.encodeState(state)).pipe(Effect.asVoid),
+        ctx.storage
+          .set(Scheduler.key(sessionID), Scheduler.encodeState(state))
+          .pipe(Effect.andThen(publish(sessionID, state)), Effect.asVoid),
       spawn,
       interrupt: (_sessionID, childSessionID) =>
         sessions.interrupt(childSessionID).pipe(Effect.asVoid, Effect.ignore),
@@ -934,13 +2354,119 @@ export const Plugin = define({
             const settings = resolveSettings(orchestration)
             const fallback = yield* readFallback()
             const verifyCommand = yield* flags.enabled("verify_command")
+            const agentWorkspaces = yield* flags.enabled("agent_workspaces")
+            const workspaceOps: SchedulerWorkspaceOps = {
+              create: (workspaceInput) =>
+                TaskWorkspace.create({
+                  directory: workspaceInput.directory,
+                  taskID: workspaceInput.taskID,
+                  preferred: workspaceInput.preferred,
+                  ...(workspaceInput.root === undefined ? {} : { root: workspaceInput.root }),
+                  ...(workspaceInput.setup === undefined || workspaceInput.setup.length === 0
+                    ? {}
+                    : { setup: workspaceInput.setup }),
+                  ...(workspaceInput.baseRevision === undefined
+                    ? {}
+                    : { baseRevision: workspaceInput.baseRevision }),
+                }).pipe(
+                  Effect.mapError(workspaceFailure),
+                  Effect.map((created) =>
+                    schedulerWorkspaceFromTask(
+                      created,
+                      "creating",
+                      parseWorkspaceTime(created.updatedAt, Date.now()),
+                    ),
+                  ),
+                ),
+              finalize: (workspaceInput) =>
+                Effect.gen(function* () {
+                  const workspace = taskWorkspaceFromScheduler(workspaceInput.workspace)
+                  if (workspace === undefined)
+                    return yield* Effect.fail<WorkspaceFailure>({
+                      code: "metadata-invalid",
+                      reason: "Task workspace metadata lacks its root or repository",
+                    })
+                  const finalized = yield* TaskWorkspace.finalize(
+                    workspace,
+                    workspaceInput.message === undefined ? {} : { message: workspaceInput.message },
+                  ).pipe(Effect.mapError(workspaceFailure))
+                  return schedulerWorkspaceFromTask(
+                    finalized,
+                    workspaceInput.workspace.state,
+                    parseWorkspaceTime(finalized.updatedAt, Date.now()),
+                  )
+                }),
+              integrateAuto: (workspaceInput) =>
+                Effect.gen(function* () {
+                  const workspace = taskWorkspaceFromScheduler(workspaceInput.workspace)
+                  if (workspace === undefined)
+                    return yield* Effect.fail<WorkspaceFailure>({
+                      code: "metadata-invalid",
+                      reason: "Task workspace metadata lacks its root or repository",
+                    })
+                  const integrated = yield* TaskWorkspace.integrateAuto(workspace, {
+                    directory: workspaceInput.directory,
+                    ...(workspaceInput.message === undefined ? {} : { message: workspaceInput.message }),
+                  }).pipe(Effect.mapError(workspaceFailure))
+                  return {
+                    workspace: schedulerWorkspaceFromTask(
+                      integrated.workspace,
+                      workspaceInput.workspace.state,
+                      parseWorkspaceTime(integrated.workspace.updatedAt, Date.now()),
+                    ),
+                    integrated: integrated.integrated,
+                    alreadyIntegrated: integrated.alreadyIntegrated,
+                  }
+                }),
+              isIntegrated: (workspaceInput) =>
+                Effect.gen(function* () {
+                  const workspace = taskWorkspaceFromScheduler(workspaceInput.workspace)
+                  if (workspace === undefined)
+                    return yield* Effect.fail<WorkspaceFailure>({
+                      code: "metadata-invalid",
+                      reason: "Task workspace metadata lacks its root or repository",
+                    })
+                  return yield* TaskWorkspace.isIntegrated(workspace, {
+                    directory: workspaceInput.directory,
+                  }).pipe(Effect.mapError(workspaceFailure))
+                }),
+              remove: (workspaceInput) =>
+                Effect.gen(function* () {
+                  const workspace = taskWorkspaceFromScheduler(workspaceInput.workspace)
+                  if (workspace === undefined)
+                    return yield* Effect.fail<WorkspaceFailure>({
+                      code: "metadata-invalid",
+                      reason: "Task workspace metadata lacks its root or repository",
+                    })
+                  yield* TaskWorkspace.remove(
+                    workspace,
+                    workspaceInput.force === undefined ? {} : { force: workspaceInput.force },
+                  ).pipe(Effect.mapError(workspaceFailure))
+                }),
+              inspect: (workspaceInput) =>
+                TaskWorkspace.inspect(workspaceInput.directory, {
+                  ...(workspaceInput.root === undefined ? {} : { root: workspaceInput.root }),
+                }).pipe(Effect.mapError(workspaceFailure)),
+              exists: (workspaceInput) =>
+                Effect.promise(() =>
+                  fs
+                    .access(workspaceInput.workspace.path)
+                    .then(() => true)
+                    .catch(() => false),
+                ),
+            }
             const verify = (verifyInput: {
               readonly sessionID: SessionSchema.ID
               readonly task: Task
               readonly mode?: VerificationMode
+              readonly directory?: string
             }) => {
-              const effect = sessionDirectory(verifyInput.sessionID).pipe(
-                Effect.flatMap((directory) => verifyForMode(directory, verifyInput.mode)),
+              const directory =
+                verifyInput.directory === undefined
+                  ? sessionDirectory(verifyInput.sessionID)
+                  : Effect.succeed(verifyInput.directory)
+              const effect = directory.pipe(
+                Effect.flatMap((resolved) => verifyForMode(resolved, verifyInput.mode)),
               )
               return verificationSemaphore(settings.maxParallelVerifications).withPermit(effect)
             }
@@ -956,6 +2482,22 @@ export const Plugin = define({
               ...(settings.maxTokensPerTask === undefined ? {} : { maxTokensPerTask: settings.maxTokensPerTask }),
               verifyCommand,
               verify,
+              agentWorkspaces,
+              workspaceOps,
+              workspaceDirectory: sessionDirectory,
+              childResult: (childSessionID) =>
+                ctx.session.context({ sessionID: childSessionID }).pipe(
+                  Effect.map((messages) => {
+                    const last = messages.findLast((message) => message.type === "assistant")
+                    if (last === undefined) return undefined
+                    const text = last.content
+                      .flatMap((part) => (part.type === "text" ? [part.text] : []))
+                      .join("\n")
+                      .trim()
+                    return text === "" ? undefined : text
+                  }),
+                  Effect.orElseSucceed(() => undefined),
+                ),
               resolveExecution: (resolveInput) =>
                 sessions
                   .get(resolveInput.sessionID)
@@ -1136,6 +2678,7 @@ export const Plugin = define({
           for (const [child, parentID] of childParents) if (parentID === deleted) childParents.delete(child)
           yield* FiberMap.remove(timers, deleted)
           yield* ctx.storage.remove(Scheduler.key(deleted)).pipe(Effect.ignore)
+          yield* publish(deleted, undefined)
           if (parent !== undefined) {
             yield* enqueueTick({
               sessionID: parent,

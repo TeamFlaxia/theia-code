@@ -1,6 +1,7 @@
 import { Goal } from "@opencode/schema/goal"
 import { TaskGraph } from "@opencode/schema/task-graph"
 import { TaskLink } from "@opencode/schema/task-link"
+import { TaskScheduler } from "@opencode/schema/task-scheduler"
 import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
 import { useConfig } from "../config"
 import {
@@ -35,6 +36,7 @@ export type TaskGraphController = {
     running: boolean
   }>
   readonly goal: () => Goal.State | undefined
+  readonly scheduler?: () => TaskScheduler.State | undefined
   readonly graph: () => TaskGraphModel
   readonly links: () => Readonly<Record<string, TaskLink.Link>>
   readonly setLink: (taskID: string, link: TaskLink.Link) => Promise<void>
@@ -53,7 +55,9 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
     const vcs = useVcs()
     const rpc = client.api.rpc(Goal.Definition)
     const linkRpc = client.api.rpc(TaskLink.Definition)
+    const schedulerRpc = client.api.rpc(TaskScheduler.Definition)
     const [goal, setGoal] = createSignal<Goal.State>()
+    const [scheduler, setScheduler] = createSignal<TaskScheduler.State>()
     const [links, setLinks] = createSignal<Record<string, TaskLink.Link>>({})
     const [vcsLinks, setVcsLinks] = createSignal<Record<string, VcsLinkInfo>>({})
     const enabled = () => config.data.experimental?.["task-graph"] === true
@@ -97,17 +101,40 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
         () => undefined,
       )
     }
+    let schedulerTurn = 0
+    const loadScheduler = (id: string) => {
+      const current = ++schedulerTurn
+      const directory = data.session.get(id)?.location.directory
+      // A server without the scheduler plugin or its flag answers with an error, and workspace state stays hidden.
+      void schedulerRpc.get({ sessionID: id }, directory ? { location: { directory } } : undefined).then(
+        (next) => {
+          if (current === schedulerTurn && sessionID() === id) setScheduler(next ?? undefined)
+        },
+        () => undefined,
+      )
+    }
     onCleanup(
       rpc.events.on("changed", (event) => {
         if (event.data.sessionID !== sessionID()) return
         turn++
         setGoal(event.data.goal ?? undefined)
+        loadScheduler(event.data.sessionID)
+      }),
+    )
+    onCleanup(
+      schedulerRpc.events.on("changed", (event) => {
+        if (event.data.sessionID !== sessionID()) return
+        schedulerTurn++
+        setScheduler(event.data.state ?? undefined)
       }),
     )
     onCleanup(
       data.on("server.connected", () => {
         const id = sessionID()
-        if (id) load(id)
+        if (id) {
+          load(id)
+          loadScheduler(id)
+        }
       }),
     )
     let linkTurn = 0
@@ -138,10 +165,12 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
     createEffect(
       on(sessionID, (id) => {
         setGoal(undefined)
+        setScheduler(undefined)
         setLinks({})
         setVcsLinks({})
         if (id) {
           load(id)
+          loadScheduler(id)
           loadLinks(id)
         }
       }),
@@ -207,6 +236,7 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
       return buildTaskGraph({
         messages,
         goal: goal(),
+        scheduler: scheduler(),
         sessions: sessions(),
         running: data.session.status(id) === "running",
         waiting: waiting(),
@@ -225,6 +255,7 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
       const id = sessionID()
       if (!id) return
       load(id)
+      loadScheduler(id)
       loadLinks(id)
       await Promise.all([
         data.session.sync(id, { children: true }).catch(() => undefined),
@@ -260,6 +291,7 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
       clearSession: () => setSelectedSession(undefined),
       switchableSessions,
       goal,
+      scheduler,
       graph,
       links,
       setLink,

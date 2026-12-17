@@ -14,7 +14,7 @@
 | Council | 同じ質問を複数モデルに並列で投げ、回答を並べる（ツールと `/council`） | `council` |
 | 昇格チェーン | 失敗が続いたリクエストだけ次のモデルで再試行する | `model_fallback` |
 | 起動キーワード | `ultrawork` / `ulw` で Core の Goal を起動し、reviewer / judge で計画的に進める | `orchestration_keyword` |
-| タスクスケジューラ | オーケストレーション付き Goal のタスクグラフを Core が並列実行・検証する | `task_scheduler` |
+| タスクスケジューラ | オーケストレーション付き Goal のタスクグラフを Core が並列実行・検証する。必要ならタスクごとの git worktree / jj workspace で隔離し、統合・後始末まで行う | `task_scheduler`（隔離は `agent_workspaces` も opt-in で必要） |
 
 フラグは `packages/schema/src/config/flag.ts` にあります。local / dev では既定で有効、リリースでは既定で無効です。`task_scheduler` は Theia Code 固有（`forkOnly`）なので、この既定に従います。
 
@@ -190,7 +190,7 @@ ultrawork 認証のリファクタをして
 
 - 検証と証拠は reviewer のプロンプトと継続の契約で確認を促しますが、`/verify` メッセージを必須にするハードゲートではありません。`task_scheduler` と `verify_command` が有効なときは、Core が構造化された検証を自動実行してタスクへ記録します
 - 並列委譲は基本的にモデルの判断と task graph に任せます。`task_scheduler` が有効なときのオーケストレーション付き Goal だけは、Core が依存関係・同時実行数・再試行・検証を管理します
-- `task_scheduler` の子タスクは親と同じ場所で動き、タスクごとの worktree / jj workspace はまだありません。上限やプロファイルは `orchestration` 設定で変更できます。詳しくは下の設定と [task-graph.md](../features/task-graph.md) の制限を参照してください
+- `task_scheduler` の子タスクは既定では親と同じ場所で動きます。タスクに `isolation` を付けるか `orchestration.scheduler.isolation` を設定すると、タスクごとの git worktree / jj workspace で隔離できます（`agent_workspaces` フラグが必要な opt-in。`"none"` 既定は共有ツリーのまま）。上限やプロファイルは `orchestration` 設定で変更できます。詳しくは下の設定と [task-graph.md](../features/task-graph.md) の制限を参照してください
 
 `/divide` は、`orchestration_keyword` が有効ならキーワード無しでも**常に**同じ契約を内包します。つまり `/divide <instruction>` はそのままウルトラワークとして動きます。先頭の `ulw` / `ultrawork` は取り除かれるだけです。`/divide` では契約がキックオフ本文に直接入り、`<orchestration>` タグは付きません。
 
@@ -213,7 +213,12 @@ ultrawork 認証のリファクタをして
       "max_attempts": 3,
       "verification": "task", // off | typecheck | task | integration
       "max_parallel_verifications": 1,
-      "allow_parallel_without_paths": true
+      "allow_parallel_without_paths": true,
+      "isolation": "none", // none | auto | worktree | jj
+      // 任意: "workspace_root": "../task-workspaces"
+      "workspace_ttl_minutes": 60,
+      // 任意: "workspace_setup": ["bun install --frozen-lockfile"]
+      "keep_failed_workspaces": true
       // 任意: "max_cost_per_task": 1.5, "max_tokens_per_task": 200000
     },
     "tasks": {
@@ -226,6 +231,31 @@ ultrawork 認証のリファクタをして
 }
 ```
 
+タスクの宣言は `taskwrite` で行います（設定ファイルではありません）。隔離と統合の方針、実行者、モデル、書き込みスコープ、受け入れ条件、検証、優先度をタスク単位で指定できます。
+
+```jsonc
+{
+  "tasks": [
+    {
+      "id": "api",
+      "title": "API を実装する",
+      "status": "pending",
+      "dependsOn": [],
+      "profile": "implement",
+      "agent": "general",
+      "tier": "medium",
+      "model": "anthropic/claude-sonnet#medium", // 任意。provider/model または provider/model#variant
+      "paths": ["packages/api/src"],
+      "acceptance": "既存テストと新規テストが通る",
+      "verify": "task", // off | typecheck | task | integration
+      "priority": "high",
+      "isolation": "auto", // share | worktree | jj | auto
+      "merge": "manual" // manual（既定） | auto
+    }
+  ]
+}
+```
+
 | フィールド | 既定値 | 意味 |
 |---|---|---|
 | `max_concurrent` | `3` | 同時に実行する子タスクの上限 |
@@ -235,10 +265,27 @@ ultrawork 認証のリファクタをして
 | `verification` | `"task"` | タスク成功後の検証モード（`off` / `typecheck` / `task` / `integration`） |
 | `max_parallel_verifications` | `1` | 同時に走る検証の数 |
 | `allow_parallel_without_paths` | `true` | `paths` 未宣言のタスクを並列実行してよいか |
+| `isolation` | `"none"` | タスクが `isolation` を宣言しない場合の既定。`none` は共有ツリー、`auto` / `worktree` / `jj` は隔離 |
+| `workspace_root` | `<data>/task-workspace` | 隔離ワークスペースを作るディレクトリ。リポジトリ外である必要がある |
+| `workspace_ttl_minutes` | `60` | 失敗して blocked になった未使用ワークスペースを保持する分数 |
+| `workspace_setup` | なし | 新規ワークスペースで順に実行する準備コマンド（最大8個・各500文字、1コマンド120秒） |
+| `keep_failed_workspaces` | `true` | タスク失敗後にワークスペースを調査用に残すか |
 | `max_cost_per_task` | 無制限 | 1タスクあたりのコスト上限（USD） |
 | `max_tokens_per_task` | 無制限 | 1タスクあたりの総トークン上限（入力+出力+reasoning+cache） |
 
 `orchestration.tasks.<name>` のプロファイルは `agent`、`tier`、`model`、`verify` を持ちます。タスクの `profile` フィールドから名前で選択します。モデルは `model` が `tier` より優先され、`model` は `provider/model` または `provider/model#variant` 形式です。`tier` はタスク/プロファイルの `agent` または親モデルのプロバイダに対して解決されます。
+
+### タスクワークスペースの隔離と統合
+
+隔離は opt-in です。`agent_workspaces` フラグを有効にしたうえで、`orchestration.scheduler.isolation` を `auto` / `worktree` / `jj` にするか、タスクの `isolation` に `worktree` / `jj` / `auto` を指定します。`orchestration.scheduler.isolation` の既定は `"none"` で、タスクが何も指定しなければ従来どおり親と同じ共有ツリーで動くため、フラグなしでも通常利用は変わりません。`agent_workspaces` が無効なのに非共有の隔離が要求されたタスクは、共有ツリーへ黙ってフォールバックせず理由付きで blocked になります。
+
+- **モード解決**: タスクの `isolation` が最優先です。未指定なら `orchestration.scheduler.isolation` を使い、`"none"` は `share` に読み替えます。`auto` はリポジトリを検出し、jj リポジトリ（colocated を含む）なら `jj-workspace`、Git なら `git worktree` を使います。Git リポジトリでの `jj`、jj リポジトリでの `worktree` は事前検査エラーになります
+- **準備コマンド**: `workspace_setup` は新規ワークスペースでのみ順に実行し、失敗すると worktree / jj workspace・ブランチ・メタデータをロールバックします。依存関係の準備には `["bun install --frozen-lockfile"]` などを指定します。既存ワークスペースを再利用する再試行では再実行しません
+- **統合**: `merge` の既定は `manual` です。検証後のワークスペースは `verified` のまま残り、タスクは `active` のまま親が統合するのを待ちます。親にはワークスペースのパス・ブランチ / ブックマーク / チェンジ・結果リビジョンを一度だけ通知し、次の tick で統合済みかを判定して `done` にします。`merge: "auto"` は Git ならタスクブランチをマージし、jj ならタスクのチェンジを対象 `@` にリベースして `@` にします。リモートの fetch / push は行いません
+- **競合と dirty target**: 対象ツリーに未コミット変更があると `target-dirty` として何も変更せず待機し、後続 tick でタスクを再起動せず統合を再試行します。jj colocated リポジトリでは対象 `@` に差分があれば target-dirty 扱いです。マージ / リベース競合は対象を元の状態へ戻し、`conflictFiles` と理由を記録してタスクを blocked にし、ワークスペースを保持します
+- **後始末**: 自動統合と手動統合の検出後はワークスペースを削除して `removed` にします。失敗ワークスペースは `keep_failed_workspaces: true` なら保持し、`workspace_ttl_minutes` を過ぎた失敗 block を TTL 掃除します。復旧時は所有権のある孤児（メタデータはあるがディレクトリが無いもの）だけを削除し、管理ルート下の外部ワークスペースには触れません
+- **並列実行**: 隔離タスク同士は `paths` が重なっても並列実行できます。共有タスクと隔離タスクのパス競合は従来どおり直列化され、`paths` 未宣言タスクは隔離の有無にかかわらず `allow_parallel_without_paths` に従います。先行タスクの自動統合後に作る依存タスクのワークスペースは、その統合後の対象状態を基点にします
+- **完了ゲート**: タスクにワークスペースがあり、状態が `integrated` でも `removed` でもない間は Goal の judge をスキップして待機します。手動統合待ちの `verified`、`conflict`、保持された `failed` は Goal を完了させません
 
 タスクの解決順は次のとおりです（優先度の高い順）。
 
@@ -253,18 +300,22 @@ ultrawork 認証のリファクタをして
 
 ### 実行と検証
 
-- **状態**: 最新の `task-graph` と、セッションごとに KV（`scheduler:<sessionID>`）へ永続化した状態を統合します。統合時は `attempts`、検証記録、`result`、`lastFailure`、実行中の子セッションや期限などのメタデータを保持し、モデルが古いグラフを宣言し直しても Core が決めた `done` / `active` / `blocked` を失いません。Core は完了の権威であり、検証が `passed` / `skipped` でないモデル宣言の `done` は信頼しません。壊れた保存状態はグラフから再構築します。遷移は都度保存され、再起動後も残ります
-- **依存解決・優先度・並列度**: 依存先がすべて `done` の `pending` タスクだけを起動します。同じ priority ならグラフ順、`priority` が高いものを先に起動します。`max_concurrent` とプロバイダ別の `max_per_provider` を超えない範囲で起動し、`paths` が競合するタスク（同一またはディレクトリ接頭辞）は同時に起動しません。`paths` 未宣言は `allow_parallel_without_paths` に従います。存在しない依存・循環・無効な依存先を持つタスクは起動しません
-- **子の起動**: 標準の subagent 経路で解決済みエージェント（既定 `general`）を使い、親セッションと同じ場所で子を作ります。権限確認と `subagent_depth` 上限を通し、SubagentJob も記録します。すでに `active` なタスクを重複起動しません。この段階では `agent_workspaces` / jj worktree は使いません
+- **状態**: 最新の `task-graph` と、セッションごとに KV（`scheduler:<sessionID>`）へ永続化した状態を統合します。統合時は `attempts`、検証記録、`result`、`lastFailure`、実行中の子セッションや期限、`workspace` メタデータを保持し、モデルが古いグラフを宣言し直しても Core が決めた `done` / `active` / `blocked` を失いません。Core は完了の権威であり、検証が `passed` / `skipped` でないモデル宣言の `done` は信頼しません。壊れた保存状態はグラフから再構築します。遷移は都度保存され、再起動後も残ります
+- **依存解決・優先度・並列度**: 依存先がすべて `done` の `pending` タスクだけを起動します。同じ priority ならグラフ順、`priority` が高いものを先に起動します。`max_concurrent` とプロバイダ別の `max_per_provider` を超えない範囲で起動し、`paths` が競合するタスク（同一またはディレクトリ接頭辞）は同時に起動しません。ただし隔離ワークスペースを使うタスク同士は重なる `paths` でも並列化でき、共有タスクと隔離タスクの競合は直列化されます。`paths` 未宣言は隔離の有無にかかわらず `allow_parallel_without_paths` に従います。存在しない依存・循環・無効な依存先を持つタスクは起動しません
+- **子の起動**: 標準の subagent 経路で解決済みエージェント（既定 `general`）を使い、権限確認と `subagent_depth` 上限を通し、SubagentJob も記録します。すでに `active` なタスクを重複起動しません。共有タスクは親セッションと同じ場所で動きます。隔離タスクはワークスペースを作成（または再試行で再利用）して子セッションを pin・移動し、プロンプトにワークスペースのパス・種別・ブランチ / ブックマーク / チェンジ・基点・前回結果・統合方法を伝えます。`agent_workspaces` が無効なら非共有の隔離タスクは起動せず blocked にします
 - **完了の観察と再試行**: `session.execution.succeeded` / `failed` / `interrupted`、`session.step.ended`、期限タイマー、SubagentJob の復旧で子の結果を観察します。タイムアウトでは子セッションを中断します。失敗・中断・タイムアウト・検証失敗・`max_cost_per_task` / `max_tokens_per_task` 超過は `max_attempts` まで再試行し、その後は理由付きで `blocked` にします。失敗分類は `transient` / `verification` / `timeout` / `execution` / `spawn` / `unknown` です。タスクが確定すると親 Goal を synthetic メッセージで起こします。起動時には保存状態をスキャンし、アクティブなオーケストレーション Goal を復旧します
 - **検証モード**: `off` は検証なし、`typecheck` は最寄りの typecheck のみ、`task` は影響テストと最寄りの typecheck、`integration` はタスク単位では `skipped` としてゴール単位の統合検証へ延期します。`verify_command` が無効ならどのモードも `skipped` として成功扱いです。検証は `max_parallel_verifications` のセマフォで同時実行数を制限します。結果は `passed` / `failed` / `skipped` と短い詳細（2000文字上限）でタスクに記録されます
 - **統合検証**: `integration` を宣言したタスクが done で、かつ全タスクが確定（done / blocked / cancelled）した後に Goal 単位で実行します。結果は `state.integration` に `status`、詳細、`attempts` として記録されます。失敗しても個別タスクは再試行せず、詳細付きで Goal を起こして再評価を促します。`passed` / `skipped` になるまで次の tick で再実行され得ます。失敗したタスクを再実行すると統合検証の記録はクリアされます
-- **Goal 連携と決定性**: GoalPlugin の judge / 継続 / `enforceOrchestration` はスケジューラのタスク状態を読みます。スケジューラの状態だけで判断できる場合（アクティブなタスク、検証待ち、実行可能な pending、統合検証待ち、または全タスク確定・検証済み）は LLM judge を呼ばず、`judge` イベントを `skipped` として理由付きで記録して待機または完了を決めます。曖昧なグラフや空のグラフでは従来の reviewer judge にフォールバックします。blocked / cancelled は完了を妨げません。Goal を新しく作る場合や `/goal clear` では古いスケジューラ状態を消します
+- **Goal 連携と決定性**: GoalPlugin の judge / 継続 / `enforceOrchestration` はスケジューラのタスク状態を読みます。スケジューラの状態だけで判断できる場合（アクティブなタスク、検証待ち、隔離ワークスペースの統合待ち、実行可能な pending、統合検証待ち、または全タスク確定・検証済み）は LLM judge を呼ばず、`judge` イベントを `skipped` として理由付きで記録して待機または完了を決めます。`workspace` が `integrated` / `removed` でないタスクがある間は `scheduler-workspace` として待機し、手動統合待ちの `verified`、`conflict`、保持された `failed` で Goal は完了しません。曖昧なグラフや空のグラフでは従来の reviewer judge にフォールバックします。blocked / cancelled は完了を妨げませんが、保持されたワークスペースがある限り待機します。Goal を新しく作る場合や `/goal clear` では古いスケジューラ状態を消します
 - **イベントと合流**: 子セッションの実行イベント、`session.step.ended`、`taskwrite` の完了フック、期限タイマー、起動時復旧をきっかけに、セッション単位で tick を合流（coalesce）して実行します。同じセッションでイベントが連続しても遷移は1回の tick でまとめて処理され、不要な再走査や wake を抑えます
+- **TUI と RPC**: スケジューラは読み取り専用 RPC `opencode.scheduler`（`get({ sessionID })` と `changed({ sessionID, state })` イベント）を登録します。登録は `task_scheduler` 有効時だけで、TUI は Goal の変化・再接続・更新時に状態を取得し、タスク ID でワークスペースを対応付けます。詳細ペインには宣言済みの `Isolation` / `Merge` / `Bookmark` / `Change` と、Workspace 節（状態・種別・ブランチ / ブックマーク / チェンジ・省略表示したパス・理由・競合ファイル・統合状態 `integrated` / `pending (manual)` / `pending (auto)`）が出ます。RPC が失敗または `null` のときはワークスペース表示を隠します
+- **計測**: スケジューラ計測に `workspace` イベント（`created` / `finalized` / `integrated` / `conflict` / `target-dirty` / `removed` / `cleanup-failed` / `orphan-removed` / `setup-failed`、任意の `kind`・`taskId`・`ok`・`ms`・`reason`）を記録します。`cd packages/core && bun run metrics` の `=== 5. Scheduler ===` にアクション別件数、成功 / 失敗、成功率、中央値・p90 が追加されます
 
 ### `/setup` と `/check`
 
-`/setup` は利用可能なモデルから `orchestration` ブロックも生成します。既定プロファイルは `research`（`explore` / small）、`implement`（`general` / medium / `verify: "task"`）、`review`（`reviewer` / strong / `verify: "typecheck"`）、`docs`（`general` / small / `verify: "off"`）で、既定は `tier` 指定です。`--pinned` を付けると具体的な `provider/model` 参照になります。プレビューの JSON はそのままコピーして設定ファイルへ貼り付けられます。`/check` は `orchestration.tasks.<name>.model` と `.tier` も検証します。
+`/setup` は利用可能なモデルから `orchestration` ブロックも生成します。既定プロファイルは `research`（`explore` / small）、`implement`（`general` / medium / `verify: "task"`）、`review`（`reviewer` / strong / `verify: "typecheck"`）、`docs`（`general` / small / `verify: "off"`）で、既定は `tier` 指定です。`--pinned` を付けると具体的な `provider/model` 参照になります。プレビューの JSON はそのままコピーして設定ファイルへ貼り付けられます。
+
+`/setup` の `orchestration.scheduler` には新しい隔離既定値も含まれます: `isolation: "none"`、`workspace_ttl_minutes: 60`、`keep_failed_workspaces: true`。`workspace_root` と `workspace_setup` は任意項目なので出力されません。プレビューには、隔離が opt-in であり `agent_workspaces` フラグと `isolation` の設定が必要なこと、`workspace_setup` で依存関係を準備できることが注記されます。`/check` は従来どおりモデル参照（`orchestration.tasks.<name>.model` と `.tier`）を点検し、ワークスペース設定の有無では変わりません。
 
 ### JSON 設定の支援
 
@@ -272,12 +323,15 @@ ultrawork 認証のリファクタをして
 
 ### 残る制限
 
-- 子は親セッションと同じ場所で動き、タスクごとの worktree / jj workspace はまだありません
+- タスクワークスペースはローカル VCS だけで動作し、リモートの fetch / push や同期は行いません
+- Git LFS やサブモジュール向けの特別な処理はなく、VCS の既定挙動に委ねます。Mercurial は非対応です
+- jj の colocated リポジトリでは、対象 `@` に未コミットの差分があれば target-dirty として自動統合を待機します
+- `workspace_setup` は最大8コマンド・各500文字、1コマンド120秒の上限があります。準備コマンドは新規ワークスペース作成時だけ実行します
 - 統合検証は Goal 単位の1回実行で、個別タスクのように再試行・blocked へ還元されません。タスク再実行時に記録がクリアされます
 - タスクの一時的失敗のフォールバックは `model_fallback` フラグで gate されず、`fallback` 設定を直接使います
 - `max_parallel_verifications` はプロセス内のセマフォで、複数プロセスにまたがる調整はしません
 - 起動時の復旧は KV の保存状態を1回のスキャンで読むだけで、ページング上限があります
-- 結合は tick / プラグインテストで検証しており、実際の subagent を動かすライブ E2E はまだありません
+- 結合はユニット・tick / プラグイン・TUI テストで検証しており、実際の subagent とワークスペースを使うライブ E2E サンドボックスはまだありません
 
 ## 使い分けの目安
 
@@ -307,7 +361,7 @@ ultrawork 認証のリファクタをして
 | `/council` | 実装済み | `packages/core/src/plugin/council-command.ts` |
 | 昇格チェーン | 実装済み | `packages/core/src/plugin/fallback.ts` |
 | 起動キーワード | 実装済み（Core Goal + reviewer / judge、`task-graph` 完了ゲート） | `packages/core/src/plugin/orchestration.ts`, `packages/core/src/plugin/goal.ts` |
-| タスクスケジューラ | 実装済み（依存解決・優先度・パス競合・同時実行・再試行・検証・プロファイル、tick / プラグインテスト） | `packages/core/src/plugin/scheduler.ts`, `packages/core/src/scheduler.ts`, `packages/schema/src/task-scheduler.ts`, `packages/schema/src/config/orchestration.ts` |
+| タスクスケジューラ | 実装済み（依存解決・優先度・パス競合・同時実行・再試行・検証・プロファイル・タスクワークスペース隔離 / 統合 / 後始末、ユニット・tick / プラグイン・TUI テスト） | `packages/core/src/plugin/scheduler.ts`, `packages/core/src/session/task-workspace.ts`, `packages/core/src/scheduler.ts`, `packages/schema/src/task-scheduler.ts`, `packages/schema/src/config/orchestration.ts`, `packages/tui/src/component/task-graph-view.tsx` |
 | プリセット切替 | 実装済み | `packages/core/src/plugin/roles.ts` |
 | 階層の解決と既定 | 実装済み | `packages/core/src/plugin/roles.ts`, `packages/core/src/model.ts` |
 | ヘルスチェック | 実装済み | `packages/core/src/plugin/health.ts`, `packages/tui/src/component/dialog-roster.tsx` |

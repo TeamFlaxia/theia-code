@@ -1088,4 +1088,63 @@ describe("ConfigNormalize agent fields", () => {
       { kind: "invalid", path: ["orchestration"], message: "skipped malformed recognized value" },
     ])
   })
+
+  test("preserves workspace isolation settings and diagnoses invalid values", () => {
+    const result = normalized({
+      orchestration: {
+        scheduler: {
+          isolation: "worktree",
+          workspace_root: "../worktrees",
+          workspace_ttl_minutes: 30,
+          workspace_setup: ["bun install", "bun run build"],
+          keep_failed_workspaces: false,
+          workspaceTTLMinutes: 45,
+        },
+      },
+    })
+    expect(result.encoded.orchestration).toEqual({
+      scheduler: {
+        isolation: "worktree",
+        workspace_root: "../worktrees",
+        workspace_ttl_minutes: 30,
+        workspace_setup: ["bun install", "bun run build"],
+        keep_failed_workspaces: false,
+      },
+    })
+    expect(result.diagnostics).toEqual([
+      {
+        kind: "unsupported",
+        path: ["orchestration", "scheduler", "workspaceTTLMinutes"],
+        message:
+          'ignored unsupported orchestration setting "workspaceTTLMinutes"; use "workspace_ttl_minutes" instead',
+      },
+    ])
+    expect(decoded({ orchestration: result.encoded.orchestration }).orchestration?.scheduler).toMatchObject({
+      isolation: "worktree",
+      workspace_root: "../worktrees",
+      workspace_ttl_minutes: 30,
+      workspace_setup: ["bun install", "bun run build"],
+      keep_failed_workspaces: false,
+    })
+
+    const invalid = normalized({
+      orchestration: {
+        scheduler: {
+          isolation: "container",
+          workspace_root: "  ",
+          workspace_ttl_minutes: 0,
+          workspace_setup: ["valid", " "],
+          keep_failed_workspaces: "yes",
+        },
+      },
+    })
+    expect(invalid.encoded).toEqual({})
+    expect(invalid.diagnostics.map((item) => [item.kind, item.path])).toEqual([
+      ["invalid", ["orchestration", "scheduler", "isolation"]],
+      ["invalid", ["orchestration", "scheduler", "workspace_root"]],
+      ["invalid", ["orchestration", "scheduler", "workspace_ttl_minutes"]],
+      ["invalid", ["orchestration", "scheduler", "workspace_setup"]],
+      ["invalid", ["orchestration", "scheduler", "keep_failed_workspaces"]],
+    ])
+  })
 })

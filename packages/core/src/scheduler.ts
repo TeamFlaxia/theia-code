@@ -52,6 +52,12 @@ export interface SettleOptions {
 
 export interface ReadyOptions {
   readonly allowParallelWithoutPaths?: boolean
+  /** Tasks for which this returns true may run concurrently with overlapping paths because each gets its own workspace. */
+  readonly isolated?: (task: Task) => boolean
+}
+
+export interface ViolationOptions {
+  readonly isolated?: (task: Task) => boolean
 }
 
 export interface AdoptGraphOptions {
@@ -137,14 +143,14 @@ export function ready(state: State, maxConcurrent: number, options: ReadyOptions
   const selected: Task[] = []
   for (const task of candidates) {
     if (selected.length >= slots) break
-    if (active.some((item) => conflicts(item, task, allowParallelWithoutPaths))) continue
-    if (selected.some((item) => conflicts(item, task, allowParallelWithoutPaths))) continue
+    if (active.some((item) => conflicts(item, task, allowParallelWithoutPaths, options.isolated))) continue
+    if (selected.some((item) => conflicts(item, task, allowParallelWithoutPaths, options.isolated))) continue
     selected.push(task)
   }
   return selected
 }
 
-export function violations(state: State, maxConcurrent?: number): Violation[] {
+export function violations(state: State, maxConcurrent?: number, options: ViolationOptions = {}): Violation[] {
   const { byID, missing, cycles } = inspect(state.tasks)
   const result: Violation[] = missing.map((item) => ({
     kind: "missing-dependency",
@@ -168,6 +174,7 @@ export function violations(state: State, maxConcurrent?: number): Violation[] {
   const activeTasks = state.tasks.filter((task) => task.status === "active")
   for (const [index, left] of activeTasks.entries()) {
     for (const right of activeTasks.slice(index + 1)) {
+      if (options.isolated?.(left) && options.isolated?.(right)) continue
       const paths = overlappingPaths(left.paths, right.paths)
       if (paths.length === 0) continue
       result.push({ kind: "path-conflict", taskIDs: [left.id, right.id], paths })
@@ -229,6 +236,22 @@ export function recordResult(
   const clipped = result === undefined ? undefined : clipText(result, MAX_RESULT)
   const { result: _result, resultAt: _resultAt, ...rest } = task
   const nextTask: Task = clipped === undefined ? rest : { ...rest, result: clipped, resultAt: now }
+  return {
+    tasks: state.tasks.map((item) => (item.id === taskID ? nextTask : item)),
+    updatedAt: now,
+  }
+}
+
+export function recordWorkspace(
+  state: State,
+  taskID: string,
+  workspace: TaskScheduler.Workspace | undefined,
+  now: number = state.updatedAt,
+): State {
+  const task = state.tasks.find((item) => item.id === taskID)
+  if (task === undefined) return state
+  const { workspace: _workspace, ...rest } = task
+  const nextTask: Task = workspace === undefined ? rest : { ...rest, workspace }
   return {
     tasks: state.tasks.map((item) => (item.id === taskID ? nextTask : item)),
     updatedAt: now,
@@ -383,6 +406,7 @@ function mergeTask(task: TaskGraph.Task, previous: Task | undefined): Task {
     ...(previous?.result === undefined ? {} : { result: previous.result }),
     ...(previous?.resultAt === undefined ? {} : { resultAt: previous.resultAt }),
     ...(previous?.lastFailure === undefined ? {} : { lastFailure: previous.lastFailure }),
+    ...(previous?.workspace === undefined ? {} : { workspace: previous.workspace }),
   }
 }
 
@@ -498,10 +522,16 @@ function normalizedPaths(paths: ReadonlyArray<string> | undefined): string[] {
   return result
 }
 
-function conflicts(left: Task, right: Task, allowParallelWithoutPaths: boolean): boolean {
+function conflicts(
+  left: Task,
+  right: Task,
+  allowParallelWithoutPaths: boolean,
+  isolated?: (task: Task) => boolean,
+): boolean {
   const leftPaths = normalizedPaths(left.paths)
   const rightPaths = normalizedPaths(right.paths)
   if (leftPaths.length === 0 || rightPaths.length === 0) return !allowParallelWithoutPaths
+  if (isolated?.(left) && isolated?.(right)) return false
   return leftPaths.some((leftPath) => rightPaths.some((rightPath) => TaskGraph.pathsConflict(leftPath, rightPath)))
 }
 

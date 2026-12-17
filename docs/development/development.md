@@ -177,7 +177,7 @@ bun run config:schema        # packages/schema/schema/config.json を再生成
 bun run config:schema:check  # スキーマの差分を確認
 ```
 
-JSONC のコメントと末尾カンマは設定読み込みでサポートされます。`orchestration` 設定の未知キーは無視され、`maxConcurrent` / `max-concurrent` のような camelCase / kebab-case の誤りには正規の snake_case 名（`max_concurrent`）を提案する診断が `packages/core/src/config/normalize.ts` から出ます。
+JSONC のコメントと末尾カンマは設定読み込みでサポートされます。`orchestration` 設定の未知キーは無視され、`maxConcurrent` / `max-concurrent` のような camelCase / kebab-case の誤りには正規の snake_case 名（`max_concurrent`）を提案する診断が `packages/core/src/config/normalize.ts` から出ます。スキーマには `orchestration.scheduler` のワークスペース隔離フィールド（`isolation`、`workspace_root`、`workspace_ttl_minutes`、`workspace_setup`、`keep_failed_workspaces`）と、タスクの `isolation` / `merge` も含まれます。設定を変更したら `bun run config:schema` で生成物を更新し、`bun run config:schema:check` で差分を確認してください。
 
 ## スケジューラ計測
 
@@ -188,7 +188,7 @@ cd packages/core && bun run metrics
 cd packages/core && bun run script/metrics.ts --scheduler /path/to/scheduler.jsonl
 ```
 
-`=== 5. Scheduler ===` の節にタスクの開始・完了・失敗・再試行・blocked・cancelled、検証結果（モード別）、judge の呼び出し/スキップ、spawn の成否、所要時間の中央値・p90、トークンとコストが表示されます。詳細は [feature-flags.md](../features/feature-flags.md) と [orchestration.md](../agent/orchestration.md) を参照してください。
+`=== 5. Scheduler ===` の節にタスクの開始・完了・失敗・再試行・blocked・cancelled、検証結果（モード別）、judge の呼び出し/スキップ、spawn の成否、所要時間の中央値・p90、トークンとコストが表示されます。タスクワークスペースのイベント（created / finalized / integrated / conflict / target-dirty / removed / cleanup-failed / orphan-removed / setup-failed）も `workspace` イベントとして記録され、`workspaces:` 行にアクション別件数、`workspace results:` 行に ok / failed と成功率、中央値・p90 が表示されます。詳細は [feature-flags.md](../features/feature-flags.md) と [orchestration.md](../agent/orchestration.md) を参照してください。
 
 ## 機能を追加する場所
 
@@ -210,6 +210,8 @@ cd packages/core && bun run script/metrics.ts --scheduler /path/to/scheduler.jso
 TUI ローカルの experimental 設定は `packages/tui/src/config/index.tsx` で定義され、そこでは `vcs-dock`、`task-graph`、`client-mcp`、`new-designs`、`project-dashboard` を既定で有効にする。**Settings → Features**（日本語表示では **設定 → 機能**）または Experiments ダイアログから個別に切り替えられる。`experimental.vcs-dock`、`client-mcp`、`new-designs`、`project-dashboard` は TUI ローカルの実験キーで、`project-dashboard` は core の `ConfigFlag` レジストリには含まれない（`task-graph` は core のフラグにも同名の項目がある）。
 
 core の設定スキーマにある `ConfigFlag` レジストリ（`packages/schema/src/config/flag.ts`）のフラグは `Flag.enabled` で解決され、`/flags` と Settings → Features → Experimental flags で一覧・切替できる。local/dev ビルドで既定 on、リリースビルドで既定 off（opt-in / local-only を除く）なので、TUI 以外のクライアントやテスト fixture では必要に応じて `experimental.<key>` や `OPENCODE_FLAGS` で明示的に有効化する。
+
+Task graph の TUI 表示は `task_scheduler` 有効時に `opencode.scheduler` RPC（`get` / `changed`）からワークスペース状態を取得し、詳細ペインに宣言済みの `Isolation` / `Merge` / `Bookmark` / `Change` と Workspace 節（状態・種別・ブランチ / ブックマーク / チェンジ・パス・理由・競合ファイル・統合状態）を表示します。RPC が使えない環境ではワークスペース表示を隠します。
 
 各機能の詳細は [vcs-dock.md](../features/vcs-dock.md)、[task-graph.md](../features/task-graph.md) を参照。
 

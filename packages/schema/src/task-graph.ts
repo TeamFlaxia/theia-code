@@ -18,6 +18,12 @@ export type Tier = typeof Tier.Type
 export const Priority = Schema.Literals(["low", "normal", "high"])
 export type Priority = typeof Priority.Type
 
+export const Isolation = Schema.Literals(["share", "worktree", "jj", "auto"])
+export type Isolation = typeof Isolation.Type
+
+export const MergeMode = Schema.Literals(["manual", "auto"])
+export type MergeMode = typeof MergeMode.Type
+
 export const MAX_PATHS = 64
 export const MAX_ACCEPTANCE = 500
 
@@ -84,6 +90,12 @@ export const Task = Schema.Struct({
   }),
   priority: Priority.pipe(optional).annotate({
     description: "Scheduling priority: low, normal, or high",
+  }),
+  isolation: Isolation.pipe(optional).annotate({
+    description: "Filesystem isolation mode for task execution: share, worktree, jj, or auto",
+  }),
+  merge: MergeMode.pipe(optional).annotate({
+    description: "How the task workspace is integrated after completion: manual or auto",
   }),
 }).annotate({ identifier: "TaskGraph.Task" })
 

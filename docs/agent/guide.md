@@ -24,14 +24,15 @@ TUI で `/flags` を開き、次のフラグを確認してください。
 | `model_fallback` | `fallback` 設定に従ってモデルを切り替える |
 | `orchestration_keyword` | `ultrawork` / `ulw` で Core の Goal ループを起動し計画的に進める |
 | `task_scheduler` | オーケストレーション付き Goal のタスクグラフを Core が並列実行・検証し、失敗を再試行または blocked にする（`task-graph` 必要） |
+| `agent_workspaces` | subagent の独立ワークスペース実行と、`task_scheduler` でのタスク単位の git worktree / jj workspace 隔離を許可する（opt-in only。明示的に有効化が必要） |
 
 環境変数でまとめて有効にする場合:
 
 ```sh
-OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_check,spec_command,lsp_tool,ast_tool,model_fallback,orchestration_keyword,task_scheduler theiacode
+OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_check,spec_command,lsp_tool,ast_tool,model_fallback,orchestration_keyword,task_scheduler,agent_workspaces theiacode
 ```
 
-`/flags` はリリースビルドでも使えます。設定ファイルに書くなら `experimental.<key>: true` です。
+`/flags` はリリースビルドでも使えます。設定ファイルに書くなら `experimental.<key>: true` です。`agent_workspaces` は opt-in only なので、local / dev ビルドでも `OPENCODE_FLAGS=all` や `experimental.all_flags` では有効にならず、明示したときだけ有効です。タスク隔離だけを使いたい場合もこのフラグが必要です。
 
 ## 何ができるようになるか
 
@@ -46,6 +47,7 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_
 | 障害時に別のモデルへ逃がしたい | `fallback` |
 | 大きな作業を計画的に進めたい | `ultrawork` / `ulw` |
 | 独立したタスクを Core に並列実行させたい | `task_scheduler`（+ `task-graph`） |
+| タスクごとに作業ツリーを分けて安全に並列化したい | `task_scheduler` + `agent_workspaces` + `isolation` / `merge` 設定 |
 | 終わる前にテストと型を確認したい | `/verify` |
 
 ## 設定の雛形を作る
@@ -63,9 +65,11 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_
 - `fallback` は同プロバイダの使えるモデルから `small` を除いた最大3件（現在のモデルを含まない候補リスト）
 - `council` は強いモデルと安いモデルの2件
 - `orchestration` にスケジューラの既定値と、`research` / `implement` / `review` / `docs` の4つのタスクプロファイルを生成（`implement` は `agent: "general"` + `tier: "medium"` + `verify: "task"`、`review` は `agent: "reviewer"` + `tier: "strong"` + `verify: "typecheck"`、`docs` は `verify: "off"` など）
+- スケジューラ既定値には隔離設定も含む（`isolation: "none"`、`workspace_ttl_minutes: 60`、`keep_failed_workspaces: true`）。任意の `workspace_root` / `workspace_setup` は出力しない
+- プレビューには、ワークスペース隔離が opt-in で `agent_workspaces` フラグと `isolation` の設定が必要なこと、`workspace_setup` で依存関係を準備できることが注記される
 - 関連する experimental フラグをまとめて有効化
 
-プレビューの JSON はそのままコピーして設定ファイルへ貼り付けられる形で表示されます。`--pinned` を指定すると、`orchestration.tasks.<name>` のモデルも含めて具体的な `provider/model` 参照になります。モデルIDを手で書く必要はありません。まず内容を確認してください。
+プレビューの JSON はそのままコピーして設定ファイルへ貼り付けられる形で表示されます。`--pinned` を指定すると、`orchestration.tasks.<name>` のモデルも含めて具体的な `provider/model` 参照になります。モデルIDを手で書く必要はありません。まず内容を確認してください。隔離を使う場合は `agent_workspaces` フラグを別途有効にし、`orchestration.scheduler.isolation` を `auto` / `worktree` / `jj` にするか、タスクの `isolation` を指定してください。
 
 ```
 /setup apply             # グローバル設定に書き込む
@@ -402,7 +406,7 @@ cd packages/core && bun run metrics
 cd packages/core && bun run script/metrics.ts --scheduler /path/to/scheduler.jsonl
 ```
 
-`=== 5. Scheduler ===` の節に、タスクイベント（started / completed / failed / retried / blocked / cancelled）、完了率・失敗率・再試行率、所要時間の中央値と p90、合計トークン・コスト、検証の成否（モード別）、judge の呼び出し・スキップ、子プロセスの spawn 成否と所要時間が出ます。記録は `$OPENCODE_METRICS_DIR/scheduler.jsonl`（既定は `<data>/opencode/metrics/scheduler.jsonl`）に JSONL で追記され、`OPENCODE_TEST_HOME` が設定されているテスト実行では書き込みません。計測の失敗はスケジューラの動作に影響しません。
+`=== 5. Scheduler ===` の節に、タスクイベント（started / completed / failed / retried / blocked / cancelled）、完了率・失敗率・再試行率、所要時間の中央値と p90、合計トークン・コスト、検証の成否（モード別）、judge の呼び出し・スキップ、子プロセスの spawn 成否と所要時間が出ます。タスクワークスペースの `workspace` イベント（created / finalized / integrated / conflict / target-dirty / removed / cleanup-failed / orphan-removed / setup-failed）も記録し、アクション別件数、workspace results の成功 / 失敗数と成功率、所要時間の中央値・p90 が `workspaces:` / `workspace results:` 行に表示されます。記録は `$OPENCODE_METRICS_DIR/scheduler.jsonl`（既定は `<data>/opencode/metrics/scheduler.jsonl`）に JSONL で追記され、`OPENCODE_TEST_HOME` が設定されているテスト実行では書き込みません。計測の失敗はスケジューラの動作に影響しません。
 
 ## 失敗したら別のモデルへ逃がす
 
@@ -447,14 +451,16 @@ Goal の継続は `/goal` と同じ `MAX_ROUNDS` / `MAX_STALLS` / 待機上限�
 
 - 最新のタスクグラフとセッション単位の永続状態（KV、`scheduler:<sessionID>`）を統合し、`attempts`、検証記録、`result`、`lastFailure`、実行中メタデータを保ったまま状態を保存します。壊れた状態はグラフから再構築します
 - 依存先がすべて `done` の `pending` タスクだけを起動します。`priority` が高いタスクを先に並べ、同時実行は既定3、プロバイダごとに既定2、タイムアウトは10分、最大試行は3回です。`paths` が競合するタスクは並列に起動しません
-- 子は通常の subagent 経路（タスクの `agent`、なければプロファイルの `agent`、既定は `general`、親セッションと同じ場所）で作成し、重複起動を防ぎます。この段階では `agent_workspaces` / jj worktree は使いません
-- 子の完了はセッションイベントと期限タイマー、SubagentJob の復旧で観察します。タイムアウト時は子を中断し、失敗・中断・タイムアウト・検証失敗・コスト/トークン上限超過は上限まで再試行、その後は理由付きで `blocked` になります
+- 子は通常の subagent 経路（タスクの `agent`、なければプロファイルの `agent`、既定は `general`）で作成し、重複起動を防ぎます。既定の共有タスクは親セッションと同じ場所で動きます。タスクに `isolation` を指定するか `orchestration.scheduler.isolation` を `auto` / `worktree` / `jj` にすると、タスクごとの git worktree / jj workspace で隔離します（`agent_workspaces` が opt-in で必要。`"none"` 既定は共有ツリーのまま）。隔離タスクはワークスペースへ子セッションを移動してプロンプトで場所を伝え、準備コマンド `workspace_setup` を新規作成時に実行します
+- 隔離タスクは完了後にワークスペースを確定し、その中で検証します。`merge` は既定 `manual` で、検証後は `verified` のまま親へ一度だけ統合を依頼し、親ツリーを統合すると次の tick で `done` になります。`merge: "auto"` は Git ならマージ、jj ならリベースして自動統合します。対象ツリーが dirty なら `target-dirty` として待機し、競合は対象を戻して `conflict` / `conflictFiles` を記録しタスクを blocked にしてワークスペースを保持します。統合後や失敗時の後始末、TTL、所有権のある孤児だけの掃除も行います
+- 子の完了はセッションイベントと期限タイマー、SubagentJob の復旧で観察します。タイムアウト時は子を中断し、失敗・中断・タイムアウト・検証失敗・コスト/トークン上限超過は上限まで再試行、その後は理由付きで `blocked` になります。実行・検証の再試行は同じワークスペースを再利用します
 - 検証モードはタスクの `verify` → プロファイルの `verify` → スケジューラの `verification`（既定 `"task"`）の順で決まります。`off` / `typecheck` / `task` / `integration` があり、`task` は影響テストと最寄りの `typecheck` です。`verify_command` が無効なら検証は `skipped` として成功扱いです。`integration` は全タスクが確定した後に Goal 単位で実行され、失敗は詳細付きで Goal を起こします（`passed` / `skipped` になるまで再実行され得ます）。失敗したタスクの再実行時は統合検証の記録を消します
-- 状態が変わると親 Goal を再開し、reviewer / judge はスケジューラのタスク状態を読みます。スケジューラの状態だけで完了・待機を決められる場合は LLM judge を呼ばずに判定し、曖昧な場合や空のグラフだけ reviewer にフォールバックします。アクティブなタスクや実行可能な `pending` タスクが残る間は完了判定を待ちます。新しい Goal の作成や `/goal clear` は古いスケジューラ状態を消します
+- 状態が変わると親 Goal を再開し、reviewer / judge はスケジューラのタスク状態を読みます。スケジューラの状態だけで完了・待機を決められる場合は LLM judge を呼ばずに判定し、曖昧な場合や空のグラフだけ reviewer にフォールバックします。アクティブなタスクや実行可能な `pending` タスクが残る間、またワークスペースが `integrated` / `removed` になっていない間は完了判定を待ちます。新しい Goal の作成や `/goal clear` は古いスケジューラ状態を消します
+- TUI の Task graph 詳細ペインには、宣言済みの `Isolation` / `Merge` / `Bookmark` / `Change` と Workspace 節（状態・種別・ブランチ / ブックマーク / チェンジ・パス・理由・競合ファイル・統合状態）が表示されます。スケジューラ RPC `opencode.scheduler`（`get` / `changed`）は `task_scheduler` 有効時だけ登録され、取得できない場合は表示を隠します
 
-スケジューラの上限とプロファイルは `orchestration.scheduler` と `orchestration.tasks` で設定できます（既定値と書式は [orchestration.md](orchestration.md#タスクスケジューラtask_scheduler)）。既定のプロファイルは `/setup` が `research` / `implement` / `review` / `docs` を作ります。
+スケジューラの上限、プロファイル、ワークスペース設定は `orchestration.scheduler` と `orchestration.tasks` で設定できます（既定値と書式は [orchestration.md](orchestration.md#タスクスケジューラtask_scheduler)）。既定のプロファイルは `/setup` が `research` / `implement` / `review` / `docs` を作ります。
 
-現時点の制限: タスクごとの worktree はまだ無く子は親と同じ場所で動きます。起動時の復旧は KV の保存状態を1回のスキャンで読むためページング上限があります。スケジューラが使う `fallback` は `model_fallback` フラグでは gate されません。結合は tick / プラグインのテストで検証しており、実際の子エージェントを使ったライブ E2E はまだありません。
+現時点の制限: タスクワークスペースはローカル VCS のみで fetch / push はしません。Git LFS やサブモジュールの特別扱い、Mercurial 対応はありません。jj colocated リポジトリでは対象 `@` の差分を target-dirty 扱いします。`workspace_setup` は最大8コマンド・各500文字（1コマンド120秒）です。起動時の復旧は KV の保存状態を1回のスキャンで読むためページング上限があります。スケジューラが使う `fallback` は `model_fallback` フラグでは gate されません。結合はユニット・tick / プラグイン・TUI テストで検証しており、実際の子エージェントとワークスペースを使ったライブ E2E はまだありません。
 
 キーワード無しの通常のプロンプトと、明示的な `/goal`・`/divide` は従来どおり動きます。
 
@@ -479,7 +485,7 @@ Goal の継続は `/goal` と同じ `MAX_ROUNDS` / `MAX_STALLS` / 待機上限�
 
 チェックが失敗してもコマンド自体は失敗しません。typecheck が120秒を超えると打ち切ります。チェックポイントは作成しません。
 
-`verify_command` が有効で `task_scheduler` が動いているときは、設定された検証モード（`off` / `typecheck` / `task` / `integration`）に従って Core が子タスク成功後に検証し、結果をタスクへ構造化して記録します（`verify_command` が無効ならスキップ）。検証モードはタスク・プロファイル・`orchestration.scheduler.verification` で設定でき、同時に走る検証の数は `max_parallel_verifications` で制限されます。タスクごとの worktree はまだありません。
+`verify_command` が有効で `task_scheduler` が動いているときは、設定された検証モード（`off` / `typecheck` / `task` / `integration`）に従って Core が子タスク成功後に検証し、結果をタスクへ構造化して記録します（`verify_command` が無効ならスキップ）。検証モードはタスク・プロファイル・`orchestration.scheduler.verification` で設定でき、同時に走る検証の数は `max_parallel_verifications` で制限されます。隔離ワークスペースのタスクは、そのワークスペース内で検証してから統合します。
 
 ## モデル系統ごとのプロンプト
 

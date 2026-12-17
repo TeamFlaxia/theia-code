@@ -2750,6 +2750,11 @@ export type ConfigEntry =
             allow_parallel_without_paths?: boolean
             max_cost_per_task?: number
             max_tokens_per_task?: number
+            isolation?: "none" | "auto" | "worktree" | "jj"
+            workspace_root?: string
+            workspace_ttl_minutes?: number
+            workspace_setup?: Array<string>
+            keep_failed_workspaces?: boolean
           }
           tasks?: {
             [x: string]: {
@@ -5602,6 +5607,36 @@ export type ExperimentalConfigUpdateInput = {
     | undefined
   readonly fallback?:
     | ReadonlyArray<string | { readonly providerID: string; readonly model: string; readonly variant?: string | null }>
+    | null
+    | null
+    | undefined
+  readonly orchestration?:
+    | {
+        readonly scheduler?: {
+          readonly max_concurrent?: number
+          readonly max_per_provider?: number
+          readonly task_timeout_minutes?: number
+          readonly max_attempts?: number
+          readonly verification?: "off" | "typecheck" | "task" | "integration"
+          readonly max_parallel_verifications?: number
+          readonly allow_parallel_without_paths?: boolean
+          readonly max_cost_per_task?: number
+          readonly max_tokens_per_task?: number
+          readonly isolation?: "none" | "auto" | "worktree" | "jj"
+          readonly workspace_root?: string
+          readonly workspace_ttl_minutes?: number
+          readonly workspace_setup?: ReadonlyArray<string>
+          readonly keep_failed_workspaces?: boolean
+        }
+        readonly tasks?: {
+          readonly [x: string]: {
+            readonly agent?: string
+            readonly tier?: "small" | "medium" | "strong"
+            readonly model?: string
+            readonly verify?: "off" | "typecheck" | "task" | "integration"
+          }
+        }
+      }
     | null
     | null
     | undefined

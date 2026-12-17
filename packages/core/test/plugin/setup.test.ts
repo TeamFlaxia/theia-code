@@ -160,8 +160,13 @@ describe("SetupPlugin.plan", () => {
       verification: "task",
       max_parallel_verifications: 1,
       allow_parallel_without_paths: true,
+      isolation: "none",
+      workspace_ttl_minutes: 60,
+      keep_failed_workspaces: true,
     })
     expect(plan.orchestration.scheduler).not.toHaveProperty("max_cost_per_task")
+    expect(plan.orchestration.scheduler).not.toHaveProperty("workspace_root")
+    expect(plan.orchestration.scheduler).not.toHaveProperty("workspace_setup")
     expect(plan.orchestration.tasks).toEqual({
       research: { agent: "explore", tier: "small" },
       implement: { agent: "general", tier: "medium", verify: "task" },
@@ -203,6 +208,9 @@ describe("SetupPlugin.plan", () => {
     expect(plan.fallback).toEqual([])
     expect(plan.council).toBeUndefined()
     expect(plan.orchestration.scheduler.max_concurrent).toBe(3)
+    expect(plan.orchestration.scheduler.isolation).toBe("none")
+    expect(plan.orchestration.scheduler.workspace_ttl_minutes).toBe(60)
+    expect(plan.orchestration.scheduler.keep_failed_workspaces).toBe(true)
     expect(plan.orchestration.tasks).toEqual({
       research: { agent: "explore" },
       implement: { agent: "general", verify: "task" },
@@ -229,6 +237,11 @@ describe("SetupPlugin.starterConfig", () => {
     expect(patch.council?.models?.map(refOf)).toEqual(["openai/big", "openai/small"])
     expect(patch.fallback?.map(refOf)).toEqual(["openai/big", "openai/mid"])
     expect(patch.orchestration?.scheduler?.max_concurrent).toBe(3)
+    expect(patch.orchestration?.scheduler?.isolation).toBe("none")
+    expect(patch.orchestration?.scheduler?.workspace_ttl_minutes).toBe(60)
+    expect(patch.orchestration?.scheduler?.keep_failed_workspaces).toBe(true)
+    expect(patch.orchestration?.scheduler?.workspace_root).toBeUndefined()
+    expect(patch.orchestration?.scheduler?.workspace_setup).toBeUndefined()
     expect(patch.orchestration?.tasks?.research?.agent).toBe("explore")
   })
 
@@ -263,6 +276,9 @@ describe("SetupPlugin.starterConfig", () => {
     expect(fallback?.map((entry) => `${entry.providerID}/${entry.model}`)).toEqual(["openai/big", "openai/mid"])
     const orchestration = Config.latest(entries, "orchestration")
     expect(orchestration?.scheduler?.max_attempts).toBe(3)
+    expect(orchestration?.scheduler?.isolation).toBe("none")
+    expect(orchestration?.scheduler?.workspace_ttl_minutes).toBe(60)
+    expect(orchestration?.scheduler?.keep_failed_workspaces).toBe(true)
     expect(orchestration?.tasks?.implement?.tier).toBe("medium")
     expect(orchestration?.tasks?.implement?.verify).toBe("task")
     expect(orchestration?.tasks?.review?.verify).toBe("typecheck")
@@ -275,6 +291,9 @@ describe("SetupPlugin.starterConfig", () => {
     const orchestration = Config.latest([Option.getOrThrow(document)], "orchestration")
     expect(orchestration?.tasks?.implement?.model).toBe("openai/mid")
     expect(orchestration?.tasks?.review?.model).toBe("openai/big")
+    expect(orchestration?.scheduler?.isolation).toBe("none")
+    expect(orchestration?.scheduler?.workspace_ttl_minutes).toBe(60)
+    expect(orchestration?.scheduler?.keep_failed_workspaces).toBe(true)
   })
 })
 
@@ -287,6 +306,12 @@ describe("SetupPlugin.render", () => {
     expect(text).toContain('"orchestration"')
     expect(text).toContain('"implement"')
     expect(text).toContain('"max_concurrent": 3')
+    expect(text).toContain('"isolation": "none"')
+    expect(text).toContain('"workspace_ttl_minutes": 60')
+    expect(text).toContain('"keep_failed_workspaces": true')
+    expect(text).toContain("Workspace isolation is opt-in")
+    expect(text).toContain("agent_workspaces")
+    expect(text).toContain("workspace_setup")
   })
 
   test("explains a pinned configuration", () => {

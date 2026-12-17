@@ -8,7 +8,19 @@ const child = Session.ID.make("ses_child")
 const otherChild = Session.ID.make("ses_child_b")
 
 type GraphTaskMetadata = Partial<
-  Pick<TaskGraph.Task, "agent" | "profile" | "tier" | "model" | "paths" | "acceptance" | "verify" | "priority">
+  Pick<
+    TaskGraph.Task,
+    | "agent"
+    | "profile"
+    | "tier"
+    | "model"
+    | "paths"
+    | "acceptance"
+    | "verify"
+    | "priority"
+    | "isolation"
+    | "merge"
+  >
 >
 
 function graphTask(
@@ -142,6 +154,58 @@ describe("Scheduler state", () => {
       attempts: 2,
       verification: { status: "failed", at: 5, detail: "old" },
     })
+  })
+
+  test("fromGraph preserves workspace metadata and drops it for removed or re-added tasks", () => {
+    const workspace = {
+      kind: "git-worktree" as const,
+      state: "ready" as const,
+      path: "../worktrees/task-a",
+      name: "task-a",
+      branch: "task/a",
+      baseRevision: "abc123",
+      createdAt: 10,
+      updatedAt: 15,
+    }
+    const previous: TaskScheduler.State = {
+      tasks: [{ ...graphTask("a", "active"), attempts: 1, workspace }],
+      updatedAt: 15,
+    }
+    const synced = Scheduler.fromGraph([graphTask("a", "active")], previous, 20)
+    expect(findTask(synced, "a").workspace).toEqual(workspace)
+    expect(findTask(synced, "a").attempts).toBe(1)
+
+    const removed = Scheduler.fromGraph([], previous, 30)
+    expect(removed.tasks).toEqual([])
+    const readded = Scheduler.fromGraph([graphTask("a")], removed, 40)
+    expect(findTask(readded, "a").workspace).toBeUndefined()
+  })
+
+  test("recordWorkspace sets and clears workspace metadata and updates timestamps", () => {
+    const state: TaskScheduler.State = {
+      tasks: [{ ...graphTask("a"), attempts: 0 }],
+      updatedAt: 5,
+    }
+    const workspace = {
+      kind: "jj-workspace" as const,
+      state: "creating" as const,
+      path: "../workspaces/task-a",
+      bookmark: "task/a",
+      createdAt: 10,
+      updatedAt: 10,
+    }
+    const recorded = Scheduler.recordWorkspace(state, "a", workspace, 25)
+    expect(findTask(recorded, "a").workspace).toEqual(workspace)
+    expect(recorded.updatedAt).toBe(25)
+    expect(findTask(state, "a").workspace).toBeUndefined()
+
+    const kept = Scheduler.recordWorkspace(recorded, "missing", workspace, 30)
+    expect(kept).toBe(recorded)
+
+    const cleared = Scheduler.recordWorkspace(recorded, "a", undefined, 35)
+    expect(findTask(cleared, "a").workspace).toBeUndefined()
+    expect(findTask(cleared, "a")).toEqual({ ...graphTask("a"), attempts: 0 })
+    expect(cleared.updatedAt).toBe(35)
   })
 
   test("fromGraph treats a re-added task as new after it was removed", () => {
@@ -479,6 +543,46 @@ describe("Scheduler readiness", () => {
     expect(Scheduler.ready(active, 2, { allowParallelWithoutPaths: false })).toEqual([])
   })
 
+  test("ready allows overlapping paths for isolated tasks but serializes shared conflicts", () => {
+    const isolated = (task: TaskScheduler.Task) => task.isolation === "worktree" || task.isolation === "jj"
+    const sameBatch = Scheduler.fromGraph(
+      [
+        graphTask("a", "pending", [], { paths: ["src"], isolation: "worktree" }),
+        graphTask("b", "pending", [], { paths: ["src/a.ts"], isolation: "jj" }),
+        graphTask("c", "pending", [], { paths: ["test"] }),
+      ],
+      undefined,
+      1,
+    )
+    expect(Scheduler.ready(sameBatch, 10, { isolated }).map((task) => task.id)).toEqual(["a", "b", "c"])
+    expect(Scheduler.ready(sameBatch, 10).map((task) => task.id)).toEqual(["a", "c"])
+
+    const active = Scheduler.fromGraph(
+      [
+        graphTask("active", "active", [], { paths: ["src"], isolation: "worktree" }),
+        graphTask("isolated", "pending", [], { paths: ["src/a.ts"], isolation: "jj" }),
+        graphTask("shared", "pending", [], { paths: ["src/b.ts"] }),
+      ],
+      undefined,
+      1,
+    )
+    expect(Scheduler.ready(active, 10, { isolated }).map((task) => task.id)).toEqual(["isolated"])
+    expect(Scheduler.ready(active, 10).map((task) => task.id)).toEqual([])
+
+    const pathless = Scheduler.fromGraph(
+      [
+        graphTask("a", "pending", [], { isolation: "worktree" }),
+        graphTask("b", "pending", [], { isolation: "jj" }),
+      ],
+      undefined,
+      1,
+    )
+    expect(Scheduler.ready(pathless, 10, { isolated }).map((task) => task.id)).toEqual(["a", "b"])
+    expect(Scheduler.ready(pathless, 10, { isolated, allowParallelWithoutPaths: false }).map((task) => task.id)).toEqual(
+      ["a"],
+    )
+  })
+
   test("violations reports path conflicts among active tasks", () => {
     const state = Scheduler.fromGraph(
       [
@@ -500,6 +604,23 @@ describe("Scheduler readiness", () => {
       1,
     )
     expect(Scheduler.violations(pathless).filter((issue) => issue.kind === "path-conflict")).toEqual([])
+
+    const isolated = Scheduler.fromGraph(
+      [
+        graphTask("a", "active", [], { paths: ["src"], isolation: "worktree" }),
+        graphTask("b", "active", [], { paths: ["src/a.ts"], isolation: "jj" }),
+      ],
+      undefined,
+      1,
+    )
+    expect(Scheduler.violations(isolated).filter((issue) => issue.kind === "path-conflict")).toEqual([
+      { kind: "path-conflict", taskIDs: ["a", "b"], paths: ["src", "src/a.ts"] },
+    ])
+    expect(
+      Scheduler.violations(isolated, undefined, {
+        isolated: (task) => task.isolation === "worktree" || task.isolation === "jj",
+      }).filter((issue) => issue.kind === "path-conflict"),
+    ).toEqual([])
   })
 })
 
@@ -580,6 +701,8 @@ describe("TaskGraph metadata", () => {
         acceptance: "Tests pass",
         verify: "integration",
         priority: "high",
+        isolation: "worktree",
+        merge: "auto",
       }),
     ])
     expect(parsed).toHaveLength(1)
@@ -596,7 +719,11 @@ describe("TaskGraph metadata", () => {
       acceptance: "Tests pass",
       verify: "integration",
       priority: "high",
+      isolation: "worktree",
+      merge: "auto",
     })
+    expect(TaskGraph.parse([graphTask("a", "pending", [], { isolation: "container" as never })])).toEqual([])
+    expect(TaskGraph.parse([graphTask("a", "pending", [], { merge: "always" as never })])).toEqual([])
     const invalidPaths = ["/abs", "C:/abs", "../escape", "a/../b", "   ", ""]
     for (const path of invalidPaths) {
       expect(TaskGraph.parse([graphTask("a", "pending", [], { paths: [path] })])).toEqual([])
@@ -660,6 +787,40 @@ describe("Scheduler execution", () => {
     expect(findTask(active, "a").execution).toEqual(execution)
     const synced = Scheduler.fromGraph([graphTask("a", "active")], active, 200)
     expect(findTask(synced, "a").execution).toEqual(execution)
+  })
+
+  test("start and settle preserve workspace metadata across retries and completion", () => {
+    const workspace = {
+      kind: "git-worktree" as const,
+      state: "ready" as const,
+      path: "../worktrees/task-a",
+      createdAt: 10,
+      updatedAt: 15,
+    }
+    const pending: TaskScheduler.State = {
+      tasks: [{ ...graphTask("a"), attempts: 0, workspace }],
+      updatedAt: 15,
+    }
+    const active = started(Scheduler.start(pending, "a", child, 100, 500))
+    expect(findTask(active, "a").workspace).toEqual(workspace)
+    const retry = settled(
+      Scheduler.settle(active, "a", { type: "failure", reason: "boom" }, 200, { maxAttempts: 3 }),
+    )
+    expect(retry.decision).toBe("retry")
+    expect(retry.task.workspace).toEqual(workspace)
+    const restarted = started(Scheduler.start(retry.state, "a", otherChild, 300, 500))
+    expect(findTask(restarted, "a").workspace).toEqual(workspace)
+    const done = settled(
+      Scheduler.settle(
+        restarted,
+        "a",
+        { type: "success", verification: { status: "passed" } },
+        400,
+        { maxAttempts: 3 },
+      ),
+    )
+    expect(done.decision).toBe("done")
+    expect(done.task.workspace).toEqual(workspace)
   })
 
   test("fromGraph preserves integration verification state and reportIntegration updates it", () => {
@@ -1038,6 +1199,18 @@ describe("Scheduler persistence", () => {
           deadlineAt: 600,
           verification: { status: "failed", at: 50, detail: "retry me" },
           lastFailure: { kind: "transient", reason: "retry" },
+          workspace: {
+            kind: "jj-workspace",
+            state: "active",
+            path: "../workspaces/task-a",
+            name: "task-a",
+            bookmark: "task/a",
+            baseRevision: "abc123",
+            resultRevision: "def456",
+            reason: "running",
+            createdAt: 90,
+            updatedAt: 100,
+          },
         },
         {
           id: "b",
@@ -1056,6 +1229,17 @@ describe("Scheduler persistence", () => {
     const encoded = Scheduler.encodeState(state)
     expect(JSON.parse(JSON.stringify(encoded))).toEqual(encoded)
     expect(Scheduler.decodeState(encoded)).toEqual(state)
+  })
+
+  test("decodeState accepts legacy states without workspace metadata", () => {
+    const legacy: TaskScheduler.State = {
+      tasks: [
+        { id: "a", title: "Task a", status: "pending", dependsOn: [], attempts: 0 },
+        { id: "b", title: "Task b", status: "done", dependsOn: ["a"], attempts: 1, verification: { status: "passed", at: 5 } },
+      ],
+      updatedAt: 5,
+    }
+    expect(Scheduler.decodeState(legacy)).toEqual(legacy)
   })
 
   test("decodeState rejects malformed values", () => {
@@ -1130,6 +1314,84 @@ describe("Scheduler persistence", () => {
         tasks: [{ id: "a", title: "Task a", status: "pending", dependsOn: [], attempts: 0, resultAt: "later" }],
         updatedAt: 1,
       },
+      {
+        tasks: [
+          {
+            id: "a",
+            title: "Task a",
+            status: "pending",
+            dependsOn: [],
+            attempts: 0,
+            isolation: "container",
+          },
+        ],
+        updatedAt: 1,
+      },
+      {
+        tasks: [
+          {
+            id: "a",
+            title: "Task a",
+            status: "pending",
+            dependsOn: [],
+            attempts: 0,
+            merge: "always",
+          },
+        ],
+        updatedAt: 1,
+      },
+      {
+        tasks: [
+          {
+            id: "a",
+            title: "Task a",
+            status: "pending",
+            dependsOn: [],
+            attempts: 0,
+            workspace: { kind: "git-worktree", state: "ready", path: "   ", createdAt: 1, updatedAt: 2 },
+          },
+        ],
+        updatedAt: 1,
+      },
+      {
+        tasks: [
+          {
+            id: "a",
+            title: "Task a",
+            status: "pending",
+            dependsOn: [],
+            attempts: 0,
+            workspace: { kind: "container", state: "ready", path: "x", createdAt: 1, updatedAt: 2 },
+          },
+        ],
+        updatedAt: 1,
+      },
+      {
+        tasks: [
+          {
+            id: "a",
+            title: "Task a",
+            status: "pending",
+            dependsOn: [],
+            attempts: 0,
+            workspace: { kind: "git-worktree", state: "unknown", path: "x", createdAt: 1, updatedAt: 2 },
+          },
+        ],
+        updatedAt: 1,
+      },
+      {
+        tasks: [
+          {
+            id: "a",
+            title: "Task a",
+            status: "pending",
+            dependsOn: [],
+            attempts: 0,
+            workspace: { kind: "git-worktree", state: "ready", path: "x", createdAt: 1 },
+          },
+        ],
+        updatedAt: 1,
+      },
     ]
     for (const value of malformed) expect(Scheduler.decodeState(value)).toBeUndefined()
   })
@@ -1138,10 +1400,21 @@ describe("Scheduler persistence", () => {
     const encoded = JSON.stringify(
       Scheduler.encodeState(Scheduler.fromGraph([graphTask("a"), graphTask("b", "pending", ["a"])], undefined, 1)),
     )
-    for (const field of ["agent", "profile", "tier", "model", "paths", "acceptance", "verify", "priority"]) {
+    for (const field of [
+      "agent",
+      "profile",
+      "tier",
+      "model",
+      "paths",
+      "acceptance",
+      "verify",
+      "priority",
+      "isolation",
+      "merge",
+    ]) {
       expect(encoded).not.toContain(`"${field}"`)
     }
-    for (const field of ["result", "resultAt", "lastFailure"]) {
+    for (const field of ["result", "resultAt", "lastFailure", "workspace"]) {
       expect(encoded).not.toContain(`"${field}"`)
     }
   })

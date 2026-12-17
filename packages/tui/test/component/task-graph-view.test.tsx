@@ -4,6 +4,7 @@ import { testRender } from "@opentui/solid"
 import { expect, test } from "bun:test"
 import type { SessionMessageAssistant, SessionMessageAssistantTool, SessionMessageInfo } from "@opencode/client"
 import { TaskGraph } from "@opencode/schema/task-graph"
+import type { TaskScheduler } from "@opencode/schema/task-scheduler"
 import type { ParentProps } from "solid-js"
 import { TaskGraphView, type TaskGraphVcsController } from "../../src/component/task-graph-view"
 import { ConfigProvider } from "../../src/config"
@@ -482,6 +483,278 @@ test("creates a change and links the selected task", async () => {
     app.mockInput.pressEnter()
     await app.waitFor(() => calls.length === 3)
     expect(calls).toEqual(["new:task(design): Design the graph", "bookmark:newchange:task/design", "link:design"])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+function workspaceGraph(options: {
+  readonly state: TaskScheduler.WorkspaceState
+  readonly kind?: TaskScheduler.WorkspaceKind
+  readonly merge?: TaskGraph.MergeMode
+  readonly workspace?: Partial<TaskScheduler.Workspace>
+  readonly integration?: TaskScheduler.Integration
+}) {
+  const taskID = "build"
+  return buildTaskGraph({
+    messages: [
+      assistant("msg_1", [
+        taskwrite([
+          {
+            id: taskID,
+            title: "Build",
+            status: "done",
+            dependsOn: [],
+            ...(options.merge === undefined ? {} : { merge: options.merge }),
+          },
+        ]),
+      ]),
+    ],
+    scheduler: {
+      tasks: [
+        {
+          id: taskID,
+          title: "Build",
+          status: "done",
+          dependsOn: [],
+          attempts: 1,
+          ...(options.merge === undefined ? {} : { merge: options.merge }),
+          workspace: {
+            kind: options.kind ?? "git-worktree",
+            state: options.state,
+            path: "/workspace/task-build",
+            createdAt: 1,
+            updatedAt: 2,
+            ...options.workspace,
+          },
+        },
+      ],
+      ...(options.integration === undefined ? {} : { integration: options.integration }),
+      updatedAt: 2,
+    },
+  })
+}
+
+test("renders declared task metadata in the details pane on wide terminals", async () => {
+  const graph = buildTaskGraph({
+    messages: [
+      assistant("msg_1", [
+        taskwrite([
+          {
+            id: "build",
+            title: "Build",
+            status: "active",
+            dependsOn: [],
+            isolation: "worktree",
+            merge: "auto",
+            bookmark: "task/build",
+            change: "znnsty",
+          },
+        ]),
+      ]),
+    ],
+    running: true,
+  })
+  const app = await testRender(
+    () => (
+      <Providers>
+        <TaskGraphView controller={controller(graph)} vcs={vcsStub} onClose={() => {}} />
+      </Providers>
+    ),
+    { width: 110, height: 30, kittyKeyboard: true },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame(
+      (frame) =>
+        frame.includes("Metadata") &&
+        frame.includes("Isolation") &&
+        frame.includes("worktree") &&
+        frame.includes("Merge") &&
+        frame.includes("auto") &&
+        frame.includes("task/build") &&
+        frame.includes("znnsty"),
+    )
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("renders legacy tasks without metadata in a narrow terminal", async () => {
+  const app = await testRender(
+    () => (
+      <Providers>
+        <TaskGraphView controller={controller()} vcs={vcsStub} onClose={() => {}} />
+      </Providers>
+    ),
+    { width: 70, height: 24, kittyKeyboard: true },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame((frame) => frame.includes("Design the graph") && frame.includes("Build the view"))
+    const frame = app.captureCharFrame()
+    expect(frame).not.toContain("Details")
+    expect(frame).not.toContain("Metadata")
+    expect(frame).not.toContain("Workspace")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("omits workspace and metadata sections for tasks without scheduler state", async () => {
+  const app = await testRender(
+    () => (
+      <Providers>
+        <TaskGraphView controller={controller()} vcs={vcsStub} onClose={() => {}} />
+      </Providers>
+    ),
+    { width: 110, height: 30, kittyKeyboard: true },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame((frame) => frame.includes("Details") && frame.includes("Design the graph"))
+    const frame = app.captureCharFrame()
+    expect(frame).not.toContain("Workspace")
+    expect(frame).not.toContain("Metadata")
+    expect(frame).not.toContain("Isolation")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("shows an active task workspace with kind, branch, and bounded path", async () => {
+  const longPath = `/workspace/${"nested/".repeat(20)}task-build`
+  const graph = workspaceGraph({
+    state: "active",
+    workspace: { branch: "task/build", path: longPath },
+  })
+  const app = await testRender(
+    () => (
+      <Providers>
+        <TaskGraphView controller={controller(graph)} vcs={vcsStub} onClose={() => {}} />
+      </Providers>
+    ),
+    { width: 110, height: 30, kittyKeyboard: true },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame(
+      (frame) =>
+        frame.includes("Workspace") &&
+        frame.includes("active") &&
+        frame.includes("git-worktree") &&
+        frame.includes("task/b") &&
+        frame.includes("…"),
+    )
+    expect(app.captureCharFrame()).not.toContain(longPath)
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("shows a verified workspace awaiting manual integration", async () => {
+  const graph = workspaceGraph({
+    state: "verified",
+    merge: "manual",
+    workspace: { reason: "Awaiting manual integration", branch: "task/build" },
+    integration: { status: "pending", attempts: 1 },
+  })
+  const app = await testRender(
+    () => (
+      <Providers>
+        <TaskGraphView controller={controller(graph)} vcs={vcsStub} onClose={() => {}} />
+      </Providers>
+    ),
+    { width: 110, height: 30, kittyKeyboard: true },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame(
+      (frame) =>
+        frame.includes("Workspace") &&
+        frame.includes("verified") &&
+        frame.includes("Awaiting manual integration") &&
+        frame.includes("Integration") &&
+        frame.includes("pending (manual)"),
+    )
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("shows an integrated workspace", async () => {
+  const graph = workspaceGraph({
+    state: "integrated",
+    kind: "jj-workspace",
+    workspace: { bookmark: "task/build", change: "znnsty", integratedAt: 3 },
+  })
+  const app = await testRender(
+    () => (
+      <Providers>
+        <TaskGraphView controller={controller(graph)} vcs={vcsStub} onClose={() => {}} />
+      </Providers>
+    ),
+    { width: 110, height: 30, kittyKeyboard: true },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame(
+      (frame) =>
+        frame.includes("Workspace") &&
+        frame.includes("integrated") &&
+        frame.includes("jj-workspace") &&
+        frame.includes("Bookmark") &&
+        frame.includes("Change") &&
+        frame.includes("task/build") &&
+        frame.includes("znnsty"),
+    )
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("shows a conflicted workspace with a conflict reason and files summary", async () => {
+  const graph = workspaceGraph({
+    state: "conflict",
+    merge: "auto",
+    workspace: {
+      reason: "merge conflict in derived tree",
+      conflictFiles: ["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts", "src/e.ts"],
+    },
+  })
+  const app = await testRender(
+    () => (
+      <Providers>
+        <TaskGraphView controller={controller(graph)} vcs={vcsStub} onClose={() => {}} />
+      </Providers>
+    ),
+    { width: 110, height: 30, kittyKeyboard: true },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame(
+      (frame) =>
+        frame.includes("Workspace") &&
+        frame.includes("conflict") &&
+        frame.includes("merge conflict") &&
+        frame.includes("src/a.ts") &&
+        frame.includes("+2"),
+    )
+    const lines = app.captureCharFrame().split("\n")
+    const title = lines.find((line) => line.includes("Details"))!
+    const start = Math.max(0, title.indexOf("Details") - 2)
+    const details = lines
+      .map((line) => line.slice(start))
+      .join("\n")
+      .replace(/[│┌┐└┘─█\s]/g, "")
+    expect(details).toContain("src/a.ts,src/b.ts,src/c.ts+2more")
   } finally {
     app.renderer.destroy()
   }

@@ -11,6 +11,7 @@ import { PluginHost } from "@opencode/core/plugin/host"
 import { KV } from "@opencode/core/kv"
 import { SchedulerPlugin } from "@opencode/core/plugin/scheduler"
 import { Session } from "@opencode/core/session"
+import { AbsolutePath } from "@opencode/core/schema"
 import { ConfigOrchestration } from "@opencode/schema/config/orchestration"
 import { Goal } from "@opencode/schema/goal"
 import { TaskGraph } from "@opencode/schema/task-graph"
@@ -35,7 +36,21 @@ function graphTask(
   id: string,
   status: TaskGraph.Status = "pending",
   dependsOn: string[] = [],
-  metadata: Partial<Pick<TaskGraph.Task, "agent" | "profile" | "tier" | "model" | "paths" | "acceptance" | "verify" | "priority">> = {},
+  metadata: Partial<
+    Pick<
+      TaskGraph.Task,
+      | "agent"
+      | "profile"
+      | "tier"
+      | "model"
+      | "paths"
+      | "acceptance"
+      | "verify"
+      | "priority"
+      | "isolation"
+      | "merge"
+    >
+  > = {},
 ): TaskGraph.Task {
   return { id, title: `Task ${id}`, status, dependsOn, ...metadata }
 }
@@ -57,7 +72,16 @@ function makeHarness(options: {
   readonly maxTokensPerTask?: number
   readonly resolveExecution?: (task: TaskScheduler.Task) => TaskScheduler.Execution | undefined
   readonly usage?: (childID: Session.ID) => { readonly cost: number; readonly tokens: number } | undefined
-  readonly verify?: (task: TaskScheduler.Task, mode?: string) => Scheduler.VerificationOutcome
+  readonly verify?: (task: TaskScheduler.Task, mode?: string, directory?: string) => Scheduler.VerificationOutcome
+  readonly agentWorkspaces?: boolean
+  readonly isolation?: ConfigOrchestration.Isolation
+  readonly workspaceRoot?: string
+  readonly workspaceTtlMs?: number
+  readonly workspaceSetup?: ReadonlyArray<string>
+  readonly keepFailedWorkspaces?: boolean
+  readonly workspaceOps?: SchedulerPlugin.SchedulerWorkspaceOps
+  readonly workspaceDirectory?: string
+  readonly childResult?: (childID: Session.ID) => string | undefined
 }) {
   let now = 0
   let stored = options.state
@@ -68,11 +92,14 @@ function makeHarness(options: {
     readonly childID: Session.ID
     readonly execution?: TaskScheduler.Execution
     readonly dependencies?: ReadonlyArray<Scheduler.DependencyBrief>
+    readonly workspace?: TaskScheduler.Workspace
+    readonly isolation?: TaskGraph.Isolation
+    readonly merge?: TaskGraph.MergeMode
   }> = []
   const interrupts: Session.ID[] = []
   const saves: TaskScheduler.State[] = []
   const wakes: Array<{ readonly sessionID: Session.ID; readonly reason?: string }> = []
-  const verifications: Array<{ readonly taskID: string; readonly mode?: string }> = []
+  const verifications: Array<{ readonly taskID: string; readonly mode?: string; readonly directory?: string }> = []
   let sequence = 0
   const deps: SchedulerPlugin.SchedulerTickDeps = {
     now: Effect.sync(() => now),
@@ -99,6 +126,9 @@ function makeHarness(options: {
           childID,
           ...(input.execution === undefined ? {} : { execution: input.execution }),
           ...(input.dependencies === undefined ? {} : { dependencies: input.dependencies }),
+          ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
+          ...(input.isolation === undefined ? {} : { isolation: input.isolation }),
+          ...(input.merge === undefined ? {} : { merge: input.merge }),
         })
         return childID
       }),
@@ -111,8 +141,12 @@ function makeHarness(options: {
         verifications.push({
           taskID: input.task.id,
           ...(input.mode === undefined ? {} : { mode: input.mode }),
+          ...(input.directory === undefined ? {} : { directory: input.directory }),
         })
-        return options.verify?.(input.task, input.mode) ?? { status: "passed" as const, detail: "ok" }
+        return (
+          options.verify?.(input.task, input.mode, input.directory) ??
+          { status: "passed" as const, detail: "ok" }
+        )
       }),
     wake: (sessionID, reason) =>
       Effect.sync(() => {
@@ -129,6 +163,12 @@ function makeHarness(options: {
       : {
           usage: (childID: Session.ID) => Effect.sync(() => options.usage?.(childID)),
         }),
+    ...(options.childResult === undefined
+      ? {}
+      : {
+          childResult: (childID: Session.ID) => Effect.sync(() => options.childResult?.(childID)),
+        }),
+    workspaceDirectory: () => Effect.succeed(options.workspaceDirectory ?? "/workspace"),
     verifyCommand: options.verifyCommand ?? true,
     ...(options.maxConcurrent === undefined ? {} : { maxConcurrent: options.maxConcurrent }),
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
@@ -141,6 +181,15 @@ function makeHarness(options: {
     ...(options.profiles === undefined ? {} : { profiles: options.profiles }),
     ...(options.maxCostPerTask === undefined ? {} : { maxCostPerTask: options.maxCostPerTask }),
     ...(options.maxTokensPerTask === undefined ? {} : { maxTokensPerTask: options.maxTokensPerTask }),
+    ...(options.agentWorkspaces === undefined ? {} : { agentWorkspaces: options.agentWorkspaces }),
+    ...(options.isolation === undefined ? {} : { isolation: options.isolation }),
+    ...(options.workspaceRoot === undefined ? {} : { workspaceRoot: options.workspaceRoot }),
+    ...(options.workspaceTtlMs === undefined ? {} : { workspaceTtlMs: options.workspaceTtlMs }),
+    ...(options.workspaceSetup === undefined ? {} : { workspaceSetup: options.workspaceSetup }),
+    ...(options.keepFailedWorkspaces === undefined
+      ? {}
+      : { keepFailedWorkspaces: options.keepFailedWorkspaces }),
+    ...(options.workspaceOps === undefined ? {} : { workspaceOps: options.workspaceOps }),
   }
   return {
     deps,
@@ -156,6 +205,8 @@ function makeHarness(options: {
     task: (id: string) => stored?.tasks.find((task) => task.id === id),
     run: (outcome?: SchedulerPlugin.SchedulerTickInput["outcome"]) =>
       SchedulerPlugin.tick({ sessionID: parentID, ...(outcome === undefined ? {} : { outcome }) }, deps),
+    tick: (trigger?: SchedulerPlugin.SchedulerTickInput["trigger"]) =>
+      SchedulerPlugin.tick({ sessionID: parentID, ...(trigger === undefined ? {} : { trigger }) }, deps),
   }
 }
 
@@ -805,6 +856,595 @@ describe("Scheduler configuration and execution", () => {
   )
 })
 
+const fakeWorkspace = (
+  input: Parameters<SchedulerPlugin.SchedulerWorkspaceOps["create"]>[0],
+  overrides: Partial<TaskScheduler.Workspace> = {},
+): TaskScheduler.Workspace => ({
+  kind: input.preferred === "jj" ? "jj-workspace" : "git-worktree",
+  state: "creating",
+  path: `/ws/${input.taskID}`,
+  name: `ws-${input.taskID}`,
+  root: input.root ?? "/ws",
+  repository: input.directory,
+  taskID: input.taskID,
+  ...(input.preferred === "jj"
+    ? { bookmark: `task/${input.taskID}`, change: `change-${input.taskID}` }
+    : { branch: `task/${input.taskID}` }),
+  baseRevision: input.baseRevision ?? "base",
+  createdAt: 1,
+  updatedAt: 1,
+  ...overrides,
+})
+
+function createFakeOps(handlers: Partial<SchedulerPlugin.SchedulerWorkspaceOps> = {}) {
+  const calls = {
+    create: [] as Array<Parameters<SchedulerPlugin.SchedulerWorkspaceOps["create"]>[0]>,
+    finalize: [] as Array<Parameters<SchedulerPlugin.SchedulerWorkspaceOps["finalize"]>[0]>,
+    integrateAuto: [] as Array<Parameters<SchedulerPlugin.SchedulerWorkspaceOps["integrateAuto"]>[0]>,
+    isIntegrated: [] as Array<Parameters<SchedulerPlugin.SchedulerWorkspaceOps["isIntegrated"]>[0]>,
+    remove: [] as Array<Parameters<SchedulerPlugin.SchedulerWorkspaceOps["remove"]>[0]>,
+    inspect: [] as Array<Parameters<SchedulerPlugin.SchedulerWorkspaceOps["inspect"]>[0]>,
+  }
+  const defaultCreate = (input: Parameters<SchedulerPlugin.SchedulerWorkspaceOps["create"]>[0]) =>
+    Effect.succeed(fakeWorkspace(input))
+  const defaultFinalize = (input: Parameters<SchedulerPlugin.SchedulerWorkspaceOps["finalize"]>[0]) =>
+    Effect.succeed({
+      ...input.workspace,
+      resultRevision: `result-${input.workspace.taskID ?? "task"}`,
+      updatedAt: 2,
+    })
+  const defaultIntegrate = (
+    input: Parameters<SchedulerPlugin.SchedulerWorkspaceOps["integrateAuto"]>[0],
+  ) =>
+    Effect.succeed({
+      workspace: {
+        ...input.workspace,
+        state: "integrated" as const,
+        integratedAt: 9,
+        resultRevision: `integrated-${input.workspace.taskID ?? "task"}`,
+      },
+      integrated: true,
+      alreadyIntegrated: false,
+    })
+  const ops: SchedulerPlugin.SchedulerWorkspaceOps = {
+    create: (input) => {
+      calls.create.push(input)
+      return (handlers.create ?? defaultCreate)(input)
+    },
+    finalize: (input) => {
+      calls.finalize.push(input)
+      return (handlers.finalize ?? defaultFinalize)(input)
+    },
+    integrateAuto: (input) => {
+      calls.integrateAuto.push(input)
+      return (handlers.integrateAuto ?? defaultIntegrate)(input)
+    },
+    isIntegrated: (input) => {
+      calls.isIntegrated.push(input)
+      return (handlers.isIntegrated ?? (() => Effect.succeed(false)))(input)
+    },
+    remove: (input) => {
+      calls.remove.push(input)
+      return (handlers.remove ?? (() => Effect.succeed(undefined)))(input)
+    },
+    inspect: (input) => {
+      calls.inspect.push(input)
+      return (handlers.inspect ?? (() => Effect.succeed([])))(input)
+    },
+    ...(handlers.exists === undefined
+      ? {}
+      : {
+          exists: (input: { readonly workspace: TaskScheduler.Workspace }) => handlers.exists!(input),
+        }),
+  }
+  return { ops, calls }
+}
+
+describe("Scheduler workspace isolation", () => {
+  it.effect("resolves effective isolation and blocks isolated tasks when agent_workspaces is off", () =>
+    Effect.gen(function* () {
+      expect(SchedulerPlugin.effectiveIsolation(graphTask("a"), { isolation: "none" })).toBe("share")
+      expect(
+        SchedulerPlugin.effectiveIsolation(graphTask("a", "pending", [], { isolation: "jj" }), {
+          isolation: "none",
+        }),
+      ).toBe("jj")
+      expect(SchedulerPlugin.effectiveIsolation(graphTask("a"), { isolation: "auto" })).toBe("auto")
+      const defaults = SchedulerPlugin.resolveSettings(undefined)
+      expect(defaults).toMatchObject({
+        isolation: "none",
+        workspaceTtlMs: 60 * 60_000,
+        workspaceSetup: [],
+        keepFailedWorkspaces: true,
+      })
+
+      const fake = createFakeOps()
+      const blocked = makeHarness({
+        graph: [graphTask("a", "pending", [], { isolation: "worktree" })],
+        agentWorkspaces: false,
+        workspaceOps: fake.ops,
+      })
+      yield* blocked.run()
+      expect(blocked.spawns).toHaveLength(0)
+      expect(blocked.task("a")).toMatchObject({ status: "blocked" })
+      expect(blocked.task("a")?.reason).toContain("agent_workspaces")
+      expect(fake.calls.create).toHaveLength(0)
+
+      const auto = makeHarness({
+        graph: [graphTask("a")],
+        isolation: "auto",
+        agentWorkspaces: true,
+        workspaceOps: fake.ops,
+      })
+      yield* auto.run()
+      expect(auto.spawns).toHaveLength(1)
+      expect(auto.spawns[0]).toMatchObject({ isolation: "auto", merge: "manual" })
+      expect(auto.spawns[0]!.workspace).toMatchObject({ kind: "git-worktree", state: "ready", path: "/ws/a" })
+
+      const jj = makeHarness({
+        graph: [graphTask("b", "pending", [], { isolation: "jj" })],
+        agentWorkspaces: true,
+        workspaceOps: fake.ops,
+      })
+      yield* jj.run()
+      expect(jj.spawns[0]!.workspace).toMatchObject({ kind: "jj-workspace", bookmark: "task/b" })
+      expect(fake.calls.create.at(-1)?.preferred).toBe("jj")
+    }),
+  )
+
+  it.effect("schedules overlapping isolated tasks in parallel while shared and isolated paths serialize", () =>
+    Effect.gen(function* () {
+      const isolated = createFakeOps()
+      const parallel = makeHarness({
+        graph: [
+          graphTask("a", "pending", [], { paths: ["src"], isolation: "worktree" }),
+          graphTask("b", "pending", [], { paths: ["src"], isolation: "worktree" }),
+        ],
+        maxConcurrent: 2,
+        agentWorkspaces: true,
+        workspaceOps: isolated.ops,
+      })
+      yield* parallel.run()
+      expect(parallel.spawns.map((item) => item.taskID)).toEqual(["a", "b"])
+
+      const mixed = createFakeOps()
+      const serialized = makeHarness({
+        graph: [
+          graphTask("shared", "pending", [], { paths: ["src"] }),
+          graphTask("isolated", "pending", [], { paths: ["src"], isolation: "worktree" }),
+        ],
+        maxConcurrent: 2,
+        agentWorkspaces: true,
+        workspaceOps: mixed.ops,
+      })
+      yield* serialized.run()
+      expect(serialized.spawns.map((item) => item.taskID)).toEqual(["shared"])
+      yield* serialized.run({
+        childSessionID: serialized.spawns[0]!.childID,
+        outcome: { type: "success" },
+      })
+      expect(serialized.spawns.map((item) => item.taskID)).toEqual(["shared", "isolated"])
+    }),
+  )
+
+  it.effect("creates, attaches, finalizes, verifies in the workspace, auto-integrates, and cleans up", () =>
+    Effect.gen(function* () {
+      const fake = createFakeOps()
+      const h = makeHarness({
+        graph: [graphTask("a", "pending", [], { isolation: "worktree", merge: "auto" })],
+        agentWorkspaces: true,
+        workspaceOps: fake.ops,
+        workspaceRoot: "/ws-root",
+        workspaceSetup: ["bun install"],
+        childResult: () => "child final report",
+      })
+      yield* h.run()
+      expect(fake.calls.create[0]).toMatchObject({
+        taskID: "a",
+        preferred: "worktree",
+        root: "/ws-root",
+        setup: ["bun install"],
+        directory: "/workspace",
+      })
+      expect(h.spawns[0]).toMatchObject({
+        isolation: "worktree",
+        merge: "auto",
+        workspace: { path: "/ws/a", state: "ready" },
+      })
+      expect(h.task("a")?.workspace).toMatchObject({ path: "/ws/a", state: "active", root: "/ws-root" })
+      const prompt = SchedulerPlugin.taskPrompt(h.task("a")!, [], {
+        workspace: h.task("a")!.workspace!,
+        isolation: "worktree",
+        merge: "auto",
+      })
+      expect(prompt).toContain("Workspace path: /ws/a")
+      expect(prompt).toContain("Branch: task/a")
+      expect(prompt).toContain("Base revision: base")
+
+      yield* h.run({
+        childSessionID: h.spawns[0]!.childID,
+        outcome: { type: "success" },
+      })
+      expect(fake.calls.finalize).toHaveLength(1)
+      expect(h.verifications).toEqual([{ taskID: "a", mode: "task", directory: "/ws/a" }])
+      expect(fake.calls.integrateAuto).toHaveLength(1)
+      expect(fake.calls.remove).toHaveLength(1)
+      expect(h.task("a")).toMatchObject({
+        status: "done",
+        verification: { status: "passed" },
+        result: "child final report",
+      })
+      expect(h.task("a")?.workspace).toMatchObject({
+        state: "removed",
+        path: "/ws/a",
+        integratedAt: 9,
+        removedAt: 0,
+      })
+    }),
+  )
+
+  it.effect("reuses the same workspace when retrying execution or verification failures", () =>
+    Effect.gen(function* () {
+      const executionFailure = createFakeOps()
+      const retry = makeHarness({
+        graph: [graphTask("a", "pending", [], { isolation: "worktree", merge: "auto" })],
+        maxAttempts: 2,
+        agentWorkspaces: true,
+        workspaceOps: executionFailure.ops,
+      })
+      yield* retry.run()
+      const firstWorkspace = retry.spawns[0]!.workspace
+      expect(firstWorkspace?.path).toBe("/ws/a")
+      yield* retry.run({
+        childSessionID: retry.spawns[0]!.childID,
+        outcome: { type: "failure", reason: "boom" },
+      })
+      expect(retry.spawns).toHaveLength(2)
+      expect(retry.spawns[1]!.workspace).toMatchObject({ path: "/ws/a", state: "ready" })
+      expect(executionFailure.calls.create).toHaveLength(1)
+      expect(retry.task("a")).toMatchObject({ status: "active", attempts: 2 })
+
+      let verifyRuns = 0
+      const verificationFailure = createFakeOps()
+      const verify = makeHarness({
+        graph: [graphTask("b", "pending", [], { isolation: "worktree", merge: "auto" })],
+        maxAttempts: 2,
+        agentWorkspaces: true,
+        workspaceOps: verificationFailure.ops,
+        verify: () => {
+          verifyRuns++
+          return verifyRuns === 1
+            ? { status: "failed", detail: "tests failed" }
+            : { status: "passed", detail: "tests passed" }
+        },
+      })
+      yield* verify.run()
+      yield* verify.run({
+        childSessionID: verify.spawns[0]!.childID,
+        outcome: { type: "success" },
+      })
+      expect(verify.spawns).toHaveLength(2)
+      expect(verify.spawns[1]!.workspace).toMatchObject({ path: "/ws/b" })
+      expect(verify.task("b")).toMatchObject({
+        status: "active",
+        attempts: 2,
+        verification: { status: "failed", detail: "tests failed" },
+      })
+      expect(verificationFailure.calls.create).toHaveLength(1)
+      yield* verify.run({
+        childSessionID: verify.spawns[1]!.childID,
+        outcome: { type: "success" },
+      })
+      expect(verify.task("b")).toMatchObject({ status: "done", verification: { status: "passed" } })
+      expect(verificationFailure.calls.create).toHaveLength(1)
+    }),
+  )
+
+  it.effect("notifies once for manual integration and completes after external integration", () =>
+    Effect.gen(function* () {
+      let integrated = false
+      const fake = createFakeOps({
+        isIntegrated: () => Effect.succeed(integrated),
+      })
+      const h = makeHarness({
+        graph: [graphTask("a", "pending", [], { isolation: "worktree" })],
+        agentWorkspaces: true,
+        workspaceOps: fake.ops,
+      })
+      yield* h.run()
+      yield* h.run({
+        childSessionID: h.spawns[0]!.childID,
+        outcome: { type: "success" },
+      })
+      expect(h.task("a")?.status).toBe("active")
+      expect(h.task("a")?.childSessionID).toBeUndefined()
+      expect(h.task("a")?.workspace).toMatchObject({ state: "verified", manualNotifiedAt: 0 })
+      expect(h.task("a")?.verification).toMatchObject({ status: "passed" })
+      const notices = h.wakes.filter((item) => item.reason?.includes("needs manual integration") ?? false)
+      expect(notices).toHaveLength(1)
+      expect(notices[0]!.reason).toContain("/ws/a")
+      expect(notices[0]!.reason).toContain("task/a")
+
+      yield* h.run()
+      expect(h.task("a")?.status).toBe("active")
+      expect(h.spawns).toHaveLength(1)
+      expect(h.wakes.filter((item) => item.reason?.includes("needs manual integration") ?? false)).toHaveLength(1)
+
+      integrated = true
+      yield* h.run()
+      expect(h.task("a")).toMatchObject({ status: "done", verification: { status: "passed" } })
+      expect(h.task("a")?.workspace).toMatchObject({ state: "removed", path: "/ws/a" })
+      expect(h.spawns).toHaveLength(1)
+      expect(h.verifications).toHaveLength(1)
+      expect(fake.calls.remove).toHaveLength(1)
+    }),
+  )
+
+  it.effect("waits on target-dirty and retries integration without spawning the task again", () =>
+    Effect.gen(function* () {
+      let attempts = 0
+      const fake = createFakeOps({
+        integrateAuto: (input) => {
+          attempts++
+          if (attempts === 1)
+            return Effect.fail({ code: "target-dirty", reason: "Target working tree has uncommitted changes" })
+          return Effect.succeed({
+            workspace: {
+              ...input.workspace,
+              state: "integrated" as const,
+              integratedAt: 7,
+              resultRevision: "res",
+            },
+            integrated: true,
+            alreadyIntegrated: false,
+          })
+        },
+      })
+      const h = makeHarness({
+        graph: [graphTask("a", "pending", [], { isolation: "worktree", merge: "auto" })],
+        agentWorkspaces: true,
+        workspaceOps: fake.ops,
+      })
+      yield* h.run()
+      yield* h.run({
+        childSessionID: h.spawns[0]!.childID,
+        outcome: { type: "success" },
+      })
+      expect(h.task("a")?.status).toBe("active")
+      expect(h.task("a")?.childSessionID).toBeUndefined()
+      expect(h.task("a")?.deadlineAt).toBeUndefined()
+      expect(h.task("a")?.workspace).toMatchObject({ state: "verified" })
+      expect(h.spawns).toHaveLength(1)
+      expect(fake.calls.integrateAuto).toHaveLength(1)
+
+      yield* h.run()
+      expect(h.task("a")).toMatchObject({ status: "done", verification: { status: "passed" } })
+      expect(h.task("a")?.workspace).toMatchObject({ state: "removed", path: "/ws/a" })
+      expect(fake.calls.integrateAuto).toHaveLength(2)
+      expect(h.spawns).toHaveLength(1)
+    }),
+  )
+
+  it.effect("blocks on an integration conflict, keeps the workspace, and reports conflict files", () =>
+    Effect.gen(function* () {
+      const fake = createFakeOps({
+        integrateAuto: () =>
+          Effect.fail({
+            code: "conflict",
+            reason: "Merging task workspace ws-a conflicted in 1 file(s)",
+            conflictFiles: ["README.md"],
+          }),
+      })
+      const h = makeHarness({
+        graph: [graphTask("a", "pending", [], { isolation: "worktree", merge: "auto" })],
+        agentWorkspaces: true,
+        workspaceOps: fake.ops,
+      })
+      yield* h.run()
+      yield* h.run({
+        childSessionID: h.spawns[0]!.childID,
+        outcome: { type: "success" },
+      })
+      expect(h.task("a")).toMatchObject({
+        status: "blocked",
+        workspace: {
+          state: "conflict",
+          path: "/ws/a",
+          conflictFiles: ["README.md"],
+        },
+      })
+      expect(h.task("a")?.reason).toContain("README.md")
+      expect(fake.calls.remove).toHaveLength(0)
+      expect(h.spawns).toHaveLength(1)
+    }),
+  )
+
+  it.effect("distinguishes deterministic workspace preflight failures from transient setup failures", () =>
+    Effect.gen(function* () {
+      const unsupported = createFakeOps({
+        create: () => Effect.fail({ code: "unsupported-vcs", reason: "Mercurial repositories are not supported" }),
+      })
+      const blocked = makeHarness({
+        graph: [graphTask("a", "pending", [], { isolation: "worktree" })],
+        maxAttempts: 3,
+        agentWorkspaces: true,
+        workspaceOps: unsupported.ops,
+      })
+      yield* blocked.run()
+      expect(blocked.spawns).toHaveLength(0)
+      expect(blocked.task("a")).toMatchObject({ status: "blocked" })
+      expect(blocked.task("a")?.reason).toContain("preflight failed")
+      expect(blocked.task("a")?.reason).toContain("unsupported-vcs")
+      expect(unsupported.calls.create).toHaveLength(1)
+
+      const setup = createFakeOps({
+        create: () => Effect.fail({ code: "setup-failed", reason: "Setup command exited with status 7" }),
+      })
+      const retried = makeHarness({
+        graph: [graphTask("b", "pending", [], { isolation: "worktree" })],
+        maxAttempts: 2,
+        agentWorkspaces: true,
+        workspaceOps: setup.ops,
+      })
+      yield* retried.run()
+      expect(retried.spawns).toHaveLength(0)
+      expect(retried.task("b")).toMatchObject({ status: "pending", attempts: 1 })
+      expect(retried.task("b")?.workspace).toBeUndefined()
+      yield* retried.run()
+      expect(retried.task("b")).toMatchObject({ status: "blocked", attempts: 2 })
+      expect(retried.task("b")?.reason).toContain("setup failed")
+      expect(setup.calls.create).toHaveLength(2)
+    }),
+  )
+
+  it.effect("bases dependent workspaces on the parent state after predecessor integration", () =>
+    Effect.gen(function* () {
+      let head = "base"
+      const fake = createFakeOps({
+        create: (input) => Effect.succeed(fakeWorkspace({ ...input, baseRevision: head })),
+        integrateAuto: (input) =>
+          Effect.gen(function* () {
+            if (input.workspace.taskID === "a") head = "after-a"
+            return {
+              workspace: {
+                ...input.workspace,
+                state: "integrated" as const,
+                integratedAt: 5,
+                resultRevision: `integrated-${input.workspace.taskID}`,
+              },
+              integrated: true,
+              alreadyIntegrated: false,
+            }
+          }),
+      })
+      const h = makeHarness({
+        graph: [
+          graphTask("a", "pending", [], { isolation: "worktree", merge: "auto" }),
+          graphTask("b", "pending", ["a"], { isolation: "worktree", merge: "auto" }),
+        ],
+        maxConcurrent: 2,
+        agentWorkspaces: true,
+        workspaceOps: fake.ops,
+      })
+      yield* h.run()
+      expect(h.spawns.map((item) => item.taskID)).toEqual(["a"])
+      expect(h.spawns[0]!.workspace?.baseRevision).toBe("base")
+      yield* h.run({
+        childSessionID: h.spawns[0]!.childID,
+        outcome: { type: "success" },
+      })
+      expect(h.spawns.map((item) => item.taskID)).toEqual(["a", "b"])
+      expect(h.spawns[1]!.workspace).toMatchObject({ path: "/ws/b", baseRevision: "after-a" })
+      expect(fake.calls.create.map((input) => input.taskID)).toEqual(["a", "b"])
+      expect(fake.calls.integrateAuto.map((input) => input.workspace.taskID)).toEqual(["a"])
+    }),
+  )
+
+  it.effect("cleans up expired failed workspaces and owned orphan workspaces only", () =>
+    Effect.gen(function* () {
+      const ttl = createFakeOps()
+      const failed = {
+        ...graphTask("a", "blocked"),
+        attempts: 1,
+        reason: "failed",
+        workspace: {
+          kind: "git-worktree" as const,
+          state: "failed" as const,
+          path: "/ws/a",
+          name: "ws-a",
+          root: "/ws",
+          repository: "/workspace",
+          taskID: "a",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      }
+      const expired = makeHarness({
+        graph: [graphTask("a", "blocked")],
+        state: { tasks: [failed], updatedAt: 1 },
+        agentWorkspaces: true,
+        workspaceOps: ttl.ops,
+        workspaceTtlMs: 1_000,
+      })
+      expired.advance(1_001)
+      yield* expired.run()
+      expect(ttl.calls.remove).toHaveLength(1)
+      expect(ttl.calls.remove[0]!.workspace.path).toBe("/ws/a")
+      expect(expired.task("a")?.workspace).toMatchObject({
+        state: "removed",
+        reason: "Workspace removed after TTL",
+        removedAt: 1_001,
+      })
+
+      const entries = (owned: boolean, pathValue: string, name: string) => ({
+        kind: "git-worktree" as const,
+        path: AbsolutePath.make(pathValue),
+        name,
+        root: AbsolutePath.make("/ws"),
+        repository: AbsolutePath.make("/workspace"),
+        owned,
+        exists: false,
+        orphan: true,
+        taskID: name,
+        createdAt: new Date(1).toISOString(),
+        updatedAt: new Date(1).toISOString(),
+      })
+      const orphan = createFakeOps({
+        inspect: () =>
+          Effect.succeed([
+            entries(true, "/ws/orphan", "orphan"),
+            entries(false, "/ws/foreign", "foreign"),
+          ]),
+      })
+      const cleanup = makeHarness({
+        graph: [],
+        agentWorkspaces: true,
+        workspaceOps: orphan.ops,
+      })
+      yield* cleanup.tick("recovery")
+      expect(orphan.calls.remove).toHaveLength(1)
+      expect(orphan.calls.remove[0]!.workspace.path).toBe("/ws/orphan")
+    }),
+  )
+
+  it.effect("reconciles a missing active workspace on recovery by blocking the task", () =>
+    Effect.gen(function* () {
+      const fake = createFakeOps()
+      const childID = Session.ID.make("ses_missing_workspace_child")
+      const active = {
+        ...graphTask("a", "active"),
+        attempts: 1,
+        childSessionID: childID,
+        startedAt: 1,
+        workspace: {
+          kind: "git-worktree" as const,
+          state: "active" as const,
+          path: "/ws/missing",
+          name: "ws-missing",
+          root: "/ws",
+          repository: "/workspace",
+          taskID: "a",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      }
+      const h = makeHarness({
+        graph: [graphTask("a", "active")],
+        state: { tasks: [active], updatedAt: 1 },
+        agentWorkspaces: true,
+        workspaceOps: fake.ops,
+      })
+      yield* h.tick("recovery")
+      expect(h.interrupts).toEqual([childID])
+      expect(h.task("a")).toMatchObject({
+        status: "blocked",
+        workspace: { state: "failed", path: "/ws/missing" },
+      })
+      expect(h.task("a")?.reason).toContain("missing")
+    }),
+  )
+})
+
 describe("Goal scheduler integration", () => {
   const decodeGoal = Schema.decodeUnknownOption(Goal.State)
 
@@ -1064,6 +1704,99 @@ describe("Goal scheduler integration", () => {
       yield* run.idle()
       expect(run.judged).toEqual([])
       expect(run.goal()).toMatchObject({ status: "active" })
+    }),
+  )
+
+  it.effect("keeps the goal open for verified, conflicted, or failed workspaces and completes once integrated", () =>
+    Effect.gen(function* () {
+      const workspace = (state: TaskScheduler.Workspace["state"], extra: Partial<TaskScheduler.Workspace> = {}) => ({
+        kind: "git-worktree" as const,
+        state,
+        path: "/ws/a",
+        name: "ws-a",
+        root: "/ws",
+        repository: "/workspace",
+        taskID: "a",
+        createdAt: 1,
+        updatedAt: 2,
+        ...extra,
+      })
+      const verified = yield* runGoal({
+        overrides: "task_scheduler,task-graph,orchestration_keyword",
+        schedulerState: {
+          tasks: [
+            {
+              ...graphTask("a", "done"),
+              attempts: 1,
+              verification: { status: "passed", at: 5 },
+              workspace: workspace("verified"),
+            },
+          ],
+          updatedAt: 6,
+        },
+      })
+      yield* verified.idle()
+      expect(verified.judged).toEqual([])
+      expect(verified.goal()).toMatchObject({ status: "active" })
+
+      const conflict = yield* runGoal({
+        overrides: "task_scheduler,task-graph,orchestration_keyword",
+        schedulerState: {
+          tasks: [
+            {
+              ...graphTask("a", "blocked"),
+              attempts: 1,
+              reason: "Merge conflicted: README.md",
+              verification: { status: "passed", at: 5 },
+              workspace: workspace("conflict", { conflictFiles: ["README.md"], reason: "conflict" }),
+            },
+          ],
+          updatedAt: 6,
+        },
+      })
+      yield* conflict.idle()
+      expect(conflict.judged).toEqual([])
+      expect(conflict.goal()).toMatchObject({ status: "active" })
+
+      const failed = yield* runGoal({
+        overrides: "task_scheduler,task-graph,orchestration_keyword",
+        schedulerState: {
+          tasks: [
+            {
+              ...graphTask("a", "blocked"),
+              attempts: 2,
+              reason: "failed",
+              verification: { status: "passed", at: 5 },
+              workspace: workspace("failed"),
+            },
+          ],
+          updatedAt: 6,
+        },
+      })
+      yield* failed.idle()
+      expect(failed.judged).toEqual([])
+      expect(failed.goal()).toMatchObject({ status: "active" })
+
+      const integrated = yield* runGoal({
+        overrides: "task_scheduler,task-graph,orchestration_keyword",
+        schedulerState: {
+          tasks: [
+            {
+              ...graphTask("a", "done"),
+              attempts: 1,
+              verification: { status: "passed", at: 5 },
+              workspace: workspace("removed", { integratedAt: 5, removedAt: 6 }),
+            },
+          ],
+          updatedAt: 6,
+        },
+      })
+      yield* integrated.idle()
+      expect(integrated.judged).toEqual([])
+      expect(integrated.goal()).toMatchObject({
+        status: "complete",
+        reason: "The task is done and verified.",
+      })
     }),
   )
 

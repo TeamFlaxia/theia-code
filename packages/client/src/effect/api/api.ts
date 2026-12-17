@@ -3351,6 +3351,39 @@ export type ExperimentalConfigUpdateInput = {
       >
     | null
     | undefined
+  readonly orchestration?:
+    | {
+        readonly scheduler?:
+          | {
+              readonly max_concurrent?: number | undefined
+              readonly max_per_provider?: number | undefined
+              readonly task_timeout_minutes?: number | undefined
+              readonly max_attempts?: number | undefined
+              readonly verification?: "off" | "typecheck" | "task" | "integration" | undefined
+              readonly max_parallel_verifications?: number | undefined
+              readonly allow_parallel_without_paths?: boolean | undefined
+              readonly max_cost_per_task?: number | undefined
+              readonly max_tokens_per_task?: number | undefined
+              readonly isolation?: "none" | "auto" | "worktree" | "jj" | undefined
+              readonly workspace_root?: string | undefined
+              readonly workspace_ttl_minutes?: number | undefined
+              readonly workspace_setup?: ReadonlyArray<string> | undefined
+              readonly keep_failed_workspaces?: boolean | undefined
+            }
+          | undefined
+        readonly tasks?:
+          | {
+              readonly [x: string]: {
+                readonly agent?: string | undefined
+                readonly tier?: "small" | "medium" | "strong" | undefined
+                readonly model?: string | undefined
+                readonly verify?: "off" | "typecheck" | "task" | "integration" | undefined
+              }
+            }
+          | undefined
+      }
+    | null
+    | undefined
 }
 export type ExperimentalConfigUpdateOutput = void
 export type ExperimentalConfigUpdateOperation<E = never> = (

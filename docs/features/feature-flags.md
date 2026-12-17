@@ -54,13 +54,13 @@ environment list wins over `all`, as in `all,-media_blob`.
 | `google_ai_plan`     | local/dev                | Offer Sign in with Google (AI Ultra), which runs Gemini models on the user's Google AI plan instead of an API key.                                                                                             |
 | `browser_stream_tunnel` | local/dev             | Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.                                                       |
 | `task-graph`         | local/dev                | The experimental task graph: `/divide` splits an instruction into a graph the session works through, and the `taskwrite` tool records it. For an orchestrated ultrawork goal, `done` is accepted only when a graph was declared and has no pending or active tasks. |
-| `task_scheduler`     | local/dev                | For an active orchestrated ultrawork goal with a `task-graph`, let Core spawn ready pending tasks as subagent children with configurable concurrency, per-provider limits, timeout, attempts, verification mode, and optional cost/token caps (`orchestration.scheduler`), using named task profiles (`orchestration.tasks`). Core verifies completions and retries or blocks failures; model-declared `done` is untrusted without Core verification. Inactive without `task-graph`, off for ordinary prompts and explicit `/goal`, and unchanged when off. See [task-graph.md](task-graph.md) and [orchestration.md](../agent/orchestration.md). |
+| `task_scheduler`     | local/dev                | For an active orchestrated ultrawork goal with a `task-graph`, let Core spawn ready pending tasks as subagent children with configurable concurrency, per-provider limits, timeout, attempts, verification mode, optional cost/token caps, and optional per-task git worktree / jj workspace isolation (`orchestration.scheduler`), using named task profiles (`orchestration.tasks`). Core verifies completions and retries or blocks failures; model-declared `done` is untrusted without Core verification. Workspace isolation additionally requires the opt-in `agent_workspaces` flag when a task resolves to a non-shared mode; the default isolation `"none"` keeps shared execution. Inactive without `task-graph`, off for ordinary prompts and explicit `/goal`, and unchanged when off. See [task-graph.md](task-graph.md) and [orchestration.md](../agent/orchestration.md). |
 | `budget_guard`       | local/dev                | Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.                                                                |
 | `test_loop`          | opt-in only              | Run the repository's affected tests with the `runaffectedtests` tool, creating a checkpoint when they fail. Off in every build until enabled explicitly.                                                        |
 | `prompt_spotlight`   | local/dev                | Mark content fetched from the web (`webfetch` and `websearch` results) as untrusted in model messages, wrapped in clear delimiters.                                                                             |
 | `prompt_trim`        | local/dev                | Replace old tool results in model requests with a short notice past half the model window, keeping the newest 20, and keep the newest 10 past four fifths, without summarizing.                                |
 | `shell_readonly`     | local/dev                | Skip the default permission ask for a shell command the portable scanner proves read-only. Explicit allow, ask, and deny rules for the command still win.                                                      |
-| `agent_workspaces`   | opt-in only              | Let the subagent tool run a child in its own worktree (a jj workspace for jj repos, a git worktree otherwise), reporting back the worktree, bookmark and diff. Off in every build until enabled explicitly.     |
+| `agent_workspaces`   | opt-in only              | Let the subagent tool run a child in its own worktree (a jj workspace for jj repos, a git worktree otherwise), reporting back the worktree, bookmark and diff. Also gates per-task isolation in `task_scheduler`: non-shared `isolation` requests are blocked while the flag is off; config isolation `"none"` keeps shared execution. Off in every build until enabled explicitly. |
 | `integration_review` | opt-in only              | Add a read-only review tool that summarizes each workspace child's changes, flags files touched in more than one worktree as merge-conflict candidates, and leaves merging to the user. Off in every build until enabled explicitly. |
 | `diagnostics`        | local/dev                | Run the nearest package's typecheck script with the `diagnostics` tool and return only the diagnostics that mention the given files, so the model can self-correct.                                              |
 | `session_rewind`     | local/dev                | Enable the experimental `rewind` route, which restores the files changed after a chosen message, drops the messages from it onward, or both.                                                                    |
@@ -88,44 +88,105 @@ model-owned task statuses and unchanged behavior.
 
 When enabled, Core reads the latest task graph and merges it with durable scheduler
 state stored per session in the scheduler plugin's KV storage under `scheduler:<sessionID>`,
-preserving attempt counts, results, last failures, verification records, and runtime
-metadata and recovering malformed state from the graph. Core is the completion authority:
-a model-declared `done` is not trusted unless scheduler-owned verification passed or was
-skipped.
+preserving attempt counts, results, last failures, verification records, workspace
+metadata, and runtime metadata and recovering malformed state from the graph. Core is
+the completion authority: a model-declared `done` is not trusted unless scheduler-owned
+verification passed or was skipped.
 
 The scheduler is configured under `orchestration.scheduler` (snake_case, all optional):
 `max_concurrent` 3, `max_per_provider` 2, `task_timeout_minutes` 10, `max_attempts` 3,
 `verification` `"task"`, `max_parallel_verifications` 1,
-`allow_parallel_without_paths` true, plus optional `max_cost_per_task` and
-`max_tokens_per_task`. `orchestration.tasks` defines named profiles with `agent`, `tier`,
-`model`, and `verify`. Task fields override the selected profile, which overrides agent
-and scheduler defaults; tiers resolve against the provider of the agent or parent model.
+`allow_parallel_without_paths` true, `isolation` `"none"`,
+`workspace_ttl_minutes` 60, `keep_failed_workspaces` true, plus optional
+`workspace_root` (default `<data>/task-workspace`, must be outside the repository),
+`workspace_setup` (up to 8 commands of 500 characters each, 120s timeout per command),
+`max_cost_per_task`, and `max_tokens_per_task`. `orchestration.tasks` defines named
+profiles with `agent`, `tier`, `model`, and `verify`. Task fields (including
+`isolation` and `merge`) override the selected profile, which overrides agent and
+scheduler defaults; tiers resolve against the provider of the agent or parent model.
 Ready tasks respect higher `priority`, serialize conflicting `paths`, and respect the
-concurrent and per-provider limits. Children use the standard subagent path in the
-parent session location (no jj/git workspace per task).
+concurrent and per-provider limits. Isolated tasks may parallelize overlapping paths;
+shared-vs-isolated path conflicts still serialize, and tasks without `paths` keep the
+`allow_parallel_without_paths` rule.
+
+### Task workspace isolation
+
+Task isolation requires the opt-in `agent_workspaces` flag when any task resolves to a
+non-shared mode. When the flag is off, such tasks are blocked with a reason instead of
+falling back to the shared tree. The default `orchestration.scheduler.isolation` is
+`"none"` (shared), so existing shared execution works without the flag.
+
+A task's `isolation` (`share`, `worktree`, `jj`, `auto`) wins over the scheduler default;
+omitted uses the scheduler setting, and `"none"` maps to `share`. `auto` detects the
+repository: jj (including colocated jj + git) uses a `jj-workspace`, and git uses a
+`git-worktree`. Explicit `worktree` in jj or `jj` in git fails as an unsupported preflight;
+Mercurial and non-Git/jj directories are rejected. Workspaces get deterministic,
+traversal-safe names (bounded slug + 8-character task digest, collision suffixes),
+`task/<name>` branches/bookmarks, metadata under
+`<root>/.opencode-task-workspaces/<name>.json`, and repository-scoped locks for
+create/finalize/integrate/remove. `workspace_setup` commands run sequentially only when
+creating a workspace; failures roll back the workspace, branch/bookmark, and metadata.
+
+Isolated children are pinned and moved into their workspace before the prompt is sent.
+Execution or verification retries reuse the same workspace; a missing workspace before
+retry is cleaned and recreated. Dependent workspaces start from the target state at
+creation, so a task created after a predecessor's automatic integration includes it.
+After success the workspace is finalized (Git commits changes with a built-in author,
+or keeps the base revision when clean; jj describes/sets `task/<name>` only for a
+non-empty change and keeps the base revision when empty) and verified inside the
+workspace. `merge` defaults to `manual`: the workspace stays `verified`, the task stays
+active, the parent is notified once with path/branch/bookmark/change/result revision,
+and a later tick marks the task done once external integration is detected. `merge:
+"auto"` merges the Git branch or rebases the jj change onto target `@` locally (no
+fetch/push). A dirty target returns `target-dirty` without touching it and retries on
+later ticks without respawning the task; in colocated jj any non-empty target `@` is
+treated as target-dirty. Conflicts restore the target, record `conflict` with
+`conflictFiles`, block the task immediately, and keep the workspace for inspection.
+Successful integration marks the workspace `integrated` and removes it (`removed`);
+failed workspaces are kept when `keep_failed_workspaces` is true, TTL cleanup removes
+expired failed blocked workspaces after `workspace_ttl_minutes`, and recovery removes
+owned orphans only. Goal completion waits while any task workspace is not `integrated`
+or `removed`.
+
+The read-only `opencode.scheduler` RPC (`get` and `changed`) is registered only while the
+scheduler plugin is active. The Task graph details pane shows declared `Isolation` /
+`Merge` / `Bookmark` / `Change` metadata and a Workspace section with state/kind,
+branch/bookmark/change, bounded path, reason, conflict-files summary, and integration
+status; it hides gracefully when state is unavailable. Scheduler metrics add `workspace`
+events (`created`, `finalized`, `integrated`, `conflict`, `target-dirty`, `removed`,
+`cleanup-failed`, `orphan-removed`, `setup-failed`) with optional kind, task ID, ok, ms,
+and reason, summarized as per-action counts, ok/failed results, success rate, and
+median/p90 duration in `=== 5. Scheduler ===` of `cd packages/core && bun run metrics`
+(use `--scheduler <path>` to read a specific file; `OPENCODE_TEST_HOME` suppresses writes
+and `OPENCODE_METRICS_DIR` overrides the directory).
 
 Verification resolves task `verify` > profile `verify` > scheduler `verification`:
 `off`, `typecheck`, `task` (affected tests and nearest package `typecheck`), or
 `integration` (deferred goal-level verification after tasks settle). With
 `verify_command` off, verification is recorded as `skipped` and success marks the task
 `done`. Failed verification, transient failure, timeout, execution failure, spawn
-failure, or exceeding a cost/token cap counts as an attempt failure and retries or
-blocks under `max_attempts`. Transient retries advance through the configured
-`fallback` chain; unlike the session fallback chain, this scheduler path is not gated
-by `model_fallback`.
+failure, deterministic workspace preflight errors, transient setup failures, or
+exceeding a cost/token cap counts as an attempt failure and retries or blocks under
+`max_attempts` (deterministic preflight errors block immediately). Transient retries
+advance through the configured `fallback` chain; unlike the session fallback chain,
+this scheduler path is not gated by `model_fallback`.
 
 The goal judge is skipped when scheduler state can decide wait or completion (no LLM
-call), and falls back to the reviewer judge for ambiguous or empty graphs. Creating or
-clearing a goal clears its scheduler state. Scheduler metrics are recorded as JSONL and
-shown in `=== 5. Scheduler ===` of `cd packages/core && bun run metrics` (use
-`--scheduler <path>` to read a specific file; `OPENCODE_TEST_HOME` suppresses writes and
-`OPENCODE_METRICS_DIR` overrides the directory).
+call), including `scheduler-workspace` while an un-integrated workspace remains, and
+falls back to the reviewer judge for ambiguous or empty graphs. Creating or clearing a
+goal clears its scheduler state. Scheduler metrics are recorded as JSONL and shown in
+`=== 5. Scheduler ===` of `cd packages/core && bun run metrics` (use `--scheduler <path>`
+to read a specific file; `OPENCODE_TEST_HOME` suppresses writes and `OPENCODE_METRICS_DIR`
+overrides the directory).
 
-Limits in this phase: no task worktrees (children run in the parent location), startup
-recovery scans KV entries in one pass, integration verification is goal-level and runs
-after all tasks settle (failure wakes the goal rather than retrying a task, and may
-rerun on a later tick until passed or skipped), and integration is covered by
-tick/plugin tests rather than a live subagent E2E run.
+Limits: task workspaces are local-only (no fetch/push/remote sync), have no special
+Git LFS or submodule handling (the underlying VCS behavior applies), and Mercurial is
+unsupported; colocated jj treats any non-empty target `@` as target-dirty. `workspace_setup`
+is capped at 8 commands of 500 characters. Startup recovery scans KV entries in one
+pass, integration verification is goal-level and runs after all tasks settle (failure
+wakes the goal rather than retrying a task, and may rerun on a later tick until passed
+or skipped), and workspace/scheduler behavior is covered by unit, tick/plugin, and TUI
+tests rather than a live subagent E2E sandbox run.
 
 ## Shell read-only fast path
 
@@ -175,6 +236,9 @@ local/dev default. Enable one with `OPENCODE_FLAGS=<key>` or
 
 The TUI asks for confirmation before enabling an opt-in-only flag from the flags
 dialog, because the behavior is opt-in by design rather than merely unfinished.
+`agent_workspaces` is also the gate for task workspace isolation in `task_scheduler`:
+non-shared `isolation` requests are blocked while it is off, while the default config
+isolation `"none"` keeps scheduler tasks in the shared tree.
 
 ## Local-only
 

@@ -8,7 +8,18 @@ import { ConfigModel } from "./model.js"
 export const Verification = Schema.Literals(["off", "typecheck", "task", "integration"])
 export type Verification = typeof Verification.Type
 
+export const Isolation = Schema.Literals(["none", "auto", "worktree", "jj"])
+export type Isolation = typeof Isolation.Type
+
+export const MAX_WORKSPACE_SETUP = 8
+export const MAX_WORKSPACE_SETUP_COMMAND = 500
+
 const NonNegativeNumber = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
+const WorkspaceRoot = Schema.Trim.pipe(Schema.check(Schema.isNonEmpty()))
+const WorkspaceSetupCommand = Schema.Trim.pipe(
+  Schema.check(Schema.isNonEmpty()),
+  Schema.check(Schema.isMaxLength(MAX_WORKSPACE_SETUP_COMMAND)),
+)
 
 /** Defaults the scheduler applies when a field is omitted from `orchestration.scheduler`. */
 export const SchedulerDefaults = {
@@ -19,6 +30,9 @@ export const SchedulerDefaults = {
   verification: "task",
   max_parallel_verifications: 1,
   allow_parallel_without_paths: true,
+  isolation: "none",
+  workspace_ttl_minutes: 60,
+  keep_failed_workspaces: true,
 } as const satisfies Partial<Record<keyof Scheduler, unknown>>
 
 export class Scheduler extends Schema.Class<Scheduler>("Config.Orchestration.Scheduler")({
@@ -48,6 +62,25 @@ export class Scheduler extends Schema.Class<Scheduler>("Config.Orchestration.Sch
   }),
   max_tokens_per_task: PositiveInt.pipe(optional).annotate({
     description: "Maximum total tokens for one task (input + output + reasoning + cache). (default: unlimited)",
+  }),
+  isolation: Isolation.pipe(optional).annotate({
+    description:
+      'Default workspace isolation mode for tasks that do not declare one: none, auto, worktree, or jj. "none" runs in the shared tree. (default: "none")',
+  }),
+  workspace_root: WorkspaceRoot.pipe(optional).annotate({
+    description: "Directory under which isolated task workspaces are created",
+  }),
+  workspace_ttl_minutes: PositiveInt.pipe(optional).annotate({
+    description: "Minutes an unused isolated task workspace is retained before cleanup. (default: 60)",
+  }),
+  workspace_setup: Schema.Array(WorkspaceSetupCommand)
+    .check(Schema.isMaxLength(MAX_WORKSPACE_SETUP))
+    .pipe(optional)
+    .annotate({
+      description: "Commands run to prepare each isolated task workspace (up to 8 commands of 500 characters each)",
+    }),
+  keep_failed_workspaces: Schema.Boolean.pipe(optional).annotate({
+    description: "Keep isolated task workspaces after a task failure for inspection. (default: true)",
   }),
 }) {}
 
