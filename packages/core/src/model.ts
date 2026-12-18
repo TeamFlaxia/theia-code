@@ -344,14 +344,7 @@ const layer = Layer.effect(
     )
     const tier = Effect.fn("Model.tier")(function* (providerID: Provider.ID, tier: Tier) {
       const value = yield* read()
-      const models = value.available.filter(
-        (model) =>
-          model.providerID === providerID &&
-          model.status === "active" &&
-          model.capabilities.input.some((item) => item.startsWith("text")) &&
-          model.capabilities.output.some((item) => item.startsWith("text")),
-      )
-      return pickTier(models, tier)
+      return tierFrom(value.available, providerID, tier)
     })
     return Service.of({
       transform: (update) => prepare.pipe(Effect.andThen(state.transform(update))),
@@ -519,6 +512,18 @@ export function pickTier(models: readonly Info[], tier: Tier): Info | undefined 
   if (tier === "small") return sorted[0]
   if (tier === "strong") return sorted[sorted.length - 1]
   return sorted[Math.floor((sorted.length - 1) / 2)]
+}
+
+/** Provider-relative tier heuristic over an available model list, shared with pure tier resolution. */
+export function tierFrom(models: readonly Info[], providerID: Provider.ID, tier: Tier): Info | undefined {
+  const active = models.filter(
+    (model) =>
+      model.providerID === providerID &&
+      model.status === "active" &&
+      model.capabilities.input.some((item) => item.startsWith("text")) &&
+      model.capabilities.output.some((item) => item.startsWith("text")),
+  )
+  return pickTier(active, tier)
 }
 
 function modelCost(model: Info) {

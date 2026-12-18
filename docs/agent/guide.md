@@ -4,52 +4,55 @@ Theia Code で「仕事の種類ごとにエージェントを分ける」「モ
 
 ## まず有効にする
 
-> **最短で始める**: `/setup` を実行すると、この環境で実際に使えるモデルから出発点の設定を作ります。`/setup apply` でグローバル設定、`/setup apply project` でプロジェクト設定に書き込みます。以下は手動で設定する場合の説明です。
+> **最短で始める**: `/setup` を実行すると、この環境で実際に使えるモデルからスターター設定をプレビューできます。`/setup apply` でグローバル設定、`/setup apply project` でプロジェクト設定にマージします（`--candidates` で候補モデル一覧も書き込めます。`--pinned` は互換用です）。`/setup` が書き込むのは最小の `orchestration.tiers` と必要なフラグだけで、`agents` / `presets` / `council` / `tasks` の展開ブロックは書きません。TUI の `/orchestration`（別名 `/roster`）にも、利用可能なモデルから small / medium / strong を選んでプレビュー内容を確認して適用できる Configure models ウィザードがあります。以下は手動で設定する場合の説明です。
 
-機能は experimental フラグで個別に切り替えます。local / dev ビルドでは既定で有効、リリースビルドでは既定で無効です。
+機能は experimental フラグで個別に切り替えます。local / dev ビルドでは既定で有効、リリースビルドでは既定で無効です。`agent_workspaces` は opt-in only で、どのビルドでも明示しない限り有効になりません（`OPENCODE_FLAGS=all` や `experimental.all_flags` でも有効になりません）。コマンドとフックは実行時にフラグを評価するため、設定や `/setup apply` で有効にすれば再起動は不要です。ただし `agent_roster` の組み込みロスター登録と `task_scheduler` のスケジューラ登録はプラグイン構築時に決まるため、これらを新たに有効にした場合は再起動が必要になることがあります（`/setup apply` はその旨を表示します）。`/setup` と `/check` はフラグが無効でも呼べ、有効化方法の案内を返します。
 
 TUI で `/flags` を開き、次のフラグを確認してください。
 
 | フラグ | 有効にすると |
 |---|---|
-| `agent_roster` | `librarian` / `architect` / `reviewer` / `designer` / `observer` / `translator` が増え、委譲の方針と探索系の安い既定が入る |
+| `agent_roster` | `librarian` / `architect` / `reviewer` / `designer` / `observer` / `translator` が増え、委譲の方針と探索系の安い既定（`small` ティア）が入る |
 | `verify_command` | `/verify` が使える |
 | `council` | `council` ツールと `/council` が使える |
-| `presets` | `presets` 設定と `/preset` が使える |
-| `setup_command` | `/setup` で設定の雛形を生成・書き込みできる |
-| `health_check` | `/check` で設定したモデル参照を一括点検できる（`--live` で疎通も） |
+| `presets` | `presets` 設定、トップレベル `preset`、`/preset` が使える |
+| `setup_command` | `/setup` でティアマッピングの雛形を生成・書き込みできる |
+| `health_check` | `/check` で設定とモデル参照を一括点検できる（`--live` で疎通も） |
 | `spec_command` | `/spec` で仕様のインタビューを始められる |
 | `lsp_tool` | `lsp` ツールで型診断を取れる |
 | `ast_tool` | `ast` ツールで構造検索ができる（要 ast-grep） |
 | `model_fallback` | `fallback` 設定に従ってモデルを切り替える |
 | `orchestration_keyword` | `ultrawork` / `ulw` で Core の Goal ループを起動し計画的に進める |
+| `task-graph` | Task graph と `/divide`、オーケストレーション Goal の完了ゲートを使う |
 | `task_scheduler` | オーケストレーション付き Goal のタスクグラフを Core が並列実行・検証し、失敗を再試行または blocked にする（`task-graph` 必要） |
 | `agent_workspaces` | subagent の独立ワークスペース実行と、`task_scheduler` でのタスク単位の git worktree / jj workspace 隔離を許可する（opt-in only。明示的に有効化が必要） |
 
 環境変数でまとめて有効にする場合:
 
 ```sh
-OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_check,spec_command,lsp_tool,ast_tool,model_fallback,orchestration_keyword,task_scheduler,agent_workspaces theiacode
+OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_check,spec_command,lsp_tool,ast_tool,model_fallback,orchestration_keyword,task-graph,task_scheduler,agent_workspaces theiacode
 ```
 
-`/flags` はリリースビルドでも使えます。設定ファイルに書くなら `experimental.<key>: true` です。`agent_workspaces` は opt-in only なので、local / dev ビルドでも `OPENCODE_FLAGS=all` や `experimental.all_flags` では有効にならず、明示したときだけ有効です。タスク隔離だけを使いたい場合もこのフラグが必要です。
+`/flags` はリリースビルドでも使えます。設定ファイルに書くなら `experimental.<key>: true` です。`OPENCODE_FLAGS=all` と `all,-<key>` も使えますが、`agent_workspaces` は opt-in only なので、local / dev ビルドでも `OPENCODE_FLAGS=all` や `experimental.all_flags` では有効にならず、明示したときだけ有効です。タスク隔離だけを使いたい場合もこのフラグが必要です。
 
 ## 何ができるようになるか
 
 | やりたいこと | 使うもの |
 |---|---|
-| まず設定の雛形を作りたい | `/setup`（`/setup apply` で書き込み） |
-| 探索・レビューを別のエージェントに任せたい | `/roster` で一覧、`subagent` で委譲 |
+| まず設定の雛形を作りたい | `/setup`（`/setup apply` で書き込み、最小の `orchestration.tiers` + 必要フラグ） |
+| 探索・レビューを別のエージェントに任せたい | `/orchestration`（`/roster`）で一覧・編集し、`subagent` で委譲 |
+| ティアごとのモデルを設定したい | `orchestration.tiers`（`small` / `medium` / `strong`） |
 | 役割ごとにモデルを固定したい | `agents.<id>.model` |
 | 役割ごとに複数モデルを候補として持ち、利用可能なものやプライマリの選択に任せたい | `agents.<id>.models` + `selection`（`ordered` / `primary`） |
 | この1回だけ別のモデルで走らせたい | `subagent` の `model` 引数 |
 | 複数のモデルの意見を並べたい | `council` ツール / `/council` |
-| モデル一式を切り替えたい | `presets` + `/preset` |
+| モデル一式を切り替えたい | `presets` + `/preset <name>`（`preset` に永続化） |
 | 障害時に別のモデルへ逃がしたい | `fallback` |
 | 大きな作業を計画的に進めたい | `ultrawork` / `ulw` |
 | 独立したタスクを Core に並列実行させたい | `task_scheduler`（+ `task-graph`） |
-| タスクごとに作業ツリーを分けて安全に並列化したい | `task_scheduler` + `agent_workspaces` + `isolation` / `merge` 設定 |
+| タスクごとに作業ツリーを分けて安全に並列化したい | `task_scheduler` + `agent_workspaces`（opt-in）+ `isolation` / `merge` 設定 |
 | 終わる前にテストと型を確認したい | `/verify` |
+| 設定の不整合を見つけたい | `/check` |
 
 ## 設定の雛形を作る
 
@@ -59,29 +62,24 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_
 
 この環境で**実際に使えるモデル**を調べ、次のような出発点を提示します。
 
-- 読み取り中心の役割（`explore` / `librarian` / `observer`）には **`tier: "small"`**
-- それ以外の役割（`build` / `plan` / `reviewer` / `architect` / `designer`）には **`tier: "strong"`**
+- `orchestration.tiers` に `small` / `medium` / `strong` の3ティアを設定する最小マッピング
 - モデルはチャット可能で tool 対応・テキスト入出力の active なものを優先し、embedding / image / deprecated などは除外
-- `small` と `strong` は family（例: `gpt-mini` / `gpt-pro`）を優先し、該当が無いときだけ入力コストで決める。候補が2件以上あれば別々のモデルになる
-- `fallback` は同プロバイダの使えるモデルから `small` を除いた最大3件（現在のモデルを含まない候補リスト）
-- `council` は強いモデルと安いモデルの2件
-- `orchestration` にスケジューラの既定値と、`research` / `implement` / `review` / `docs` の4つのタスクプロファイルを生成（`implement` は `agent: "general"` + `tier: "medium"` + `verify: "task"`、`review` は `agent: "reviewer"` + `tier: "strong"` + `verify: "typecheck"`、`docs` は `verify: "off"` など）
-- スケジューラ既定値には隔離設定も含む（`isolation: "none"`、`workspace_ttl_minutes: 60`、`keep_failed_workspaces: true`）。任意の `workspace_root` / `workspace_setup` は出力しない
-- プレビューには、ワークスペース隔離が opt-in で `agent_workspaces` フラグと `isolation` の設定が必要なこと、`workspace_setup` で依存関係を準備できることが注記される
-- 関連する experimental フラグをまとめて有効化
+- 新しい設定ドキュメントには `"$schema": "https://opencode.ai/config.json"` も書き込む
+- 生成設定に必要な experimental フラグをまとめて有効化する。対象は `agent_roster`、`presets`、`council`、`model_fallback`、`orchestration_keyword`、`verify_command`、`health_check`、`task_scheduler`、`task-graph`。`agent_workspaces` は自動では有効にしない（opt-in only のため明示が必要）
+- `agents` / `presets` / `council` / `orchestration.scheduler` / `orchestration.tasks` の展開ブロックは書き込まない（タスクプロファイルは組み込み既定がある）
 
-プレビューの JSON はそのままコピーして設定ファイルへ貼り付けられる形で表示されます。`--pinned` を指定すると、`orchestration.tasks.<name>` のモデルも含めて具体的な `provider/model` 参照になります。`--candidates`（`candidates` も可）を指定すると、利用可能な cheap / medium / strong の代表モデルを最大3件に重複排除した候補リストを生成します（`explore` / `librarian` / `observer` は `selection: "ordered"`、`build` / `plan` / `reviewer` / `architect` / `designer` / `security` は `"primary"`、候補モードのエージェントには `model` / `tier` を書かない）。モデルIDを手で書く必要はありません。まず内容を確認してください。隔離を使う場合は `agent_workspaces` フラグを別途有効にし、`orchestration.scheduler.isolation` を `auto` / `worktree` / `jj` にするか、タスクの `isolation` を指定してください。
+プレビューの JSON はそのままコピーして設定ファイルへ貼り付けられる形で表示されます。`orchestration.tiers` は常に具体的な `provider/model` 参照で書き込まれるため、`--pinned` は互換用に受け付けます（出力は変わりません）。`--candidates` は各エージェントへ候補モデル一覧も書き込む上級オプションです。
 
 ```
-/setup apply             # グローバル設定に書き込む
-/setup apply project     # プロジェクトの設定に書き込む
-/setup apply --pinned    # 具体IDで書き込む（プロバイダを変える予定が無い場合）
-/setup --candidates      # 候補モデルリストと selection で生成する
+/setup apply             # グローバル設定にマージ
+/setup apply project     # プロジェクトの設定にマージ
+/setup apply --pinned    # 互換用（tiers は常に具体的な参照で書き込まれる）
+/setup --candidates      # 候補モデル一覧も書き込む
 ```
 
-既定は `tier` で書くため、プロバイダやモデルを変えても追随します。`--pinned` を付けると、いま選ばれる具体的なモデルIDを書き込みます。
+`/setup` は `setup_command` フラグが無効でも呼べ、有効化方法の案内を返します。適用は**マージパッチ**で、既存の `presets` / `orchestration` / `council` ブロックを丸ごと置き換えません。`agents.<id>: null` のような削除指定と違い、`/setup apply` は既存の人工設定を破壊しません。書き込み後は `/check` で内容を確認できます。
 
-`agents` は**IDごとにマージ**するので、すでに手で書いたエージェントを消しません。その他のキー（`presets` / `fallback` / `council` / `orchestration`）は置き換えます。書き込み後は `/roster` で結果を確認できます。
+TUI では `/orchestration`（別名 `/roster`）の Overview にある **Configure models** ウィザードからも、利用可能なモデルを選んで small / medium / strong を設定できます。プレビュー内容を確認してからマージパッチで適用します。
 
 利用できるモデルが無い場合は、`theiacode auth login` でプロバイダに接続するよう案内します。
 
@@ -91,15 +89,24 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_
 /check
 ```
 
-設定に書いた**すべてのモデル参照**を、この環境で使えるモデルと突き合わせます。
+設定に書いた**すべてのモデル参照と周辺設定**を、この環境で使えるモデルと突き合わせます。`health_check` フラグが無効でもコマンドは呼べ、有効化方法を返します。
 
-- `agents` の `model`、`models[index]`、`tier`（優先順位は `model` > 非空の `models` > `tier`。不正な形式の候補はスキップし、候補参照は `agents.<id>.models[0]` のように点検）
+- `orchestration.tiers.small` / `.medium` / `.strong` の設定参照と解決結果（`@small → provider/model`、または `unresolved tier`）
+- `agents` の `model`、`models[index]`、`tier`（優先順位は `model` > 非空の `models` > `tier`）
 - `presets` の各エージェント
 - `council.models` と `council.synthesizer`
 - `fallback` の各モデル
 - `orchestration.tasks.<name>.model` と `.tier`
 
-結果は `ok` / `missing` / `provider disabled` / `selector` のいずれかで、最後に「N 件中 M 件に問題」と出ます。`tier` はセッションのプロバイダ次第で決まるため `selector` として扱い、問題には数えません。`--live` では同じモデル参照を10分キャッシュで重複排除します。
+さらに次も点検します。
+
+- 不足している前提フラグ（有効化ヒント付き）
+- 不正な形式の候補参照（スキップせず問題として報告）
+- `model` と `models` の併記競合（警告）
+- 存在しないエージェントを参照するプリセット／タスクプロファイル
+- 隔離設定（`orchestration.scheduler.isolation` / タスクの `isolation`）と opt-in `agent_workspaces` の不一致
+
+結果は `where = value: status` の形式で並び、最後に `N references, M problems, K hints` と出ます。ステータスは `ok` / `missing` / `provider disabled` / `selector` です（`selector` はティアなどセッション依存の参照）。問題には必ず `Fix:` の修正案が付きます。`--live` では同じモデル参照を10分キャッシュで重複排除します。
 
 ### 実際に呼べるか確かめる
 
@@ -112,7 +119,7 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_
 - モデルの数だけリクエストが飛ぶので、常用せず必要なときだけ
 - `tier` と、すでに `missing` / `provider disabled` の参照は対象外
 - 1つ失敗しても他は続行します
-- 同じモデルの結果は**10分キャッシュ**され、再実行時は `(cached)` と表示してリクエストを送りません
+- 1回の呼び出しは15秒タイムアウトで、同じモデルの結果は**10分キャッシュ**され、再実行時は `(cached)` と表示してリクエストを送りません
 
 ```
 /check --live --probe tools
@@ -245,27 +252,34 @@ ast: { "pattern": "console.log($ARG)", "rewrite": "logger.info($ARG)", "path": "
 
 既存の文書を読み込み、その内容をインタビューの前提にします（4000文字まで）。
 
-## エージェントを一覧する
+## エージェントを一覧・編集する
 
 ```
-/roster
+/orchestration
 ```
 
-`/model-router` と `/router` でも開けます。全エージェントが並び、各行に `mode`、設定モデル（無ければ「セッションのモデルを継承」）、`steps` が出ます。**設定したモデルが利用できない場合は `unavailable`**（綴り間違いや未認証プロバイダの検出用）。候補 `models` がある行は `models:` に先頭3件と ` +N more`（利用不可には ` · unavailable`）、`selection:` に `ordered` / `primary` も出ます。フッターには Council の有効状態と昇格チェーンも出ます。候補は設定ドキュメントの `agents` から読むため、設定に無いプログラム的エージェントはサーバーが実行時フィールドを投影するまで候補を表示しないことがあります。
+`/roster`・`/router`・`/model-router` でも開けるオーケストレーションハブです。Overview に3ティアの設定と解決済みモデル、アクティブなプリセット、関連フラグ、設定パス、`/check` で点検できる旨の案内、モデル設定ウィザードが出ます。Agents セクションには各エージェントの解決済みモデルと解決理由、`mode` などが並びます。**設定したモデルが利用できない場合は理由付きで表示**され、`/check` で詳細を確認できます。候補 `models` がある場合は候補一覧と `selection`（`ordered` / `primary`）も確認できます。
 
-行を選ぶと **モデル階層（inherit / small / medium / strong）** を変更できます。変更は設定ファイルに書き込まれ、完了時に通知が出ます。書き換えたら `/check` で確認してください。
+Agents では `tier`、`model` ハードピン、候補 `models`、`selection` を編集できます。Presets ではプリセットの作成・編集・削除・有効化、Tasks では組み込み・カスタムのタスクプロファイルとスケジューラ、Council & Fallback では `council.*` と `fallback` を編集できます。すべての編集はマージパッチ API を通り設定ファイルへ書き込まれ、解除は `null` のマージパッチで行います。完了後 `/check` で点検できます。
 
 ## 役割ごとにモデルを決める
 
-`opencode.json`（または `opencode.jsonc`）の `agents` に書きます。指定方法は2つです。
+`opencode.json`（または `opencode.jsonc`）の `orchestration.tiers` に3ティアのモデルを設定し、`agents` で役割ごとに `tier` や `model` を指定します。
 
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
+  "orchestration": {
+    "tiers": {
+      "small": "anthropic/claude-haiku#low",
+      "medium": "anthropic/claude-sonnet#medium",
+      "strong": "anthropic/claude-opus#high"
+    }
+  },
   "agents": {
     "explore":  { "mode": "subagent", "tier": "small",  "steps": 12 },
     "general":  { "mode": "subagent", "tier": "medium" },
-    "reviewer": { "mode": "all",      "model": "anthropic/claude-opus#high" }
+    "reviewer": { "mode": "all",      "tier": "strong" }
   }
 }
 ```
@@ -292,7 +306,7 @@ ast: { "pattern": "console.log($ARG)", "rewrite": "logger.info($ARG)", "path": "
 
 ### JSON 設定の書きやすさ
 
-- 先頭に `"$schema": "https://opencode.ai/config.json"` を置くと、エディタが補完と検証を行います。同じスキーマはリポジトリの `packages/schema/schema/config.json` にも生成物としてコミットされています（編集環境によってはローカルファイルを指しても構いません）
+- 先頭に `"$schema": "https://opencode.ai/config.json"` を置くと、エディタが補完と検証を行います（`/setup` は新規ドキュメントに書き込みます）。同じスキーマはリポジトリの `packages/schema/schema/config.json` にも生成物としてコミットされています（編集環境によってはローカルファイルを指しても構いません）
 - スキーマはリポジトリルートで `bun run config:schema` で再生成し、`bun run config:schema:check` で差分の有無を確認できます
 - `opencode.jsonc` では `//`・`/* */` コメントと末尾カンマを使えます
 - `orchestration` 配下の未知のキーは無視され、`maxConcurrent` や `max-concurrent` のような camelCase / kebab-case の綴り間違いには、正規の snake_case 名（`max_concurrent`）を提案する診断が出ます
@@ -300,36 +314,38 @@ ast: { "pattern": "console.log($ARG)", "rewrite": "logger.info($ARG)", "path": "
 
 | 書き方 | 意味 |
 |---|---|
-| `tier: "small"` | セッションのプロバイダで small 向け family（flash / mini / haiku など）を優先し、無ければ**一番安いモデル**を使う |
-| `tier: "medium"` | 中くらい |
-| `tier: "strong"` | strong 向け family（pro / opus / max など）を優先し、無ければ**一番高いモデル**を使う |
-| `model: "provider/model#variant"` | そのモデルに**固定**する（`models` より優先） |
+| `orchestration.tiers.small` / `.medium` / `.strong` | ティアごとの具体的なモデル。`ConfigModel.Selection`（`provider/model[#variant]` または `{ providerID, model, variant? }`）で、`@small` / `@medium` / `@strong` はこの値を優先する |
+| `tier: "small"` | プロバイダ相対の small。`orchestration.tiers.small` が無い／利用不可ならプロバイダの family（flash / mini / haiku など）を優先し、無ければ一番安いモデル。解決できなければ現在のモデルを維持 |
+| `tier: "medium"` | 中くらい。未設定ならプロバイダ相対ヒューリスティック |
+| `tier: "strong"` | strong 向け family（pro / opus / max など）を優先し、無ければ一番高いモデル。未設定ならプロバイダ相対ヒューリスティック |
+| `model: "provider/model#variant"` | そのモデルに固定するハードピン（`models` より優先。ただしアクティブなプリセットはさらに優先） |
 | `models: [...]` | 候補モデル参照を最大16件（各256文字まで）並べる |
 | `selection: "ordered" \| "primary"` | 候補の選び方。省略時は `ordered`（先頭の利用可能候補）。`primary` はプライマリが taskwrite で候補から選ぶ |
 
-`tier` はプロバイダを変えても自動で追随します。DeepSeek・GLM・Kimi・Qwen・Mistral・xAI・Muse・Beam などにも対応しています。`model` を書いた場合は固定で、`tier` より優先されます。
+`orchestration.tiers` はプロバイダを変えても自動で追随し、未設定・利用不可のティアは既存のプロバイダ相対ヒューリスティック（`Model.tier` / `TIER_FAMILIES`、コスト順。DeepSeek・GLM・Kimi・Qwen・Mistral・xAI・Muse・Beam などにも対応）へフォールバックします。
 
 ### どのモデルが選ばれるか
 
-上から順に決まります。
+エージェントのリクエストでは、上から順に決まります。
 
-1. 呼び出し時の指定（`subagent` の `model` / セッションの上書き）
-2. 有効なプリセットの指定
+1. 呼び出し時の指定（`subagent` の `model` / セッションの上書き = `pinned`）
+2. アクティブなプリセットの `preset.<agent>` の `model` / `tier`（**エージェントのハードピンより優先**。両方あれば `model` が優先）
 3. エージェントの `model`（ハードピン）
 4. エージェントの候補 `models`（明示候補は候補内検証、省略時は `selection` に従う。`primary` でも省略時は `ordered` と同じ既定）
 5. エージェントの `tier`
-6. 役割の既定（`explore` / `librarian` / `observer` は `small`）
-7. セッションのモデル
+6. 役割の既定（`agent_roster` 有効時、`explore` / `librarian` / `observer` は `small`）
+7. ティア解決（`orchestration.tiers[tier]` → プロバイダ相対ヒューリスティック → 解決できなければ現在のモデルを維持）
+8. セッションのモデル
 
-`tier` を解決できないときや候補が利用できないとき（プロバイダに該当モデルが無い・テキスト非対応など）は**次の順位へ進む**ので、失敗はしません。ただし候補設定のあるエージェントへ候補外の `model` を明示すると、許可候補を列挙したエラーになります。`model` と `models` を両方書いた場合は `model` が勝ち、`models` は競合診断付きで無視されます。候補の重複は順序を保って除去されます。
+`tier` を解決できないときや候補が利用できないとき（プロバイダに該当モデルが無い・テキスト非対応など）は**次の順位へ進む**ので、失敗はしません。ただし候補設定のあるエージェントへ候補外の `model` を明示すると、許可候補を列挙したエラーになります。`model` と `models` を両方書いた場合は `model` が勝ち、`models` は競合警告付きで無視されます。不正な形式の候補参照は `/check` が問題として報告します。
 
-どのモデルが実際に使われるかは `/roster` で確認できます（`tier` は `@small` のように表示されます）。
+どのモデルが実際に使われるかは `/orchestration`（`/roster`）の Agents で確認できます。解決済みモデルと解決理由（`pinned` / プリセット / ハードピン / 候補 / `tier` など）が表示されます。
 
 ### 見分け方の目安
 
-- **`explore`** — コードベースを探す。読み取り中心なので安いモデルが既定
+- **`explore`** — コードベースを探す。読み取り中心なので `small` が既定
 - **`general`** — 独立した実装作業を並列で。既定モデルで
-- **`librarian`** — リポジトリの外（公式ドキュメント、上流ソース）を調べる。安いモデルが既定
+- **`librarian`** — リポジトリの外（公式ドキュメント、上流ソース）を調べる。`small` が既定
 - **`architect`** — 設計の相談。読み取り専用で、ファイルは変更しない
 - **`reviewer`** — 差分や設計のレビュー。読み取り専用。shell は**実行のたびに承認**が必要
 - **`designer`** — UI の実装と画面検証。編集はできるが、shell は承認制で子エージェントは使えない
@@ -345,7 +361,7 @@ providerID/modelID
 providerID/modelID#variant
 ```
 
-指定しない場合は「エージェントの設定 → 親セッション」の順で決まります。
+指定しない場合は解決順（呼び出し時の上書き → アクティブなプリセット → エージェントの `model` → 候補 `models` → `tier` → 既定 → セッション）に従います。なお、アクティブなプリセットはエージェントの `model` ハードピンより優先される点に注意してください。
 
 ## 複数モデルに同じ質問をする（Council）
 
@@ -387,33 +403,36 @@ providerID/modelID#variant
 
 ## モデル一式を切り替える（presets）
 
-長いセッションの途中で「ここから安く」と切り替えたいときは、プリセットを定義して `/preset` で切り替えます。
+長いセッションの途中で「ここから安く」と切り替えたいときは、プリセットを定義して `/preset` で切り替えます。アクティブなプリセット名はトップレベルの `preset` に永続化され、再起動しても維持されます。
 
 ```jsonc
 {
+  "preset": "cheap",
   "presets": {
     "cheap": {
-      "explore": "anthropic/claude-haiku#low",
-      "librarian": "anthropic/claude-haiku#low",
-      "reviewer": "anthropic/claude-sonnet#medium"
+      "explore": { "tier": "small" },
+      "librarian": { "tier": "small" },
+      "reviewer": { "model": "anthropic/claude-sonnet#medium" }
     },
     "deep": {
-      "build": "anthropic/claude-opus#high",
-      "reviewer": "anthropic/claude-opus#high"
+      "build": { "model": "anthropic/claude-opus#high" },
+      "reviewer": { "model": "anthropic/claude-opus#high" }
     }
   }
 }
 ```
 
 ```
-/preset            # 一覧と現在のプリセット
-/preset cheap      # cheap を有効化
-/preset off        # 解除
+/preset            # 一覧と現在のアクティブプリセット
+/preset cheap      # cheap を有効化し、設定の preset に永続化
+/preset off        # preset を設定から削除
 ```
 
-- 切り替えは**リクエスト単位**で、エージェントの設定やセッション状態は書き換えません
-- プリセットに無いエージェントは、`agents.<id>.model` か継承のままです
-- 有効期間はプロセスの間だけです。再起動すると解除されます
+- `/preset <name>` は設定ファイルのトップレベル `preset` を更新します。プロセス内だけの一時状態ではありません
+- 存在しないプリセット名は拒否されます
+- プリセットの作成・編集・削除・有効化は `/orchestration` ハブの Presets セクションからも行えます（マージパッチ経由）
+- 各エージェントの指定は `{ model?, tier? }` で、両方あれば具体的な `model` が優先されます
+- アクティブなプリセットの指定は、エージェントの `model` ハードピンより優先されます。プリセットに無いエージェントは通常の解決順に従います
 - `presets` フラグで gate されます
 
 ## 効果を測る
@@ -485,7 +504,7 @@ Goal の継続は `/goal` と同じ `MAX_ROUNDS` / `MAX_STALLS` / 待機上限�
 - 状態が変わると親 Goal を再開し、reviewer / judge はスケジューラのタスク状態を読みます。スケジューラの状態だけで完了・待機を決められる場合は LLM judge を呼ばずに判定し、曖昧な場合や空のグラフだけ reviewer にフォールバックします。アクティブなタスクや実行可能な `pending` タスクが残る間、またワークスペースが `integrated` / `removed` になっていない間は完了判定を待ちます。新しい Goal の作成や `/goal clear` は古いスケジューラ状態を消します
 - TUI の Task graph 詳細ペインには、実行が無い場合は宣言済みの `Agent` / `Model` / `Profile` / `Tier`、実行時は Execution 節（`Agent` / `Model` / `Provider` / `Profile` / `Selection` / `Model reason` / `Fallback from`）と、宣言済みの `Isolation` / `Merge` / `Bookmark` / `Change`、Workspace 節（状態・種別・ブランチ / ブックマーク / チェンジ・パス・理由・競合ファイル・統合状態）が表示されます。示されるのは最新の実行メタデータのみです。スケジューラ RPC `opencode.scheduler`（`get` / `changed`）は `task_scheduler` 有効時だけ登録され、取得できない場合は表示を隠します
 
-スケジューラの上限、プロファイル、ワークスペース設定は `orchestration.scheduler` と `orchestration.tasks` で設定できます（既定値と書式は [orchestration.md](orchestration.md#タスクスケジューラtask_scheduler)）。既定のプロファイルは `/setup` が `research` / `implement` / `review` / `docs` を作ります。
+スケジューラの上限、プロファイル、ワークスペース設定は `orchestration.scheduler` と `orchestration.tasks` で設定できます（既定値と書式は [orchestration.md](orchestration.md#タスクスケジューラtask_scheduler)）。`orchestration.tasks` を省略しても組み込みの `research`（explore / small）、`implement`（general / medium / verify task）、`review`（reviewer / strong / verify typecheck）、`docs`（general / small / verify off）が使われます。`orchestration.tasks.<name>` は組み込みプロファイルをフィールド単位で上書きし、新しい名前は追加プロファイルになります。フィールドやプロファイルの削除は `null` で指定します。`verify` を省略したタスクはスケジューラの `verification`（既定 `task`）に従います。`/setup` はタスクプロファイルを書きません。
 
 現時点の制限: タスクワークスペースはローカル VCS のみで fetch / push はしません。Git LFS やサブモジュールの特別扱い、Mercurial はタスクワークスペースでは非対応（今後も対応しない恒久的な非目標）です（既存の VCS ドック / Core の VCS プロバイダの Mercurial 対応は変更しません）。jj colocated リポジトリでは対象 `@` の差分を target-dirty 扱いします。`workspace_setup` は最大8コマンド・各500文字（1コマンド120秒）です。起動時の復旧は KV の保存状態を1回のスキャンで読むためページング上限があります。スケジューラが使う `fallback` は `model_fallback` フラグでは gate されません。候補モデル選択の `primary` は taskwrite 時の選択で、追加の LLM 呼び出しや品質の自動学習はありません。候補は最大16件・各256文字、`modelReason` は最大500文字、プライマリへの候補注入は最大10エージェント・各行8参照です。Task graph は最新実行のみで選択履歴は保持しません。結合はユニット・tick / プラグイン・TUI テストで検証しており、実際の子エージェントとワークスペースを使ったライブ E2E はまだありません。
 
@@ -532,8 +551,16 @@ Goal の継続は `/goal` と同じ `MAX_ROUNDS` / `MAX_STALLS` / 待機上限�
 
 ## よくあるつまずき
 
+まず `/check` を実行してください。設定の問題には `Fix:` の修正案が付き、`N references, M problems, K hints` で要約されます。
+
 **`/roster` に3役が出ない**
-`agent_roster` が無効です。`/flags` で有効にしてください。
+`agent_roster` が無効です。`/flags` で有効にしてください。コマンドとフックは実行時にフラグを評価しますが、組み込みロスターの登録はプラグイン構築時に決まるため、新たに有効にした場合は再起動が必要になることがあります（`/setup apply` はその旨を表示します）。
+
+**`/setup` や `/check` が案内だけを返す**
+それぞれ `setup_command` / `health_check` が無効です。案内に従って `/flags` または `experimental.<key>: true` で有効にしてください。`/setup` は生成設定に必要なフラグも一緒に有効化します。
+
+**`/check` が `@small` を `unresolved tier` と報告する**
+`orchestration.tiers.small` が未設定か、そのプロバイダで解決できません。`/orchestration` の Configure models ウィザードか設定ファイルで `orchestration.tiers` を設定してください。解決できない場合、その参照は現在のモデルを維持します。
 
 **`/council` が「2件必要」と言う**
 `council.models`（未設定なら `fallback`）が2件未満です。`council.models` に2件以上を設定してください。
@@ -542,13 +569,19 @@ Goal の継続は `/goal` と同じ `MAX_ROUNDS` / `MAX_STALLS` / 待機上限�
 プロジェクトの `package.json` に `typecheck` スクリプトがありません。無い場合はテストだけを報告します。
 
 **モデルを変えたのに反映されない**
-`/roster` で継承か明示かを確認してください。`model` を書いていない役割は親セッションのモデルで動きます。
+`/orchestration` の Agents で解決済みモデルと解決理由を確認してください。アクティブなプリセットがエージェントの `model` ハードピンより優先されます。`/preset` で一覧を確認し、不要なら `/preset off` にしてください。`model` を書いていない役割は `tier` や親セッションのモデルに従います。
+
+**`/preset <name>` が拒否される**
+指定した名前が `presets` にありません。`/preset` で一覧を確認するか、`/orchestration` の Presets セクションで作成してください。
+
+**隔離タスク・エージェントが blocked になる**
+`agent_workspaces` は opt-in only です。`OPENCODE_FLAGS=agent_workspaces` か `experimental.agent_workspaces: true` を明示し、`orchestration.scheduler.isolation` またはタスクの `isolation` を設定してください。`/check` が不一致を報告します。
 
 **`reviewer` が shell で止まる**
 仕様です。`reviewer` の shell は実行のたびに承認を求めます。読み取り専用のコマンドだけを通してください。
 
 **`fallback` が動かない**
-`model_fallback` が無効か、チェーンが空です。`/flags` と `/roster` のフッターで確認できます。
+`model_fallback` が無効か、チェーンが空です。`/flags` と `/orchestration` の Overview / Council & Fallback で確認できます。`fallback: null` はチェーンを削除します。
 
 ## 関連ドキュメント
 

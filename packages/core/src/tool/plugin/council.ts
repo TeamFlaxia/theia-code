@@ -1,11 +1,13 @@
 export * as CouncilTool from "./council.js"
 
 import type { Context } from "@opencode/plugin/effect/plugin"
+import { Tool } from "@opencode/schema/tool"
 import { Model } from "@opencode/schema/model"
 import { Effect, Schema } from "effect"
 import { Config } from "../../config.js"
 import { Flag } from "../../flag.js"
 import { Generate } from "../../generate.js"
+import { FlagGuidance } from "../../plugin/flag-guidance.js"
 
 export const name = "council"
 
@@ -154,7 +156,13 @@ export const ask = (
     }
   })
 
-export const create = (generate: TextGenerator, options: { readonly synthesizer?: string } = {}) => ({
+export const create = (
+  generate: TextGenerator,
+  options: {
+    readonly synthesizer?: string
+    readonly check?: () => Effect.Effect<boolean>
+  } = {},
+) => ({
   name,
   options: { codemode: false },
   description,
@@ -162,7 +170,7 @@ export const create = (generate: TextGenerator, options: { readonly synthesizer?
   output: Output,
   execute: (input: Schema.Schema.Type<typeof Input>) => {
     const synthesizer = input.synthesize === true ? (options.synthesizer ?? input.models[0]) : undefined
-    return ask(generate, input.prompt, input.models, synthesizer, input.context).pipe(
+    const run = ask(generate, input.prompt, input.models, synthesizer, input.context).pipe(
       Effect.map((result) => ({
         output: {
           answers: result.answers,
@@ -172,6 +180,14 @@ export const create = (generate: TextGenerator, options: { readonly synthesizer?
         metadata: { count: result.answers.length },
       })),
     )
+    if (options.check === undefined) return run
+    return options.check().pipe(
+      Effect.flatMap((enabled) =>
+        enabled
+          ? run
+          : Effect.fail(new Tool.Error({ message: FlagGuidance.disabled("council", "Council", "council") })),
+      ),
+    )
   },
 })
 
@@ -179,10 +195,20 @@ type Editor = { readonly add: (tool: ReturnType<typeof create>) => void }
 
 export const register = (
   editor: Editor,
-  options: { readonly enabled: boolean; readonly generate: TextGenerator; readonly synthesizer?: string },
+  options: {
+    readonly enabled: boolean
+    readonly generate: TextGenerator
+    readonly synthesizer?: string
+    readonly check?: () => Effect.Effect<boolean>
+  },
 ) => {
   if (!options.enabled) return
-  editor.add(create(options.generate, options.synthesizer === undefined ? {} : { synthesizer: options.synthesizer }))
+  editor.add(
+    create(options.generate, {
+      ...(options.synthesizer === undefined ? {} : { synthesizer: options.synthesizer }),
+      ...(options.check === undefined ? {} : { check: options.check }),
+    }),
+  )
 }
 
 export const Plugin = {
@@ -202,7 +228,12 @@ export const Plugin = {
       .transform((editor) =>
         register(
           { add: (tool) => editor.add(tool) },
-          { enabled: flag.current().council.enabled, generate, ...(synthesizer === undefined ? {} : { synthesizer }) },
+          {
+            enabled: true,
+            generate,
+            check: () => flag.enabled("council"),
+            ...(synthesizer === undefined ? {} : { synthesizer }),
+          },
         ),
       )
       .pipe(Effect.orDie)

@@ -417,6 +417,10 @@ import type {
   ConfigShellsOutput,
   ExperimentalConfigUpdateInput,
   ExperimentalConfigUpdateOutput,
+  ExperimentalOrchestrationGetInput,
+  ExperimentalOrchestrationGetOutput,
+  ExperimentalOrchestrationPlanInput,
+  ExperimentalOrchestrationPlanOutput,
 } from "../api/api.js"
 import { ClientError } from "./client-error.js"
 
@@ -2624,11 +2628,13 @@ const EndpointExperimentalConfigUpdate = (raw: RawClient["server.config"]) => (i
     raw["config.update"]({
       query: { location: input?.["location"], scope: input?.["scope"] },
       payload: {
+        $schema: input?.["$schema"],
         shell: input?.["shell"],
         experimental: input?.["experimental"],
         budget: input?.["budget"],
         agents: input?.["agents"],
         presets: input?.["presets"],
+        preset: input?.["preset"],
         council: input?.["council"],
         fallback: input?.["fallback"],
         orchestration: input?.["orchestration"],
@@ -2638,6 +2644,34 @@ const EndpointExperimentalConfigUpdate = (raw: RawClient["server.config"]) => (i
 
 const adaptGroupExperimentalConfig = (raw: RawClient["server.config"]) => ({
   update: EndpointExperimentalConfigUpdate(raw),
+})
+
+const EndpointExperimentalOrchestrationGet =
+  (raw: RawClient["server.orchestration"]) => (input?: ExperimentalOrchestrationGetInput) =>
+    preserveEffect<ExperimentalOrchestrationGetOutput>()(
+      raw["experimental.orchestration.get"]({ query: { location: input?.["location"] } }).pipe(
+        Effect.mapError(mapClientError),
+      ),
+    )
+
+const EndpointExperimentalOrchestrationPlan =
+  (raw: RawClient["server.orchestration"]) => (input?: ExperimentalOrchestrationPlanInput) =>
+    preserveEffect<ExperimentalOrchestrationPlanOutput>()(
+      raw["experimental.orchestration.plan"]({
+        query: { location: input?.["location"] },
+        payload: {
+          small: input?.["small"],
+          medium: input?.["medium"],
+          strong: input?.["strong"],
+          candidates: input?.["candidates"],
+          pinned: input?.["pinned"],
+        },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const adaptGroupExperimentalOrchestration = (raw: RawClient["server.orchestration"]) => ({
+  get: EndpointExperimentalOrchestrationGet(raw),
+  plan: EndpointExperimentalOrchestrationPlan(raw),
 })
 
 const adaptClient = (raw: RawClient) => {
@@ -2661,6 +2695,7 @@ const adaptClient = (raw: RawClient) => {
       rewind: adaptGroupExperimentalRewind(raw["server.rewind"]),
       flag: adaptGroupExperimentalFlag(raw["server.flag"]),
       config: adaptGroupExperimentalConfig(raw["server.config"]),
+      orchestration: adaptGroupExperimentalOrchestration(raw["server.orchestration"]),
     },
     message: adaptGroupMessage(raw["server.message"]),
     model: adaptGroupModel(raw["server.model"]),

@@ -551,6 +551,49 @@ export type ConfigIdentityToken = "access" | "id"
 
 export type ConfigShellOption = { path: string; name: string; acceptable: boolean }
 
+export type OrchestrationPresetChoiceState = {
+  agent: string
+  model?: string | null
+  tier?: "small" | "medium" | "strong" | null
+}
+
+export type OrchestrationTaskState = {
+  name: string
+  agent?: string | null
+  tier?: "small" | "medium" | "strong" | null
+  rank?: number | null
+  model?: string | null
+  verify?: "off" | "typecheck" | "task" | "integration" | null
+  source: "builtin" | "overridden" | "custom"
+}
+
+export type OrchestrationSchedulerState = {
+  max_concurrent: number
+  max_per_provider: number
+  task_timeout_minutes: number
+  max_attempts: number
+  verification: "off" | "typecheck" | "task" | "integration"
+  max_parallel_verifications: number
+  allow_parallel_without_paths: boolean
+  isolation: "none" | "auto" | "worktree" | "jj"
+  workspace_root?: string | null
+  workspace_ttl_minutes: number
+  workspace_setup?: Array<string> | null
+  keep_failed_workspaces: boolean
+  max_cost_per_task?: number | null
+  max_tokens_per_task?: number | null
+}
+
+export type OrchestrationCouncilState = { models: Array<string>; synthesizer?: string | null }
+
+export type OrchestrationTierSummary = { small?: string | null; medium?: string | null; strong?: string | null }
+
+export type OrchestrationPlanDiagnostic = {
+  tier?: "small" | "medium" | "strong" | null
+  code: "invalid-selection" | "unavailable-selection" | "no-usable-model"
+  message: string
+}
+
 export type LocationPublicRef = { directory: AbsolutePath }
 
 export type FileSystemWrite = { path: AbsolutePath }
@@ -1426,6 +1469,8 @@ export type ConfigModelCapabilities = {
   reasoning?: ConfigModelReasoning
 }
 
+export type OrchestrationPresetState = { name: string; choices: Array<OrchestrationPresetChoiceState> }
+
 export type SessionMessageLocationSwitched = {
   id: SessionMessageID
   metadata?: { [x: string]: JsonValue }
@@ -1494,6 +1539,38 @@ export type SessionContextUsageWindow = {
   lastOutput: number
   lastReasoning: number
   model?: ModelRef
+}
+
+export type OrchestrationSessionModelState = {
+  model?: ModelRef | null
+  source: "config" | "default" | "available" | "unresolved"
+}
+
+export type OrchestrationTierState = {
+  configured?: string | null
+  resolved?: ModelRef | null
+  source: "tiers" | "heuristic" | "unresolved"
+}
+
+export type OrchestrationAgentState = {
+  id: string
+  name: string
+  mode: "subagent" | "primary" | "all"
+  hardModel?: ModelRef | null
+  tier?: "small" | "medium" | "strong" | null
+  models: Array<ModelRef>
+  selection?: "ordered" | "primary" | null
+  resolved?: ModelRef | null
+  source: "preset" | "agent-model" | "agent-candidates" | "agent-tier" | "cheap-small" | "session-model" | "unresolved"
+  preset?: string | null
+  explanation: string
+}
+
+export type OrchestrationPlanTier = {
+  tier: "small" | "medium" | "strong"
+  selection?: string | null
+  resolved?: ModelRef | null
+  source: "configured" | "heuristic" | "unresolved"
 }
 
 export type ProviderSettings = {
@@ -2937,6 +3014,21 @@ export type SessionStatsInfo = {
   agents: Array<SessionStatsAgentUsage>
 }
 
+export type OrchestrationState = {
+  sessionModel: OrchestrationSessionModelState
+  tiers: { small: OrchestrationTierState; medium: OrchestrationTierState; strong: OrchestrationTierState }
+  agents: Array<OrchestrationAgentState>
+  presets: Array<OrchestrationPresetState>
+  activePreset?: string | null
+  tasks: Array<OrchestrationTaskState>
+  scheduler: OrchestrationSchedulerState
+  fallback: Array<string>
+  council?: OrchestrationCouncilState | null
+  orchestration: { tiers: OrchestrationTierSummary }
+  flags: { [x: string]: boolean }
+  configPaths: Array<string>
+}
+
 export type ProviderRequest = {
   settings: ProviderSettings
   headers: { [x: string]: string }
@@ -3087,6 +3179,7 @@ export type ConfigEntry =
           }
         }
         presets?: ConfigPresets
+        preset?: string
         council?: {
           models?: Array<ConfigModelShort | { providerID: string; model: string; variant?: string }>
           synthesizer?: ConfigModelShort | { providerID: string; model: string; variant?: string }
@@ -3116,6 +3209,11 @@ export type ConfigEntry =
               model?: string
               verify?: "off" | "typecheck" | "task" | "integration"
             }
+          }
+          tiers?: {
+            small?: ConfigModelShort | { providerID: string; model: string; variant?: string }
+            medium?: ConfigModelShort | { providerID: string; model: string; variant?: string }
+            strong?: ConfigModelShort | { providerID: string; model: string; variant?: string }
           }
         }
         snapshots?: boolean
@@ -3376,6 +3474,82 @@ export type ConfigEntry =
     }
   | { type: "directory"; path: AbsolutePath }
 
+export type ConfigPatch = {
+  $schema?: string | null
+  shell?: string | null
+  experimental?: { [x: string]: boolean | null } | null
+  budget?: {
+    session?: { tokens?: number; cost_microcents?: number; on_exceed?: "ask" | "deny" }
+    fanout?: { max_children?: number; max_tree_tokens?: number }
+  } | null | null
+  agents?: {
+    [x: string]: {
+      model?: ConfigModelShort | { providerID: string; model: string; variant?: string | null } | null
+      models?: Array<string> | null
+      selection?: "ordered" | "primary" | null
+      request?: { headers?: { [x: string]: string }; body?: { [x: string]: JsonValue } } | null
+      system?: string | null
+      description?: string | null
+      mode?: "subagent" | "primary" | "all" | null
+      hidden?: boolean | null
+      color?: string | null
+      steps?: number | null
+      disabled?: boolean | null
+      permissions?: PermissionRuleset | null
+      tier?: "small" | "medium" | "strong" | null
+      rank?: number | null
+      skills?: Array<string> | null
+      mcps?: Array<string> | null
+    } | null
+  } | null | null
+  presets?: {
+    [x: string]: {
+      [x: string]: {
+        model?: ConfigModelShort | { providerID: string; model: string; variant?: string | null } | null
+        tier?: "small" | "medium" | "strong" | null
+      } | null
+    } | null
+  } | null | null
+  preset?: string | null
+  council?: {
+    models?: Array<ConfigModelShort | { providerID: string; model: string; variant?: string | null }> | null
+    synthesizer?: ConfigModelShort | { providerID: string; model: string; variant?: string | null } | null
+  } | null | null
+  fallback?: Array<ConfigModelShort | { providerID: string; model: string; variant?: string | null }> | null | null
+  orchestration?: {
+    scheduler?: {
+      max_concurrent?: number | null
+      max_per_provider?: number | null
+      task_timeout_minutes?: number | null
+      max_attempts?: number | null
+      verification?: "off" | "typecheck" | "task" | "integration" | null
+      max_parallel_verifications?: number | null
+      allow_parallel_without_paths?: boolean | null
+      max_cost_per_task?: number | null
+      max_tokens_per_task?: number | null
+      isolation?: "none" | "auto" | "worktree" | "jj" | null
+      workspace_root?: string | null
+      workspace_ttl_minutes?: number | null
+      workspace_setup?: Array<string> | null
+      keep_failed_workspaces?: boolean | null
+    } | null
+    tasks?: {
+      [x: string]: {
+        agent?: string | null
+        tier?: "small" | "medium" | "strong" | null
+        rank?: number | null
+        model?: string | null
+        verify?: "off" | "typecheck" | "task" | "integration" | null
+      } | null
+    } | null
+    tiers?: {
+      small?: ConfigModelShort | { providerID: string; model: string; variant?: string | null } | null
+      medium?: ConfigModelShort | { providerID: string; model: string; variant?: string | null } | null
+      strong?: ConfigModelShort | { providerID: string; model: string; variant?: string | null } | null
+    } | null
+  } | null | null
+}
+
 export type AutomationAction = AutomationActionPrompt | AutomationActionCode | AutomationActionShell
 
 export type SessionSearchSearchOutput = {
@@ -3518,6 +3692,13 @@ export type AgentInfo = {
 export type SessionsResponse = {
   data: Array<SessionInfo>
   cursor: { previous?: SessionsCursor | null; next?: SessionsCursor | null }
+}
+
+export type OrchestrationPlan = {
+  patch: ConfigPatch
+  tiers: Array<OrchestrationPlanTier>
+  summary: string
+  diagnostics: Array<OrchestrationPlanDiagnostic>
 }
 
 export type AutomationInfo = {
@@ -6158,7 +6339,8 @@ export type ConfigShellsOutput = Array<ConfigShellOption>
 export type ExperimentalConfigUpdateInput = {
   readonly location?: { readonly directory?: string | undefined } | undefined
   readonly scope?: "global" | "project" | undefined
-  readonly shell?: string | null | null | undefined
+  readonly $schema?: string | null | undefined
+  readonly shell?: string | null | undefined
   readonly experimental?: { readonly [x: string]: boolean | null } | null | undefined
   readonly budget?:
     | {
@@ -6179,30 +6361,29 @@ export type ExperimentalConfigUpdateInput = {
             | string
             | { readonly providerID: string; readonly model: string; readonly variant?: string | null }
             | null
-            | null
-          readonly models?: ReadonlyArray<string>
-          readonly selection?: "ordered" | "primary"
+          readonly models?: ReadonlyArray<string> | null
+          readonly selection?: "ordered" | "primary" | null
           readonly request?: {
             readonly headers?: { readonly [x: string]: string }
             readonly body?: { readonly [x: string]: JsonValue }
-          }
-          readonly system?: string
-          readonly description?: string
-          readonly mode?: "subagent" | "primary" | "all"
-          readonly hidden?: boolean
-          readonly color?: string
-          readonly steps?: number
-          readonly disabled?: boolean
+          } | null
+          readonly system?: string | null
+          readonly description?: string | null
+          readonly mode?: "subagent" | "primary" | "all" | null
+          readonly hidden?: boolean | null
+          readonly color?: string | null
+          readonly steps?: number | null
+          readonly disabled?: boolean | null
           readonly permissions?: ReadonlyArray<{
             readonly action: string
             readonly resource: string
             readonly effect: "allow" | "deny" | "ask"
-          }>
-          readonly tier?: "small" | "medium" | "strong"
-          readonly rank?: number
-          readonly skills?: ReadonlyArray<string>
-          readonly mcps?: ReadonlyArray<string>
-        }
+          }> | null
+          readonly tier?: "small" | "medium" | "strong" | null
+          readonly rank?: number | null
+          readonly skills?: ReadonlyArray<string> | null
+          readonly mcps?: ReadonlyArray<string> | null
+        } | null
       }
     | null
     | null
@@ -6216,12 +6397,13 @@ export type ExperimentalConfigUpdateInput = {
               | { readonly providerID: string; readonly model: string; readonly variant?: string | null }
               | null
             readonly tier?: "small" | "medium" | "strong" | null
-          }
-        }
+          } | null
+        } | null
       }
     | null
     | null
     | undefined
+  readonly preset?: string | null | undefined
   readonly council?:
     | {
         readonly models?: ReadonlyArray<
@@ -6243,30 +6425,44 @@ export type ExperimentalConfigUpdateInput = {
   readonly orchestration?:
     | {
         readonly scheduler?: {
-          readonly max_concurrent?: number
-          readonly max_per_provider?: number
-          readonly task_timeout_minutes?: number
-          readonly max_attempts?: number
-          readonly verification?: "off" | "typecheck" | "task" | "integration"
-          readonly max_parallel_verifications?: number
-          readonly allow_parallel_without_paths?: boolean
-          readonly max_cost_per_task?: number
-          readonly max_tokens_per_task?: number
-          readonly isolation?: "none" | "auto" | "worktree" | "jj"
-          readonly workspace_root?: string
-          readonly workspace_ttl_minutes?: number
-          readonly workspace_setup?: ReadonlyArray<string>
-          readonly keep_failed_workspaces?: boolean
-        }
+          readonly max_concurrent?: number | null
+          readonly max_per_provider?: number | null
+          readonly task_timeout_minutes?: number | null
+          readonly max_attempts?: number | null
+          readonly verification?: "off" | "typecheck" | "task" | "integration" | null
+          readonly max_parallel_verifications?: number | null
+          readonly allow_parallel_without_paths?: boolean | null
+          readonly max_cost_per_task?: number | null
+          readonly max_tokens_per_task?: number | null
+          readonly isolation?: "none" | "auto" | "worktree" | "jj" | null
+          readonly workspace_root?: string | null
+          readonly workspace_ttl_minutes?: number | null
+          readonly workspace_setup?: ReadonlyArray<string> | null
+          readonly keep_failed_workspaces?: boolean | null
+        } | null
         readonly tasks?: {
           readonly [x: string]: {
-            readonly agent?: string
-            readonly tier?: "small" | "medium" | "strong"
-            readonly rank?: number
-            readonly model?: string
-            readonly verify?: "off" | "typecheck" | "task" | "integration"
-          }
-        }
+            readonly agent?: string | null
+            readonly tier?: "small" | "medium" | "strong" | null
+            readonly rank?: number | null
+            readonly model?: string | null
+            readonly verify?: "off" | "typecheck" | "task" | "integration" | null
+          } | null
+        } | null
+        readonly tiers?: {
+          readonly small?:
+            | string
+            | { readonly providerID: string; readonly model: string; readonly variant?: string | null }
+            | null
+          readonly medium?:
+            | string
+            | { readonly providerID: string; readonly model: string; readonly variant?: string | null }
+            | null
+          readonly strong?:
+            | string
+            | { readonly providerID: string; readonly model: string; readonly variant?: string | null }
+            | null
+        } | null
       }
     | null
     | null
@@ -6274,6 +6470,29 @@ export type ExperimentalConfigUpdateInput = {
 }
 
 export type ExperimentalConfigUpdateOutput = void
+
+export type ExperimentalOrchestrationGetInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+
+export type ExperimentalOrchestrationGetOutput = OrchestrationState
+
+export type ExperimentalOrchestrationPlanInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly small?:
+    | (string | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined })
+    | undefined
+  readonly medium?:
+    | (string | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined })
+    | undefined
+  readonly strong?:
+    | (string | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined })
+    | undefined
+  readonly candidates?: boolean | undefined
+  readonly pinned?: boolean | undefined
+}
+
+export type ExperimentalOrchestrationPlanOutput = OrchestrationPlan
 
 /** @deprecated Use `ExperimentalSessionStatsInput`. Removed in the next minor. */
 export type SessionStatsInput = ExperimentalSessionStatsInput

@@ -20805,6 +20805,172 @@
           "required": true
         }
       }
+    },
+    "/api/experimental/orchestration": {
+      "get": {
+        "tags": ["orchestration"],
+        "operationId": "experimental.orchestration.get",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Orchestration.State",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Orchestration.State"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Experimental: may change without compatibility guarantees. Return the orchestration state snapshot for the location: resolved tiers, per-agent resolved models and their source, presets, effective task profiles and scheduler settings, fallback and council configuration, related flags, and configuration document paths.",
+        "summary": "Get orchestration state"
+      }
+    },
+    "/api/experimental/orchestration/plan": {
+      "post": {
+        "tags": ["orchestration"],
+        "operationId": "experimental.orchestration.plan",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Orchestration.Plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Orchestration.Plan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Experimental: may change without compatibility guarantees. Build a merge-safe setup patch from chosen or heuristic small, medium, and strong model tiers, with the starter experimental flags, optional candidate agent lists, and diagnostics. The patch is not applied by this route; apply it through experimental.config.update.",
+        "summary": "Preview orchestration setup plan",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Orchestration.PlanRequest"
+              }
+            }
+          },
+          "required": true
+        }
+      }
     }
   },
   "components": {
@@ -22597,6 +22763,9 @@
           "presets": {
             "$ref": "#/components/schemas/Config.Presets"
           },
+          "preset": {
+            "type": "string"
+          },
           "council": {
             "type": "object",
             "properties": {
@@ -22712,6 +22881,90 @@
                 "additionalProperties": {
                   "$ref": "#/components/schemas/Config.Orchestration.TaskProfileEncoded"
                 }
+              },
+              "tiers": {
+                "type": "object",
+                "properties": {
+                  "small": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Config.ModelShort"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "providerID": {
+                            "type": "string",
+                            "pattern": "^[^/#]+$"
+                          },
+                          "model": {
+                            "type": "string",
+                            "pattern": "^[^#]+$"
+                          },
+                          "variant": {
+                            "type": "string",
+                            "pattern": "^[^#]+$"
+                          }
+                        },
+                        "required": ["providerID", "model"],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "medium": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Config.ModelShort"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "providerID": {
+                            "type": "string",
+                            "pattern": "^[^/#]+$"
+                          },
+                          "model": {
+                            "type": "string",
+                            "pattern": "^[^#]+$"
+                          },
+                          "variant": {
+                            "type": "string",
+                            "pattern": "^[^#]+$"
+                          }
+                        },
+                        "required": ["providerID", "model"],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "strong": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Config.ModelShort"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "providerID": {
+                            "type": "string",
+                            "pattern": "^[^/#]+$"
+                          },
+                          "model": {
+                            "type": "string",
+                            "pattern": "^[^#]+$"
+                          },
+                          "variant": {
+                            "type": "string",
+                            "pattern": "^[^#]+$"
+                          }
+                        },
+                        "required": ["providerID", "model"],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "additionalProperties": false
@@ -23777,97 +24030,23 @@
         },
         "additionalProperties": false
       },
-      "Config.OrchestrationEncoded": {
-        "type": "object",
-        "properties": {
-          "scheduler": {
-            "type": "object",
-            "properties": {
-              "max_concurrent": {
-                "type": "integer",
-                "maximum": 9007199254740991,
-                "exclusiveMinimum": 0
-              },
-              "max_per_provider": {
-                "type": "integer",
-                "maximum": 9007199254740991,
-                "exclusiveMinimum": 0
-              },
-              "task_timeout_minutes": {
-                "type": "integer",
-                "maximum": 9007199254740991,
-                "exclusiveMinimum": 0
-              },
-              "max_attempts": {
-                "type": "integer",
-                "maximum": 9007199254740991,
-                "exclusiveMinimum": 0
-              },
-              "verification": {
-                "type": "string",
-                "enum": ["off", "typecheck", "task", "integration"]
-              },
-              "max_parallel_verifications": {
-                "type": "integer",
-                "maximum": 9007199254740991,
-                "exclusiveMinimum": 0
-              },
-              "allow_parallel_without_paths": {
-                "type": "boolean"
-              },
-              "max_cost_per_task": {
-                "type": "number",
-                "minimum": 0
-              },
-              "max_tokens_per_task": {
-                "type": "integer",
-                "maximum": 9007199254740991,
-                "exclusiveMinimum": 0
-              },
-              "isolation": {
-                "type": "string",
-                "enum": ["none", "auto", "worktree", "jj"]
-              },
-              "workspace_root": {
-                "type": "string"
-              },
-              "workspace_ttl_minutes": {
-                "type": "integer",
-                "maximum": 9007199254740991,
-                "exclusiveMinimum": 0
-              },
-              "workspace_setup": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "maxItems": 8
-              },
-              "keep_failed_workspaces": {
-                "type": "boolean"
-              }
-            },
-            "additionalProperties": false
-          },
-          "tasks": {
-            "type": "object",
-            "additionalProperties": {
-              "$ref": "#/components/schemas/Config.Orchestration.TaskProfileEncoded"
-            }
-          }
-        },
-        "additionalProperties": false
-      },
       "Config.Patch": {
         "type": "object",
         "properties": {
-          "shell": {
+          "$schema": {
             "anyOf": [
               {
                 "type": "string"
               },
               {
                 "type": "null"
+              }
+            ]
+          },
+          "shell": {
+            "anyOf": [
+              {
+                "type": "string"
               },
               {
                 "type": "null"
@@ -23917,121 +24096,230 @@
                   "minLength": 1
                 },
                 "additionalProperties": {
-                  "type": "object",
-                  "properties": {
-                    "model": {
-                      "anyOf": [
-                        {
-                          "$ref": "#/components/schemas/Config.ModelShort"
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "providerID": {
-                              "type": "string"
-                            },
-                            "model": {
-                              "type": "string"
-                            },
-                            "variant": {
-                              "anyOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "null"
-                                }
-                              ]
-                            }
-                          },
-                          "required": ["providerID", "model"],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    "models": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "maxItems": 16
-                    },
-                    "selection": {
-                      "type": "string",
-                      "enum": ["ordered", "primary"]
-                    },
-                    "request": {
+                  "anyOf": [
+                    {
                       "type": "object",
                       "properties": {
-                        "headers": {
-                          "type": "object",
-                          "additionalProperties": {
-                            "type": "string"
-                          }
+                        "model": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Config.ModelShort"
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "providerID": {
+                                  "type": "string"
+                                },
+                                "model": {
+                                  "type": "string"
+                                },
+                                "variant": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": ["providerID", "model"],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         },
-                        "body": {
-                          "type": "object"
+                        "models": {
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              },
+                              "maxItems": 16
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "selection": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": ["ordered", "primary"]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "request": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "headers": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                },
+                                "body": {
+                                  "type": "object"
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "system": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "description": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "mode": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": ["subagent", "primary", "all"]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "hidden": {
+                          "anyOf": [
+                            {
+                              "type": "boolean"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "color": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "steps": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "maximum": 9007199254740991,
+                              "exclusiveMinimum": 0
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "disabled": {
+                          "anyOf": [
+                            {
+                              "type": "boolean"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "permissions": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Permission.Ruleset"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "tier": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": ["small", "medium", "strong"]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "rank": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "skills": {
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "mcps": {
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "additionalProperties": false
                     },
-                    "system": {
-                      "type": "string"
-                    },
-                    "description": {
-                      "type": "string"
-                    },
-                    "mode": {
-                      "type": "string",
-                      "enum": ["subagent", "primary", "all"]
-                    },
-                    "hidden": {
-                      "type": "boolean"
-                    },
-                    "color": {
-                      "type": "string",
-                      "pattern": "^#[0-9a-fA-F]{6}$"
-                    },
-                    "steps": {
-                      "type": "integer",
-                      "maximum": 9007199254740991,
-                      "exclusiveMinimum": 0
-                    },
-                    "disabled": {
-                      "type": "boolean"
-                    },
-                    "permissions": {
-                      "$ref": "#/components/schemas/Permission.Ruleset"
-                    },
-                    "tier": {
-                      "type": "string",
-                      "enum": ["small", "medium", "strong"]
-                    },
-                    "rank": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "skills": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "mcps": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
+                    {
+                      "type": "null"
                     }
-                  },
-                  "additionalProperties": false
+                  ]
                 }
               },
               {
@@ -24041,35 +24329,59 @@
                 "type": "null"
               }
             ],
-            "description": "Merge named agent definitions into the document. Null removes the whole agents block."
+            "description": "Merge named agent definitions into the document field by field. Null fields delete them (empty agents are removed), a null agent removes that agent, and a null agents removes the whole block."
           },
           "presets": {
             "anyOf": [
               {
                 "type": "object",
                 "additionalProperties": {
-                  "type": "object",
-                  "additionalProperties": {
-                    "type": "object",
-                    "properties": {
-                      "model": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": {
                         "anyOf": [
-                          {
-                            "$ref": "#/components/schemas/Config.ModelShort"
-                          },
                           {
                             "type": "object",
                             "properties": {
-                              "providerID": {
-                                "type": "string"
-                              },
                               "model": {
-                                "type": "string"
-                              },
-                              "variant": {
                                 "anyOf": [
                                   {
-                                    "type": "string"
+                                    "$ref": "#/components/schemas/Config.ModelShort"
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "providerID": {
+                                        "type": "string"
+                                      },
+                                      "model": {
+                                        "type": "string"
+                                      },
+                                      "variant": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": ["providerID", "model"],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "tier": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": ["small", "medium", "strong"]
                                   },
                                   {
                                     "type": "null"
@@ -24077,19 +24389,7 @@
                                 ]
                               }
                             },
-                            "required": ["providerID", "model"],
                             "additionalProperties": false
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "tier": {
-                        "anyOf": [
-                          {
-                            "type": "string",
-                            "enum": ["small", "medium", "strong"]
                           },
                           {
                             "type": "null"
@@ -24097,8 +24397,10 @@
                         ]
                       }
                     },
-                    "additionalProperties": false
-                  }
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               {
@@ -24108,7 +24410,17 @@
                 "type": "null"
               }
             ],
-            "description": "Replace the named model presets. Null removes them."
+            "description": "Merge named model presets. Null fields delete choices and null overrides or presets delete those entries (empty presets are removed). Null presets removes the block."
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "council": {
             "anyOf": [
@@ -24198,7 +24510,7 @@
                 "type": "null"
               }
             ],
-            "description": "Replace the council block. Null removes it."
+            "description": "Merge the council block field by field; null fields delete them and null removes the whole block."
           },
           "fallback": {
             "anyOf": [
@@ -24247,7 +24559,373 @@
           "orchestration": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Config.OrchestrationEncoded"
+                "type": "object",
+                "properties": {
+                  "scheduler": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "max_concurrent": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "maximum": 9007199254740991,
+                                "exclusiveMinimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "max_per_provider": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "maximum": 9007199254740991,
+                                "exclusiveMinimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "task_timeout_minutes": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "maximum": 9007199254740991,
+                                "exclusiveMinimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "max_attempts": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "maximum": 9007199254740991,
+                                "exclusiveMinimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "verification": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": ["off", "typecheck", "task", "integration"]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "max_parallel_verifications": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "maximum": 9007199254740991,
+                                "exclusiveMinimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "allow_parallel_without_paths": {
+                            "anyOf": [
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "max_cost_per_task": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "max_tokens_per_task": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "maximum": 9007199254740991,
+                                "exclusiveMinimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "isolation": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": ["none", "auto", "worktree", "jj"]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "workspace_root": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "workspace_ttl_minutes": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "maximum": 9007199254740991,
+                                "exclusiveMinimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "workspace_setup": {
+                            "anyOf": [
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "maxItems": 8
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "keep_failed_workspaces": {
+                            "anyOf": [
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "tasks": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "agent": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "tier": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": ["small", "medium", "strong"]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "rank": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "model": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "verify": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": ["off", "typecheck", "task", "integration"]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "tiers": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "small": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/Config.ModelShort"
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "providerID": {
+                                    "type": "string"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "variant": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": ["providerID", "model"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "medium": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/Config.ModelShort"
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "providerID": {
+                                    "type": "string"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "variant": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": ["providerID", "model"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "strong": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/Config.ModelShort"
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "providerID": {
+                                    "type": "string"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "variant": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": ["providerID", "model"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "null"
@@ -24256,7 +24934,7 @@
                 "type": "null"
               }
             ],
-            "description": "Replace the orchestration block. Null removes it."
+            "description": "Merge the orchestration block: scheduler, task profiles, and tier selections merge field by field, null fields delete them, null tasks remove tasks, and null removes the whole block."
           }
         },
         "additionalProperties": false
@@ -29079,6 +29757,706 @@
       },
       "Money.USDPerMillionTokens": {
         "type": "number"
+      },
+      "Orchestration.AgentState": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["subagent", "primary", "all"]
+          },
+          "hardModel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Model.Ref"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["small", "medium", "strong"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Model.Ref"
+            }
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["ordered", "primary"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolved": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Model.Ref"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "preset",
+              "agent-model",
+              "agent-candidates",
+              "agent-tier",
+              "cheap-small",
+              "session-model",
+              "unresolved"
+            ]
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "explanation": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "name", "mode", "models", "source", "explanation"],
+        "additionalProperties": false
+      },
+      "Orchestration.CouncilState": {
+        "type": "object",
+        "properties": {
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "synthesizer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["models"],
+        "additionalProperties": false
+      },
+      "Orchestration.Plan": {
+        "type": "object",
+        "properties": {
+          "patch": {
+            "$ref": "#/components/schemas/Config.Patch"
+          },
+          "tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Orchestration.PlanTier"
+            }
+          },
+          "summary": {
+            "type": "string"
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Orchestration.PlanDiagnostic"
+            }
+          }
+        },
+        "required": ["patch", "tiers", "summary", "diagnostics"],
+        "additionalProperties": false
+      },
+      "Orchestration.PlanDiagnostic": {
+        "type": "object",
+        "properties": {
+          "tier": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["small", "medium", "strong"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "code": {
+            "type": "string",
+            "enum": ["invalid-selection", "unavailable-selection", "no-usable-model"]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["code", "message"],
+        "additionalProperties": false
+      },
+      "Orchestration.PlanRequest": {
+        "type": "object",
+        "properties": {
+          "small": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Orchestration.PlanSelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "medium": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Orchestration.PlanSelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "strong": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Orchestration.PlanSelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "candidates": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pinned": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "Orchestration.PlanSelection": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "providerID": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "variant": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": ["providerID", "model"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "Orchestration.PlanTier": {
+        "type": "object",
+        "properties": {
+          "tier": {
+            "type": "string",
+            "enum": ["small", "medium", "strong"]
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolved": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Model.Ref"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": ["configured", "heuristic", "unresolved"]
+          }
+        },
+        "required": ["tier", "source"],
+        "additionalProperties": false
+      },
+      "Orchestration.PresetChoiceState": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["small", "medium", "strong"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["agent"],
+        "additionalProperties": false
+      },
+      "Orchestration.PresetState": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Orchestration.PresetChoiceState"
+            }
+          }
+        },
+        "required": ["name", "choices"],
+        "additionalProperties": false
+      },
+      "Orchestration.SchedulerState": {
+        "type": "object",
+        "properties": {
+          "max_concurrent": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "max_per_provider": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "task_timeout_minutes": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "max_attempts": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "verification": {
+            "type": "string",
+            "enum": ["off", "typecheck", "task", "integration"]
+          },
+          "max_parallel_verifications": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "allow_parallel_without_paths": {
+            "type": "boolean"
+          },
+          "isolation": {
+            "type": "string",
+            "enum": ["none", "auto", "worktree", "jj"]
+          },
+          "workspace_root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workspace_ttl_minutes": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "workspace_setup": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "keep_failed_workspaces": {
+            "type": "boolean"
+          },
+          "max_cost_per_task": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_tokens_per_task": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "max_concurrent",
+          "max_per_provider",
+          "task_timeout_minutes",
+          "max_attempts",
+          "verification",
+          "max_parallel_verifications",
+          "allow_parallel_without_paths",
+          "isolation",
+          "workspace_ttl_minutes",
+          "keep_failed_workspaces"
+        ],
+        "additionalProperties": false
+      },
+      "Orchestration.SessionModelState": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Model.Ref"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": ["config", "default", "available", "unresolved"]
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "Orchestration.State": {
+        "type": "object",
+        "properties": {
+          "sessionModel": {
+            "$ref": "#/components/schemas/Orchestration.SessionModelState"
+          },
+          "tiers": {
+            "type": "object",
+            "properties": {
+              "small": {
+                "$ref": "#/components/schemas/Orchestration.TierState"
+              },
+              "medium": {
+                "$ref": "#/components/schemas/Orchestration.TierState"
+              },
+              "strong": {
+                "$ref": "#/components/schemas/Orchestration.TierState"
+              }
+            },
+            "required": ["small", "medium", "strong"],
+            "additionalProperties": false
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Orchestration.AgentState"
+            }
+          },
+          "presets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Orchestration.PresetState"
+            }
+          },
+          "activePreset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Orchestration.TaskState"
+            }
+          },
+          "scheduler": {
+            "$ref": "#/components/schemas/Orchestration.SchedulerState"
+          },
+          "fallback": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "council": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Orchestration.CouncilState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "orchestration": {
+            "type": "object",
+            "properties": {
+              "tiers": {
+                "$ref": "#/components/schemas/Orchestration.TierSummary"
+              }
+            },
+            "required": ["tiers"],
+            "additionalProperties": false
+          },
+          "flags": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          },
+          "configPaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "sessionModel",
+          "tiers",
+          "agents",
+          "presets",
+          "tasks",
+          "scheduler",
+          "fallback",
+          "orchestration",
+          "flags",
+          "configPaths"
+        ],
+        "additionalProperties": false
+      },
+      "Orchestration.TaskState": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["small", "medium", "strong"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verify": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["off", "typecheck", "task", "integration"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": ["builtin", "overridden", "custom"]
+          }
+        },
+        "required": ["name", "source"],
+        "additionalProperties": false
+      },
+      "Orchestration.TierState": {
+        "type": "object",
+        "properties": {
+          "configured": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolved": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Model.Ref"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": ["tiers", "heuristic", "unresolved"]
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "Orchestration.TierSummary": {
+        "type": "object",
+        "properties": {
+          "small": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "medium": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "strong": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "PairingCode": {
         "type": "object",
@@ -40572,6 +41950,10 @@
     {
       "name": "config",
       "description": "Location-scoped configuration routes."
+    },
+    {
+      "name": "orchestration",
+      "description": "Experimental orchestration state and setup planning routes."
     }
   ]
 }

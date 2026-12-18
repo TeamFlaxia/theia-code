@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { Config } from "@opencode/core/config"
 import { Flag } from "@opencode/core/flag"
 import { Generate } from "@opencode/core/generate"
 import { Model } from "@opencode/schema/model"
@@ -6,6 +7,7 @@ import { Effect, Option, Schema } from "effect"
 import { CouncilTool } from "../src/tool/plugin/council.js"
 import { it } from "./lib/effect"
 import { host } from "./plugin/host"
+import { withLiveFlags } from "./plugin/live-flags"
 
 // `Model.Ref` may stay a string or parse into a struct, so the stub compares its serialized form instead of its shape.
 const refText = (model: unknown) => (typeof model === "string" ? model : JSON.stringify(model))
@@ -233,11 +235,18 @@ describe("council tool", () => {
     expect(added[0]?.input).toBe(CouncilTool.Input)
   })
 
-  it.effect("Plugin registers the tool only when the council flag is on", () =>
+  it.effect("Plugin registers the tool regardless of the flag and gates execution live", () =>
     Effect.gen(function* () {
-      const registered = (overrides: string) =>
+      type AddedTool = {
+        readonly name: string
+        readonly execute: (
+          input: { readonly prompt: string; readonly models: readonly string[] },
+          context: never,
+        ) => Effect.Effect<{ readonly content?: unknown }, { readonly message: string }>
+      }
+      const mount = (generate = stub().generate) =>
         Effect.gen(function* () {
-          const added: unknown[] = []
+          const added: AddedTool[] = []
           yield* CouncilTool.Plugin.effect(
             host({
               tool: {
@@ -249,7 +258,7 @@ describe("council tool", () => {
                     namespace: () => {},
                     update: () => {},
                     remove: () => {},
-                    add: (tool) => void added.push(tool),
+                    add: (tool) => void added.push(tool as unknown as AddedTool),
                   })
                   return Effect.succeed({ dispose: Effect.void })
                 },
@@ -257,14 +266,68 @@ describe("council tool", () => {
                 hook: () => Effect.die("unused tool.hook"),
               },
             }),
-          ).pipe(
-            Effect.provide(Flag.testLayer([], { overrides })),
-            Effect.provideService(Generate.Service, stub().generate as unknown as Generate.Interface),
-          )
+          ).pipe(Effect.provideService(Generate.Service, generate as unknown as Generate.Interface))
           return added
         })
-      expect(yield* registered("council")).toHaveLength(1)
-      expect(yield* registered("-council")).toEqual([])
+      const registered = (overrides: string) =>
+        mount().pipe(Effect.provide(Flag.testLayer([], { overrides })))
+      const input = { prompt: "Why?", models: ["test/a", "test/b"] }
+
+      const off = yield* registered("-council")
+      expect(off.map((tool) => tool.name)).toEqual(["council"])
+      const disabled = off[0]
+      if (!disabled) return yield* Effect.die("council tool was not registered")
+      const error = yield* Effect.flip(disabled.execute(input, {} as never))
+      expect(error.message).toContain("council")
+      expect(error.message).toContain("OPENCODE_FLAGS=council")
+
+      const on = yield* registered("council")
+      expect(on).toHaveLength(1)
     }),
+  )
+
+  it.effect("enables the council tool after a config update without rebuilding the plugin", () =>
+    withLiveFlags([], {}, ({ setEntries }) =>
+      Effect.gen(function* () {
+        type AddedTool = {
+          readonly name: string
+          readonly execute: (
+            input: { readonly prompt: string; readonly models: readonly string[] },
+            context: never,
+          ) => Effect.Effect<unknown, { readonly message: string }>
+        }
+        const { generate, calls } = stub()
+        const added: AddedTool[] = []
+        yield* CouncilTool.Plugin.effect(
+          host({
+            tool: {
+              list: () => Effect.die("unused tool.list"),
+              transform: (callback) => {
+                callback({
+                  list: () => [],
+                  get: () => undefined,
+                  namespace: () => {},
+                  update: () => {},
+                  remove: () => {},
+                  add: (tool) => void added.push(tool as unknown as AddedTool),
+                })
+                return Effect.succeed({ dispose: Effect.void })
+              },
+              reload: () => Effect.die("unused tool.reload"),
+              hook: () => Effect.die("unused tool.hook"),
+            },
+          }),
+        ).pipe(Effect.provideService(Generate.Service, generate as unknown as Generate.Interface))
+        const tool = added[0]
+        if (!tool) return yield* Effect.die("council tool was not registered")
+        const input = { prompt: "Why?", models: ["test/a", "test/b"] }
+        const error = yield* Effect.flip(tool.execute(input, {} as never))
+        expect(error.message).toContain("council")
+        const document = Config.parseInline(JSON.stringify({ experimental: { council: true } }))
+        yield* setEntries([Option.getOrThrow(document)])
+        yield* tool.execute(input, {} as never)
+        expect(calls).toHaveLength(2)
+      }),
+    ),
   )
 })

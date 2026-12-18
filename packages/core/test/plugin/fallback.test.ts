@@ -6,7 +6,6 @@ import { FallbackPlugin } from "@opencode/core/plugin/fallback"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginHost } from "@opencode/core/plugin/host"
-import { SetupPlugin } from "@opencode/core/plugin/setup"
 import { Provider } from "@opencode/core/provider"
 import { Session } from "@opencode/core/session"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
@@ -14,6 +13,7 @@ import { Model } from "@opencode/schema/model"
 import { Effect, Option } from "effect"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
+import { withLiveFlags } from "./live-flags"
 
 const it = testEffect(PluginTestLayer)
 
@@ -46,7 +46,7 @@ const resolve = (input: {
   model: model(input.id ?? "a"),
 })
 
-const setup = Effect.fnUntraced(function* (overrides: string, chain?: readonly string[]) {
+const mount = Effect.fnUntraced(function* () {
   const agents = yield* Agent.Service
   const hooks = yield* PluginHooks.Service
   const plugins = yield* Plugin.Service
@@ -60,31 +60,66 @@ const setup = Effect.fnUntraced(function* (overrides: string, chain?: readonly s
       agent.hidden = true
     })
   })
-  const document = chain === undefined ? undefined : Config.parseInline(JSON.stringify({ fallback: chain }))
-  const entries = document === undefined ? [] : [Option.getOrThrow(document)]
   const ctx = yield* PluginHost.make(plugins, "test")
-  yield* FallbackPlugin.Plugin.effect(ctx).pipe(Effect.provide(Flag.testLayer(entries, { overrides })))
+  yield* FallbackPlugin.Plugin.effect(ctx)
   return { hooks }
 })
 
-it.effect("does not register the fallback hooks when model_fallback is off", () =>
+const setup = Effect.fnUntraced(function* (overrides: string, chain?: readonly string[]) {
+  const document = chain === undefined ? undefined : Config.parseInline(JSON.stringify({ fallback: chain }))
+  const entries = document === undefined ? [] : [Option.getOrThrow(document)]
+  return yield* mount().pipe(Effect.provide(Flag.testLayer(entries, { overrides })))
+})
+
+it.effect("registers the fallback hooks but stays inactive when model_fallback is off", () =>
   Effect.gen(function* () {
     const { hooks } = yield* setup("-model_fallback", ["test/b"])
-    expect(yield* hooks.has("session", "retry")).toBe(false)
-    expect(yield* hooks.has("session", "experimental.model.resolve")).toBe(false)
-    expect(yield* hooks.has("session", "experimental.idle")).toBe(false)
+    expect(yield* hooks.has("session", "retry")).toBe(true)
+    expect(yield* hooks.has("session", "experimental.model.resolve")).toBe(true)
+    expect(yield* hooks.has("session", "experimental.idle")).toBe(true)
+    const id = sessionID("off")
+    yield* hooks.trigger("session", "retry", retry({ sessionID: id, attempt: 2 }))
+    const event = resolve({ sessionID: id })
+    yield* hooks.trigger("session", "experimental.model.resolve", event)
+    expect(event.model).toEqual(model("a"))
   }),
 )
 
-it.effect("does not register the fallback hooks for an undefined or empty chain", () =>
+it.effect("registers the fallback hooks but stays inactive for an undefined or empty chain", () =>
   Effect.gen(function* () {
     for (const chain of [undefined, []]) {
       const { hooks } = yield* setup("model_fallback", chain)
-      expect(yield* hooks.has("session", "retry")).toBe(false)
-      expect(yield* hooks.has("session", "experimental.model.resolve")).toBe(false)
-      expect(yield* hooks.has("session", "experimental.idle")).toBe(false)
+      expect(yield* hooks.has("session", "retry")).toBe(true)
+      expect(yield* hooks.has("session", "experimental.model.resolve")).toBe(true)
+      expect(yield* hooks.has("session", "experimental.idle")).toBe(true)
+      const id = sessionID("empty")
+      yield* hooks.trigger("session", "retry", retry({ sessionID: id, attempt: 2 }))
+      const event = resolve({ sessionID: id })
+      yield* hooks.trigger("session", "experimental.model.resolve", event)
+      expect(event.model).toEqual(model("a"))
     }
   }),
+)
+
+it.effect("enables fallback and reads an updated chain after a config update without rebuilding the plugin", () =>
+  withLiveFlags([], {}, ({ setEntries }) =>
+    Effect.gen(function* () {
+      const { hooks } = yield* mount()
+      const id = sessionID("live")
+      yield* hooks.trigger("session", "retry", retry({ sessionID: id, attempt: 2 }))
+      const before = resolve({ sessionID: id })
+      yield* hooks.trigger("session", "experimental.model.resolve", before)
+      expect(before.model).toEqual(model("a"))
+      const document = Config.parseInline(
+        JSON.stringify({ fallback: ["test/c"], experimental: { model_fallback: true } }),
+      )
+      yield* setEntries([Option.getOrThrow(document)])
+      yield* hooks.trigger("session", "retry", retry({ sessionID: id, attempt: 2 }))
+      const after = resolve({ sessionID: id })
+      yield* hooks.trigger("session", "experimental.model.resolve", after)
+      expect(after.model).toEqual(model("c"))
+    }),
+  ),
 )
 
 it.effect("ignores a retry on a hidden agent", () =>
@@ -215,18 +250,9 @@ it.effect("resets the escalation when the session goes idle", () =>
   }),
 )
 
-it.effect("resolves the fallback chain generated by setup", () =>
+it.effect("resolves a concrete fallback chain", () =>
   Effect.gen(function* () {
-    const plan = SetupPlugin.plan(
-      [
-        { providerID: "test", id: "small", name: "Small", cost: 1 },
-        { providerID: "test", id: "big", name: "Big", cost: 30 },
-        { providerID: "test", id: "mid", name: "Mid", cost: 10 },
-      ],
-      "test",
-    )
-    expect(plan.fallback).toEqual(["test/big", "test/mid"])
-    const { hooks } = yield* setup("model_fallback", plan.fallback)
+    const { hooks } = yield* setup("model_fallback", ["test/big", "test/mid"])
     const id = sessionID("setup")
     yield* hooks.trigger("session", "retry", retry({ sessionID: id, attempt: 2 }))
     const event = resolve({ sessionID: id, id: "small" })

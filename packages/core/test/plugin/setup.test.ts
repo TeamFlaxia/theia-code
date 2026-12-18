@@ -5,18 +5,26 @@ import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { Credential } from "@opencode/core/credential"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { Flag } from "@opencode/core/flag"
 import { Watcher } from "@opencode/core/filesystem/watcher"
 import { Location } from "@opencode/core/location"
+import { Model } from "@opencode/core/model"
+import { Provider } from "@opencode/core/provider"
+import { Session } from "@opencode/core/session"
 import { SetupPlugin } from "@opencode/core/plugin/setup"
 import { AbsolutePath } from "@opencode/core/schema"
 import { WellKnown } from "@opencode/core/wellknown"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
+import type { CommandDefinition } from "@opencode/plugin/effect/command"
 import { Effect, Layer, Option } from "effect"
 import { emptyCredentialNode, emptyWellknownNode } from "../fixture/config-nodes"
 import { location } from "../fixture/location"
 import { withTempDir } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
+import { makePluginTestLayer, PluginTestLayer } from "./fixture"
+import { host } from "./host"
+import { withLiveFlags } from "./live-flags"
 
 const models = [
   { providerID: "openai", id: "big", name: "Big", cost: 30 },
@@ -46,23 +54,25 @@ const refOf = (entry: string | { providerID: string; model: string; variant?: st
     : `${entry.providerID}/${entry.model}${entry.variant === undefined ? "" : `#${entry.variant}`}`
 
 describe("SetupPlugin.plan", () => {
-  test("picks the cheapest available model for read-heavy roles", () => {
+  test("picks the cheapest available model for the small tier", () => {
     const plan = SetupPlugin.plan(models, "openai")
     expect(plan.small?.id).toBe("small")
-    for (const role of ["explore", "librarian", "observer"]) expect(plan.agents[role]).toEqual({ tier: "small" })
+    expect(plan.agents).toEqual({})
   })
 
-  test("picks the priciest same-provider model for the strong roles", () => {
+  test("picks the priciest same-provider model for the strong tier", () => {
     const plan = SetupPlugin.plan(models, "openai")
     expect(plan.strong?.id).toBe("big")
-    for (const role of ["build", "plan", "reviewer", "architect", "designer"])
-      expect(plan.agents[role]).toEqual({ tier: "strong" })
+    expect(plan.agents).toEqual({})
   })
 
-  test("pins concrete ids when asked", () => {
+  test("keeps the same concrete output when --pinned is asked", () => {
     const plan = SetupPlugin.plan(models, "openai", true)
-    expect(plan.agents.explore).toEqual({ model: { providerID: "openai", model: "small" } })
-    expect(plan.agents.reviewer).toEqual({ model: { providerID: "openai", model: "big" } })
+    expect(plan.pinned).toBe(true)
+    expect(plan.agents).toEqual({})
+    expect(SetupPlugin.starterConfig(plan)).toEqual(
+      SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai")),
+    )
   })
 
   test("prefers the session provider and falls back to all models", () => {
@@ -120,12 +130,12 @@ describe("SetupPlugin.plan", () => {
     expect(plan.small?.id).not.toBe(plan.strong?.id)
   })
 
-  test("handles a single usable model without duplicating the council pair", () => {
+  test("handles a single usable model across every tier", () => {
     const plan = SetupPlugin.plan([chat({ id: "only", cost: 1 })], "openai")
     expect(plan.small?.id).toBe("only")
+    expect(plan.medium?.id).toBe("only")
     expect(plan.strong?.id).toBe("only")
-    expect(plan.council).toBeUndefined()
-    expect(plan.fallback).toEqual([])
+    expect(plan.agents).toEqual({})
   })
 
   test("filters non-chat, deprecated, tool-less, and non-text models", () => {
@@ -143,7 +153,6 @@ describe("SetupPlugin.plan", () => {
     )
     expect(plan.small?.id).toBe("mini")
     expect(plan.strong?.id).toBe("pro")
-    expect(plan.fallback).toEqual(["openai/pro"])
   })
 
   test("prefers active models over alpha or beta when active models exist", () => {
@@ -159,86 +168,31 @@ describe("SetupPlugin.plan", () => {
     expect(plan.strong?.id).toBe("active-expensive")
   })
 
-  test("builds a fallback chain from the same usable provider pool without the small model and a council pair", () => {
+  test("picks small, medium, and strong models without generating agents, presets, or fallback", () => {
     const plan = SetupPlugin.plan(models, "openai")
-    expect(plan.fallback).toEqual(["openai/big", "openai/mid"])
-    expect(plan.council).toEqual({ models: ["openai/big", "openai/small"] })
-  })
-
-  test("includes scheduler defaults and task profiles using provider-relative tiers", () => {
-    const plan = SetupPlugin.plan(models, "openai")
-    expect(plan.orchestration.scheduler).toEqual({
-      max_concurrent: 3,
-      max_per_provider: 2,
-      task_timeout_minutes: 10,
-      max_attempts: 3,
-      verification: "task",
-      max_parallel_verifications: 1,
-      allow_parallel_without_paths: true,
-      isolation: "none",
-      workspace_ttl_minutes: 60,
-      keep_failed_workspaces: true,
-    })
-    expect(plan.orchestration.scheduler).not.toHaveProperty("max_cost_per_task")
-    expect(plan.orchestration.scheduler).not.toHaveProperty("workspace_root")
-    expect(plan.orchestration.scheduler).not.toHaveProperty("workspace_setup")
-    expect(plan.orchestration.tasks).toEqual({
-      research: { agent: "explore", tier: "small" },
-      implement: { agent: "general", tier: "medium", verify: "task" },
-      review: { agent: "reviewer", tier: "strong", verify: "typecheck" },
-      docs: { agent: "general", tier: "small", verify: "off" },
-    })
-  })
-
-  test("uses concrete task profile models when pinned", () => {
-    const plan = SetupPlugin.plan(models, "openai", true)
-    expect(plan.orchestration.tasks).toEqual({
-      research: { agent: "explore", model: "openai/small" },
-      implement: { agent: "general", model: "openai/mid", verify: "task" },
-      review: { agent: "reviewer", model: "openai/big", verify: "typecheck" },
-      docs: { agent: "general", model: "openai/small", verify: "off" },
-    })
-  })
-
-  test("limits the fallback chain to three models and omits the small model", () => {
-    const plan = SetupPlugin.plan(
-      [
-        chat({ id: "small", cost: 1 }),
-        chat({ id: "m1", cost: 2 }),
-        chat({ id: "m2", cost: 3 }),
-        chat({ id: "m3", cost: 4 }),
-        chat({ id: "m4", cost: 5 }),
-      ],
-      "openai",
-    )
     expect(plan.small?.id).toBe("small")
-    expect(plan.fallback).toEqual(["openai/m1", "openai/m2", "openai/m3"])
+    expect(plan.medium?.id).toBe("mid")
+    expect(plan.strong?.id).toBe("big")
+    expect(plan.agents).toEqual({})
+    expect(plan).not.toHaveProperty("presets")
+    expect(plan).not.toHaveProperty("fallback")
+    expect(plan).not.toHaveProperty("council")
+    expect(plan).not.toHaveProperty("orchestration")
   })
 
   test("handles an installation with no models", () => {
     const plan = SetupPlugin.plan([], undefined)
     expect(plan.small).toBeUndefined()
     expect(plan.medium).toBeUndefined()
+    expect(plan.strong).toBeUndefined()
     expect(plan.agents).toEqual({})
-    expect(plan.fallback).toEqual([])
-    expect(plan.council).toBeUndefined()
-    expect(plan.orchestration.scheduler.max_concurrent).toBe(3)
-    expect(plan.orchestration.scheduler.isolation).toBe("none")
-    expect(plan.orchestration.scheduler.workspace_ttl_minutes).toBe(60)
-    expect(plan.orchestration.scheduler.keep_failed_workspaces).toBe(true)
-    expect(plan.orchestration.tasks).toEqual({
-      research: { agent: "explore" },
-      implement: { agent: "general", verify: "task" },
-      review: { agent: "reviewer", verify: "typecheck" },
-      docs: { agent: "general", verify: "off" },
-    })
+    expect(plan.candidateModels).toEqual([])
   })
 
   test("handles an installation with only unusable models", () => {
     const plan = SetupPlugin.plan([chat({ id: "embed", type: "embedding", cost: 0 })], "openai")
     expect(plan.small).toBeUndefined()
     expect(plan.strong).toBeUndefined()
-    expect(plan.fallback).toEqual([])
   })
 })
 
@@ -255,8 +209,9 @@ describe("SetupPlugin.plan candidate mode", () => {
       expect(plan.agents[role]).toEqual({ models: ordered, selection: "primary" })
     expect(plan.agents.explore).not.toHaveProperty("model")
     expect(plan.agents.explore).not.toHaveProperty("tier")
-    expect(plan.presets.cheap.explore).toEqual({ tier: "small" })
-    expect(plan.fallback).toEqual(["openai/big", "openai/mid"])
+    expect(plan.small?.id).toBe("small")
+    expect(plan.medium?.id).toBe("mid")
+    expect(plan.strong?.id).toBe("big")
   })
 
   test("keeps candidate lists concrete and conflict-free when pinned", () => {
@@ -264,18 +219,14 @@ describe("SetupPlugin.plan candidate mode", () => {
     expect(plan.pinned).toBe(true)
     expect(plan.agents.explore).toEqual({ models: ordered, selection: "ordered" })
     expect(plan.agents.reviewer).toEqual({ models: ordered, selection: "primary" })
-    expect(plan.orchestration.tasks.implement).toEqual({
-      agent: "general",
-      model: "openai/mid",
-      verify: "task",
-    })
     const patch = SetupPlugin.starterConfig(plan)
     expect(patch.agents?.explore?.model).toBeUndefined()
     expect(patch.agents?.explore?.tier).toBeUndefined()
     expect(patch.agents?.explore?.models).toEqual(ordered)
     expect(patch.agents?.explore?.selection).toBe("ordered")
     expect(patch.agents?.reviewer?.selection).toBe("primary")
-    expect(patch.presets?.cheap?.explore?.model && refOf(patch.presets.cheap.explore.model)).toBe("openai/small")
+    expect(patch.orchestration?.tiers?.small).toBe("openai/small")
+    expect(patch.orchestration?.tasks).toBeUndefined()
   })
 
   test("uses one candidate for a single usable model and omits agents with none", () => {
@@ -287,86 +238,99 @@ describe("SetupPlugin.plan candidate mode", () => {
     const none = SetupPlugin.plan([], undefined, false, true)
     expect(none.candidateModels).toEqual([])
     expect(none.agents).toEqual({})
-    expect(SetupPlugin.starterConfig(none).agents).toEqual({})
+    expect(SetupPlugin.starterConfig(none).agents).toBeUndefined()
   })
 
   test("keeps the default plan unchanged when candidate mode is off", () => {
     const plan = SetupPlugin.plan(models, "openai")
     expect(plan.candidates).toBe(false)
     expect(plan.candidateModels).toEqual([])
-    expect(plan.agents.explore).toEqual({ tier: "small" })
-    expect(plan.agents.reviewer).toEqual({ tier: "strong" })
-    expect(plan.presets.cheap.explore).toEqual({ tier: "small" })
+    expect(plan.agents).toEqual({})
+    expect(plan.small?.id).toBe("small")
+    expect(plan.strong?.id).toBe("big")
   })
 })
 
 describe("SetupPlugin.starterConfig", () => {
-  test("produces a patch that decodes as Config.Patch", () => {
+  test("produces a minimal patch with concrete tier mappings", () => {
     const patch = SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai"))
-    expect(patch.agents?.explore?.tier).toBe("small")
-    expect(patch.agents?.reviewer?.tier).toBe("strong")
-    expect(patch.presets?.cheap?.explore).toEqual({ tier: "small" })
-    expect(patch.presets?.strong?.reviewer).toEqual({ tier: "strong" })
-    expect(patch.council?.models?.map(refOf)).toEqual(["openai/big", "openai/small"])
-    expect(patch.fallback?.map(refOf)).toEqual(["openai/big", "openai/mid"])
-    expect(patch.orchestration?.scheduler?.max_concurrent).toBe(3)
-    expect(patch.orchestration?.scheduler?.isolation).toBe("none")
-    expect(patch.orchestration?.scheduler?.workspace_ttl_minutes).toBe(60)
-    expect(patch.orchestration?.scheduler?.keep_failed_workspaces).toBe(true)
-    expect(patch.orchestration?.scheduler?.workspace_root).toBeUndefined()
-    expect(patch.orchestration?.scheduler?.workspace_setup).toBeUndefined()
-    expect(patch.orchestration?.tasks?.research?.agent).toBe("explore")
+    expect(patch.$schema).toBe("https://opencode.ai/config.json")
+    expect(patch.orchestration?.tiers).toEqual({
+      small: "openai/small",
+      medium: "openai/mid",
+      strong: "openai/big",
+    })
+    expect(patch.agents).toBeUndefined()
+    expect(patch.presets).toBeUndefined()
+    expect(patch.council).toBeUndefined()
+    expect(patch.fallback).toBeUndefined()
+    expect(patch.orchestration?.tasks).toBeUndefined()
+    expect(patch.orchestration?.scheduler).toBeUndefined()
   })
 
-  test("decodes pinned ids into model choices", () => {
+  test("enables the nine starter flags and leaves agent_workspaces opt-in", () => {
+    const patch = SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai"))
+    expect(patch.experimental).toEqual({
+      agent_roster: true,
+      presets: true,
+      council: true,
+      model_fallback: true,
+      orchestration_keyword: true,
+      verify_command: true,
+      health_check: true,
+      task_scheduler: true,
+      "task-graph": true,
+    })
+    expect(patch.experimental).not.toHaveProperty("agent_workspaces")
+  })
+
+  test("omits $schema when the caller preserves an existing document's schema", () => {
+    const patch = SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai"), null)
+    expect(patch.$schema).toBeUndefined()
+  })
+
+  test("keeps concrete tier mappings when pinned", () => {
     const patch = SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai", true))
-    expect(patch.agents?.explore?.model && refOf(patch.agents.explore.model)).toBe("openai/small")
-    expect(patch.presets?.cheap?.explore?.model && refOf(patch.presets.cheap.explore.model)).toBe("openai/small")
-    expect(patch.orchestration?.tasks?.implement?.model).toBe("openai/mid")
-    expect(patch.orchestration?.tasks?.review?.model).toBe("openai/big")
+    expect(patch.orchestration?.tiers).toEqual({
+      small: "openai/small",
+      medium: "openai/mid",
+      strong: "openai/big",
+    })
+    expect(patch.agents).toBeUndefined()
   })
 
-  test("omits orchestration model fields when no models are available", () => {
+  test("omits orchestration when no models are available", () => {
     const patch = SetupPlugin.starterConfig(SetupPlugin.plan([], undefined, true))
-    expect(patch.orchestration?.tasks?.research?.tier).toBeUndefined()
-    expect(patch.orchestration?.tasks?.research?.model).toBeUndefined()
-    expect(patch.orchestration?.tasks?.implement?.verify).toBe("task")
+    expect(patch.orchestration).toBeUndefined()
+    expect(patch.agents).toBeUndefined()
+    expect(patch.experimental?.task_scheduler).toBe(true)
   })
 
   test("generated configuration resolves through Config decoding", () => {
     const patch = SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai"))
     const document = Config.parseInline(JSON.stringify({
-      agents: patch.agents,
-      presets: patch.presets,
-      fallback: patch.fallback,
-      council: patch.council,
       orchestration: patch.orchestration,
       experimental: patch.experimental,
     }))
     expect(Option.isSome(document)).toBe(true)
     const entries = [Option.getOrThrow(document)]
-    const fallback = Config.latest(entries, "fallback")
-    expect(fallback?.map((entry) => `${entry.providerID}/${entry.model}`)).toEqual(["openai/big", "openai/mid"])
     const orchestration = Config.latest(entries, "orchestration")
-    expect(orchestration?.scheduler?.max_attempts).toBe(3)
-    expect(orchestration?.scheduler?.isolation).toBe("none")
-    expect(orchestration?.scheduler?.workspace_ttl_minutes).toBe(60)
-    expect(orchestration?.scheduler?.keep_failed_workspaces).toBe(true)
-    expect(orchestration?.tasks?.implement?.tier).toBe("medium")
-    expect(orchestration?.tasks?.implement?.verify).toBe("task")
-    expect(orchestration?.tasks?.review?.verify).toBe("typecheck")
+    expect(orchestration?.tiers?.small && refOf(orchestration.tiers.small)).toBe("openai/small")
+    expect(orchestration?.tiers?.medium && refOf(orchestration.tiers.medium)).toBe("openai/mid")
+    expect(orchestration?.tiers?.strong && refOf(orchestration.tiers.strong)).toBe("openai/big")
+    expect(orchestration?.tasks).toBeUndefined()
+    expect(orchestration?.scheduler).toBeUndefined()
   })
 
-  test("pinned configuration resolves concrete orchestration model refs", () => {
+  test("pinned configuration resolves the same concrete tier refs", () => {
     const patch = SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai", true))
     const document = Config.parseInline(JSON.stringify({ orchestration: patch.orchestration }))
     expect(Option.isSome(document)).toBe(true)
     const orchestration = Config.latest([Option.getOrThrow(document)], "orchestration")
-    expect(orchestration?.tasks?.implement?.model).toBe("openai/mid")
-    expect(orchestration?.tasks?.review?.model).toBe("openai/big")
-    expect(orchestration?.scheduler?.isolation).toBe("none")
-    expect(orchestration?.scheduler?.workspace_ttl_minutes).toBe(60)
-    expect(orchestration?.scheduler?.keep_failed_workspaces).toBe(true)
+    expect(orchestration?.tiers?.small && refOf(orchestration.tiers.small)).toBe("openai/small")
+    expect(orchestration?.tiers?.strong && refOf(orchestration.tiers.strong)).toBe("openai/big")
+    expect(orchestration?.tasks).toBeUndefined()
+    expect(orchestration?.scheduler).toBeUndefined()
   })
 
   test("candidate configuration decodes models and selection through Config decoding", () => {
@@ -374,21 +338,20 @@ describe("SetupPlugin.starterConfig", () => {
     const document = Config.parseInline(
       JSON.stringify({
         agents: patch.agents,
-        presets: patch.presets,
-        fallback: patch.fallback,
-        council: patch.council,
         orchestration: patch.orchestration,
         experimental: patch.experimental,
       }),
     )
     expect(Option.isSome(document)).toBe(true)
-    const agents = Option.getOrThrow(document).info.agents
+    const info = Option.getOrThrow(document).info
+    const agents = info.agents
     expect(agents?.explore?.models).toEqual(["openai/small", "openai/mid", "openai/big"])
     expect(agents?.explore?.selection).toBe("ordered")
     expect(agents?.reviewer?.selection).toBe("primary")
     expect(agents?.reviewer?.models).toEqual(["openai/small", "openai/mid", "openai/big"])
     expect(agents?.explore?.model).toBeUndefined()
     expect(agents?.explore?.tier).toBeUndefined()
+    expect(info.orchestration?.tiers?.small && refOf(info.orchestration.tiers.small)).toBe("openai/small")
   })
 })
 
@@ -439,6 +402,7 @@ describe("SetupPlugin Config.update", () => {
           const document = Config.parseInline(text)
           expect(Option.isSome(document)).toBe(true)
           const info = Option.getOrThrow(document).info
+          expect(info.$schema).toBe("https://opencode.ai/config.json")
           expect(info.agents?.explore?.models).toEqual(["openai/small", "openai/mid", "openai/big"])
           expect(info.agents?.explore?.selection).toBe("ordered")
           expect(info.agents?.reviewer?.selection).toBe("primary")
@@ -452,41 +416,105 @@ describe("SetupPlugin Config.update", () => {
 })
 
 describe("SetupPlugin.render", () => {
-  test("previews tiers and points at the apply command", () => {
-    const text = SetupPlugin.render(SetupPlugin.plan(models, "openai"), models, undefined)
+  const preview = { kind: "preview" } as const
+
+  test("previews concrete tier mappings and points at the apply command", () => {
+    const text = SetupPlugin.render(SetupPlugin.plan(models, "openai"), models, preview)
     expect(text).toContain("Preview only")
-    expect(text).toContain("@small")
-    expect(text).toContain("@strong")
+    expect(text).toContain("Tier mappings")
+    expect(text).toContain("`small` → `openai/small`")
+    expect(text).toContain("`medium` → `openai/mid`")
+    expect(text).toContain("`strong` → `openai/big`")
+    expect(text).not.toContain("read-heavy roles")
+    expect(text).toContain('"$schema": "https://opencode.ai/config.json"')
     expect(text).toContain('"orchestration"')
-    expect(text).toContain('"implement"')
-    expect(text).toContain('"max_concurrent": 3')
-    expect(text).toContain('"isolation": "none"')
-    expect(text).toContain('"workspace_ttl_minutes": 60')
-    expect(text).toContain('"keep_failed_workspaces": true')
+    expect(text).toContain('"tiers"')
+    expect(text).not.toContain('"implement"')
+    expect(text).not.toContain('"max_concurrent"')
+    expect(text).not.toContain('"isolation": "none"')
+    expect(text).toContain('"task_scheduler": true')
+    expect(text).toContain('"task-graph": true')
     expect(text).toContain("Workspace isolation is opt-in")
     expect(text).toContain("agent_workspaces")
     expect(text).toContain("workspace_setup")
   })
 
-  test("explains a pinned configuration", () => {
-    const text = SetupPlugin.render(SetupPlugin.plan(models, "openai", true), models, undefined)
-    expect(text).toContain("Pinned")
-    expect(text).toContain("openai/small")
+  test("renders the same tier mapping when pinned", () => {
+    const text = SetupPlugin.render(SetupPlugin.plan(models, "openai", true), models, preview)
+    expect(text).toContain("Tier mappings")
+    expect(text).toContain("`small` → `openai/small`")
+    expect(text).toContain("`medium` → `openai/mid`")
+    expect(text).toContain("`strong` → `openai/big`")
   })
 
   test("says which document an applied run wrote", () => {
-    const text = SetupPlugin.render(SetupPlugin.plan(models, "openai"), models, "project")
+    const text = SetupPlugin.render(SetupPlugin.plan(models, "openai"), models, {
+      kind: "applied",
+      scope: "project",
+    })
     expect(text).toContain("Merged into the project configuration document")
+    expect(text).not.toContain("Restart theiacode")
+  })
+
+  test("omits $schema from the rendered patch when preserving an existing schema", () => {
+    const text = SetupPlugin.render(SetupPlugin.plan(models, "openai"), models, {
+      kind: "applied",
+      scope: "global",
+      schema: null,
+    })
+    expect(text).not.toContain('"$schema"')
+  })
+
+  test("notes a restart for newly enabled construction-time flags", () => {
+    const text = SetupPlugin.render(SetupPlugin.plan(models, "openai"), models, {
+      kind: "applied",
+      scope: "global",
+      restart: ["task_scheduler", "agent_roster"],
+    })
+    expect(text).toContain(
+      "Restart theiacode to activate the task scheduler/agent roster for newly enabled flags: task_scheduler, agent_roster.",
+    )
+  })
+
+  test("only notes restart for construction-time flags", () => {
+    const text = SetupPlugin.render(SetupPlugin.plan(models, "openai"), models, {
+      kind: "applied",
+      scope: "global",
+      restart: ["task_scheduler"],
+    })
+    expect(text).toContain("Restart theiacode to activate the task scheduler for newly enabled flags: task_scheduler.")
+    expect(text).not.toContain("agent roster")
+  })
+
+  test("reports nothing applied when no usable model was found", () => {
+    const text = SetupPlugin.render(SetupPlugin.plan([], undefined), [], {
+      kind: "failed",
+      reason: "no_usable_model",
+    })
+    expect(text).toContain("Nothing was applied because no usable model was found.")
+    expect(text).not.toContain("Preview only")
+    expect(text).not.toContain("Merged into")
+    expect(text).toContain("theiacode auth login")
+  })
+
+  test("reports unavailable configuration updates as a failure", () => {
+    const text = SetupPlugin.render(SetupPlugin.plan(models, "openai"), models, {
+      kind: "failed",
+      reason: "update_unavailable",
+    })
+    expect(text).toContain("configuration could not be updated because configuration updates are unavailable")
+    expect(text).not.toContain("Preview only")
+    expect(text).not.toContain("Merged into")
   })
 
   test("tells the user to connect a provider when nothing is available", () => {
-    const text = SetupPlugin.render(SetupPlugin.plan([], undefined), [], undefined)
+    const text = SetupPlugin.render(SetupPlugin.plan([], undefined), [], preview)
     expect(text).toContain("theiacode auth login")
   })
 
   test("previews candidate model lists and selection modes", () => {
-    const text = SetupPlugin.render(SetupPlugin.plan(models, "openai", false, true), models, undefined)
-    expect(text).toContain("candidate model lists")
+    const text = SetupPlugin.render(SetupPlugin.plan(models, "openai", false, true), models, preview)
+    expect(text).toContain("Candidate model lists")
     expect(text).toContain("openai/small")
     expect(text).toContain("`ordered`")
     expect(text).toContain("`primary`")
@@ -495,4 +523,104 @@ describe("SetupPlugin.render", () => {
     expect(text).toContain('"selection": "primary"')
     expect(text).toContain("--candidates")
   })
+})
+
+const mount = Effect.gen(function* () {
+  const definitions: CommandDefinition[] = []
+  const synthetic: string[] = []
+  yield* SetupPlugin.Plugin.effect(
+    host({
+      command: {
+        list: () => Effect.die("unused command.list"),
+        transform: (callback) => {
+          callback({ add: (definition) => void definitions.push(definition) })
+          return Effect.succeed({ dispose: Effect.void })
+        },
+        reload: () => Effect.die("unused command.reload"),
+      },
+      session: {
+        synthetic: (input) => {
+          synthetic.push(input.text)
+          return Effect.succeed({} as never)
+        },
+      },
+    }),
+  )
+  const run = (text = "") => {
+    const definition = definitions[0]
+    if (definition === undefined) return Effect.die("setup command was not registered")
+    return definition.execute({
+      sessionID: Session.ID.make("ses_setup"),
+      prompt: { text },
+      delivery: "steer",
+    })
+  }
+  return { definitions, synthetic, run }
+})
+
+describe("SetupPlugin command", () => {
+  const it = testEffect(PluginTestLayer)
+
+  it.effect("registers /setup and posts guidance when setup_command is off", () =>
+    Effect.gen(function* () {
+      const { definitions, synthetic, run } = yield* mount.pipe(
+        Effect.provide(Flag.testLayer([], { overrides: "-setup_command" })),
+      )
+      expect(definitions.map((definition) => definition.name)).toEqual(["setup"])
+      yield* run()
+      expect(synthetic.at(-1)).toContain("setup_command")
+      expect(synthetic.at(-1)).toContain("experimental.setup_command: true")
+      expect(synthetic.at(-1)).toContain("OPENCODE_FLAGS=setup_command")
+    }),
+  )
+
+  it.effect("enables /setup after a config update without rebuilding the plugin", () =>
+    withLiveFlags([], {}, ({ setEntries }) =>
+      Effect.gen(function* () {
+        const { definitions, synthetic, run } = yield* mount
+        expect(definitions.map((definition) => definition.name)).toEqual(["setup"])
+        yield* run()
+        expect(synthetic.at(-1)).toContain("setup_command")
+        const document = Config.parseInline(JSON.stringify({ experimental: { setup_command: true } }))
+        yield* setEntries([Option.getOrThrow(document)])
+        yield* run()
+        expect(synthetic.at(-1)).toContain("## Setup")
+      }),
+    ),
+  )
+})
+
+describe("SetupPlugin command apply outcomes", () => {
+  const modelLayer = (available: readonly Model.Info[]) =>
+    makePluginTestLayer(undefined, undefined, [
+      Model.node.replace(Layer.mock(Model.Service, { available: () => Effect.succeed(available) })),
+    ])
+
+  const apply = () =>
+    Effect.gen(function* () {
+      const { synthetic, run } = yield* mount
+      yield* run("apply")
+      return synthetic.at(-1) ?? ""
+    }).pipe(Effect.provide(Flag.testLayer([], { overrides: "setup_command" })))
+
+  const withoutModels = testEffect(modelLayer([]))
+  withoutModels.effect("reports an explicit failure when apply finds no usable model", () =>
+    Effect.gen(function* () {
+      const text = yield* apply()
+      expect(text).toContain("Nothing was applied because no usable model was found.")
+      expect(text).toContain("theiacode auth login")
+      expect(text).not.toContain("Preview only")
+      expect(text).not.toContain("Merged into")
+    }),
+  )
+
+  const withModel = testEffect(modelLayer([Model.Info.default(Provider.ID.make("openai"), Model.ID.make("only"))]))
+  withModel.effect("reports unavailable configuration updates as a failure", () =>
+    Effect.gen(function* () {
+      const text = yield* apply()
+      expect(text).toContain("configuration could not be updated because configuration updates are unavailable")
+      expect(text).not.toContain("Preview only")
+      expect(text).not.toContain("Merged into")
+    }),
+  )
 })

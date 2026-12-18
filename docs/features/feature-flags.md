@@ -54,7 +54,7 @@ environment list wins over `all`, as in `all,-media_blob`.
 | `google_ai_plan`     | local/dev                | Offer Sign in with Google (AI Ultra), which runs Gemini models on the user's Google AI plan instead of an API key.                                                                                             |
 | `browser_stream_tunnel` | local/dev             | Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.                                                       |
 | `task-graph`         | local/dev                | The experimental task graph: `/divide` splits an instruction into a graph the session works through, and the `taskwrite` tool records it. For an orchestrated ultrawork goal, `done` is accepted only when a graph was declared and has no pending or active tasks. |
-| `task_scheduler`     | local/dev                | For an active orchestrated ultrawork goal with a `task-graph`, let Core spawn ready pending tasks as subagent children with configurable concurrency, per-provider limits, timeout, attempts, verification mode, optional cost/token caps, and optional per-task git worktree / jj workspace isolation (`orchestration.scheduler`), using named task profiles (`orchestration.tasks`, with optional numeric `rank` on profiles/agents for the nested-subagent ceiling). Candidate-configured agents resolve through `ModelSelection` (`ordered` default or `primary` fallback; explicit candidates validated, preflight failures blocked, transient retries rotate candidates then the global `fallback` chain). Core verifies completions and retries or blocks failures; model-declared `done` is untrusted without Core verification. Workspace isolation additionally requires the opt-in `agent_workspaces` flag when a task resolves to a non-shared mode; the default isolation `"none"` keeps shared execution. Inactive without `task-graph`, off for ordinary prompts and explicit `/goal`, and unchanged when off. See [task-graph.md](task-graph.md) and [orchestration.md](../agent/orchestration.md). |
+| `task_scheduler`     | local/dev                | For an active orchestrated ultrawork goal with a `task-graph`, let Core spawn ready pending tasks as subagent children with configurable concurrency, per-provider limits, timeout, attempts, verification mode, optional cost/token caps, and optional per-task git worktree / jj workspace isolation (`orchestration.scheduler`), using named task profiles (`orchestration.tasks`, with optional numeric `rank` on profiles/agents for the nested-subagent ceiling). Built-in defaults exist even when `orchestration.tasks` is omitted: `research` (`explore`, `small`), `implement` (`general`, `medium`, verify `task`), `review` (`reviewer`, `strong`, verify `typecheck`), and `docs` (`general`, `small`, verify `off`); setting `orchestration.tasks.<name>` merges fields onto a built-in/default profile, custom names add profiles, and `null` deletes a field or profile. Omitted `verify` falls back to scheduler `verification` (default `task`). Scheduler defaults are unchanged (`max_concurrent` 3, `max_per_provider` 2, `task_timeout_minutes` 10, `max_attempts` 3, `max_parallel_verifications` 1, `allow_parallel_without_paths` true, `isolation` `"none"`, `workspace_ttl_minutes` 60, `keep_failed_workspaces` true, optional `workspace_root` / `workspace_setup` up to 8 commands of 500 chars, optional cost/token caps). Candidate-configured agents resolve through `ModelSelection` (`ordered` default or `primary` fallback; explicit candidates validated, preflight failures blocked, transient retries rotate candidates then the global `fallback` chain), and `tier` resolves through `orchestration.tiers` first, then the provider heuristic, else keeps the current model. Core verifies completions and retries or blocks failures; model-declared `done` is untrusted without Core verification. Workspace isolation requires the opt-in `agent_workspaces` flag when a task resolves to a non-shared mode (plus optional `workspace_setup`); the default isolation `"none"` keeps shared execution. Inactive without `task-graph`, off for ordinary prompts and explicit `/goal`, and unchanged when off. See [task-graph.md](task-graph.md) and [orchestration.md](../agent/orchestration.md). |
 | `budget_guard`       | local/dev                | Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.                                                                |
 | `test_loop`          | opt-in only              | Run the repository's affected tests with the `runaffectedtests` tool, creating a checkpoint when they fail. Off in every build until enabled explicitly.                                                        |
 | `prompt_spotlight`   | local/dev                | Mark content fetched from the web (`webfetch` and `websearch` results) as untrusted in model messages, wrapped in clear delimiters.                                                                             |
@@ -64,19 +64,77 @@ environment list wins over `all`, as in `all,-media_blob`.
 | `integration_review` | opt-in only              | Add a read-only review tool that summarizes each workspace child's changes, flags files touched in more than one worktree as merge-conflict candidates, and leaves merging to the user. Off in every build until enabled explicitly. |
 | `diagnostics`        | local/dev                | Run the nearest package's typecheck script with the `diagnostics` tool and return only the diagnostics that mention the given files, so the model can self-correct.                                              |
 | `session_rewind`     | local/dev                | Enable the experimental `rewind` route, which restores the files changed after a chosen message, drops the messages from it onward, or both.                                                                    |
-| `agent_roster`       | local/dev                | Add the `librarian`, `architect`, `reviewer`, `designer`, `observer`, and `translator` built-in agents (the read-only `translator` subagent translates provided text or files and returns only the translated text, inheriting the parent model), give `explore`/`librarian`/`observer` the provider's small model when they have none, and append the delegation policy to primary agents' system prompt. Candidate `agents.<id>.models` with `selection: "ordered" | "primary"` are injected into the primary prompt when this or `task_scheduler` is on (bounded to 10 agents / 8 refs per line), and `/roster` shows candidates and selection. See [roster.md](../agent/roster.md). |
-| `presets`            | local/dev                | Add `/preset`, which switches the models named in a configured `presets` entry per request, for this process only.                                                                                            |
+| `agent_roster`       | local/dev                | Add the `librarian`, `architect`, `reviewer`, `designer`, `observer`, and `translator` built-in agents (the read-only `translator` subagent translates provided text or files and returns only the translated text, inheriting the parent model), give `explore`/`librarian`/`observer` the `small` tier default when they have none (`orchestration.tiers.small` first, then the provider heuristic), and append the delegation policy to primary agents' system prompt. Candidate `agents.<id>.models` with `selection: "ordered" | "primary"` are injected into the primary prompt when this or `task_scheduler` is on (bounded to 10 agents / 8 refs per line), and the `/orchestration` hub (alias `/roster`) shows and edits candidates, selection, resolved models, and resolution reasons. See [roster.md](../agent/roster.md). |
+| `presets`            | local/dev                | Add `/preset`, which switches the models named in a configured `presets` entry per request. The active preset is stored persistently in the top-level `preset` config key: `/preset <name>` writes it, `/preset off` deletes it, and unknown names are rejected. Create, edit, delete, and activate presets from the `/orchestration` hub; all edits use the merge patch. |
 | `verify_command`     | local/dev                | Add the `/verify` command, which runs the affected tests and the nearest package `typecheck` script and reports both without creating a checkpoint.                                                             |
 | `council`            | local/dev                | Add the `council` tool and the `/council` command, which ask several models the same question in parallel and return each independent answer without voting. `context` optionally appends bounded diff/file/history snippets to every model prompt. Explicit only; they never run on their own. `/council` uses `council.models` as its model set and reconciles the answers when `council.synthesizer` is set. See [orchestration.md](../agent/orchestration.md). |
 | `orchestration_keyword` | local/dev             | Recognize `ultrawork` or `ulw` as the first token of a prompt and arm a persistent Core Goal marked `orchestration: true` whose objective is the stripped instruction, adding the plan-delegate-verify directive. Continuation is judged at idle and, when `task-graph` is on, a `done` verdict requires a declared graph with no pending or active tasks (blocked and cancelled do not block). See [orchestration.md](../agent/orchestration.md). |
 | `model_fallback`     | local/dev                | Switch to the next model in the configured `fallback` chain when a request keeps failing, then retry.                                                                                                          |
-| `setup_command`      | local/dev                | Add `/setup`, which previews a copy-pasteable starter agent, preset, fallback, council and orchestration configuration (including `research` / `implement` / `review` / `docs` task profiles) from the models this installation can use, and can write it with `/setup apply` (`--pinned` writes concrete ids; `--candidates` writes 3 deduplicated candidate models with `ordered` selection for cheap roles and `primary` for main roles, omitting `model` / `tier`). |
-| `health_check`       | local/dev                | Add `/check`, which resolves every configured model reference (`agents` `model` > non-empty `models[index]` > `tier`, presets, council, fallback, `orchestration.tasks.<name>.model` / `.tier`) against the available models and reports missing models and disabled providers; malformed candidate refs are skipped. `--live` also sends one minimal request per model (10-minute dedupe), and `--live --probe tools` requires a real call to a harmless probe tool instead of text. |
+| `setup_command`      | local/dev                | Make `/setup` callable (when the flag is off it returns guidance on how to enable it). `/setup` previews a starter configuration from the models this installation can use and `/setup apply` (`/setup apply project` for the project document) merges it; tier refs are always concrete `provider/model` selections, `--pinned` is accepted for compatibility, and `--candidates` also writes candidate agent lists. It writes only the minimal tier mapping (`orchestration.tiers`) plus the flags the generated config needs (`agent_roster`, `presets`, `council`, `model_fallback`, `orchestration_keyword`, `verify_command`, `health_check`, `task_scheduler`, `task-graph`; `agent_workspaces` is never auto-enabled) and sets `"$schema": "https://opencode.ai/config.json"` for new documents. It no longer writes expanded `agents`, `presets`, `council`, or `tasks` blocks, and applies via the merge patch. |
+| `health_check`       | local/dev                | Make `/check` callable (when the flag is off it returns guidance on how to enable it). Resolves every configured model reference (`orchestration.tiers`, `agents` `model` > non-empty `models[index]` > `tier`, presets, council, fallback, `orchestration.tasks.<name>.model` / `.tier`) and also reports missing prerequisite flags (with an enable hint), tier resolution (`@small → provider/model` or `unresolved tier`), malformed candidate refs as problems rather than skipping them, `model` + `models` conflicts when both fields remain in an entry, invalid preset/task agent references, and isolation vs `agent_workspaces` mismatches. Status lines use `where = value: status`, the summary is `N references, M problems, K hints`, and every problem includes a `Fix:` suggestion. `--live` sends one minimal request per usable model (15s timeout, 10-minute dedupe cache), and `--live --probe tools` requires a real `health_probe` tool call instead of text. |
 | `spec_command`       | local/dev                | Add `/spec`, a short structured interview that writes `SPEC.md` with Goal, Non-goals, Requirements, Acceptance and Open questions.                                                                        |
 | `lsp_tool`           | local/dev                | Add the `lsp` tool, which starts the language server configured for a file's extension and returns its diagnostics.                                                                                        |
 | `ast_tool`           | local/dev                | Add the `ast` tool, which runs a structural ast-grep search when the ast-grep binary is installed.                                                                                                          |
 | `hash_anchors`       | local/dev                | Make `read` emit per-line hashes by default and let `edit`/`write`/`patch` verify them, so a stale edit is refused instead of applied.                                                                     |
 | `lsp_after_edit`     | local/dev                | Attach language-server diagnostics to `edit`/`write`/`patch` results, starting the server if needed. Warm servers are used either way; this flag allows a cold start.                                       |
+
+## Orchestration, setup, and runtime flags
+
+Orchestration-related flags (`setup_command`, `health_check`, `verify_command`, `council`,
+`presets`, `agent_roster`, `model_fallback`, `orchestration_keyword`, `task_scheduler`,
+`task-graph`) are experimental/fork-only and default off in releases; `agent_workspaces`
+is opt-in only and must be named explicitly in every build. Commands and hooks check flags
+at execution time, so enabling a flag via config or `/setup apply` takes effect on the next
+use without a restart, except that `agent_roster`'s built-in roster registration and
+`task_scheduler`'s scheduler registration are fixed when plugins are constructed; enabling
+either of those for the first time may require a restart (`/setup apply` reports this).
+`/setup` and `/check` are always callable; when their flag (`setup_command` / `health_check`)
+is off they return guidance on how to enable it.
+
+The minimal starter config is `orchestration.tiers: { small?, medium?, strong? }`, where
+each value is a `ConfigModel.Selection` (`provider/model[#variant]` or an explicit
+`{ providerID, model, variant? }` object). `/setup` writes only this tier mapping plus the
+flags its generated config needs (`agent_roster`, `presets`, `council`, `model_fallback`,
+`orchestration_keyword`, `verify_command`, `health_check`, `task_scheduler`, `task-graph`;
+`agent_workspaces` is never auto-enabled because it is opt-in only), and sets
+`"$schema": "https://opencode.ai/config.json"` for new documents. `/setup apply` and
+`/setup apply project` apply through the merge patch rather than replacing whole
+`presets` / `orchestration` / `council` blocks. In the TUI, `/orchestration` (aliases
+`/roster`, `/router`, `/model-router`) is the orchestration hub: its sections cover
+Overview (3-tier mapping/resolved models, active preset, flags, config paths, a hint to run
+`/check`, and a Configure models wizard), Agents (resolved model + resolution reason; edit tier, hard
+pin, candidate `models`, `selection`; clear via `null`), Presets (create/edit/delete and
+activate persistently), Tasks (built-in/custom profiles and scheduler), and Council &
+Fallback. Every edit uses the merge patch endpoint.
+
+The top-level `preset` config key stores the active preset name persistently:
+`/preset <name>` writes it, `/preset off` deletes it, and unknown names are rejected.
+`presets.<name>.<agent>` accepts `{ model?, tier? }`, and a concrete `model` wins inside
+a choice. `fallback` is replaced when set and cleared with `null`. The agent resolution
+precedence is: call/session override (`pinned`) → active preset → agent `model` hard pin
+→ agent candidate `models` (`ordered` default or `primary`) → agent `tier` → cheap-role
+default (`explore`, `librarian`, `observer` = `small` when `agent_roster` is on) → tier
+resolution (`orchestration.tiers` first, then the existing provider heuristic, else keep
+the current model) → session model. The active preset therefore wins over an agent's
+`model` hard pin.
+
+Config updates (`experimental.config.update`) are merge patches: objects merge
+recursively; `null` deletes a field, entry, or block; arrays and scalars replace;
+`agents.<id>: null` deletes that agent; empty objects left by deletion are pruned; the
+legacy single-`model` agent patch behavior is preserved; and `$schema` can be set in a
+patch. `/setup`, `/roster`, and the hub all use this merge patch.
+
+Experimental orchestration endpoints are exposed under OpenAPI identifiers
+`experimental.orchestration.get` (`GET /api/experimental/orchestration`, returning a state
+snapshot with resolved model + resolution source per agent, tier resolution, active
+preset, presets, tasks/scheduler, fallback/council, relevant flags, and config paths) and
+`experimental.orchestration.plan` (`POST /api/experimental/orchestration/plan`, accepting
+chosen small/medium/strong refs and returning the setup patch preview and
+diagnostics; the TUI applies it via the existing config update endpoint). SDK callers
+use `client.experimental.orchestration.*`. See
+[orchestration.md](../agent/orchestration.md) for the config reference and
+troubleshooting.
+
 ## Task scheduler
 
 `task_scheduler` is a Theia Code-only (`forkOnly`) flag, so it defaults on in local
@@ -101,7 +159,13 @@ The scheduler is configured under `orchestration.scheduler` (snake_case, all opt
 `workspace_root` (default `<data>/task-workspace`, must be outside the repository),
 `workspace_setup` (up to 8 commands of 500 characters each, 120s timeout per command),
 `max_cost_per_task`, and `max_tokens_per_task`. `orchestration.tasks` defines named
-profiles with `agent`, `tier`, `model`, optional numeric `rank`, and `verify`. Optional
+profiles with `agent`, `tier`, `model`, optional numeric `rank`, and `verify`. Built-in
+defaults exist even when `orchestration.tasks` is omitted: `research` (`explore`, `small`),
+`implement` (`general`, `medium`, verify `task`), `review` (`reviewer`, `strong`, verify
+`typecheck`), and `docs` (`general`, `small`, verify `off`). Setting
+`orchestration.tasks.<name>` merges fields onto those defaults (explicitly set fields override,
+omitted fields inherit, custom names add profiles), and `null` deletes a field or profile;
+omitted `verify` falls back to scheduler `verification` (default `task`). Optional
 numeric `rank` on agents/profiles enforces the nested-subagent ceiling: a root session
 is unrestricted, while any subagent session may only spawn or switch to a child with an
 equal or lower effective rank. Values default from `tier` when omitted
@@ -114,7 +178,13 @@ independent of `experimental.subagent_depth` (default 2; 0 disables subagents, 1
 direct subagents without nesting, 2 allows grandchildren, higher allows deeper
 nesting) and applies across subagent, Code Mode `agent()`, scheduler task spawn,
 automation, and cross-session creation; the external opencode-model-router plugin is
-not involved. Task fields (including
+not involved. Tiers resolve to the configured `orchestration.tiers[tier]` selection
+first; if unset or its model is unavailable/disabled they fall back to the provider
+heuristic for the agent or parent model (family preference then cost), and if still
+unresolved the current model is left unchanged. The full agent request precedence is
+call/session override (`pinned`) > active preset > agent `model` hard pin > agent
+candidates > agent `tier` > cheap-role default (`explore` / `librarian` / `observer` =
+`small`) > tier resolution > session model. Task fields (including
 `isolation`, `merge`, and `modelReason`) override the selected profile, which
 overrides agent and scheduler defaults; tiers resolve against the provider of the
 agent or parent model. Agents with candidate `models` resolve through `ModelSelection`:
@@ -265,7 +335,8 @@ The TUI asks for confirmation before enabling an opt-in-only flag from the flags
 dialog, because the behavior is opt-in by design rather than merely unfinished.
 `agent_workspaces` is also the gate for task workspace isolation in `task_scheduler`:
 non-shared `isolation` requests are blocked while it is off, while the default config
-isolation `"none"` keeps scheduler tasks in the shared tree.
+isolation `"none"` keeps scheduler tasks in the shared tree. `/setup` leaves
+`agent_workspaces` off unless isolation is explicitly chosen.
 
 ## Local-only
 

@@ -1,8 +1,8 @@
 # モデルルーティング（opencode-model-router）— 廃止
 
-> **廃止**: このリポジトリは `opencode-model-router` を使用しません。モデルの選択は [roster.md](../agent/roster.md) の役割ごとの設定へ移行します。以下は既存環境の後方参照用に残しています。
+> **廃止**: このリポジトリは `opencode-model-router` を使用しません。以下の記述は既存環境の後方参照用の**アーカイブ**です。現行のモデル選択は [orchestration.md](../agent/orchestration.md) と [roster.md](../agent/roster.md) を参照してください。
 
-`opencode-model-router` はタスクを fast / medium / heavy の階層に振り分け、安いモデルで足りる作業に高いモデルを使わないようにする外部プラグインです。このリポジトリでは採用しない判断をしたため、新規環境で有効化する必要はありません。
+`opencode-model-router` はタスクを fast / medium / heavy の階層に振り分け、安いモデルで足りる作業に高いモデルを使わないようにする外部プラグインです。このリポジトリでは採用しない判断をしたため、新規環境で有効化する必要はありません。なお現行のティアは `small` / `medium` / `strong` で、fast / medium / heavy は廃止プラグインの旧称です。
 
 ## 既存環境からの移行
 

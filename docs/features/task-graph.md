@@ -120,7 +120,7 @@ may declare how the scheduler should run and verify it:
 | Field | Meaning |
 | --- | --- |
 | `agent` | Subagent name to run the task. Defaults to the profile's agent, then `general`. |
-| `profile` | Named task profile from `orchestration.tasks` in config (supports `agent`, `tier`, `model`, `rank`, and `verify`). |
+| `profile` | Named task profile from `orchestration.tasks` (supports `agent`, `tier`, `model`, `rank`, and `verify`). Built-in defaults exist even when `orchestration.tasks` is omitted: `research` (`explore` / `small`), `implement` (`general` / `medium` / verify `task`), `review` (`reviewer` / `strong` / verify `typecheck`), and `docs` (`general` / `small` / verify `off`). Setting `orchestration.tasks.<name>` overrides those fields field-by-field, custom names add profiles, and `null` deletes a field or profile. Omitted `verify` falls back to scheduler `verification` (default `task`). |
 | `tier` | Provider-relative model size hint: `small`, `medium`, or `strong`. |
 | `model` | Explicit `provider/model` or `provider/model#variant` reference. When the effective agent has configured candidate `models`, it must be one of those candidates. |
 | `modelReason` | Optional short reason for choosing this task's model (up to 500 characters). |
@@ -231,12 +231,21 @@ declaration is demoted, or kept active while its child is still running. Core-ow
   while `attempts < max_attempts` (default 3), then mark the task `blocked` with a
   reason. Optional `max_cost_per_task` and `max_tokens_per_task` cap one task.
 - **Resolution** — task `agent` / `profile` / `tier` / `model` / `modelReason` /
-  `verify` fields apply first, then the named `orchestration.tasks` profile, then the
-  agent configuration / scheduler default, then the parent model. Agents without
-  candidate `models` keep the legacy precedence: explicit models must parse and be
-  available chat models, provider-relative tiers resolve against the provider of the
-  agent or parent model, and otherwise `agent.model` or the parent model is inherited.
-  Optional numeric `rank` on agents and task profiles enforces the nested-subagent
+  `verify` fields apply first, then the named `orchestration.tasks` profile (built-in
+  defaults exist when `orchestration.tasks` is omitted; explicit config fields merge onto
+  them field-by-field and `null` deletes a field or profile), then the agent
+  configuration / scheduler default, then the parent model. Agent model resolution uses
+  the standard precedence: call/session override (`pinned`) → active preset (`model`
+  wins over `tier` inside a preset) → agent `model` hard pin → candidate `models`
+  (`ordered` default or `primary` fallback) → agent `tier` → cheap-role default
+  (`explore` / `librarian` / `observer` = `small` when `agent_roster` is on) → tier
+  resolution → session model. A tier resolves to `orchestration.tiers[tier]` first; if
+  unset or unavailable/disabled it falls back to the existing provider-relative
+  heuristic against the provider of the agent or parent model, and if still unresolved
+  the current model is left unchanged. Agents without candidate `models` require
+  explicit models to parse and be available chat models and otherwise inherit
+  `agent.model` or the parent model. Active presets therefore beat an agent `model` hard
+  pin. Optional numeric `rank` on agents and task profiles enforces the nested-subagent
   ceiling independent of `experimental.subagent_depth` (root unrestricted; subagent
   children must have equal or lower effective rank; defaults from `tier` as
   `small`=0 / `medium`=1 / `strong`=2).
@@ -453,9 +462,34 @@ taskwrite time for `primary` with no extra LLM call, defaults to `ordered` when 
 and has no automatic model-quality learning. Candidate lists hold up to 16 refs of 256
 characters each; `modelReason` is optional and capped at 500 characters; primary prompt
 guidance is bounded to 10 agents and 8 candidate refs per line. The task graph displays
-latest execution metadata only, not selection history, and `/roster` candidate metadata
-comes from config documents (programmatic agents without config entries may omit
-candidates until the server projects runtime fields).
+latest execution metadata only, not selection history, and `/orchestration` hub (alias
+`/roster`) candidate metadata comes from config documents (programmatic agents without
+config entries may omit candidates until the server projects runtime fields).
+
+## Task profiles, setup, and checks
+
+The scheduler limits can be set under `orchestration.scheduler` (all optional; defaults
+`max_concurrent` 3, `max_per_provider` 2, `task_timeout_minutes` 10, `max_attempts` 3,
+`verification` `task`, `max_parallel_verifications` 1,
+`allow_parallel_without_paths` true, `isolation` `none`, `workspace_ttl_minutes` 60,
+`keep_failed_workspaces` true, optional `workspace_root`, optional `workspace_setup` up
+to 8 commands of 500 characters, and optional `max_cost_per_task` / `max_tokens_per_task`).
+Task profiles live under `orchestration.tasks`: built-in `research`, `implement`,
+`review`, and `docs` defaults are available even when the key is omitted; setting a
+profile merges fields onto an existing/built-in profile, a new name adds a custom
+profile, and `null` deletes a field or profile. Workspace isolation requires
+`orchestration.scheduler.isolation` (or a task `isolation`) plus the opt-in-only
+`agent_workspaces` flag, with optional `workspace_setup`.
+
+`/setup` writes only the minimal `orchestration.tiers` mapping and the flags its
+generated config needs; it no longer expands task profiles or scheduler blocks, and
+applies via the merge patch. The TUI `/orchestration` hub (aliases `/roster`, `/router`,
+`/model-router`) has a Tasks section for editing built-in/custom profiles and scheduler
+settings, and all edits go through the merge patch endpoint. `/check` reports invalid
+preset/task agent references, tier resolution, missing prerequisite flags, malformed
+candidate refs, `model` + `models` conflicts when both fields remain in an entry, and isolation vs `agent_workspaces`
+mismatches, with `Fix:` suggestions. See [orchestration.md](../agent/orchestration.md)
+for the config reference and troubleshooting.
 
 ## Goal integration
 

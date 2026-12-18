@@ -8,7 +8,7 @@ const onboarding = [
   { command: "opencode.settings", key: "/settings", label: "Customize" },
   { command: "provider.connect", key: "/connect", label: "Provider setup" },
   { command: "flags", key: "/flags", label: "Experimental flags" },
-  { command: "opencode.roster", key: "/roster", label: "Model router" },
+  { command: "opencode.orchestration", key: "/orchestration", label: "Orchestration" },
 ] as const
 
 const firstRow = onboarding.slice(0, 3)

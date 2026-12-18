@@ -1285,11 +1285,11 @@ function App() {
         category: "System",
       },
       {
-        name: "opencode.roster",
-        title: "Agent roster",
+        name: "opencode.orchestration",
+        title: "Orchestration",
         suggested: true,
         category: "Agent",
-        slash: { name: "roster", aliases: ["model-router", "router"] },
+        slash: { name: "orchestration", aliases: ["roster", "model-router", "router"] },
         run: () => {
           showDialog(async () => {
             const { DialogRoster } = await import("./component/dialog-roster")

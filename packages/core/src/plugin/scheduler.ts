@@ -28,6 +28,8 @@ import { SubagentDepth } from "../session/subagent-depth.js"
 import { SubagentJob } from "../session/subagent-job.js"
 import { SubagentRank } from "../session/subagent-rank.js"
 import { SessionSchema } from "../session/schema.js"
+import { TaskProfiles } from "../task-profiles.js"
+import { TierResolver } from "../tier.js"
 import { run } from "../tool/plugin/test-run-affected.js"
 import { PluginHost } from "./host.js"
 import { GOAL_PLUGIN_ID, GOAL_PREFIX, SCHEDULER_PLUGIN_ID } from "./ids.js"
@@ -87,7 +89,7 @@ export function resolveSettings(orchestration: ConfigOrchestration.Info | undefi
     keepFailedWorkspaces: scheduler?.keep_failed_workspaces ?? defaults.keep_failed_workspaces,
     ...(scheduler?.max_cost_per_task === undefined ? {} : { maxCostPerTask: scheduler.max_cost_per_task }),
     ...(scheduler?.max_tokens_per_task === undefined ? {} : { maxTokensPerTask: scheduler.max_tokens_per_task }),
-    profiles: orchestration?.tasks ?? {},
+    profiles: TaskProfiles.merge(orchestration?.tasks),
   }
 }
 
@@ -144,6 +146,7 @@ export interface ResolveExecutionInput {
     readonly agent?: Agent.ID
   }
   readonly profiles: Readonly<Record<string, TaskProfile>>
+  readonly tiers?: ConfigOrchestration.Tiers | undefined
   readonly fallback: ReadonlyArray<ConfigModel.Selection>
   readonly agents: Pick<Agent.Interface, "resolve">
   readonly models: Pick<Model.Interface, "available" | "tier">
@@ -253,10 +256,14 @@ export const resolveTaskExecutionResult = Effect.fn("SchedulerPlugin.resolveExec
       const tier = task.tier ?? profile?.tier
       if (tier !== undefined) {
         const providerID = agent.model?.providerID ?? input.parent.model?.providerID
-        if (providerID === undefined) return { ok: false }
-        const resolved = yield* input.models.tier(providerID, tier)
+        const resolved = yield* TierResolver.resolve({
+          tier,
+          tiers: input.tiers,
+          models: input.models,
+          ...(providerID === undefined ? {} : { providerID }),
+        })
         if (resolved === undefined) return { ok: false }
-        selected = Model.Ref.make({ providerID: resolved.providerID, id: resolved.id })
+        selected = resolved
         source = "tier"
       } else {
         const inherited = agent.model ?? input.parent.model
@@ -2754,6 +2761,7 @@ export const Plugin = define({
                         task: resolveInput.task,
                         parent,
                         profiles: settings.profiles,
+                        tiers: orchestration?.tiers,
                         fallback,
                         agents,
                         models,

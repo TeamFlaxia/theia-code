@@ -26,25 +26,14 @@ export function stripKeyword(text: string) {
 export const Plugin = define({
   id: "opencode.orchestration",
   effect: Effect.fn("OrchestrationPlugin")(function* (ctx) {
-    if (!(yield* Flag.enabled("orchestration_keyword"))) return
-    // The contract follows the flags so it never tells the model to use a feature this build has off.
-    const directive = OrchestrationPrompt.directive({
-      taskGraph: yield* Flag.enabled("task-graph"),
-      workspaces: yield* Flag.enabled("agent_workspaces"),
-      verify: yield* Flag.enabled("verify_command"),
-    })
+    const flags = yield* Flag.Service
     const agents = Option.getOrUndefined(yield* Effect.serviceOption(Agent.Service))
-    // Delegation already injects candidate models when the roster or scheduler is on.
-    const injectCandidates =
-      !(yield* Flag.enabled("agent_roster")) && !(yield* Flag.enabled("task_scheduler")) && agents !== undefined
-    const candidateList = injectCandidates
-      ? yield* agents.list().pipe(Effect.map(OrchestrationPrompt.candidateModels), Effect.orElseSucceed(() => undefined))
-      : undefined
     // Turns that started with the keyword. The directive is added to their context requests only,
     // never to the persisted prompt text, and `experimental.idle` clears the Session again.
     const sessions = new Set<SessionHooks["prompt"]["sessionID"]>()
     yield* ctx.session.hook("prompt", (event: SessionHooks["prompt"]) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
+        if (!(yield* flags.enabled("orchestration_keyword"))) return
         const rest = stripKeyword(event.prompt.text)
         // No keyword, or a bare keyword carries no instruction: leave the text for the user to see.
         if (rest === undefined) return
@@ -53,9 +42,23 @@ export const Plugin = define({
       }),
     )
     yield* ctx.session.hook("context", (event: SessionHooks["context"]) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
+        if (!(yield* flags.enabled("orchestration_keyword"))) return
         if (!sessions.has(event.sessionID)) return
+        // The contract follows the flags so it never tells the model to use a feature this build has off.
+        const directive = OrchestrationPrompt.directive({
+          taskGraph: yield* flags.enabled("task-graph"),
+          workspaces: yield* flags.enabled("agent_workspaces"),
+          verify: yield* flags.enabled("verify_command"),
+        })
         event.system.push(SystemPart.make(directive))
+        // Delegation already injects candidate models when the roster or scheduler is on.
+        const injectCandidates =
+          !(yield* flags.enabled("agent_roster")) && !(yield* flags.enabled("task_scheduler"))
+        if (!injectCandidates || agents === undefined) return
+        const candidateList = yield* agents
+          .list()
+          .pipe(Effect.map(OrchestrationPrompt.candidateModels), Effect.orElseSucceed(() => undefined))
         if (candidateList !== undefined) event.system.push(SystemPart.make(candidateList))
       }),
     )

@@ -1,6 +1,7 @@
 import { expect } from "bun:test"
 import { SystemPart } from "@opencode/ai/effect"
 import { Agent } from "@opencode/core/agent"
+import { Config } from "@opencode/core/config"
 import { Flag } from "@opencode/core/flag"
 import { KV } from "@opencode/core/kv"
 import { Plugin } from "@opencode/core/plugin"
@@ -14,9 +15,10 @@ import { SessionContext } from "@opencode/core/session/context"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { Model } from "@opencode/schema/model"
 import { SessionMessage } from "@opencode/schema/session-message"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
+import { withLiveFlags } from "./live-flags"
 
 const it = testEffect(PluginTestLayer)
 
@@ -136,6 +138,27 @@ it.effect("does nothing when orchestration_keyword is off", () =>
     yield* hooks.trigger("session", "context", request)
     expect(request.system).toEqual([SystemPart.make("Agent prompt")])
   }),
+)
+
+it.effect("enables the keyword after a config update without rebuilding the plugin", () =>
+  withLiveFlags([], {}, ({ setEntries }) =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      const plugins = yield* Plugin.Service
+      yield* OrchestrationPlugin.Plugin.effect(yield* PluginHost.make(plugins, "test"))
+      const before = prompt("ultrawork fix the bug")
+      yield* hooks.trigger("session", "prompt", before)
+      expect(before.prompt.text).toBe("ultrawork fix the bug")
+      const document = Config.parseInline(JSON.stringify({ experimental: { orchestration_keyword: true } }))
+      yield* setEntries([Option.getOrThrow(document)])
+      const after = prompt("ultrawork fix the bug")
+      yield* hooks.trigger("session", "prompt", after)
+      expect(after.prompt.text).toBe("fix the bug")
+      const request = context()
+      yield* hooks.trigger("session", "context", request)
+      expect(orchestrationParts(request)).toHaveLength(1)
+    }),
+  ),
 )
 
 it.effect("does not arm an orchestration goal when orchestration_keyword is off", () =>

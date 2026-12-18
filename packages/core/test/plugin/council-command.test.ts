@@ -5,86 +5,73 @@ import { Generate } from "@opencode/core/generate"
 import { CouncilCommandPlugin } from "@opencode/core/plugin/council-command"
 import { Session } from "@opencode/core/session"
 import type { CommandDefinition } from "@opencode/plugin/effect/command"
-import { SessionInbox } from "@opencode/schema/session-inbox"
-import { SessionMessage } from "@opencode/schema/session-message"
-import { DateTime, Effect, Option } from "effect"
+import { Effect, Option } from "effect"
 import { it } from "../lib/effect"
 import { host } from "./host"
+import { withLiveFlags } from "./live-flags"
 
 const sessionID = Session.ID.make("ses_council")
+
+const mount = Effect.gen(function* () {
+  const definitions: CommandDefinition[] = []
+  const calls: string[] = []
+  const synthetic: string[] = []
+  const generate = Generate.Service.of({
+    text: (input) => {
+      calls.push(input.prompt)
+      return Effect.succeed("answer")
+    },
+    toolCall: () => Effect.die("unused"),
+    image: () => Effect.die("unused"),
+    decisions: () => Effect.die("unused"),
+    transcription: () => Effect.die("unused"),
+    speech: () => Effect.die("unused"),
+    video: {
+      start: () => Effect.die("unused"),
+      status: () => Effect.die("unused"),
+      result: () => Effect.die("unused"),
+      cancel: () => Effect.die("unused"),
+    },
+  })
+  yield* CouncilCommandPlugin.Plugin.effect(
+    host({
+      command: {
+        list: () => Effect.die("unused command.list"),
+        transform: (callback) => {
+          callback({ add: (definition) => void definitions.push(definition) })
+          return Effect.succeed({ dispose: Effect.void })
+        },
+        reload: () => Effect.die("unused command.reload"),
+      },
+      session: {
+        synthetic: (input) => {
+          synthetic.push(input.text)
+          return Effect.succeed({} as never)
+        },
+      },
+    }),
+  ).pipe(Effect.provideService(Generate.Service, generate))
+  const run = (question: string) => {
+    const definition = definitions[0]
+    if (definition === undefined) return Effect.die("council command was not registered")
+    return definition.execute({ sessionID, prompt: { text: question }, delivery: "steer" })
+  }
+  return { definitions, calls, synthetic, run }
+})
 
 const setup = (options: {
   readonly overrides: string
   readonly chain?: readonly string[]
   readonly council?: { readonly models?: readonly string[]; readonly synthesizer?: string }
-}) =>
-  Effect.gen(function* () {
-    const definitions: CommandDefinition[] = []
-    const calls: string[] = []
-    const synthetic: string[] = []
-    const config = {
-      ...(options.chain === undefined ? {} : { fallback: options.chain }),
-      ...(options.council === undefined ? {} : { council: options.council }),
-    }
-    const document = Object.keys(config).length === 0 ? undefined : Config.parseInline(JSON.stringify(config))
-    const entries = document === undefined ? [] : [Option.getOrThrow(document)]
-    const layer = Flag.testLayer(entries, { overrides: options.overrides })
-    const generate = Generate.Service.of({
-      text: (input) => {
-        calls.push(input.prompt)
-        return Effect.succeed("answer")
-      },
-      toolCall: () => Effect.die("unused"),
-      image: () => Effect.die("unused"),
-      decisions: () => Effect.die("unused"),
-      transcription: () => Effect.die("unused"),
-      speech: () => Effect.die("unused"),
-      video: {
-        start: () => Effect.die("unused"),
-        status: () => Effect.die("unused"),
-        result: () => Effect.die("unused"),
-        cancel: () => Effect.die("unused"),
-      },
-    })
-    yield* CouncilCommandPlugin.Plugin.effect(
-      host({
-        command: {
-          list: () => Effect.die("unused command.list"),
-          transform: (callback) => {
-            callback({ add: (definition) => void definitions.push(definition) })
-            return Effect.succeed({ dispose: Effect.void })
-          },
-          reload: () => Effect.die("unused command.reload"),
-        },
-        session: {
-          synthetic: (input) => {
-            synthetic.push(input.text)
-            return Effect.succeed(
-              SessionInbox.Synthetic.make({
-                id: input.id ?? SessionMessage.ID.make("msg_council_stub"),
-                sessionID: input.sessionID,
-                time: { created: DateTime.makeUnsafe(Date.now()) },
-                type: "synthetic",
-                payload: {
-                  text: input.text,
-                  ...(input.description === undefined ? {} : { description: input.description }),
-                },
-                delivery: input.delivery ?? "steer",
-              }),
-            )
-          },
-        },
-      }),
-    ).pipe(Effect.provide(layer), Effect.provideService(Generate.Service, generate))
-    const run = (question: string) => {
-      const definition = definitions[0]
-      if (definition === undefined) return Effect.die("council command was not registered")
-      return definition
-        .execute({ sessionID, prompt: { text: question }, delivery: "steer" })
-        .pipe(Effect.provide(layer), Effect.provideService(Generate.Service, generate))
-    }
-    return { definitions, calls, synthetic, run }
-  })
+}) => {
+  const config = {
+    ...(options.chain === undefined ? {} : { fallback: options.chain }),
+    ...(options.council === undefined ? {} : { council: options.council }),
+  }
+  const document = Object.keys(config).length === 0 ? undefined : Config.parseInline(JSON.stringify(config))
+  const entries = document === undefined ? [] : [Option.getOrThrow(document)]
+  return mount.pipe(Effect.provide(Flag.testLayer(entries, { overrides: options.overrides })))
+}
 
 describe("council command", () => {
   it.effect("registers /council when the council flag is on", () =>
@@ -95,10 +82,37 @@ describe("council command", () => {
     }),
   )
 
-  it.effect("does not register /council when the council flag is off", () =>
+  it.effect("registers /council and posts guidance when the council flag is off", () =>
     Effect.gen(function* () {
-      expect((yield* setup({ overrides: "-council" })).definitions).toEqual([])
+      const { definitions, calls, synthetic, run } = yield* setup({
+        overrides: "-council",
+        chain: ["test/a", "test/b"],
+      })
+      expect(definitions.map((definition) => definition.name)).toEqual(["council"])
+      yield* run("Why?")
+      expect(calls).toEqual([])
+      expect(synthetic[0]).toContain("council")
+      expect(synthetic[0]).toContain("experimental.council: true")
+      expect(synthetic[0]).toContain("OPENCODE_FLAGS=council")
     }),
+  )
+
+  it.effect("enables /council after a config update without rebuilding the plugin", () =>
+    withLiveFlags([], {}, ({ setEntries }) =>
+      Effect.gen(function* () {
+        const { calls, synthetic, run } = yield* mount
+        yield* run("Why?")
+        expect(calls).toEqual([])
+        expect(synthetic.at(-1)).toContain("council")
+        const document = Config.parseInline(
+          JSON.stringify({ fallback: ["test/a", "test/b"], experimental: { council: true } }),
+        )
+        yield* setEntries([Option.getOrThrow(document)])
+        yield* run("Why?")
+        expect(calls).toHaveLength(2)
+        expect(synthetic.at(-1)).toContain("test/a")
+      }),
+    ),
   )
 
   it.effect("explains that a question is needed without calling a model", () =>

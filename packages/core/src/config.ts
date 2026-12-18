@@ -115,6 +115,7 @@ export const testLayer = (
     claude: [],
     agents: [],
   },
+  options: { readonly update?: boolean } = {},
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -128,6 +129,20 @@ export const testLayer = (
           ),
         compatibility: () => Effect.succeed(compatibility),
         changes: () => Stream.fromPubSub(updates),
+        ...(options.update
+          ? {
+              // Applies merge-patch edits to the highest-priority document in memory for tests that need live updates.
+              update: (patch: Patch) =>
+                Ref.update(entries, (current) => {
+                  const latest = current.findLast((entry): entry is Document => entry.type === "document")
+                  const text = latest === undefined ? "{}\n" : JSON.stringify(Schema.encodeSync(Info)(latest.info), null, 2)
+                  const updated = Option.getOrThrow(parseInline(applyPatch(text, patch)))
+                  return latest === undefined
+                    ? [...current, updated]
+                    : current.map((entry) => (entry === latest ? updated : entry))
+                }),
+            }
+          : {}),
         setEntries: (next) => Ref.set(entries, next),
         emitChange: (update) => PubSub.publish(updates, update).pipe(Effect.asVoid),
         integration: (integrationID, document) =>
@@ -656,26 +671,54 @@ export function configured(options?: Options) {
 
 export const node = configured()
 
+type MergeResult = { readonly text: string; readonly value: unknown }
+type MergeEntry = (text: string, path: readonly string[], existing: unknown, patch: object) => MergeResult
+
 function applyPatch(text: string, patch: Patch) {
   let next = text
+  if (patch.$schema !== undefined) next = editConfigJson(next, ["$schema"], patch.$schema ?? undefined)
   if (patch.shell !== undefined) next = editConfigJson(next, ["shell"], patch.shell ?? undefined)
   if (patch.budget !== undefined) next = editConfigJson(next, ["experimental", "budget"], patch.budget ?? undefined)
-  if (patch.presets !== undefined) next = editConfigJson(next, ["presets"], patch.presets ?? undefined)
-  if (patch.council !== undefined) next = editConfigJson(next, ["council"], patch.council ?? undefined)
+  if (patch.presets !== undefined) {
+    if (patch.presets === null) next = editConfigJson(next, ["presets"], undefined)
+    else
+      next = mergeMapOf(mergeMapOf(mergeFields))(
+        next,
+        ["presets"],
+        rawAtPath(next, ["presets"]),
+        patch.presets,
+      ).text
+  }
+  if (patch.preset !== undefined) next = editConfigJson(next, ["preset"], patch.preset ?? undefined)
+  if (patch.council !== undefined) {
+    if (patch.council === null) next = editConfigJson(next, ["council"], undefined)
+    else next = mergeFields(next, ["council"], rawAtPath(next, ["council"]), patch.council).text
+  }
   if (patch.fallback !== undefined) next = editConfigJson(next, ["fallback"], patch.fallback ?? undefined)
-  if (patch.orchestration !== undefined) next = editConfigJson(next, ["orchestration"], patch.orchestration ?? undefined)
+  if (patch.orchestration !== undefined) {
+    if (patch.orchestration === null) next = editConfigJson(next, ["orchestration"], undefined)
+    else next = mergeOrchestration(next, ["orchestration"], rawAtPath(next, ["orchestration"]), patch.orchestration).text
+  }
   if (patch.agents !== undefined) {
     if (patch.agents === null) next = editConfigJson(next, ["agents"], undefined)
-    else
+    else {
+      const genericAgents: Record<string, unknown> = {}
       for (const [id, agent] of Object.entries(patch.agents)) {
+        if (agent === null) {
+          genericAgents[id] = null
+          continue
+        }
         const defined = Object.entries(agent).filter(([, value]) => value !== undefined)
         if (defined.length === 1 && defined[0]![0] === "model" && (agent.model === null || typeof agent.model === "string")) {
           next = applyAgentModelPatch(next, id, agent.model)
         } else {
-          // Agents merge per id so a setup patch does not drop agents the user already wrote by hand.
-          next = editConfigJson(next, ["agents", id], agent)
+          genericAgents[id] = agent
         }
       }
+      // Agents merge per id so a setup patch does not drop fields or agents the user already wrote by hand.
+      if (Object.keys(genericAgents).length > 0)
+        next = mergeMapOf(mergeFields)(next, ["agents"], rawAtPath(next, ["agents"]), genericAgents).text
+    }
   }
   // Flags are limited to registry keys: the experimental object is not a general config writer.
   for (const [key, value] of Object.entries(patch.experimental ?? {})) {
@@ -688,6 +731,73 @@ function applyPatch(text: string, patch: Patch) {
   if (patch.experimental?.env_secrets !== undefined)
     next = editConfigJson(next, ["experimental", "env_secrets"], patch.experimental.env_secrets ?? undefined)
   return next
+}
+
+function rawAtPath(text: string, path: readonly string[]): unknown {
+  let current: unknown = parse(text, [], { allowTrailingComma: true })
+  for (const key of path) {
+    if (!isRecord(current) || !Object.hasOwn(current, key)) return undefined
+    current = current[key]
+  }
+  return current
+}
+
+/** Merge-patch a block's fields: null deletes a field, any other defined value replaces it. */
+function mergeFields(text: string, path: readonly string[], existing: unknown, patch: object): MergeResult {
+  return mergeObject(text, path, existing, patch)
+}
+
+/** Merge-patch a keyed map whose entries are themselves merge-patched. */
+function mergeMapOf(entry: MergeEntry): MergeEntry {
+  return (text, path, existing, patch) => mergeObject(text, path, existing, patch, () => entry)
+}
+
+function mergeOrchestration(text: string, path: readonly string[], existing: unknown, patch: object): MergeResult {
+  return mergeObject(text, path, existing, patch, (key) =>
+    key === "scheduler" || key === "tiers" ? mergeFields : key === "tasks" ? mergeMapOf(mergeFields) : undefined,
+  )
+}
+
+function mergeObject(
+  text: string,
+  path: readonly string[],
+  existing: unknown,
+  patch: object,
+  nested?: (key: string) => MergeEntry | undefined,
+): MergeResult {
+  const entries = Object.entries(patch).filter(([, value]) => value !== undefined)
+  if (entries.length === 0) return { text, value: existing }
+  const base = isRecord(existing) ? existing : undefined
+  const result: Record<string, unknown> = { ...(base ?? {}) }
+  let next = text
+  for (const [key, value] of entries) {
+    const childPath = [...path, key]
+    if (value === null) {
+      if (base && Object.hasOwn(base, key)) {
+        next = editConfigJson(next, childPath, undefined)
+        delete result[key]
+      }
+      continue
+    }
+    if (isRecord(value)) {
+      const child = nested?.(key)
+      if (child) {
+        const merged = child(next, childPath, base?.[key], value)
+        next = merged.text
+        if (merged.value === undefined) delete result[key]
+        else result[key] = merged.value
+        continue
+      }
+    }
+    next = editConfigJson(next, childPath, value)
+    result[key] = value
+  }
+  // Empty objects removed by deletion also disappear from their parent so JSONC stays clean.
+  if (Object.keys(result).length === 0) {
+    if (base !== undefined) return { text: editConfigJson(next, [...path], undefined), value: undefined }
+    return { text: next, value: undefined }
+  }
+  return { text: next, value: result }
 }
 
 function applyAgentModelPatch(text: string, id: string, model: string | null) {

@@ -228,6 +228,7 @@ export function normalize(input: unknown): Result {
     snapshots: Info.fields.snapshots,
     media: Info.fields.media,
     presets: Info.fields.presets,
+    preset: Info.fields.preset,
     council: Info.fields.council,
     tool_output: Info.fields.tool_output,
     websearch: Info.fields.websearch,
@@ -494,6 +495,21 @@ function normalizeOrchestration(
         if (Object.keys(profile).length || !Object.keys(value).length) setOwn(tasks, name, profile)
       }
       if (Object.keys(tasks).length || !Object.keys(raw).length) result.tasks = tasks
+    }
+  }
+
+  if (own(source, "tiers")) {
+    const raw = source.tiers
+    if (!isRecord(raw)) invalid(["orchestration", "tiers"], diagnostics)
+    if (isRecord(raw)) {
+      diagnoseUnknownSettings(raw, ["orchestration", "tiers"], Object.keys(ConfigOrchestration.Tiers.fields), diagnostics)
+      const tiers: Record<string, unknown> = {}
+      for (const [key, schema] of Object.entries(ConfigOrchestration.Tiers.fields)) {
+        if (!own(raw, key)) continue
+        const decoded = decodeEncoded(schema, raw[key], ["orchestration", "tiers", key], diagnostics)
+        if (decoded !== undefined) setOwn(tiers, key, decoded)
+      }
+      if (Object.keys(tiers).length || !Object.keys(raw).length) result.tiers = tiers
     }
   }
 

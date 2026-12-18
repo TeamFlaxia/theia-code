@@ -27,12 +27,13 @@ Delegating well:
 export const Plugin = define({
   id: "opencode.delegation",
   effect: Effect.fn("DelegationPlugin")(function* (ctx) {
-    const roster = yield* Flag.enabled("agent_roster")
-    const scheduler = yield* Flag.enabled("task_scheduler")
-    if (!roster && !scheduler) return
+    const flags = yield* Flag.Service
     const agents = yield* Agent.Service
     yield* ctx.session.hook("context", (event: SessionHooks["context"]) =>
       Effect.gen(function* () {
+        const roster = yield* flags.enabled("agent_roster")
+        const scheduler = yield* flags.enabled("task_scheduler")
+        if (!roster && !scheduler) return
         const agent = yield* agents.get(event.agent)
         // An agent we cannot resolve is not known to be primary, so leave its prompt alone.
         if (!agent || agent.mode === "subagent") return

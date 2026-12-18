@@ -104,11 +104,27 @@ export class TaskProfile extends Schema.Class<TaskProfile>("Config.Orchestration
   }),
 }) {}
 
+/** Concrete model selections for the capability tiers used by roles, scheduler task profiles, and health checks. */
+export class Tiers extends Schema.Class<Tiers>("Config.Orchestration.Tiers")({
+  small: ConfigModel.Selection.pipe(optional).annotate({
+    description: "Model selection for the small tier; defaults to the provider's heuristic small model",
+  }),
+  medium: ConfigModel.Selection.pipe(optional).annotate({
+    description: "Model selection for the medium tier; defaults to the provider's heuristic medium model",
+  }),
+  strong: ConfigModel.Selection.pipe(optional).annotate({
+    description: "Model selection for the strong tier; defaults to the provider's heuristic strong model",
+  }),
+}) {}
+
 export class Info extends Schema.Class<Info>("Config.Orchestration")({
   scheduler: Scheduler.pipe(optional).annotate({
     description: "Concurrency, timeout, retry, and verification limits for orchestrated goal tasks",
   }),
   tasks: Schema.Record(Schema.String, TaskProfile).pipe(optional).annotate({
     description: "Named task execution profiles selected by task profile name",
+  }),
+  tiers: Tiers.pipe(optional).annotate({
+    description: "Concrete model selections for the small, medium, and strong capability tiers",
   }),
 }) {}

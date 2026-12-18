@@ -274,7 +274,16 @@ export class Types {
           : this.type({ ...(r as SchemaRepresentation.Union), types: rest }, hint)
     // JSON.stringify writes a whole number as `3`; serde writes an `f64` as `3.0`.
     const float = this.floats.has(inner)
-    if (float && optional && nullable) throw new Error(`An optional and nullable number is not supported: ${hint}`)
+    if (float && optional && nullable)
+      return {
+        type: `Option<Option<${inner}>>`,
+        attrs: [
+          "default",
+          'deserialize_with = "crate::de::double_option"',
+          'serialize_with = "crate::ser::option_option_number"',
+          'skip_serializing_if = "Option::is_none"',
+        ],
+      }
     if (float && (optional || nullable))
       return {
         type: `Option<${inner}>`,

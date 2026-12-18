@@ -421,6 +421,10 @@ import type {
   ConfigShellsOutput,
   ExperimentalConfigUpdateInput,
   ExperimentalConfigUpdateOutput,
+  ExperimentalOrchestrationGetInput,
+  ExperimentalOrchestrationGetOutput,
+  ExperimentalOrchestrationPlanInput,
+  ExperimentalOrchestrationPlanOutput,
 } from "./types.js"
 import { ClientError } from "./client-error.js"
 
@@ -2568,11 +2572,13 @@ export function make(options: ClientOptions) {
               path: `/api/experimental/config`,
               query: { location: input?.["location"], scope: input?.["scope"] },
               body: {
+                $schema: input?.["$schema"],
                 shell: input?.["shell"],
                 experimental: input?.["experimental"],
                 budget: input?.["budget"],
                 agents: input?.["agents"],
                 presets: input?.["presets"],
+                preset: input?.["preset"],
                 council: input?.["council"],
                 fallback: input?.["fallback"],
                 orchestration: input?.["orchestration"],
@@ -2580,6 +2586,39 @@ export function make(options: ClientOptions) {
               successStatus: 204,
               declaredStatuses: [400, 401, 404],
               empty: true,
+            },
+            requestOptions,
+          ),
+      },
+      orchestration: {
+        get: (input?: ExperimentalOrchestrationGetInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalOrchestrationGetOutput>(
+            {
+              method: "GET",
+              path: `/api/experimental/orchestration`,
+              query: { location: input?.["location"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        plan: (input?: ExperimentalOrchestrationPlanInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalOrchestrationPlanOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/orchestration/plan`,
+              query: { location: input?.["location"] },
+              body: {
+                small: input?.["small"],
+                medium: input?.["medium"],
+                strong: input?.["strong"],
+                candidates: input?.["candidates"],
+                pinned: input?.["pinned"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
             },
             requestOptions,
           ),

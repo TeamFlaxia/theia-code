@@ -18,3 +18,11 @@ pub fn option_number<S: Serializer>(value: &Option<f64>, serializer: S) -> Resul
         None => serializer.serialize_none(),
     }
 }
+
+/// An optional and nullable number: the outer `None` is skipped, the inner `None` is written as `null`.
+pub fn option_option_number<S: Serializer>(value: &Option<Option<f64>>, serializer: S) -> Result<S::Ok, S::Error> {
+    match value {
+        Some(Some(value)) => number(value, serializer),
+        Some(None) | None => serializer.serialize_none(),
+    }
+}

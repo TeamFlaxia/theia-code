@@ -416,8 +416,14 @@ describe("Scheduler configuration and execution", () => {
         verification: "task",
         maxParallelVerifications: 1,
         allowParallelWithoutPaths: true,
-        profiles: {},
       })
+      expect(defaults.profiles).toMatchObject({
+        research: { agent: "explore", tier: "small" },
+        implement: { agent: "general", tier: "medium", verify: "task" },
+        review: { agent: "reviewer", tier: "strong", verify: "typecheck" },
+        docs: { agent: "general", tier: "small", verify: "off" },
+      })
+      expect(defaults.profiles.research?.verify).toBeUndefined()
       const configured = SchedulerPlugin.resolveSettings(
         new ConfigOrchestration.Info({
           scheduler: new ConfigOrchestration.Scheduler({
@@ -432,6 +438,7 @@ describe("Scheduler configuration and execution", () => {
             max_tokens_per_task: 1_000,
           }),
           tasks: {
+            research: new ConfigOrchestration.TaskProfile({ tier: "strong" }),
             quick: new ConfigOrchestration.TaskProfile({
               agent: "explore",
               tier: "small",
@@ -452,6 +459,14 @@ describe("Scheduler configuration and execution", () => {
         maxTokensPerTask: 1_000,
       })
       expect(configured.profiles.quick).toMatchObject({ agent: "explore", tier: "small", verify: "typecheck" })
+      // Partial overrides keep the other built-in fields; untouched built-ins remain available.
+      expect(configured.profiles.research).toMatchObject({ agent: "explore", tier: "strong" })
+      expect(configured.profiles.research?.verify).toBeUndefined()
+      expect(configured.profiles.review).toMatchObject({
+        agent: "reviewer",
+        tier: "strong",
+        verify: "typecheck",
+      })
       const task = graphTask("a", "pending", [], { verify: "off", profile: "quick" })
       expect(SchedulerPlugin.verificationMode(task, configured)).toBe("off")
       expect(SchedulerPlugin.verificationMode({ ...task, verify: undefined }, configured)).toBe("typecheck")

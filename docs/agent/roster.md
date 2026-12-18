@@ -13,7 +13,7 @@
 採らないもの:
 
 - 起動時に大きなプロンプトを注入すること。ロスターは短く保つ。
-- タスク種別を推定してモデルを自動で差し替える決定論的ルーター。モデルの選択は `agents.<id>.model`、明示的な候補 `models` + `selection`、または実行時の指定で明示する（`primary` も設定された候補リストの中からプライマリが選ぶだけで、品質を自動学習するものではない）。
+- タスク種別を推定してモデルを自動で差し替える決定論的ルーター。モデルの選択は `orchestration.tiers`、`agents.<id>.model`、明示的な候補 `models` + `selection`、永続化される `presets` / `preset`、または実行時の指定で明示する（`primary` も設定された候補リストの中からプライマリが選ぶだけで、品質を自動学習するものではない）。
 - 委譲の同期化。子は常に独立したセッションとしてバックグラウンドで走る（[task-graph.md](../features/task-graph.md) の並列実行と同じ前提）。
 - エージェントを十数個に増やすこと。`subagent` の説明文には呼び出し可能なエージェントが毎回列挙されるため、多すぎると選ぶ側の精度が落ちる。
 
@@ -102,10 +102,10 @@ permissions:
 
 | キー | 内容 |
 |---|---|
-| `model` | `provider/model` または `provider/model#variant`。ハードピンで `models` より優先 |
+| `model` | `provider/model` または `provider/model#variant`。ハードピンで `models` より優先（ただしアクティブなプリセットがあればそちらが優先） |
 | `models` | 最大16件の候補モデル参照（各256文字まで、`provider/model#variant`）。重複は順序を保って除去 |
 | `selection` | `ordered`（省略時。先頭の利用可能候補）または `primary`（プライマリエージェントが taskwrite で候補から選択）。`models` 用 |
-| `tier` | `small` / `medium` / `strong`。セッションのプロバイダで該当クラスを選ぶ（`model` / 非空の `models` があればそちらが優先） |
+| `tier` | `small` / `medium` / `strong`。`orchestration.tiers` の設定を優先し、未設定・利用不可ならセッションのプロバイダで該当クラスを選ぶ（`model` / 非空の `models` があればそちらが優先） |
 | `rank` | 任意の非負整数。値が大きいほど強いモデルとして扱う。省略時は `tier` から導出（`small`=0 / `medium`=1 / `strong`=2）。ネストしたサブエージェントの rank 上限に使う |
 | `system` | システムプロンプト |
 | `description` | 一覧に表示される説明。委譲先を選ぶ材料になるので具体的に書く |
@@ -184,24 +184,26 @@ JSON と Markdown のどちらでも `variant:` を独立して書けますが�
 
 - `ordered`（省略時）は設定順で最初の利用可能（テキスト対応）な候補を使います
 - `primary` はプライマリエージェント（別のヘッドモデル設定ではなく、通常は `build`、Plan モードでは `plan` のセッション）が、taskwrite で委譲先エージェントに応じて候補を選びます。`model` と任意の `modelReason`（最大500文字）を書くだけで、追加の LLM 呼び出しはありません。省略時は `ordered` と同じ既定へフォールバックします
-- `model` を書いた場合はハードピンで、`models` は競合診断付きで無視されます。`model` と `models` の重複は順序を保って除去され、診断が出ます
+- `model` を書いた場合はハードピンで、`models` は競合警告付きで無視されます。`model` と `models` の重複は順序を保って除去され、警告が出ます
 - taskwrite / `subagent` で明示 `model` を渡す場合、候補設定のあるエージェントでは候補内である必要があります。候補外は許可候補を列挙したエラーになります
+- 不正な形式の候補参照はスキップされず、`/check` が問題として `Fix:` 付きで報告します
 
 ### 既定は継承
 
-`model` も `models` も `tier` も書かなければ、子は親セッションのモデルで動きます（`packages/core/src/tool/plugin/subagent.ts` の解決順は `override ?? agent.model ?? 候補既定 ?? parent.model`）。
+`model` も `models` も `tier` も書かなければ、子は解決順に従って親セッションのモデルで動きます（`packages/core/src/tool/plugin/subagent.ts` / `roles.ts`）。
 
-ただし `agent_roster` が有効なときは、`explore` / `librarian` / `observer` だけ**セッションのプロバイダの small モデル**が既定になります（`packages/core/src/plugin/roles.ts` の `tier: "small"`）。small モデルが無いプロバイダでは選択中のモデルのままです。候補 `models` があれば `tier` より優先されます。
+ただし `agent_roster` が有効なときは、`explore` / `librarian` / `observer` だけ**`small` ティア**が既定になります（`packages/core/src/plugin/roles.ts`）。`small` はまず `orchestration.tiers.small` の設定値を使い、未設定・利用不可の場合はセッションのプロバイダ相対ヒューリスティック（`Model.tier` / `TIER_FAMILIES`、コスト順）で解決します。どちらでも解決できなければ現在のモデルを変更しません。候補 `models` があれば `tier` より優先されます。
 
 解決の順位は `roles.ts` の `choose()` に集約されています。
 
-1. 呼び出し時の上書き（`subagent` の `model` / セッションのモデル上書き）
-2. 有効なプリセット
+1. 呼び出し時の上書き（`subagent` の `model` / セッションのモデル上書き = `pinned`）
+2. アクティブなプリセットの `model` / `tier`（**エージェントの `model` ハードピンより優先**。両方あれば `model` が優先）
 3. エージェントの `model`（ハードピン）
 4. エージェントの候補 `models`（明示候補は候補内検証、省略時は `selection` に従う）
 5. エージェントの `tier`
-6. 役割の既定
-7. セッションのモデル
+6. 役割の既定（`explore` / `librarian` / `observer` は `small`。`agent_roster` 有効時）
+7. ティア解決（`orchestration.tiers[tier]` → プロバイダ相対ヒューリスティック → 解決不能なら現在のモデルを維持）
+8. セッションのモデル
 
 `tier` を解決できないときや候補が利用できないときは次の順位へ進むため、設定が原因でリクエストが失敗することはありません（候補外の明示指定は除きます）。
 
@@ -251,7 +253,7 @@ JSON と Markdown のどちらでも `variant:` を独立して書けますが�
 | `observer` | subagent | 継承（安いモデルが既定） | 読み取り専用 | 画像・スクリーンショットの観察と要約 |
 | `translator` | subagent | 継承 | 読み取り専用 | テキストやファイルの翻訳（結果のみ返す） |
 
-`explore` / `librarian` / `observer` は、エージェントに `model` を書かなければ**セッションのプロバイダの small モデル**で動きます（`agent_roster` 有効時）。明示的に `model` を書いた場合はそちらが優先されます。
+`explore` / `librarian` / `observer` は、エージェントに `model` を書かなければ `small` ティアで動きます（`agent_roster` 有効時）。`small` は `orchestration.tiers.small` を優先し、未設定・利用不可ならセッションのプロバイダ相対ヒューリスティックで解決します。明示的に `model` を書いた場合はそちらが優先されます。
 
 `mode` の意味:
 
@@ -292,11 +294,15 @@ Delegating well:
 
 ## ロスターの確認と検証
 
-### `/roster`
+### `/orchestration`（別名 `/roster` / `/router` / `/model-router`）
 
-`/roster`（別名 `/model-router`、`/router`）で、全エージェントを読み取り専用で一覧できます。各行に `mode`、設定されたモデル（`provider/model#variant`）または「セッションのモデルを継承」、`steps` が表示されます。候補 `models` がある場合は `models:` 行に先頭3件と ` +N more`（利用不可には ` · unavailable`）、`selection:` 行に `ordered` / `primary` が表示されます。フッターには Council の有効状態と、設定されている昇格チェーン（`fallback`）も表示されます。候補は設定ドキュメントの `agents` から読むため、設定エントリを持たないプログラム的エージェントはサーバーが実行時フィールドを投影するまで候補と選び方を表示しないことがあります。
+TUI の `/orchestration`（別名 `/roster` / `/router` / `/model-router`）はオーケストレーションのハブです。Overview に3ティアの設定と解決済みモデル、アクティブなプリセット、関連フラグ、設定パス、`/check` で点検できる旨の案内、モデル設定ウィザードが出ます。Agents では解決済みモデルと解決理由を確認し、`tier` / `model` ハードピン / 候補 `models` / `selection` を編集できます（解除は `null` のマージパッチ）。Presets、Tasks、Council & Fallback の各セクションもあり、すべての編集はマージパッチ API 経由で設定ファイルに反映されます。エージェント一覧には `mode`、設定または解決済みのモデルが表示されます。
 
-読み取り専用です。エージェントのモデルを変えるには `opencode.json` の `agents` を編集してください。TUI から設定を書き換える API は、現時点ではエージェント設定に対応していません。
+`/setup` は `orchestration.tiers` の最小マッピングと必要なフラグだけを書き込みます。詳細は [orchestration.md](orchestration.md) を参照してください。
+
+### `/check`
+
+`/check` は設定上のモデル参照に加えて、ティア解決、不正な候補参照、`model` + `models` の競合、プリセット／タスクのエージェント参照、前提フラグ、隔離設定と `agent_workspaces` の不一致を点検します。結果は `where = value: status` と `N references, M problems, K hints` で、問題には `Fix:` の修正案が付きます。詳細は [orchestration.md](orchestration.md#ヘルスチェックcheck) を参照してください。
 
 ### `/verify`
 
@@ -319,7 +325,7 @@ Delegating well:
 | 6 | 候補モデル選択（`agents.<id>.models` と `selection: ordered|primary`） | 実装済み（`/roster` 表示、taskwrite / `subagent` 検証、スケジューラ連携を含む） |
 | 7 | ネストしたサブエージェントの rank 制約（`agents.<id>.rank` / `orchestration.tasks.<profile>.rank`） | 実装済み（subagent / Code Mode / スケジューラ / automation / cross-session create に適用） |
 
-フラグは `packages/schema/src/config/flag.ts` にあります。local / dev では既定で有効、リリースでは既定で無効です。`OPENCODE_FLAGS=agent_roster,verify_command` または `experimental.agent_roster: true` で明示できます。
+フラグは `packages/schema/src/config/flag.ts` にあります。local / dev では既定で有効、リリースでは既定で無効です。該当フラグは `agent_roster`、`verify_command`、`council`、`presets`、`setup_command`、`health_check`、`model_fallback`、`orchestration_keyword`、`task_scheduler`、`task-graph` で、`agent_workspaces` は opt-in only（明示指定が必要）です。`OPENCODE_FLAGS=agent_roster,verify_command` や `experimental.agent_roster: true` などで明示でき、コマンド・フックは実行時にフラグを評価するため再起動は不要です。ただし `agent_roster` の組み込みロスター登録と `task_scheduler` のスケジューラ登録はプラグイン構築時に固定されるため、これらを新たに有効にした場合は再起動が必要になることがあります（`/setup apply` はその旨を表示します）。`/setup` は生成設定に必要なフラグも一緒に書き込みます。
 
 ## モデルの自動配分について
 

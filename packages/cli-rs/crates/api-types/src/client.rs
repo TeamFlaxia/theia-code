@@ -2674,6 +2674,9 @@ pub fn experimental_config_update(input: &ExperimentalConfigUpdateInput) -> Call
     if let Some(value) = &input.scope {
         call.query("scope", value);
     }
+    if let Some(value) = &input.schema {
+        call.field("$schema", value);
+    }
     if let Some(value) = &input.shell {
         call.field("shell", value);
     }
@@ -2689,6 +2692,9 @@ pub fn experimental_config_update(input: &ExperimentalConfigUpdateInput) -> Call
     if let Some(value) = &input.presets {
         call.field("presets", value);
     }
+    if let Some(value) = &input.preset {
+        call.field("preset", value);
+    }
     if let Some(value) = &input.council {
         call.field("council", value);
     }
@@ -2697,6 +2703,45 @@ pub fn experimental_config_update(input: &ExperimentalConfigUpdateInput) -> Call
     }
     if let Some(value) = &input.orchestration {
         call.field("orchestration", value);
+    }
+    call
+}
+
+/// `GET /api/experimental/orchestration` (`get`)
+pub fn experimental_orchestration_get(
+    input: &ExperimentalOrchestrationGetInput,
+) -> Call<ExperimentalOrchestrationGetOutput> {
+    let mut call = Call::new("GET", "/api/experimental/orchestration".to_owned(), Reply::Json, 200, &[400, 401, 404]);
+    if let Some(value) = &input.location {
+        call.query("location", value);
+    }
+    call
+}
+
+/// `POST /api/experimental/orchestration/plan` (`plan`)
+pub fn experimental_orchestration_plan(
+    input: &ExperimentalOrchestrationPlanInput,
+) -> Call<ExperimentalOrchestrationPlanOutput> {
+    let mut call =
+        Call::new("POST", "/api/experimental/orchestration/plan".to_owned(), Reply::Json, 200, &[400, 401, 404]);
+    call.object();
+    if let Some(value) = &input.location {
+        call.query("location", value);
+    }
+    if let Some(value) = &input.small {
+        call.field("small", value);
+    }
+    if let Some(value) = &input.medium {
+        call.field("medium", value);
+    }
+    if let Some(value) = &input.strong {
+        call.field("strong", value);
+    }
+    if let Some(value) = &input.candidates {
+        call.field("candidates", value);
+    }
+    if let Some(value) = &input.pinned {
+        call.field("pinned", value);
     }
     call
 }
@@ -4042,14 +4087,33 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
             Ok(experimental_config_update(&ExperimentalConfigUpdateInput {
                 location: field(input, "location")?,
                 scope: field(input, "scope")?,
+                schema: field(input, "$schema")?,
                 shell: field(input, "shell")?,
                 experimental: field(input, "experimental")?,
                 budget: field(input, "budget")?,
                 agents: field(input, "agents")?,
                 presets: field(input, "presets")?,
+                preset: field(input, "preset")?,
                 council: field(input, "council")?,
                 fallback: field(input, "fallback")?,
                 orchestration: field(input, "orchestration")?,
+            })
+            .cast())
+        })()),
+        "experimental.orchestration.get" => Some((|| {
+            Ok(experimental_orchestration_get(&ExperimentalOrchestrationGetInput {
+                location: field(input, "location")?,
+            })
+            .cast())
+        })()),
+        "experimental.orchestration.plan" => Some((|| {
+            Ok(experimental_orchestration_plan(&ExperimentalOrchestrationPlanInput {
+                location: field(input, "location")?,
+                small: field(input, "small")?,
+                medium: field(input, "medium")?,
+                strong: field(input, "strong")?,
+                candidates: field(input, "candidates")?,
+                pinned: field(input, "pinned")?,
             })
             .cast())
         })()),

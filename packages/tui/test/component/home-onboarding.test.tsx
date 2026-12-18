@@ -28,7 +28,7 @@ const newKeys = [
   "Quick setup",
   "Customize",
   "Provider setup",
-  "Model router",
+  "Orchestration",
   "Connect a model provider or integration",
   "View and search every keybinding and shortcut",
   "←/→ toggles a flag, r resets it to its build default",
@@ -76,7 +76,7 @@ test("home shows quick setup hints with slash commands", async () => {
       frame.includes("/settings") &&
       frame.includes("/connect") &&
       frame.includes("/flags") &&
-      frame.includes("/roster"),
+      frame.includes("/orchestration"),
   )
   const frame = setup.captureCharFrame()
   expect(frame).toContain("Experimental flags")
@@ -87,7 +87,7 @@ test("home renders quick setup hints in Japanese", async () => {
   await using setup = await setupHome({ language: "ja" })
   await setup.ready
   await setup.waitForFrame(
-    (frame) => frame.includes("クイック設定") && frame.includes("実験的フラグ") && frame.includes("モデルルーター"),
+    (frame) => frame.includes("クイック設定") && frame.includes("実験的フラグ") && frame.includes("オーケストレーション"),
   )
   const frame = setup.captureCharFrame()
   expect(frame).toContain("/settings")

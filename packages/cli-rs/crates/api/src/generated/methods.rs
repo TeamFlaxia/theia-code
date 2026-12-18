@@ -299,4 +299,6 @@ impl Client {
     endpoint!(" `GET /api/config` (`get`)", config_get, config_get_call, json, ConfigGetOutput, input: ConfigGetInput);
     endpoint!(" `GET /api/config/shell` (`shells`)", config_shells, config_shells_call, json, ConfigShellsOutput);
     endpoint!(" `PATCH /api/experimental/config` (`update`)", experimental_config_update, experimental_config_update_call, empty, (), input: ExperimentalConfigUpdateInput);
+    endpoint!(" `GET /api/experimental/orchestration` (`get`)", experimental_orchestration_get, experimental_orchestration_get_call, json, ExperimentalOrchestrationGetOutput, input: ExperimentalOrchestrationGetInput);
+    endpoint!(" `POST /api/experimental/orchestration/plan` (`plan`)", experimental_orchestration_plan, experimental_orchestration_plan_call, json, ExperimentalOrchestrationPlanOutput, input: ExperimentalOrchestrationPlanInput);
 }

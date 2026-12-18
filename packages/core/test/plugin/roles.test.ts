@@ -12,6 +12,7 @@ import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { Effect, Option } from "effect"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
+import { liveFlag, withLiveFlags } from "./live-flags"
 
 const it = testEffect(PluginTestLayer)
 
@@ -19,10 +20,13 @@ const selected = Model.Ref.make({ providerID: Provider.ID.make("test"), id: Mode
 const small = Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("small") })
 const strong = Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("strong") })
 
-const modelService = (info: Model.Info | undefined): Model.Interface => ({
+const modelService = (
+  info: Model.Info | undefined,
+  available: readonly Model.Info[] = info === undefined ? [] : [info],
+): Model.Interface => ({
   get: () => Effect.die("unused model.get"),
   all: () => Effect.die("unused model.all"),
-  available: () => Effect.die("unused model.available"),
+  available: () => Effect.succeed(available),
   default: () => Effect.die("unused model.default"),
   tier: () => Effect.succeed(info),
   small: () => Effect.succeed(info),
@@ -32,10 +36,10 @@ const modelService = (info: Model.Info | undefined): Model.Interface => ({
 
 const info = (id: string) => Model.Info.default(Provider.ID.make("test"), Model.ID.make(id))
 
-const setup = Effect.fnUntraced(function* (input: {
-  overrides: string
+const mount = Effect.fnUntraced(function* (input: {
   config?: Record<string, unknown>
   tierInfo?: Model.Info
+  available?: readonly Model.Info[]
   commands?: unknown[]
   synthetic?: string[]
 }) {
@@ -54,8 +58,6 @@ const setup = Effect.fnUntraced(function* (input: {
       agent.mode = "primary"
     })
   })
-  const document = input.config === undefined ? undefined : Config.parseInline(JSON.stringify(input.config))
-  const entries = document === undefined ? [] : [Option.getOrThrow(document)]
   const ctx = yield* PluginHost.make(plugins, "test")
   const hub = {
     command: {
@@ -75,10 +77,26 @@ const setup = Effect.fnUntraced(function* (input: {
     },
   }
   yield* RolesPlugin.Plugin.effect(hostOf(ctx, hub)).pipe(
-    Effect.provide(Flag.testLayer(entries, { overrides: input.overrides })),
-    Effect.provideService(Model.Service, modelService(input.tierInfo)),
+    Effect.provideService(Model.Service, modelService(input.tierInfo, input.available)),
   )
   return { hooks }
+})
+
+const setup = Effect.fnUntraced(function* (input: {
+  overrides: string
+  config?: Record<string, unknown>
+  tierInfo?: Model.Info
+  available?: readonly Model.Info[]
+  commands?: unknown[]
+  synthetic?: string[]
+}) {
+  const document = input.config === undefined ? undefined : Config.parseInline(JSON.stringify(input.config))
+  const entries = document === undefined ? [] : [Option.getOrThrow(document)]
+  return yield* Effect.gen(function* () {
+    const config = yield* Config.Test
+    const flag = liveFlag(config, { overrides: input.overrides })
+    return yield* mount(input).pipe(Effect.provideService(Flag.Service, flag))
+  }).pipe(Effect.provide(Config.testLayer(entries, undefined, { update: true })))
 })
 
 type Context = Parameters<typeof RolesPlugin.Plugin.effect>[0]
@@ -269,16 +287,46 @@ test("choose rejects an explicit candidate outside the list and keeps hard pins 
   expect(pinned).toBeUndefined()
 })
 
-it.effect("registers /preset only when the presets flag is on", () =>
+it.effect("registers /preset regardless of the presets flag and posts guidance when off", () =>
   Effect.gen(function* () {
-    const off = { commands: [] as unknown[] }
-    yield* setup({ overrides: "agent_roster", commands: off.commands })
-    expect(off.commands).toHaveLength(0)
-
-    const on = { commands: [] as unknown[] }
-    yield* setup({ overrides: "presets", config: { presets: {} }, commands: on.commands })
-    expect(on.commands).toHaveLength(1)
+    const commands: { name: string; execute: (input: unknown) => Effect.Effect<void> }[] = []
+    const synthetic: string[] = []
+    yield* setup({ overrides: "agent_roster", commands, synthetic })
+    expect(commands.map((command) => command.name)).toEqual(["preset"])
+    const command = commands[0]
+    if (!command) return yield* Effect.die("preset command was not registered")
+    yield* command.execute({ sessionID: "ses_roles", prompt: { text: "" }, delivery: "steer" })
+    expect(synthetic.at(-1)).toContain("presets")
+    expect(synthetic.at(-1)).toContain("OPENCODE_FLAGS=presets")
   }),
+)
+
+it.effect("enables hooks and /preset after a config update without rebuilding the plugin", () =>
+  withLiveFlags([], {}, ({ setEntries }) =>
+    Effect.gen(function* () {
+      const commands: { name: string; execute: (input: unknown) => Effect.Effect<void> }[] = []
+      const synthetic: string[] = []
+      const { hooks } = yield* mount({ tierInfo: info("strong"), commands, synthetic })
+      const before = resolve("explore")
+      yield* hooks.trigger("session", "experimental.model.resolve", before)
+      expect(before.model).toEqual(selected)
+      expect(commands).toHaveLength(1)
+      const document = Config.parseInline(
+        JSON.stringify({
+          presets: { deep: { explore: { tier: "strong" } } },
+          experimental: { presets: true, agent_roster: true },
+        }),
+      )
+      yield* setEntries([Option.getOrThrow(document)])
+      const command = commands[0]
+      if (!command) return yield* Effect.die("preset command was not registered")
+      yield* command.execute({ sessionID: "ses_roles", prompt: { text: "deep" }, delivery: "steer" })
+      expect(synthetic.at(-1)).toContain("active: deep")
+      const after = resolve("explore")
+      yield* hooks.trigger("session", "experimental.model.resolve", after)
+      expect(after.model).toEqual(strong)
+    }),
+  ),
 )
 
 it.effect("the preset command lists, applies and clears", () =>
@@ -302,7 +350,88 @@ it.effect("the preset command lists, applies and clears", () =>
     yield* run("cheap")
     expect(synthetic.at(-1)).toContain("active: cheap")
     expect(synthetic.at(-1)).toContain("@small")
+    expect(synthetic.at(-1)).toContain("global config")
     yield* run("off")
     expect(synthetic.at(-1)).toContain("Cleared")
   }),
+)
+
+it.effect("resolves configured orchestration tiers before the provider heuristic", () =>
+  Effect.gen(function* () {
+    const strongInfo = info("strong")
+    const { hooks } = yield* setup({
+      overrides: "agent_roster",
+      config: { orchestration: { tiers: { small: "test/strong" } } },
+      tierInfo: info("small"),
+      available: [info("small"), strongInfo],
+    })
+    const configured = resolve("explore")
+    yield* hooks.trigger("session", "experimental.model.resolve", configured)
+    expect(configured.model).toEqual(Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("strong") }))
+
+    const fallback = yield* setup({
+      overrides: "agent_roster",
+      config: { orchestration: { tiers: { small: "test/missing" } } },
+      tierInfo: info("small"),
+      available: [info("small")],
+    })
+    const event = resolve("explore")
+    yield* fallback.hooks.trigger("session", "experimental.model.resolve", event)
+    expect(event.model).toEqual(small)
+  }),
+)
+
+it.effect("persists the active preset in config and clears it across plugin instances", () =>
+  withLiveFlags(
+    [
+      Option.getOrThrow(
+        Config.parseInline(
+          JSON.stringify({
+            presets: { cheap: { explore: { model: "test/preset" } } },
+            experimental: { presets: true, agent_roster: true },
+          }),
+        ),
+      ),
+    ],
+    {},
+    () =>
+      Effect.gen(function* () {
+        const config = yield* Config.Service
+        const firstCommands: { name: string; execute: (input: unknown) => Effect.Effect<void> }[] = []
+        const firstSynthetic: string[] = []
+        yield* mount({
+          tierInfo: info("small"),
+          commands: firstCommands,
+          synthetic: firstSynthetic,
+        })
+        const firstCommand = firstCommands[0]
+        if (!firstCommand) return yield* Effect.die("preset command was not registered")
+        yield* firstCommand.execute({ sessionID: "ses_roles", prompt: { text: "cheap" }, delivery: "steer" })
+        expect(firstSynthetic.at(-1)).toContain("active: cheap")
+        expect(Config.latest(yield* config.entries(), "preset")).toBe("cheap")
+
+        // A fresh plugin instance reads the persisted active preset from config.
+        const secondCommands: { name: string; execute: (input: unknown) => Effect.Effect<void> }[] = []
+        const secondSynthetic: string[] = []
+        const second = yield* mount({
+          tierInfo: info("small"),
+          commands: secondCommands,
+          synthetic: secondSynthetic,
+        })
+        const presetModel = resolve("explore")
+        yield* second.hooks.trigger("session", "experimental.model.resolve", presetModel)
+        expect(presetModel.model).toEqual(
+          Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("preset") }),
+        )
+
+        const secondCommand = secondCommands[0]
+        if (!secondCommand) return yield* Effect.die("preset command was not registered")
+        yield* secondCommand.execute({ sessionID: "ses_roles", prompt: { text: "off" }, delivery: "steer" })
+        expect(secondSynthetic.at(-1)).toContain("Cleared")
+        expect(Config.latest(yield* config.entries(), "preset")).toBeUndefined()
+        const cleared = resolve("explore")
+        yield* second.hooks.trigger("session", "experimental.model.resolve", cleared)
+        expect(cleared.model).toEqual(small)
+      }),
+  ),
 )

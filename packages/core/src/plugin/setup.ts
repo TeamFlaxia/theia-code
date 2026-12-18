@@ -2,235 +2,78 @@ export * as SetupPlugin from "./setup.js"
 
 import { define } from "@opencode/plugin/effect/plugin"
 import { SessionMessage } from "@opencode/schema/session-message"
-import { ConfigAgent } from "@opencode/schema/config/agent"
-import { ConfigOrchestration } from "@opencode/schema/config/orchestration"
-import { Patch } from "@opencode/schema/config"
-import { Effect, Schema } from "effect"
+import { Effect } from "effect"
 import { Config } from "../config.js"
 import { Flag } from "../flag.js"
 import { Model } from "../model.js"
-import { CHEAP_ROLES } from "./roles.js"
+import { Orchestration } from "../orchestration.js"
+import type { Available, Plan } from "../orchestration.js"
+import { FlagGuidance } from "./flag-guidance.js"
+
+export { plan, SCHEMA_URL, starterConfig } from "../orchestration.js"
+export type { AgentChoice, Available, CandidateChoice, Plan } from "../orchestration.js"
 
 const description =
-  "preview a starter agent and model configuration from the models this installation can use. `/setup apply` writes it, `/setup apply project` writes the project document, `--pinned` writes concrete model ids instead of tiers, and `--candidates` writes ordered candidate model lists with an `ordered` or `primary` selection mode"
+  "preview a starter configuration that maps the small, medium, and strong model tiers to concrete models from those this installation can use. `/setup apply` writes it, `/setup apply project` writes the project document, and `--candidates` also writes ordered candidate model lists with an `ordered` or `primary` selection mode (`--pinned` is accepted for compatibility; tiers are always concrete)"
 
-const STRONG = ["build", "plan", "reviewer", "architect", "designer"] as const
-const PRIMARY_CANDIDATE = [...STRONG, "security"] as const
-
-export interface Available {
-  readonly providerID: string
-  readonly id: string
-  readonly name: string
-  readonly cost?: number
-  readonly type?: string
-  readonly family?: string
-  readonly status?: "alpha" | "beta" | "deprecated" | "active"
-  readonly capabilities?: {
-    readonly tools: boolean
-    readonly input: readonly string[]
-    readonly output: readonly string[]
-  }
-}
-
-type Tier = "small" | "medium" | "strong"
-
-/** A config choice: a provider-relative tier, or a concrete selection when the user asks for pinned ids. */
-export type Choice = { readonly tier: Tier } | { readonly model: { providerID: string; model: string } }
-
-/** Candidate-mode choice: concrete model ids with the selection behavior for that agent. */
-export type CandidateChoice = {
-  readonly models: readonly string[]
-  readonly selection: ConfigAgent.Selection
-}
-
-export type AgentChoice = Choice | CandidateChoice
-
-export interface OrchestrationProfile {
-  readonly agent: string
-  readonly tier?: Tier
-  readonly model?: string
-  readonly verify?: "off" | "typecheck" | "task" | "integration"
-}
-
-export interface Plan {
-  readonly small: Available | undefined
-  readonly medium: Available | undefined
-  readonly strong: Available | undefined
-  readonly agents: Record<string, AgentChoice>
-  readonly presets: Record<string, Record<string, Choice>>
-  readonly fallback: string[]
-  readonly council: { models: string[] } | undefined
-  readonly orchestration: {
-    readonly scheduler: typeof ConfigOrchestration.SchedulerDefaults
-    readonly tasks: Record<string, OrchestrationProfile>
-  }
-  readonly pinned: boolean
-  readonly candidates: boolean
-  readonly candidateModels: string[]
-}
+export type ApplyOutcome =
+  | { readonly kind: "preview" }
+  | {
+      readonly kind: "applied"
+      readonly scope: "global" | "project"
+      readonly restart?: readonly Flag.Key[]
+      readonly schema?: string | null
+    }
+  | { readonly kind: "failed"; readonly reason: "no_usable_model" | "update_unavailable" }
 
 const ref = (model: Available) => `${model.providerID}/${model.id}`
-const choice = (tier: Tier, model: Available, pinned: boolean): Choice =>
-  pinned ? { model: { providerID: model.providerID, model: model.id } } : { tier }
 
-const supportsText = (model: Available) => {
-  const input = model.capabilities?.input ?? []
-  const output = model.capabilities?.output ?? []
-  return (
-    (input.length === 0 || input.some((item) => item.startsWith("text"))) &&
-    (output.length === 0 || output.some((item) => item.startsWith("text")))
-  )
+const restartLabel = (key: Flag.Key) => {
+  if (key === "task_scheduler") return "task scheduler"
+  if (key === "agent_roster") return "agent roster"
+  return key
 }
 
-// Only chat models that can call tools and exchange text fit an agent session. Prefer active models, but keep
-// alpha/beta models when they are all that remains; deprecated and non-chat models are never chosen.
-const usable = (models: readonly Available[]) => {
-  const candidates = models.filter(
-    (model) =>
-      (model.type ?? "chat") === "chat" &&
-      model.status !== "deprecated" &&
-      model.capabilities?.tools !== false &&
-      supportsText(model),
-  )
-  const active = candidates.filter((model) => (model.status ?? "active") === "active")
-  return active.length > 0 ? active : candidates
+function outcomeMessage(outcome: ApplyOutcome) {
+  if (outcome.kind === "preview")
+    return "Preview only. Run `/setup apply` to merge this into your global config, `/setup apply project` for the project document, or add `--candidates` to also write ordered candidate model lists with a selection mode."
+  if (outcome.kind === "failed")
+    return outcome.reason === "no_usable_model"
+      ? "Nothing was applied because no usable model was found."
+      : "The configuration could not be updated because configuration updates are unavailable."
+  const merged = `Merged into the ${outcome.scope} configuration document.`
+  const restart = outcome.restart ?? []
+  if (restart.length === 0) return merged
+  return `${merged}\n\nRestart theiacode to activate the ${restart.map(restartLabel).join("/")} for newly enabled flags: ${restart.join(", ")}.`
 }
 
-const byCost = (models: readonly Available[], tier: Tier) => {
-  const known = models
-    .filter((model): model is Available & { readonly cost: number } => model.cost !== undefined)
-    .sort((left, right) => left.cost - right.cost)
-  const unknown = models.filter((model) => model.cost === undefined)
-  if (tier === "small") return known[0] ?? unknown[0]
-  if (tier === "strong") return known.at(-1) ?? unknown.at(-1)
-  if (known.length > 0) return known[Math.floor((known.length - 1) / 2)]
-  return unknown[Math.floor((unknown.length - 1) / 2)]
-}
-
-// Mirrors Model.pickTier: a preferred family wins, otherwise input cost breaks the tie. Missing costs never make a
-// model look free; they are only considered after models with known costs.
-function pickTier(models: readonly Available[], tier: Tier): Available | undefined {
-  const preferred = Model.TIER_FAMILIES[tier].flatMap((family) => models.find((model) => model.family === family) ?? [])[0]
-  if (preferred) return preferred
-  return byCost(models, tier)
-}
-
-/**
- * Builds a starter configuration from the models that are actually available. By default it names tiers, so the
- * configuration keeps working after a provider or model change; `--pinned` writes the concrete ids instead, and
- * `--candidates` writes ordered candidate model lists with an explicit selection mode.
- */
-export function plan(
-  models: readonly Available[],
-  providerID: string | undefined,
-  pinned = false,
-  candidates = false,
-): Plan {
-  const usableModels = usable(models)
-  const sameProvider =
-    providerID === undefined ? usableModels : usableModels.filter((model) => model.providerID === providerID)
-  const pool = sameProvider.length > 0 ? sameProvider : usableModels
-  const small = pickTier(pool, "small")
-  const medium = pickTier(pool, "medium")
-  // Keep small and strong distinct whenever there are at least two usable candidates.
-  const strongPool = pool.length > 1 && small !== undefined ? pool.filter((model) => model !== small) : pool
-  const strong = pickTier(strongPool, "strong")
-  const candidateModels = [small, medium, strong]
-    .filter((model): model is Available => model !== undefined)
-    .map(ref)
-    .filter((entry, index, entries) => entries.indexOf(entry) === index)
-  const agents: Record<string, AgentChoice> = {}
-  const presets: Record<string, Record<string, Choice>> = { cheap: {}, strong: {} }
-  if (candidates) {
-    // Candidate mode uses concrete model lists only; omitting tier and model keeps the patch conflict-free.
-    if (candidateModels.length > 0) {
-      for (const role of CHEAP_ROLES) agents[role] = { models: candidateModels, selection: "ordered" }
-      for (const role of PRIMARY_CANDIDATE) agents[role] = { models: candidateModels, selection: "primary" }
-    }
-  } else {
-    if (small) for (const role of CHEAP_ROLES) agents[role] = choice("small", small, pinned)
-    if (strong) for (const role of STRONG) agents[role] = choice("strong", strong, pinned)
-  }
-  if (small) for (const role of CHEAP_ROLES) presets.cheap[role] = choice("small", small, pinned)
-  if (strong) for (const role of STRONG) presets.strong[role] = choice("strong", strong, pinned)
-  const chain = pool
-    .filter((model) => small === undefined || model !== small)
-    .map(ref)
-    .filter((entry, index, entries) => entries.indexOf(entry) === index)
-    .slice(0, 3)
-  const profile = (
-    agent: string,
-    tier: Tier,
-    model: Available | undefined,
-    verify?: OrchestrationProfile["verify"],
-  ): OrchestrationProfile => ({
-    agent,
-    ...(model === undefined ? {} : pinned ? { model: ref(model) } : { tier }),
-    ...(verify === undefined ? {} : { verify }),
-  })
-  return {
-    small,
-    medium,
-    strong,
-    agents,
-    presets,
-    fallback: chain,
-    council: small && strong && ref(small) !== ref(strong) ? { models: [ref(strong), ref(small)] } : undefined,
-    orchestration: {
-      scheduler: { ...ConfigOrchestration.SchedulerDefaults },
-      tasks: {
-        research: profile("explore", "small", small),
-        implement: profile("general", "medium", medium, "task"),
-        review: profile("reviewer", "strong", strong, "typecheck"),
-        docs: profile("general", "small", small, "off"),
-      },
-    },
-    pinned,
-    candidates,
-    candidateModels: candidates ? candidateModels : [],
-  }
-}
-
-export function starterConfig(plan: Plan) {
-  return Schema.decodeUnknownSync(Patch)({
-    agents: plan.agents,
-    presets: plan.presets,
-    ...(plan.fallback.length > 0 ? { fallback: plan.fallback } : {}),
-    ...(plan.council === undefined ? {} : { council: plan.council }),
-    orchestration: {
-      scheduler: plan.orchestration.scheduler,
-      tasks: plan.orchestration.tasks,
-    },
-    experimental: {
-      agent_roster: true,
-      presets: true,
-      council: true,
-      model_fallback: true,
-      orchestration_keyword: true,
-    },
-  })
-}
-
-export function render(plan: Plan, available: readonly Available[], applied: string | undefined) {
+export function render(plan: Plan, available: readonly Available[], outcome: ApplyOutcome) {
+  const mapping = (
+    [
+      ["small", plan.small],
+      ["medium", plan.medium],
+      ["strong", plan.strong],
+    ] as const
+  ).flatMap(([tier, model]) => (model === undefined ? [] : [`\`${tier}\` → \`${ref(model)}\``]))
+  const summary =
+    mapping.length > 0
+      ? `Tier mappings: ${mapping.join(", ")}.`
+      : "This installation reports no usable models, so the configuration below sets no model tiers."
+  const candidateNote =
+    plan.candidates && plan.candidateModels.length > 0
+      ? ` Candidate model lists (${plan.candidateModels.map((model) => `\`${model}\``).join(", ")}): cheap roles use \`ordered\` and main roles use \`primary\` selection.`
+      : ""
   const lines = [
     "## Setup",
     "",
-    plan.candidates && plan.small && plan.strong
-      ? `Using candidate model lists (${plan.candidateModels.map((model) => `\`${model}\``).join(", ")}): cheap roles use \`ordered\` and main roles use \`primary\` selection.`
-      : plan.small && plan.strong
-        ? plan.pinned
-          ? `Pinned \`${ref(plan.small)}\` for read-heavy roles and \`${ref(plan.strong)}\` for the rest.`
-          : "Using `@small` for read-heavy roles and `@strong` for the rest, resolved against whichever provider the session uses."
-        : "This installation reports no usable models, so the configuration below sets no models.",
+    `${summary}${candidateNote}`,
     "",
-    applied === undefined
-      ? "Preview only. Run `/setup apply` to merge this into your global config, `/setup apply project` for the project document, add `--pinned` to write concrete model ids, or add `--candidates` to list concrete candidate models with a selection mode."
-      : `Merged into the ${applied} configuration document.`,
+    outcomeMessage(outcome),
     "",
     "Workspace isolation is opt-in: set `orchestration.scheduler.isolation` to `auto`, `worktree`, or `jj` with the `agent_workspaces` flag enabled, and add `workspace_setup` commands to prepare dependencies in isolated workspaces.",
     "",
     "```json",
-    JSON.stringify(starterConfig(plan), null, 2),
+    JSON.stringify(Orchestration.starterConfig(plan, outcome.kind === "applied" ? outcome.schema : undefined), null, 2),
     "```",
     "",
     `${available.length} model${available.length === 1 ? "" : "s"} available.`,
@@ -242,7 +85,7 @@ export function render(plan: Plan, available: readonly Available[], applied: str
 export const Plugin = define({
   id: "opencode.setup",
   effect: Effect.fn("SetupPlugin")(function* (ctx) {
-    if (!(yield* Flag.enabled("setup_command"))) return
+    const flags = yield* Flag.Service
     const models = yield* Model.Service
     const configService = yield* Config.Service
     yield* ctx.command.transform((editor) => {
@@ -251,29 +94,46 @@ export const Plugin = define({
         description,
         execute: (input) =>
           Effect.gen(function* () {
+            if (!(yield* flags.enabled("setup_command"))) {
+              yield* ctx.session.synthetic({
+                sessionID: input.sessionID,
+                id: SessionMessage.ID.make(`msg_setup_${input.sessionID}_${Date.now()}`),
+                text: FlagGuidance.disabled("setup_command", "Setup", "setup"),
+                description: "Setup",
+                resume: false,
+              })
+              return
+            }
             const words = input.prompt.text.trim().toLowerCase().split(/\s+/u)
             const apply = words.includes("apply")
             const pinned = words.includes("--pinned") || words.includes("pinned")
             const candidates = words.includes("--candidates") || words.includes("candidates")
             const scope = words.includes("project") ? ("project" as const) : ("global" as const)
-            const available = (yield* models.available()).map((model) => ({
-              providerID: model.providerID,
-              id: model.modelID,
-              name: model.name,
-              cost: model.cost.at(0)?.input,
-              type: model.type,
-              family: model.family,
-              status: model.status,
-              capabilities: model.capabilities,
-            }))
-            const providerID = Config.latest(yield* configService.entries(), "model")?.providerID
-            const starter = plan(available, providerID, pinned, candidates)
-            if (apply && starter.small !== undefined && configService.update !== undefined)
-              yield* configService.update(starterConfig(starter), { scope })
+            const available = (yield* models.available()).map(Orchestration.toAvailable)
+            const entries = yield* configService.entries()
+            const providerID = Config.latest(entries, "model")?.providerID
+            const starter = Orchestration.plan(available, providerID, pinned, candidates)
+            const outcome = yield* Effect.gen(function* () {
+              if (!apply) return { kind: "preview" } as const
+              if (starter.small === undefined) return { kind: "failed", reason: "no_usable_model" } as const
+              const update = configService.update
+              if (update === undefined) return { kind: "failed", reason: "update_unavailable" } as const
+              const restart = yield* Effect.forEach(Orchestration.RESTART_FLAGS, (key) =>
+                Effect.map(flags.enabled(key), (enabled) => (enabled ? undefined : key)),
+              ).pipe(
+                Effect.map((keys) =>
+                  keys.filter((key): key is (typeof Orchestration.RESTART_FLAGS)[number] => key !== undefined),
+                ),
+              )
+              const existingSchema = Config.latest(entries, "$schema")
+              const schema = existingSchema === undefined ? Orchestration.SCHEMA_URL : null
+              yield* update(Orchestration.starterConfig(starter, schema), { scope })
+              return { kind: "applied", scope, restart, schema } as const
+            })
             yield* ctx.session.synthetic({
               sessionID: input.sessionID,
               id: SessionMessage.ID.make(`msg_setup_${input.sessionID}_${Date.now()}`),
-              text: render(starter, available, apply && starter.small !== undefined ? scope : undefined),
+              text: render(starter, available, outcome),
               description: "Setup",
               resume: false,
             })

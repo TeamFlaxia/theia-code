@@ -1465,6 +1465,7 @@ declare module "opencode:plugin" {
     }>
     agents?: Record<string, ConfigAgentEncoded>
     presets?: ConfigPresets
+    preset?: string
     council?: {
       models?: ConfigModelSelectionEncoded[]
       synthesizer?: ConfigModelShort | {
@@ -1491,6 +1492,23 @@ declare module "opencode:plugin" {
         keep_failed_workspaces?: boolean
       }
       tasks?: Record<string, ConfigOrchestrationTaskProfileEncoded>
+      tiers?: {
+        small?: ConfigModelShort | {
+          providerID: string
+          model: string
+          variant?: string
+        }
+        medium?: ConfigModelShort | {
+          providerID: string
+          model: string
+          variant?: string
+        }
+        strong?: ConfigModelShort | {
+          providerID: string
+          model: string
+          variant?: string
+        }
+      }
     }
     snapshots?: boolean
     watcher?: {
@@ -1729,32 +1747,112 @@ declare module "opencode:plugin" {
 
   export type ConfigModelVariantSettings = Record<string, unknown>
 
-  export type ConfigOrchestrationEncoded = {
-    scheduler?: {
-      max_concurrent?: number
-      max_per_provider?: number
-      task_timeout_minutes?: number
-      max_attempts?: number
-      verification?: "off" | "typecheck" | "task" | "integration"
-      max_parallel_verifications?: number
-      allow_parallel_without_paths?: boolean
-      max_cost_per_task?: number
-      max_tokens_per_task?: number
-      isolation?: "none" | "auto" | "worktree" | "jj"
-      workspace_root?: string
-      workspace_ttl_minutes?: number
-      workspace_setup?: string[]
-      keep_failed_workspaces?: boolean
-    }
-    tasks?: Record<string, ConfigOrchestrationTaskProfileEncoded>
-  }
-
   export type ConfigOrchestrationTaskProfileEncoded = {
     agent?: string
     tier?: "small" | "medium" | "strong"
     rank?: number
     model?: string
     verify?: "off" | "typecheck" | "task" | "integration"
+  }
+
+  export type ConfigPatch = {
+    $schema?: string | null
+    shell?: string | null
+    experimental?: Record<string, boolean | null> | null
+    budget?: ConfigBudgetEncoded | null
+    agents?: Record<string, {
+      model?: ConfigModelShort | {
+        providerID: string
+        model: string
+        variant?: string | null
+      } | null
+      models?: string[] | null
+      selection?: "ordered" | "primary" | null
+      request?: {
+        headers?: Record<string, string>
+        body?: Record<string, unknown>
+      } | null
+      system?: string | null
+      description?: string | null
+      mode?: "subagent" | "primary" | "all" | null
+      hidden?: boolean | null
+      color?: string | null
+      steps?: number | null
+      disabled?: boolean | null
+      permissions?: PermissionRuleset | null
+      tier?: "small" | "medium" | "strong" | null
+      rank?: number | null
+      skills?: string[] | null
+      mcps?: string[] | null
+    } | null> | null
+    presets?: Record<string, Record<string, {
+      model?: ConfigModelShort | {
+        providerID: string
+        model: string
+        variant?: string | null
+      } | null
+      tier?: "small" | "medium" | "strong" | null
+    } | null> | null> | null
+    preset?: string | null
+    council?: {
+      models?: Array<ConfigModelShort | {
+        providerID: string
+        model: string
+        variant?: string | null
+      }> | null
+      synthesizer?: ConfigModelShort | {
+        providerID: string
+        model: string
+        variant?: string | null
+      } | null
+    } | null
+    fallback?: Array<ConfigModelShort | {
+      providerID: string
+      model: string
+      variant?: string | null
+    }> | null
+    orchestration?: {
+      scheduler?: {
+        max_concurrent?: number | null
+        max_per_provider?: number | null
+        task_timeout_minutes?: number | null
+        max_attempts?: number | null
+        verification?: "off" | "typecheck" | "task" | "integration" | null
+        max_parallel_verifications?: number | null
+        allow_parallel_without_paths?: boolean | null
+        max_cost_per_task?: number | null
+        max_tokens_per_task?: number | null
+        isolation?: "none" | "auto" | "worktree" | "jj" | null
+        workspace_root?: string | null
+        workspace_ttl_minutes?: number | null
+        workspace_setup?: string[] | null
+        keep_failed_workspaces?: boolean | null
+      } | null
+      tasks?: Record<string, {
+        agent?: string | null
+        tier?: "small" | "medium" | "strong" | null
+        rank?: number | null
+        model?: string | null
+        verify?: "off" | "typecheck" | "task" | "integration" | null
+      } | null> | null
+      tiers?: {
+        small?: ConfigModelShort | {
+          providerID: string
+          model: string
+          variant?: string | null
+        } | null
+        medium?: ConfigModelShort | {
+          providerID: string
+          model: string
+          variant?: string | null
+        } | null
+        strong?: ConfigModelShort | {
+          providerID: string
+          model: string
+          variant?: string | null
+        } | null
+      } | null
+    } | null
   }
 
   export type ConfigPluginEntryEncoded = {
@@ -2980,6 +3078,127 @@ declare module "opencode:plugin" {
   export type MoneyUSD = number
 
   export type MoneyUSDPerMillionTokens = number
+
+  export type OrchestrationAgentState = {
+    id: string
+    name: string
+    mode: "subagent" | "primary" | "all"
+    hardModel?: ModelRef | null
+    tier?: "small" | "medium" | "strong" | null
+    models: ModelRef[]
+    selection?: "ordered" | "primary" | null
+    resolved?: ModelRef | null
+    source: "preset" | "agent-model" | "agent-candidates" | "agent-tier" | "cheap-small" | "session-model" | "unresolved"
+    preset?: string | null
+    explanation: string
+  }
+
+  export type OrchestrationCouncilState = {
+    models: string[]
+    synthesizer?: string | null
+  }
+
+  export type OrchestrationPlan = {
+    patch: ConfigPatch
+    tiers: OrchestrationPlanTier[]
+    summary: string
+    diagnostics: OrchestrationPlanDiagnostic[]
+  }
+
+  export type OrchestrationPlanDiagnostic = {
+    tier?: "small" | "medium" | "strong" | null
+    code: "invalid-selection" | "unavailable-selection" | "no-usable-model"
+    message: string
+  }
+
+  export type OrchestrationPlanSelection = string | {
+    providerID: string
+    model: string
+    variant?: string | null
+  }
+
+  export type OrchestrationPlanTier = {
+    tier: "small" | "medium" | "strong"
+    selection?: string | null
+    resolved?: ModelRef | null
+    source: "configured" | "heuristic" | "unresolved"
+  }
+
+  export type OrchestrationPresetChoiceState = {
+    agent: string
+    model?: string | null
+    tier?: "small" | "medium" | "strong" | null
+  }
+
+  export type OrchestrationPresetState = {
+    name: string
+    choices: OrchestrationPresetChoiceState[]
+  }
+
+  export type OrchestrationSchedulerState = {
+    max_concurrent: number
+    max_per_provider: number
+    task_timeout_minutes: number
+    max_attempts: number
+    verification: "off" | "typecheck" | "task" | "integration"
+    max_parallel_verifications: number
+    allow_parallel_without_paths: boolean
+    isolation: "none" | "auto" | "worktree" | "jj"
+    workspace_root?: string | null
+    workspace_ttl_minutes: number
+    workspace_setup?: string[] | null
+    keep_failed_workspaces: boolean
+    max_cost_per_task?: number | null
+    max_tokens_per_task?: number | null
+  }
+
+  export type OrchestrationSessionModelState = {
+    model?: ModelRef | null
+    source: "config" | "default" | "available" | "unresolved"
+  }
+
+  export type OrchestrationState = {
+    sessionModel: OrchestrationSessionModelState
+    tiers: {
+      small: OrchestrationTierState
+      medium: OrchestrationTierState
+      strong: OrchestrationTierState
+    }
+    agents: OrchestrationAgentState[]
+    presets: OrchestrationPresetState[]
+    activePreset?: string | null
+    tasks: OrchestrationTaskState[]
+    scheduler: OrchestrationSchedulerState
+    fallback: string[]
+    council?: OrchestrationCouncilState | null
+    orchestration: {
+      tiers: OrchestrationTierSummary
+    }
+    flags: Record<string, boolean>
+    configPaths: string[]
+  }
+
+  export type OrchestrationTaskState = {
+    name: string
+    agent?: string | null
+    tier?: "small" | "medium" | "strong" | null
+    rank?: number | null
+    model?: string | null
+    verify?: "off" | "typecheck" | "task" | "integration" | null
+    source: "builtin" | "overridden" | "custom"
+  }
+
+  export type OrchestrationTierState = {
+    configured?: string | null
+    resolved?: ModelRef | null
+    source: "tiers" | "heuristic" | "unresolved"
+  }
+
+  export type OrchestrationTierSummary = {
+    small?: string | null
+    medium?: string | null
+    strong?: string | null
+  }
 
   export type PairingCode = {
     code: string
@@ -5391,6 +5610,7 @@ declare module "opencode:plugin" {
         update: (input?: {
           location?: { directory?: string }
           scope?: "global" | "project"
+          $schema?: string | null
           shell?: string | null
           experimental?: Record<string, boolean | null> | null
           budget?: ConfigBudgetEncoded | null
@@ -5400,25 +5620,25 @@ declare module "opencode:plugin" {
               model: string
               variant?: string | null
             } | null
-            models?: string[]
-            selection?: "ordered" | "primary"
+            models?: string[] | null
+            selection?: "ordered" | "primary" | null
             request?: {
               headers?: Record<string, string>
               body?: Record<string, unknown>
-            }
-            system?: string
-            description?: string
-            mode?: "subagent" | "primary" | "all"
-            hidden?: boolean
-            color?: string
-            steps?: number
-            disabled?: boolean
-            permissions?: PermissionRuleset
-            tier?: "small" | "medium" | "strong"
-            rank?: number
-            skills?: string[]
-            mcps?: string[]
-          }> | null
+            } | null
+            system?: string | null
+            description?: string | null
+            mode?: "subagent" | "primary" | "all" | null
+            hidden?: boolean | null
+            color?: string | null
+            steps?: number | null
+            disabled?: boolean | null
+            permissions?: PermissionRuleset | null
+            tier?: "small" | "medium" | "strong" | null
+            rank?: number | null
+            skills?: string[] | null
+            mcps?: string[] | null
+          } | null> | null
           presets?: Record<string, Record<string, {
             model?: ConfigModelShort | {
               providerID: string
@@ -5426,7 +5646,8 @@ declare module "opencode:plugin" {
               variant?: string | null
             } | null
             tier?: "small" | "medium" | "strong" | null
-          }>> | null
+          } | null> | null> | null
+          preset?: string | null
           council?: {
             models?: Array<ConfigModelShort | {
               providerID: string
@@ -5444,7 +5665,48 @@ declare module "opencode:plugin" {
             model: string
             variant?: string | null
           }> | null
-          orchestration?: ConfigOrchestrationEncoded | null
+          orchestration?: {
+            scheduler?: {
+              max_concurrent?: number | null
+              max_per_provider?: number | null
+              task_timeout_minutes?: number | null
+              max_attempts?: number | null
+              verification?: "off" | "typecheck" | "task" | "integration" | null
+              max_parallel_verifications?: number | null
+              allow_parallel_without_paths?: boolean | null
+              max_cost_per_task?: number | null
+              max_tokens_per_task?: number | null
+              isolation?: "none" | "auto" | "worktree" | "jj" | null
+              workspace_root?: string | null
+              workspace_ttl_minutes?: number | null
+              workspace_setup?: string[] | null
+              keep_failed_workspaces?: boolean | null
+            } | null
+            tasks?: Record<string, {
+              agent?: string | null
+              tier?: "small" | "medium" | "strong" | null
+              rank?: number | null
+              model?: string | null
+              verify?: "off" | "typecheck" | "task" | "integration" | null
+            } | null> | null
+            tiers?: {
+              small?: ConfigModelShort | {
+                providerID: string
+                model: string
+                variant?: string | null
+              } | null
+              medium?: ConfigModelShort | {
+                providerID: string
+                model: string
+                variant?: string | null
+              } | null
+              strong?: ConfigModelShort | {
+                providerID: string
+                model: string
+                variant?: string | null
+              } | null
+            } | null
+          } | null
         }) => Promise<void>
       }
       file: {
@@ -5659,6 +5921,19 @@ declare module "opencode:plugin" {
             error: string
           }>
         }
+      }
+      orchestration: {
+        get: (input?: {
+          location?: { directory?: string }
+        }) => Promise<OrchestrationState>
+        plan: (input?: {
+          location?: { directory?: string }
+          small?: OrchestrationPlanSelection | null
+          medium?: OrchestrationPlanSelection | null
+          strong?: OrchestrationPlanSelection | null
+          candidates?: boolean | null
+          pinned?: boolean | null
+        }) => Promise<OrchestrationPlan>
       }
       persistentPty: {
         connectToken: (input: {

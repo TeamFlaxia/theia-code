@@ -149,6 +149,10 @@
       "$ref": "#/$defs/Config.Presets",
       "description": "Named per-agent model sets that /preset applies at request time"
     },
+    "preset": {
+      "type": "string",
+      "description": "Active model preset name from `presets`; set by `/preset <name>` and cleared by `/preset off`"
+    },
     "council": {
       "type": "object",
       "properties": {
@@ -294,6 +298,103 @@
             "$ref": "#/$defs/Config.Orchestration.TaskProfileEncoded"
           },
           "description": "Named task execution profiles selected by task profile name"
+        },
+        "tiers": {
+          "type": "object",
+          "properties": {
+            "small": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Config.ModelShort"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "providerID": {
+                      "type": "string",
+                      "pattern": "^[^/#]+$"
+                    },
+                    "model": {
+                      "type": "string",
+                      "pattern": "^[^#]+$"
+                    },
+                    "variant": {
+                      "type": "string",
+                      "pattern": "^[^#]+$"
+                    }
+                  },
+                  "required": [
+                    "providerID",
+                    "model"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "Model selection for the small tier; defaults to the provider's heuristic small model"
+            },
+            "medium": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Config.ModelShort"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "providerID": {
+                      "type": "string",
+                      "pattern": "^[^/#]+$"
+                    },
+                    "model": {
+                      "type": "string",
+                      "pattern": "^[^#]+$"
+                    },
+                    "variant": {
+                      "type": "string",
+                      "pattern": "^[^#]+$"
+                    }
+                  },
+                  "required": [
+                    "providerID",
+                    "model"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "Model selection for the medium tier; defaults to the provider's heuristic medium model"
+            },
+            "strong": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Config.ModelShort"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "providerID": {
+                      "type": "string",
+                      "pattern": "^[^/#]+$"
+                    },
+                    "model": {
+                      "type": "string",
+                      "pattern": "^[^#]+$"
+                    },
+                    "variant": {
+                      "type": "string",
+                      "pattern": "^[^#]+$"
+                    }
+                  },
+                  "required": [
+                    "providerID",
+                    "model"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "Model selection for the strong tier; defaults to the provider's heuristic strong model"
+            }
+          },
+          "additionalProperties": false,
+          "description": "Concrete model selections for the small, medium, and strong capability tiers"
         }
       },
       "additionalProperties": false,

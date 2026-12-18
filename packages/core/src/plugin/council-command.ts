@@ -8,6 +8,7 @@ import { Config } from "../config.js"
 import { Flag } from "../flag.js"
 import { Generate } from "../generate.js"
 import { ask } from "../tool/plugin/council.js"
+import { FlagGuidance } from "./flag-guidance.js"
 
 const description =
   "ask several models the same question and show every answer, reconciled into one recommendation when `council.synthesizer` is set. Uses `council.models` as the model set; pass models after the question to override it."
@@ -24,8 +25,8 @@ const ref = (selection: ConfigModel.Selection) =>
 export const Plugin = define({
   id: "opencode.council",
   effect: Effect.fn("CouncilCommandPlugin")(function* (ctx) {
-    if (!(yield* Flag.enabled("council"))) return
     // Commands run outside the plugin's service scope, so capture what execute needs at construction.
+    const flags = yield* Flag.Service
     const config = yield* Config.Service
     const generate = yield* Generate.Service
     yield* ctx.command.transform((editor) => {
@@ -34,7 +35,6 @@ export const Plugin = define({
         description,
         execute: (input) =>
           Effect.gen(function* () {
-            const question = input.prompt.text.trim()
             const post = (text: string) =>
               ctx.session.synthetic({
                 sessionID: input.sessionID,
@@ -43,6 +43,11 @@ export const Plugin = define({
                 description: "Council",
                 resume: false,
               })
+            if (!(yield* flags.enabled("council"))) {
+              yield* post(FlagGuidance.disabled("council", "Council", "council"))
+              return
+            }
+            const question = input.prompt.text.trim()
             if (question === "") return yield* post("## Council\n\nThis command needs a question to ask every model.")
             const entries = yield* config.entries()
             const council = Config.latest(entries, "council")

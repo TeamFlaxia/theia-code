@@ -80,6 +80,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   presets: ConfigPresets.Presets.annotate({
     description: "Named per-agent model sets that /preset applies at request time",
   }),
+  preset: Schema.String.pipe(optional).annotate({
+    description: "Active model preset name from `presets`; set by `/preset <name>` and cleared by `/preset off`",
+  }),
   council: ConfigCouncil.Info.pipe(optional).annotate({
     description: "Models for /council and the council tool, and an optional synthesizer",
   }),
@@ -142,6 +145,8 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   experimental: ConfigExperimental.Info.pipe(optional),
 }) {}
 
+const patchField = <S extends Schema.Top>(schema: S) => optional(Schema.NullOr(schema))
+
 const PatchSelection = Schema.Union([
   ConfigModel.Short,
   Schema.Struct({
@@ -151,38 +156,97 @@ const PatchSelection = Schema.Union([
   }),
 ])
 const PatchChoice = Schema.Struct({
-  model: Schema.optional(PatchSelection),
-  tier: Schema.optional(ConfigModel.Tier),
+  model: patchField(PatchSelection),
+  tier: patchField(ConfigModel.Tier),
 })
 const PatchAgent = Schema.Struct({
-  ...ConfigAgent.Info.fields,
-  model: Schema.optional(Schema.NullOr(PatchSelection)),
+  model: patchField(PatchSelection),
+  models: patchField(ConfigAgent.Info.fields.models),
+  selection: patchField(ConfigAgent.Info.fields.selection),
+  request: patchField(ConfigAgent.Info.fields.request),
+  system: patchField(ConfigAgent.Info.fields.system),
+  description: patchField(ConfigAgent.Info.fields.description),
+  mode: patchField(ConfigAgent.Info.fields.mode),
+  hidden: patchField(ConfigAgent.Info.fields.hidden),
+  color: patchField(ConfigAgent.Info.fields.color),
+  steps: patchField(ConfigAgent.Info.fields.steps),
+  disabled: patchField(ConfigAgent.Info.fields.disabled),
+  permissions: patchField(ConfigAgent.Info.fields.permissions),
+  tier: patchField(ConfigAgent.Info.fields.tier),
+  rank: patchField(ConfigAgent.Info.fields.rank),
+  skills: patchField(ConfigAgent.Info.fields.skills),
+  mcps: patchField(ConfigAgent.Info.fields.mcps),
 })
 const PatchCouncil = Schema.Struct({
-  models: Schema.optional(Schema.Array(PatchSelection)),
-  synthesizer: Schema.optional(PatchSelection),
+  models: patchField(Schema.Array(PatchSelection)),
+  synthesizer: patchField(PatchSelection),
+})
+const PatchScheduler = Schema.Struct({
+  max_concurrent: patchField(ConfigOrchestration.Scheduler.fields.max_concurrent),
+  max_per_provider: patchField(ConfigOrchestration.Scheduler.fields.max_per_provider),
+  task_timeout_minutes: patchField(ConfigOrchestration.Scheduler.fields.task_timeout_minutes),
+  max_attempts: patchField(ConfigOrchestration.Scheduler.fields.max_attempts),
+  verification: patchField(ConfigOrchestration.Scheduler.fields.verification),
+  max_parallel_verifications: patchField(ConfigOrchestration.Scheduler.fields.max_parallel_verifications),
+  allow_parallel_without_paths: patchField(ConfigOrchestration.Scheduler.fields.allow_parallel_without_paths),
+  max_cost_per_task: patchField(ConfigOrchestration.Scheduler.fields.max_cost_per_task),
+  max_tokens_per_task: patchField(ConfigOrchestration.Scheduler.fields.max_tokens_per_task),
+  isolation: patchField(ConfigOrchestration.Scheduler.fields.isolation),
+  workspace_root: patchField(ConfigOrchestration.Scheduler.fields.workspace_root),
+  workspace_ttl_minutes: patchField(ConfigOrchestration.Scheduler.fields.workspace_ttl_minutes),
+  workspace_setup: patchField(ConfigOrchestration.Scheduler.fields.workspace_setup),
+  keep_failed_workspaces: patchField(ConfigOrchestration.Scheduler.fields.keep_failed_workspaces),
+})
+const PatchTaskProfile = Schema.Struct({
+  agent: patchField(ConfigOrchestration.TaskProfile.fields.agent),
+  tier: patchField(ConfigOrchestration.TaskProfile.fields.tier),
+  rank: patchField(ConfigOrchestration.TaskProfile.fields.rank),
+  model: patchField(ConfigOrchestration.TaskProfile.fields.model),
+  verify: patchField(ConfigOrchestration.TaskProfile.fields.verify),
+})
+const PatchTiers = Schema.Struct({
+  small: patchField(PatchSelection),
+  medium: patchField(PatchSelection),
+  strong: patchField(PatchSelection),
+})
+const PatchOrchestration = Schema.Struct({
+  scheduler: patchField(PatchScheduler),
+  tasks: patchField(Schema.Record(Schema.String, Schema.NullOr(PatchTaskProfile))),
+  tiers: patchField(PatchTiers),
 })
 export const Patch = Schema.Struct({
-  shell: Schema.optional(Schema.NullOr(Schema.String)),
+  $schema: patchField(Schema.String).annotate({
+    description: "JSON schema reference for configuration validation",
+  }),
+  shell: patchField(Schema.String),
   experimental: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(Schema.Boolean))),
   budget: Schema.optional(Schema.NullOr(ConfigBudget.Info)).annotate({
     description:
       "Replace the experimental budget block. Null removes it; omitted fields leave that part of the budget unset.",
   }),
-  agents: Schema.optional(Schema.NullOr(Schema.Record(Schema.NonEmptyString, PatchAgent))).annotate({
-    description: "Merge named agent definitions into the document. Null removes the whole agents block.",
+  agents: Schema.optional(Schema.NullOr(Schema.Record(Schema.NonEmptyString, Schema.NullOr(PatchAgent)))).annotate({
+    description:
+      "Merge named agent definitions into the document field by field. Null fields delete them (empty agents are removed), a null agent removes that agent, and a null agents removes the whole block.",
   }),
-  presets: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Record(Schema.String, PatchChoice)))).annotate({
-    description: "Replace the named model presets. Null removes them.",
+  presets: Schema.optional(
+    Schema.NullOr(Schema.Record(Schema.String, Schema.NullOr(Schema.Record(Schema.String, Schema.NullOr(PatchChoice))))),
+  ).annotate({
+    description:
+      "Merge named model presets. Null fields delete choices and null overrides or presets delete those entries (empty presets are removed). Null presets removes the block.",
+  }),
+  preset: patchField(Schema.String).annotate({
+    description: "Set the active model preset name, or null to clear it from the configuration.",
   }),
   council: Schema.optional(Schema.NullOr(PatchCouncil)).annotate({
-    description: "Replace the council block. Null removes it.",
+    description:
+      "Merge the council block field by field; null fields delete them and null removes the whole block.",
   }),
   fallback: Schema.optional(Schema.NullOr(Schema.Array(PatchSelection))).annotate({
     description: "Replace the model fallback chain. Null removes it.",
   }),
-  orchestration: Schema.optional(Schema.NullOr(ConfigOrchestration.Info)).annotate({
-    description: "Replace the orchestration block. Null removes it.",
+  orchestration: Schema.optional(Schema.NullOr(PatchOrchestration)).annotate({
+    description:
+      "Merge the orchestration block: scheduler, task profiles, and tier selections merge field by field, null fields delete them, null tasks remove tasks, and null removes the whole block.",
   }),
 }).annotate({ identifier: "Config.Patch" })
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}

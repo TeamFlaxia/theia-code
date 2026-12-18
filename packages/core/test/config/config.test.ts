@@ -2719,4 +2719,258 @@ describe("Config.update", () => {
       }),
     ),
   )
+
+  it.live("persists the active preset and merges orchestration tier overrides", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const global = path.join(tmp.path, "global")
+        const project = path.join(tmp.path, "project")
+        const file = path.join(project, ".opencode", "opencode.json")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(global, { recursive: true })
+          await fs.mkdir(path.dirname(file), { recursive: true })
+          await fs.writeFile(file, '{\n  // keep this comment\n  "shell": "bash"\n}\n')
+        })
+        const layer = testLayer(project, global)
+        yield* Effect.gen(function* () {
+          const config = yield* Config.Service
+          const update = config.update
+          if (!update) return yield* Effect.die(new Error("Config updates are unavailable"))
+          const read = () => Effect.promise(() => Bun.file(file).text())
+
+          yield* update(
+            {
+              preset: "cheap",
+              orchestration: {
+                tiers: {
+                  small: "openai/small",
+                  strong: { providerID: "openai", model: "big", variant: "high" },
+                },
+              },
+            },
+            { scope: "project" },
+          )
+          const first = yield* read()
+          expect(first).toContain("// keep this comment")
+          expect(parse(first)).toEqual({
+            shell: "bash",
+            preset: "cheap",
+            orchestration: {
+              tiers: {
+                small: "openai/small",
+                strong: { providerID: "openai", model: "big", variant: "high" },
+              },
+            },
+          })
+          const normalized = Option.getOrThrow(Config.parseInline(first))
+          expect(normalized.info.preset).toBe("cheap")
+          expect(normalized.info.orchestration?.tiers?.small).toEqual(selection({ providerID: "openai", model: "small" }))
+          expect(normalized.info.orchestration?.tiers?.strong).toEqual(
+            selection({ providerID: "openai", model: "big", variant: "high" }),
+          )
+
+          yield* update(
+            {
+              preset: null,
+              orchestration: {
+                tiers: { small: "openai/mid", strong: null, medium: "openai/mid" },
+              },
+            },
+            { scope: "project" },
+          )
+          expect(parse(yield* read())).toEqual({
+            shell: "bash",
+            orchestration: { tiers: { small: "openai/mid", medium: "openai/mid" } },
+          })
+
+          yield* update({ orchestration: { tiers: { small: null, medium: null } } }, { scope: "project" })
+          expect(parse(yield* read())).toEqual({ shell: "bash" })
+        }).pipe(Effect.provide(layer))
+      }),
+    ),
+  )
+
+  it.live("merges agent, preset, council, and orchestration patches with null deletion", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const global = path.join(tmp.path, "global")
+        const project = path.join(tmp.path, "project")
+        const file = path.join(project, ".opencode", "opencode.json")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(global, { recursive: true })
+          await fs.mkdir(path.dirname(file), { recursive: true })
+          await fs.writeFile(
+            file,
+            `${JSON.stringify(
+              {
+                $schema: "old.json",
+                shell: "bash",
+                agents: {
+                  build: { model: "openai/big", description: "Builds", tier: "small", steps: 5 },
+                  reviewer: { description: "Reviews", tier: "strong" },
+                  legacy: { description: "Remove me" },
+                },
+                presets: {
+                  cheap: { explore: { tier: "small" }, general: { model: "openai/small" } },
+                  old: { explore: { tier: "strong" } },
+                },
+                council: { models: ["openai/big"], synthesizer: "openai/mid" },
+                orchestration: {
+                  scheduler: { max_concurrent: 2, isolation: "worktree" },
+                  tasks: {
+                    review: { agent: "reviewer", verify: "typecheck" },
+                    old: { agent: "explore" },
+                  },
+                },
+                fallback: ["openai/old"],
+                experimental: { budget_guard: true },
+              },
+              null,
+              2,
+            )}\n`,
+          )
+        })
+        const layer = testLayer(project, global)
+        yield* Effect.gen(function* () {
+          const config = yield* Config.Service
+          const update = config.update
+          if (!update) return yield* Effect.die(new Error("Config updates are unavailable"))
+          const read = () => Effect.promise(() => Bun.file(file).text())
+
+          yield* update(
+            {
+              $schema: "new.json",
+              agents: {
+                build: { tier: "medium" },
+                reviewer: { tier: null, steps: 2 },
+                legacy: null,
+                helper: { description: "New" },
+              },
+              presets: {
+                cheap: { explore: { model: "openai/mid" }, general: null },
+                old: null,
+                fresh: { explore: { tier: "strong" } },
+              },
+              council: { synthesizer: null, models: ["openai/small"] },
+              orchestration: {
+                scheduler: { max_concurrent: 4, isolation: null },
+                tasks: { review: { verify: "task" }, old: null, new: { agent: "build" } },
+              },
+              experimental: { budget_guard: null },
+            },
+            { scope: "project" },
+          )
+
+          expect(parse(yield* read())).toEqual({
+            $schema: "new.json",
+            shell: "bash",
+            agents: {
+              build: { model: "openai/big", description: "Builds", tier: "medium", steps: 5 },
+              reviewer: { description: "Reviews", steps: 2 },
+              helper: { description: "New" },
+            },
+            presets: {
+              cheap: { explore: { model: "openai/mid", tier: "small" } },
+              fresh: { explore: { tier: "strong" } },
+            },
+            council: { models: ["openai/small"] },
+            orchestration: {
+              scheduler: { max_concurrent: 4 },
+              tasks: {
+                review: { agent: "reviewer", verify: "task" },
+                new: { agent: "build" },
+              },
+            },
+            fallback: ["openai/old"],
+            experimental: {},
+          })
+
+          yield* update(
+            {
+              agents: {
+                build: { model: null },
+                reviewer: { description: null, steps: null },
+                helper: { description: null },
+                missing: { tier: null },
+              },
+              presets: {
+                cheap: null,
+                fresh: { explore: { tier: null } },
+              },
+              council: null,
+              fallback: ["openai/new"],
+            },
+            { scope: "project" },
+          )
+
+          expect(parse(yield* read())).toEqual({
+            $schema: "new.json",
+            shell: "bash",
+            agents: { build: { description: "Builds", tier: "medium", steps: 5 } },
+            orchestration: {
+              scheduler: { max_concurrent: 4 },
+              tasks: {
+                review: { agent: "reviewer", verify: "task" },
+                new: { agent: "build" },
+              },
+            },
+            fallback: ["openai/new"],
+            experimental: {},
+          })
+        }).pipe(Effect.provide(layer))
+      }),
+    ),
+  )
+
+  it.live("preserves legacy single-model agent patch handling", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const global = path.join(tmp.path, "global")
+        const project = path.join(tmp.path, "project")
+        const file = path.join(project, ".opencode", "opencode.json")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(global, { recursive: true })
+          await fs.mkdir(path.dirname(file), { recursive: true })
+          await fs.writeFile(
+            file,
+            `${JSON.stringify(
+              {
+                agent: { legacy: { model: "openai/old", description: "Legacy" } },
+                agents: { build: { model: "openai/big", description: "Builds" } },
+              },
+              null,
+              2,
+            )}\n`,
+          )
+        })
+        const layer = testLayer(project, global)
+        yield* Effect.gen(function* () {
+          const config = yield* Config.Service
+          const update = config.update
+          if (!update) return yield* Effect.die(new Error("Config updates are unavailable"))
+          const read = () => Effect.promise(() => Bun.file(file).text())
+
+          yield* update(
+            {
+              agents: {
+                build: { model: "openai/new" },
+                legacy: { model: "openai/newer" },
+              },
+            },
+            { scope: "project" },
+          )
+          expect(parse(yield* read())).toEqual({
+            agent: { legacy: { model: "openai/newer", description: "Legacy" } },
+            agents: { build: { model: "openai/new", description: "Builds" } },
+          })
+
+          yield* update({ agents: { legacy: { model: null } } }, { scope: "project" })
+          expect(parse(yield* read())).toEqual({
+            agent: { legacy: { description: "Legacy" } },
+            agents: { build: { model: "openai/new", description: "Builds" } },
+          })
+        }).pipe(Effect.provide(layer))
+      }),
+    ),
+  )
 })

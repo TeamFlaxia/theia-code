@@ -3514,6 +3514,7 @@ export interface ConfigApi<E = never> {
 export type ExperimentalConfigUpdateInput = {
   readonly location?: { readonly directory?: string | undefined } | undefined
   readonly scope?: "global" | "project" | undefined
+  readonly $schema?: string | null | undefined
   readonly shell?: string | null | undefined
   readonly experimental?: { readonly [x: string]: boolean | null } | undefined
   readonly budget?:
@@ -3539,27 +3540,29 @@ export type ExperimentalConfigUpdateInput = {
             | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined }
             | null
             | undefined
-          readonly models?: ReadonlyArray<string> | undefined
-          readonly selection?: "ordered" | "primary" | undefined
+          readonly models?: ReadonlyArray<string> | undefined | null | undefined
+          readonly selection?: "ordered" | "primary" | undefined | null | undefined
           readonly request?:
             | {
                 readonly headers?: { readonly [x: string]: string } | undefined
                 readonly body?: { readonly [x: string]: Schema.Json } | undefined
               }
             | undefined
-          readonly system?: string | undefined
-          readonly description?: string | undefined
-          readonly mode?: "subagent" | "primary" | "all" | undefined
-          readonly hidden?: boolean | undefined
-          readonly color?: string | undefined
-          readonly steps?: number | undefined
-          readonly disabled?: boolean | undefined
-          readonly permissions?: Permission.Ruleset | undefined
-          readonly tier?: "small" | "medium" | "strong" | undefined
-          readonly rank?: number | undefined
-          readonly skills?: ReadonlyArray<string> | undefined
-          readonly mcps?: ReadonlyArray<string> | undefined
-        }
+            | null
+            | undefined
+          readonly system?: string | undefined | null | undefined
+          readonly description?: string | undefined | null | undefined
+          readonly mode?: "subagent" | "primary" | "all" | undefined | null | undefined
+          readonly hidden?: boolean | undefined | null | undefined
+          readonly color?: string | undefined | null | undefined
+          readonly steps?: number | undefined | null | undefined
+          readonly disabled?: boolean | undefined | null | undefined
+          readonly permissions?: Permission.Ruleset | undefined | null | undefined
+          readonly tier?: "small" | "medium" | "strong" | undefined | null | undefined
+          readonly rank?: number | undefined | null | undefined
+          readonly skills?: ReadonlyArray<string> | undefined | null | undefined
+          readonly mcps?: ReadonlyArray<string> | undefined | null | undefined
+        } | null
       }
     | null
     | undefined
@@ -3570,23 +3573,27 @@ export type ExperimentalConfigUpdateInput = {
             readonly model?:
               | string
               | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined }
+              | null
               | undefined
-            readonly tier?: "small" | "medium" | "strong" | undefined
-          }
-        }
+            readonly tier?: "small" | "medium" | "strong" | null | undefined
+          } | null
+        } | null
       }
     | null
     | undefined
+  readonly preset?: string | null | undefined
   readonly council?:
     | {
         readonly models?:
           | ReadonlyArray<
               string | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined }
             >
+          | null
           | undefined
         readonly synthesizer?:
           | string
           | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined }
+          | null
           | undefined
       }
     | null
@@ -3601,32 +3608,54 @@ export type ExperimentalConfigUpdateInput = {
     | {
         readonly scheduler?:
           | {
-              readonly max_concurrent?: number | undefined
-              readonly max_per_provider?: number | undefined
-              readonly task_timeout_minutes?: number | undefined
-              readonly max_attempts?: number | undefined
-              readonly verification?: "off" | "typecheck" | "task" | "integration" | undefined
-              readonly max_parallel_verifications?: number | undefined
-              readonly allow_parallel_without_paths?: boolean | undefined
-              readonly max_cost_per_task?: number | undefined
-              readonly max_tokens_per_task?: number | undefined
-              readonly isolation?: "none" | "auto" | "worktree" | "jj" | undefined
-              readonly workspace_root?: string | undefined
-              readonly workspace_ttl_minutes?: number | undefined
-              readonly workspace_setup?: ReadonlyArray<string> | undefined
-              readonly keep_failed_workspaces?: boolean | undefined
+              readonly max_concurrent?: number | undefined | null | undefined
+              readonly max_per_provider?: number | undefined | null | undefined
+              readonly task_timeout_minutes?: number | undefined | null | undefined
+              readonly max_attempts?: number | undefined | null | undefined
+              readonly verification?: "off" | "typecheck" | "task" | "integration" | undefined | null | undefined
+              readonly max_parallel_verifications?: number | undefined | null | undefined
+              readonly allow_parallel_without_paths?: boolean | undefined | null | undefined
+              readonly max_cost_per_task?: number | undefined | null | undefined
+              readonly max_tokens_per_task?: number | undefined | null | undefined
+              readonly isolation?: "none" | "auto" | "worktree" | "jj" | undefined | null | undefined
+              readonly workspace_root?: string | undefined | null | undefined
+              readonly workspace_ttl_minutes?: number | undefined | null | undefined
+              readonly workspace_setup?: ReadonlyArray<string> | undefined | null | undefined
+              readonly keep_failed_workspaces?: boolean | undefined | null | undefined
             }
+          | null
           | undefined
         readonly tasks?:
           | {
               readonly [x: string]: {
-                readonly agent?: string | undefined
-                readonly tier?: "small" | "medium" | "strong" | undefined
-                readonly rank?: number | undefined
-                readonly model?: string | undefined
-                readonly verify?: "off" | "typecheck" | "task" | "integration" | undefined
-              }
+                readonly agent?: string | undefined | null | undefined
+                readonly tier?: "small" | "medium" | "strong" | undefined | null | undefined
+                readonly rank?: number | undefined | null | undefined
+                readonly model?: string | undefined | null | undefined
+                readonly verify?: "off" | "typecheck" | "task" | "integration" | undefined | null | undefined
+              } | null
             }
+          | null
+          | undefined
+        readonly tiers?:
+          | {
+              readonly small?:
+                | string
+                | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined }
+                | null
+                | undefined
+              readonly medium?:
+                | string
+                | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined }
+                | null
+                | undefined
+              readonly strong?:
+                | string
+                | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined }
+                | null
+                | undefined
+            }
+          | null
           | undefined
       }
     | null
@@ -3639,6 +3668,139 @@ export type ExperimentalConfigUpdateOperation<E = never> = (
 
 export interface ExperimentalConfigApi<E = never> {
   readonly update: ExperimentalConfigUpdateOperation<E>
+}
+
+export type ExperimentalOrchestrationGetInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+export type ExperimentalOrchestrationGetOutput = {
+  readonly sessionModel: {
+    readonly model?: Model.Ref | undefined
+    readonly source: "config" | "default" | "available" | "unresolved"
+  }
+  readonly tiers: {
+    readonly small: {
+      readonly configured?: string | undefined
+      readonly resolved?: Model.Ref | undefined
+      readonly source: "tiers" | "heuristic" | "unresolved"
+    }
+    readonly medium: {
+      readonly configured?: string | undefined
+      readonly resolved?: Model.Ref | undefined
+      readonly source: "tiers" | "heuristic" | "unresolved"
+    }
+    readonly strong: {
+      readonly configured?: string | undefined
+      readonly resolved?: Model.Ref | undefined
+      readonly source: "tiers" | "heuristic" | "unresolved"
+    }
+  }
+  readonly agents: ReadonlyArray<{
+    readonly id: string
+    readonly name: string
+    readonly mode: "subagent" | "primary" | "all"
+    readonly hardModel?: Model.Ref | undefined
+    readonly tier?: "small" | "medium" | "strong" | undefined
+    readonly models: ReadonlyArray<Model.Ref>
+    readonly selection?: "ordered" | "primary" | undefined
+    readonly resolved?: Model.Ref | undefined
+    readonly source:
+      | "preset"
+      | "agent-model"
+      | "agent-candidates"
+      | "agent-tier"
+      | "cheap-small"
+      | "session-model"
+      | "unresolved"
+    readonly preset?: string | undefined
+    readonly explanation: string
+  }>
+  readonly presets: ReadonlyArray<{
+    readonly name: string
+    readonly choices: ReadonlyArray<{
+      readonly agent: string
+      readonly model?: string | undefined
+      readonly tier?: "small" | "medium" | "strong" | undefined
+    }>
+  }>
+  readonly activePreset?: string | undefined
+  readonly tasks: ReadonlyArray<{
+    readonly name: string
+    readonly agent?: string | undefined
+    readonly tier?: "small" | "medium" | "strong" | undefined
+    readonly rank?: number | undefined
+    readonly model?: string | undefined
+    readonly verify?: "off" | "typecheck" | "task" | "integration" | undefined
+    readonly source: "builtin" | "overridden" | "custom"
+  }>
+  readonly scheduler: {
+    readonly max_concurrent: number
+    readonly max_per_provider: number
+    readonly task_timeout_minutes: number
+    readonly max_attempts: number
+    readonly verification: "off" | "typecheck" | "task" | "integration"
+    readonly max_parallel_verifications: number
+    readonly allow_parallel_without_paths: boolean
+    readonly isolation: "none" | "auto" | "worktree" | "jj"
+    readonly workspace_root?: string | undefined
+    readonly workspace_ttl_minutes: number
+    readonly workspace_setup?: ReadonlyArray<string> | undefined
+    readonly keep_failed_workspaces: boolean
+    readonly max_cost_per_task?: number | undefined
+    readonly max_tokens_per_task?: number | undefined
+  }
+  readonly fallback: ReadonlyArray<string>
+  readonly council?: { readonly models: ReadonlyArray<string>; readonly synthesizer?: string | undefined } | undefined
+  readonly orchestration: {
+    readonly tiers: {
+      readonly small?: string | undefined
+      readonly medium?: string | undefined
+      readonly strong?: string | undefined
+    }
+  }
+  readonly flags: { readonly [x: string]: boolean }
+  readonly configPaths: ReadonlyArray<string>
+}
+export type ExperimentalOrchestrationGetOperation<E = never> = (
+  input?: ExperimentalOrchestrationGetInput,
+) => Effect.Effect<ExperimentalOrchestrationGetOutput, E>
+
+export type ExperimentalOrchestrationPlanInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly small?:
+    | (string | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined })
+    | undefined
+  readonly medium?:
+    | (string | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined })
+    | undefined
+  readonly strong?:
+    | (string | { readonly providerID: string; readonly model: string; readonly variant?: string | undefined })
+    | undefined
+  readonly candidates?: boolean | undefined
+  readonly pinned?: boolean | undefined
+}
+export type ExperimentalOrchestrationPlanOutput = {
+  readonly patch: Config.Patch
+  readonly tiers: ReadonlyArray<{
+    readonly tier: "small" | "medium" | "strong"
+    readonly selection?: string | undefined
+    readonly resolved?: Model.Ref | undefined
+    readonly source: "configured" | "heuristic" | "unresolved"
+  }>
+  readonly summary: string
+  readonly diagnostics: ReadonlyArray<{
+    readonly tier?: "small" | "medium" | "strong" | undefined
+    readonly code: "invalid-selection" | "unavailable-selection" | "no-usable-model"
+    readonly message: string
+  }>
+}
+export type ExperimentalOrchestrationPlanOperation<E = never> = (
+  input?: ExperimentalOrchestrationPlanInput,
+) => Effect.Effect<ExperimentalOrchestrationPlanOutput, E>
+
+export interface ExperimentalOrchestrationApi<E = never> {
+  readonly get: ExperimentalOrchestrationGetOperation<E>
+  readonly plan: ExperimentalOrchestrationPlanOperation<E>
 }
 
 /** @deprecated Use `ExperimentalSessionStatsInput`. Removed in the next minor. */
@@ -3891,6 +4053,7 @@ export interface AppApi<E = never> {
     readonly rewind: ExperimentalRewindApi<E>
     readonly flag: ExperimentalFlagApi<E>
     readonly config: ExperimentalConfigApi<E>
+    readonly orchestration: ExperimentalOrchestrationApi<E>
   }
   readonly message: MessageApi<E>
   readonly model: ModelApi<E>

@@ -314,6 +314,10 @@ describe("orchestration config", () => {
           },
           docs: {},
         },
+        tiers: {
+          small: { providerID: "anthropic", model: "claude-haiku", variant: "low" },
+          strong: { providerID: "anthropic", model: "claude-opus" },
+        },
       },
     } as const
     const decoded = Schema.decodeUnknownSync(Config.Info)(input)
@@ -366,8 +370,19 @@ describe("orchestration config", () => {
       { tasks: { review: { rank: 1.5 } } },
       { tasks: { review: { model: 1 } } },
       { tasks: { review: [] } },
+      { tiers: [] },
+      { tiers: { small: "no-slash" } },
+      { tiers: { medium: 2 } },
+      { tiers: { strong: { providerID: "anthropic" } } },
     ])
       expect(() => decode({ orchestration })).toThrow()
+  })
+
+  test("round-trips the top-level active preset", () => {
+    const decoded = Schema.decodeUnknownSync(Config.Info)({ preset: "cheap" })
+    expect(decoded.preset).toBe("cheap")
+    expect(Schema.encodeSync(Config.Info)(decoded)).toEqual({ preset: "cheap" })
+    expect(() => Schema.decodeUnknownSync(Config.Info)({ preset: 1 })).toThrow()
   })
 
   test("ships a JSON schema artifact with orchestration autocomplete", async () => {
@@ -421,6 +436,71 @@ describe("Config.Patch", () => {
     expect(encode(cleared)).toEqual({ agents: { title: { model: null }, explore: { model: null } } })
 
     expect(() => decode({ agents: { title: { model: "not-a-model-ref" } } })).toThrow()
+  })
+
+  test("accepts merge-patch nulls for fields, entries, and whole blocks", () => {
+    const decode = Schema.decodeUnknownSync(Config.Patch)
+    const encode = Schema.encodeSync(Config.Patch)
+
+    const patch = decode({
+      $schema: "https://example.com/config.json",
+      agents: {
+        reviewer: { tier: null, description: "Reviews", permissions: null },
+        legacy: null,
+      },
+      presets: {
+        cheap: { explore: { tier: "small", model: null }, reviewer: null },
+        old: null,
+      },
+      preset: "cheap",
+      council: { models: null, synthesizer: null },
+      orchestration: {
+        scheduler: { max_concurrent: null, isolation: "worktree" },
+        tasks: { review: { verify: null }, old: null },
+        tiers: { small: "openai/small", strong: null },
+      },
+    })
+
+    expect(patch.$schema).toBe("https://example.com/config.json")
+    expect(patch.agents?.reviewer?.tier).toBeNull()
+    expect(patch.agents?.legacy).toBeNull()
+    expect(patch.presets?.cheap?.explore?.model).toBeNull()
+    expect(patch.presets?.cheap?.reviewer).toBeNull()
+    expect(patch.presets?.old).toBeNull()
+    expect(patch.preset).toBe("cheap")
+    expect(patch.council?.models).toBeNull()
+    expect(patch.orchestration?.scheduler?.max_concurrent).toBeNull()
+    expect(patch.orchestration?.tasks?.review?.verify).toBeNull()
+    expect(patch.orchestration?.tasks?.old).toBeNull()
+    expect(patch.orchestration?.tiers?.small).toBe("openai/small")
+    expect(patch.orchestration?.tiers?.strong).toBeNull()
+    expect(encode(patch)).toEqual({
+      $schema: "https://example.com/config.json",
+      agents: { reviewer: { tier: null, description: "Reviews", permissions: null }, legacy: null },
+      presets: { cheap: { explore: { tier: "small", model: null }, reviewer: null }, old: null },
+      preset: "cheap",
+      council: { models: null, synthesizer: null },
+      orchestration: {
+        scheduler: { max_concurrent: null, isolation: "worktree" },
+        tasks: { review: { verify: null }, old: null },
+        tiers: { small: "openai/small", strong: null },
+      },
+    })
+
+    const cleared = decode({
+      agents: null,
+      presets: null,
+      preset: null,
+      council: null,
+      orchestration: null,
+    })
+    expect(encode(cleared)).toEqual({
+      agents: null,
+      presets: null,
+      preset: null,
+      council: null,
+      orchestration: null,
+    })
   })
 })
 

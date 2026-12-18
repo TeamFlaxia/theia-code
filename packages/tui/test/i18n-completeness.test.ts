@@ -40,10 +40,8 @@ const allowedMissing: Readonly<Record<string, string>> = Object.fromEntries(
     "pending (auto)",
     "Profile",
     "Tier",
-    "Isolation",
     "Merge",
     "Provider",
-    "Selection",
     "Model reason",
     "Fallback from",
     "goal {{status}}{{reason}} · round {{round}}/{{max}}{{integration}}",
@@ -54,7 +52,6 @@ const allowedMissing: Readonly<Record<string, string>> = Object.fromEntries(
     "Integration",
     "unavailable",
     "models",
-    "selection",
   ].map((key) => [key, pendingJapaneseCopy]),
 )
 
