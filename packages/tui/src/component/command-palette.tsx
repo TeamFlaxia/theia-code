@@ -12,7 +12,7 @@ import { RouteContext } from "../context/route"
 import { useTheme } from "../context/theme"
 import { Locale } from "../util/locale"
 import { projectName } from "../util/project"
-import { DialogConfig, settingID, settings } from "./dialog-config"
+import { settingID, settings } from "./dialog-config-settings"
 import { useI18n } from "../i18n"
 
 function isSuggestedPaletteCommand(command: KeymapCommand) {
@@ -121,7 +121,9 @@ export function CommandPaletteDialog() {
     searchFooter: [t("Settings"), t(setting.category)].join(" · "),
     value: `setting:${settingID(setting)}`,
     onSelect: (dialog: DialogContext) => {
-      dialog.replace(() => <DialogConfig current={settingID(setting)} />)
+      void import("./dialog-config").then(({ DialogConfig }) =>
+        dialog.replace(() => <DialogConfig current={settingID(setting)} />),
+      )
     },
   }))
 

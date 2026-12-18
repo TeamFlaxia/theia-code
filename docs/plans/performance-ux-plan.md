@@ -249,3 +249,29 @@
 - `bun run check`: lint + typecheck 全 35 パッケージ成功。
 - マージ後に更新したテスト: AI `cache-policy` の system ブレークポイント期待を単一マーカー（1）へ、server flag の override 期待値、コア compaction の推定値（+23）、optimize の Kimi `moonshot` 判定、TUI の新規 5 i18n キーを修正。
 - 回帰テスト: core 主要 19 ファイル 81 パス、ai loop/cache/tool-update 系 51 パス、server config/flag/generate 5 パス、TUI i18n/keybind/storybook/dialog 系 8 パス（各グループの対象テストは個別に実行、全件パス）。
+
+## 14. upstream opencode v2.6.3 統合と最適化（2026-12-18）
+
+### マージ・統合（T36〜T40）
+
+- upstream `v2.6.3`（`af61279cc079`）を、解決済み v2.6.1 マージ（`965fa79e`）上にマージ。衝突は 41 ファイルで、大半は `package.json` の version 2.6.1→2.6.3 更新。
+- コード衝突は `core/src/plugin/goal.ts`、`core/src/session/model-request.ts`、`tui/src/config/keybind.ts`、および対応テストのみ。フォークのキーバインド・最適化・ゴール強制を保ちつつ v2.6.3 の同時実行/リビジョン修正・システムプロンプト履歴抽出を統合。
+- `CHANGELOG.md` はフォークの削除を維持。`bun.lock` は v2.6.3 を基準にして `bun install` で最終化。`bun run generate` を protocol / client で再実行。
+- マージ起因の修正:
+  - キーワード起動（`ulw`/`ultrawork`）ゴールは v2.6.3 の round マーカー要件を満たすよう、プロンプトメッセージに `goalID` メタデータを付与し、初回 round の進捗扱いを調整。
+  - goal / orchestration / scheduler テストに `SessionContext.Service`・`Database.Service` のスタブを追加。
+  - v2.6.3 で追加されたフラグ説明 15 件の日本語訳を TUI i18n に追加。
+
+### マージ後最適化（T41〜T42）
+
+- core/ai/server（T41）:
+  - `session/model-request.ts`: `SessionModelRequest.replay` を `toLLMMessage` を使う単一ループに書き換え、メッセージごとの配列生成・`flatMap`・一時配列を削除。
+  - `session/context.ts` + `plugin/goal.ts`: `SessionContext.userTextAfter` を追加し、ゴールの `experimental.step` リマインダー判定が全メッセージの replay（ツール呼び出し/ネイティブウィンドウ変換含む）を避け、ユーザーテキストだけを走査するように変更。
+  - `session/history.ts`: `entriesForRunner` の instructions 未指定（メッセージのみの replay）経路でトランザクションラッパーと `InstructionState.initial` を省略。
+- CLI/TUI/plugin（T42）:
+  - bare `--version` 専用の fast path を追加。`version.ts` から effect/Schema 依存をなくし、CLI エントリの重い import をバージョン出力後に動的化。実測 warm 464→147ms、cold 673→239ms、RSS 101.4→59.6MB。
+  - TUI の単発ダイアログ（セッション一覧/フラグ/設定/ヘルプ/モデル等）と `TaskGraphView` / `VcsView` / `DashboardView` を動的 import 化。`dialog-open-state.ts`・`dialog-config-settings.tsx` を抽出し、静的 import グラフから外れていることを検証する `startup-graph.test.ts` を追加。
+- 検証:
+  - `bun run check`: 全 36 パッケージ lint + typecheck 成功。
+  - core `goal.test.ts` 41 パス、TUI 対象（dialog-feature-flags / command-palette / home-onboarding / budget-guard / task-graph-open / vcs-open / i18n / config-v2 / keybind / storybook / startup-graph）64 パス。
+  - CLI startup/launcher・server flag・plugin host 等の対象テストもパス。

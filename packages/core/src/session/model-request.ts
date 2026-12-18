@@ -50,7 +50,7 @@ import { SessionRunnerModel } from "./runner/model.js"
 import { SessionSchema } from "./schema.js"
 import { SessionSystemPrompt } from "./system-prompt.js"
 import { SessionToolDeclarations } from "./tool-declarations.js"
-import { type AttachmentPaths, toLLMMessages } from "./runner/to-llm-message.js"
+import { type AttachmentPaths, toLLMMessage } from "./runner/to-llm-message.js"
 import type { SessionMessage } from "./message.js"
 
 const IMAGE_BYTES_TRIGGER = 25 * 1024 * 1024 // 25 MiB
@@ -322,18 +322,43 @@ const materializeSchema = <T>(schema: T): T => {
   return proxy ? (schemaNode(proxy.cow, proxy.path) as T) : schema
 }
 
-export const baseTranscript = (input: {
-  readonly agent: Agent.Info
+interface History {
   readonly model: SessionRunnerModel.Resolved
-  readonly tools: Tool.Snapshot
-  readonly initial: ReadonlyArray<Instructions.Rendered>
   readonly messages: ReadonlyArray<SessionMessage.Info>
   readonly spotlight?: boolean
   readonly attachmentPaths?: AttachmentPaths
-}) => {
+}
+
+export const replay = (input: History) => {
   const metadataKey = input.model.model.api.metadataKey ?? input.model.model.provider
+  const messages: SessionHookMessage.RequestMessage[] = []
+  for (const message of input.messages) {
+    for (const item of toLLMMessage(
+      message,
+      input.model.ref,
+      metadataKey,
+      input.attachmentPaths,
+      input.model.credentialID,
+      input.spotlight,
+    )) {
+      // Hooks read each stored message's metadata on the messages built from it; `prepare` strips it before the request.
+      messages.push(
+        message.metadata === undefined || item.id !== message.id ? item : { ...item, metadata: message.metadata },
+      )
+    }
+  }
+  return { metadataKey, messages }
+}
+
+export const baseTranscript = (
+  input: History & {
+    readonly agent: Agent.Info
+    readonly tools: Tool.Snapshot
+    readonly initial: ReadonlyArray<Instructions.Rendered>
+  },
+) => {
   return {
-    metadataKey,
+    ...replay(input),
     system: [
       SystemPart.make(input.agent.system ? input.agent.system : SessionSystemPrompt.make()),
       {
@@ -341,20 +366,6 @@ export const baseTranscript = (input: {
         metadata: { experimental: { instructions: input.initial } },
       },
     ].filter((part) => part.text.length > 0),
-    // Hooks read each stored message's metadata on the messages built from it; `prepare` strips it before the request.
-    messages: input.messages.flatMap((message) =>
-      toLLMMessages(
-        [message],
-        input.model.ref,
-        metadataKey,
-        input.attachmentPaths,
-        input.model.credentialID,
-        input.spotlight,
-      ).map(
-        (item): SessionHookMessage.RequestMessage =>
-          message.metadata === undefined || item.id !== message.id ? item : { ...item, metadata: message.metadata },
-      ),
-    ),
   }
 }
 

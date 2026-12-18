@@ -10,6 +10,7 @@ import { PluginHost } from "@opencode/core/plugin/host"
 import { OrchestrationPlugin } from "@opencode/core/plugin/orchestration"
 import { Provider } from "@opencode/core/provider"
 import { Session } from "@opencode/core/session"
+import { SessionContext } from "@opencode/core/session/context"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { Model } from "@opencode/schema/model"
 import { SessionMessage } from "@opencode/schema/session-message"
@@ -143,6 +144,7 @@ it.effect("does not arm an orchestration goal when orchestration_keyword is off"
     const plugins = yield* Plugin.Service
     yield* GoalPlugin.Plugin.effect(yield* PluginHost.make(plugins, GoalPlugin.Plugin.id)).pipe(
       Effect.provide(Flag.testLayer([], { overrides: "-orchestration_keyword" })),
+      Effect.provideService(SessionContext.Service, { replay: () => Effect.succeed([]) } as never),
     )
     const event = prompt("ultrawork fix the bug")
     yield* hooks.trigger("session", "prompt", event)

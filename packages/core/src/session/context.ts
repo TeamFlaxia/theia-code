@@ -1,5 +1,6 @@
 export * as SessionContext from "./context.js"
 
+import { Message } from "@opencode/ai/effect"
 import { Model } from "../model.js"
 import { Permission } from "../permission.js"
 import { Context, Effect, Layer } from "effect"
@@ -47,7 +48,7 @@ import { SessionSchema } from "./schema.js"
 import { SessionStore } from "./store.js"
 import { ThinkingSignature } from "./thinking-signature.js"
 import { SessionBlob } from "./blob.js"
-import type { AttachmentPaths } from "./runner/to-llm-message.js"
+import { type AttachmentPaths, toLLMMessage } from "./runner/to-llm-message.js"
 import { SubagentDepth } from "./subagent-depth.js"
 
 export interface Selection {
@@ -78,6 +79,20 @@ export interface Loaded {
 export interface Interface {
   /** Selects the Session, agent, instructions, and tools used by subsequent work. */
   readonly select: (sessionID: SessionSchema.ID) => Effect.Effect<Selection, AgentNotFoundError>
+  /** Replay a primary checkpoint without tool or instruction preflight. A skipped native checkpoint returns undefined. */
+  readonly replay: (
+    sessionID: SessionSchema.ID,
+    checkpoint: SessionMessage.ID,
+  ) => Effect.Effect<ReadonlyArray<Message> | undefined, AgentNotFoundError | SessionRunnerModel.Error>
+  /**
+   * Whether a user-role message replayed from `checkpoint` contains `text`, without converting assistant history.
+   * Returns undefined when the checkpoint is skipped (for example a native window the model cannot replay).
+   */
+  readonly userTextAfter: (
+    sessionID: SessionSchema.ID,
+    checkpoint: SessionMessage.ID,
+    text: string,
+  ) => Effect.Effect<boolean | undefined, AgentNotFoundError | SessionRunnerModel.Error>
   /** Resolves the model and active history for that selection. */
   readonly load: (selection: Selection) => Effect.Effect<Loaded, SessionRunnerModel.Error>
   /**
@@ -184,15 +199,24 @@ const layer = Layer.effect(
       return { agent, primary, selected }
     })
 
-    const select = Effect.fn("SessionContext.select")(function* (sessionID: SessionSchema.ID) {
+    const selectSession = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
       const session = yield* store.get(sessionID)
       if (!session) return yield* Effect.die(new Error(`Session not found: ${sessionID}`))
       if (session.location.directory !== location.directory || session.location.workspaceID !== location.workspaceID)
         return yield* Effect.interrupt
+      return session
+    })
 
-      yield* mcpTools.flush
+    const selectAgent = Effect.fnUntraced(function* (session: SessionSchema.Info) {
       const agent = yield* agents.select(session.agent)
       if (!agent.info) return yield* new AgentNotFoundError({ sessionID: session.id, agent: session.agent ?? agent.id })
+      return { ...agent, info: agent.info }
+    })
+
+    const select = Effect.fn("SessionContext.select")(function* (sessionID: SessionSchema.ID) {
+      const session = yield* selectSession(sessionID)
+      yield* mcpTools.flush
+      const agent = yield* selectAgent(session)
       // Session permissions narrow discovery the same way they narrow the tool snapshot.
       const base = Permission.Policy.fromRules(agent.info.permissions, session.permissions ?? [])
       // A per-agent `mcps` allowlist narrows MCP tools for this selection; absent means every server.
@@ -263,7 +287,7 @@ const layer = Layer.effect(
       )
       return {
         session,
-        agent: { ...agent, info: agent.info },
+        agent,
         // Ordered from most to least shared across sessions so the baseline stays a reusable
         // prompt-cache prefix: user-level catalog and guidance, then project instructions, then
         // the date and environment, which vary by day and directory.
@@ -294,22 +318,68 @@ const layer = Layer.effect(
       return SessionBlob.attachmentPaths(blobs, messages)
     })
 
-    const load = Effect.fn("SessionContext.load")(function* (selection: Selection) {
-      const model = yield* resolveModel(selection.session, { kind: "primary", agent: selection.agent.id })
-      const history = yield* SessionHistory.entriesForRunner(db, selection.session.id, selection.instructions, model)
+    const primary = Effect.fnUntraced(function* (
+      session: SessionSchema.Info,
+      agent: Selection["agent"],
+      instructions?: Instructions.List,
+    ) {
+      const model = yield* resolveModel(session, { kind: "primary", agent: agent.id })
+      const history = yield* SessionHistory.entriesForRunner(db, session.id, instructions, model)
       const messages = history.entries.map((entry) => entry.message)
+      return { model, initial: history.initial, messages, attachmentPaths: yield* attachmentPaths(messages) }
+    })
+
+    const replay = Effect.fn("SessionContext.replay")(function* (
+      sessionID: SessionSchema.ID,
+      checkpoint: SessionMessage.ID,
+    ) {
+      const session = yield* selectSession(sessionID)
+      const agent = yield* selectAgent(session)
+      const loaded = yield* primary(session, agent)
+      if (loaded.messages[0]?.id !== checkpoint) return
+      return SessionModelRequest.replay(loaded).messages
+    })
+
+    const userTextAfter = Effect.fn("SessionContext.userTextAfter")(function* (
+      sessionID: SessionSchema.ID,
+      checkpoint: SessionMessage.ID,
+      text: string,
+    ) {
+      const session = yield* selectSession(sessionID)
+      const agent = yield* selectAgent(session)
+      const loaded = yield* primary(session, agent)
+      if (loaded.messages[0]?.id !== checkpoint) return
+      const metadataKey = loaded.model.model.api.metadataKey ?? loaded.model.model.provider
+      return loaded.messages.some((message) => {
+        // Only these message kinds can replay as a user-role message.
+        if (
+          message.type === "assistant" ||
+          message.type === "system" ||
+          message.type === "agent-switched" ||
+          message.type === "model-switched" ||
+          message.type === "idle"
+        )
+          return false
+        return toLLMMessage(
+          message,
+          loaded.model.ref,
+          metadataKey,
+          loaded.attachmentPaths,
+          loaded.model.credentialID,
+        ).some((item) => item.role === "user" && Message.text(item).includes(text))
+      })
+    })
+
+    const load = Effect.fn("SessionContext.load")(function* (selection: Selection) {
       return {
         session: selection.session,
         agent: selection.agent,
-        model,
-        initial: history.initial,
-        messages,
         tools: selection.tools,
-        attachmentPaths: yield* attachmentPaths(messages),
+        ...(yield* primary(selection.session, selection.agent, selection.instructions)),
       }
     })
 
-    return Service.of({ select, load, attachmentPaths, resolveModel, selectTitle, request })
+    return Service.of({ select, load, replay, userTextAfter, attachmentPaths, resolveModel, selectTitle, request })
   }),
 )
 

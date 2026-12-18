@@ -369,7 +369,7 @@ const modelSwitched = (message: SessionMessage.ModelSelected, model: Model.Ref):
   return [Message.effort({ effort: to.effort, previous: from.effort })]
 }
 
-function toLLMMessage(
+export function toLLMMessage(
   message: SessionMessage.Info,
   model: Model.Ref,
   metadataKey: string,

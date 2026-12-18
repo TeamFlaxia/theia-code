@@ -12,3 +12,11 @@ export function isShortInvocation(args: ReadonlyArray<string>) {
   }
   return false
 }
+
+/**
+ * A bare `--version` or `-v` only prints the embedded version, so it can skip loading Effect, the command graph, and
+ * platform services entirely. Flags combined with other arguments keep the full parser's behavior.
+ */
+export function isVersionInvocation(args: ReadonlyArray<string>) {
+  return args.length === 1 && (args[0] === "--version" || args[0] === "-v")
+}

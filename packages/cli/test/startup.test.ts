@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { isShortInvocation } from "../src/startup"
+import { isShortInvocation, isVersionInvocation } from "../src/startup"
 
 const cli = path.join(import.meta.dir, "../src/index.ts")
 
@@ -15,6 +15,34 @@ test("detects help and version invocations without matching arguments after --",
   expect(isShortInvocation(["--completions", "zsh"])).toBe(true)
   expect(isShortInvocation(["run", "--", "--help"])).toBe(false)
   expect(isShortInvocation(["debug", "paths"])).toBe(false)
+})
+
+test("only a bare version flag takes the dependency-free version fast path", () => {
+  expect(isVersionInvocation(["--version"])).toBe(true)
+  expect(isVersionInvocation(["-v"])).toBe(true)
+  expect(isVersionInvocation([])).toBe(false)
+  expect(isVersionInvocation(["--help"])).toBe(false)
+  expect(isVersionInvocation(["--version", "--help"])).toBe(false)
+  expect(isVersionInvocation(["upgrade", "--version"])).toBe(false)
+})
+
+test("version module graph does not import effect or local modules", async () => {
+  const outdir = mkdtempSync(path.join(tmpdir(), "opencode-version-graph-"))
+  try {
+    const result = await Bun.build({
+      entrypoints: [path.join(import.meta.dir, "../src/version.ts")],
+      outdir,
+      target: "bun",
+      format: "esm",
+      packages: "external",
+      metafile: true,
+    })
+    const inputs = Object.keys(result.metafile!.inputs).map((input) => input.replaceAll("\\", "/"))
+    expect(inputs.some((input) => input.includes("/node_modules/") || input.includes("effect"))).toBe(false)
+    expect(inputs.every((input) => input.endsWith("src/version.ts") || input.endsWith("/version.ts"))).toBe(true)
+  } finally {
+    rmSync(outdir, { recursive: true, force: true })
+  }
 })
 
 test("eager short-invocation modules do not pull the updater or config graphs", async () => {

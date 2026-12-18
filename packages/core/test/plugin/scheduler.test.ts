@@ -11,6 +11,8 @@ import { PluginHost } from "@opencode/core/plugin/host"
 import { KV } from "@opencode/core/kv"
 import { SchedulerPlugin } from "@opencode/core/plugin/scheduler"
 import { Session } from "@opencode/core/session"
+import { Database } from "@opencode/core/database/database"
+import { SessionContext } from "@opencode/core/session/context"
 import { AbsolutePath } from "@opencode/core/schema"
 import { ConfigOrchestration } from "@opencode/schema/config/orchestration"
 import { Goal } from "@opencode/schema/goal"
@@ -1747,6 +1749,8 @@ describe("Goal scheduler integration", () => {
       Effect.provide(Flag.testLayer([], { overrides: options.overrides })),
       Effect.provideService(KV.Service, kv),
       Effect.provideService(Session.Service, { messages: () => Effect.succeed([]) } as never),
+      Effect.provideService(SessionContext.Service, { replay: () => Effect.succeed([]) } as never),
+      Effect.provideService(Database.Service, { db: {} } as never),
     )
     yield* Effect.yieldNow
     const goal = () => Option.getOrUndefined(decodeGoal(goalStored.get(`session:${parentID}`)))

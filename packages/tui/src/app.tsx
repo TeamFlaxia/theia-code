@@ -27,6 +27,7 @@ import { RouteProvider, useRoute } from "./context/route"
 import {
   Switch,
   Match,
+  createComponent,
   createEffect,
   createMemo,
   ErrorBoundary,
@@ -36,6 +37,8 @@ import {
   batch,
   Show,
   on,
+  type Component,
+  type JSX,
 } from "solid-js"
 import {
   TuiLifecycleProvider,
@@ -50,7 +53,7 @@ import {
   type TuiApp,
 } from "./context/runtime"
 import { DialogProvider, useDialog } from "./ui/dialog"
-import { DialogIntegration } from "./component/dialog-integration"
+
 import { ErrorComponent } from "./component/error-component"
 import { PluginRouteMissing } from "./component/plugin-route-missing"
 import { EditorContextProvider } from "./context/editor"
@@ -67,31 +70,12 @@ import { LocalProvider, useLocal } from "./context/local"
 import { PermissionProvider } from "./context/permission"
 import { DialogModel, openAfterSignIn } from "./component/dialog-model"
 import { useConnected } from "./component/use-connected"
-import { DialogMcp } from "./component/dialog-mcp"
-import { DialogUsage } from "./component/usage"
-import { DialogStatus } from "./component/dialog-status"
-import { DialogConfig } from "./component/dialog-config"
-import { DialogDebug } from "./component/dialog-debug"
-import { DialogPair } from "./component/dialog-pair"
-import { DialogHighlights } from "./component/dialog-highlights"
 import { claim } from "./util/highlights"
-import { DialogThemeList } from "./component/dialog-theme-list"
-import { DialogHelp } from "./ui/dialog-help"
-import { DialogAgent } from "./component/dialog-agent"
-import { DialogRoster } from "./component/dialog-roster"
-import { DialogSessionList } from "./component/dialog-session-list"
-import { DialogOpen, DialogOpenKey, moveOpenSession } from "./component/dialog-open"
-import { DialogSessionSearch } from "./ui/dialog-session-search"
-import { DialogFeatureFlags } from "./component/dialog-feature-flags"
-import { DialogBudgetGuard } from "./component/dialog-budget-guard"
-import { DialogExperiments } from "./component/dialog-experiments"
+import { DialogOpenKey, moveOpenSession } from "./component/dialog-open-state"
 import { SessionTabs } from "./component/session-tabs"
 import { DashboardDock } from "./component/dashboard-dock"
-import { DashboardView } from "./component/dashboard-view"
 import { VcsDock, VCS_DOCK_MIN_TERMINAL_WIDTH, VCS_DOCK_WIDTH } from "./component/vcs-dock"
 import { TaskGraphDock } from "./component/task-graph-dock"
-import { TaskGraphView } from "./component/task-graph-view"
-import { VcsView } from "./component/vcs-view"
 import { VcsProvider, useVcs } from "./context/vcs"
 import { TaskGraphProvider, useTaskGraph } from "./context/task-graph"
 import {
@@ -125,7 +109,6 @@ import { PluginRoute, Slot } from "./plugin/render"
 import { CommandPaletteDialog } from "./component/command-palette"
 import { COMMAND_PALETTE_COMMAND, Keymap, type KeymapCommand } from "./context/keymap"
 
-import { DialogVariant } from "./component/dialog-variant"
 import { destroyRenderer, setTerminalTitle } from "./util/renderer"
 import { cliErrorMessage, errorFormat } from "./util/error"
 import { AttentionProvider } from "./context/attention"
@@ -532,6 +515,20 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
   })
 })
 
+type LazyViewProps = { onClose: () => void; onOpenVcs?: () => void }
+
+// Full-pane views load the first time their dock opens, keeping their component graphs out of startup.
+function LazyView(props: { load: () => Promise<Component<LazyViewProps>>; viewProps: LazyViewProps }) {
+  const [view, setView] = createSignal<Component<LazyViewProps>>()
+  onMount(() => {
+    void props
+      .load()
+      .then((component) => setView(() => component))
+      .catch(() => undefined)
+  })
+  return <>{view() ? createComponent(view()!, props.viewProps) : null}</>
+}
+
 function App() {
   const app = useTuiApp()
   const startup = useTuiStartup()
@@ -585,6 +582,12 @@ function App() {
   const event = useEvent()
   const client = useClient()
   const toast = useToast()
+  // Dialog modules load on first open so the initial render does not evaluate every dialog's component graph.
+  const showDialog = (load: () => Promise<() => JSX.Element>) => {
+    void load()
+      .then((render) => dialog.replace(render))
+      .catch(toast.error)
+  }
   const updater = useUpdateNotification()
   const theme = useTheme()
   const { mode, supports, setMode, locked, lock, unlock, afterPaint } = useThemes()
@@ -893,8 +896,11 @@ function App() {
       history: existsSync(path.join(paths.state, "prompt-history.jsonl")),
     })
       .then((show) => {
-        if (show && dialog.stack.length === 0)
-          dialog.replace(() => <DialogHighlights version={app.version} items={items} />)
+        if (!show || dialog.stack.length === 0) return
+        showDialog(async () => {
+          const { DialogHighlights } = await import("./component/dialog-highlights")
+          return () => <DialogHighlights version={app.version} items={items} />
+        })
       })
       .catch(toast.error)
   })
@@ -918,7 +924,10 @@ function App() {
         suggested: data.session.list().length > 0,
         slash: { name: "sessions", aliases: ["resume", "continue"] },
         run: () => {
-          dialog.replace(() => <DialogSessionList />)
+          showDialog(async () => {
+            const { DialogSessionList } = await import("./component/dialog-session-list")
+            return () => <DialogSessionList />
+          })
         },
       },
       {
@@ -927,7 +936,10 @@ function App() {
         category: "Session",
         slash: { name: "history", aliases: ["search"] },
         run: () => {
-          dialog.replace(() => <DialogSessionSearch />)
+          showDialog(async () => {
+            const { DialogSessionSearch } = await import("./ui/dialog-session-search")
+            return () => <DialogSessionSearch />
+          })
         },
       },
       {
@@ -936,7 +948,10 @@ function App() {
         category: "Developer",
         slash: { name: "flags" },
         run: () => {
-          dialog.replace(() => <DialogFeatureFlags />)
+          showDialog(async () => {
+            const { DialogFeatureFlags } = await import("./component/dialog-feature-flags")
+            return () => <DialogFeatureFlags />
+          })
         },
       },
       {
@@ -945,7 +960,10 @@ function App() {
         category: "Developer",
         slash: { name: "budget_guard" },
         run: () => {
-          dialog.replace(() => <DialogBudgetGuard />)
+          showDialog(async () => {
+            const { DialogBudgetGuard } = await import("./component/dialog-budget-guard")
+            return () => <DialogBudgetGuard />
+          })
         },
       },
       {
@@ -954,7 +972,10 @@ function App() {
         category: "Developer",
         slash: { name: "experiments" },
         run: () => {
-          dialog.replace(() => <DialogExperiments />)
+          showDialog(async () => {
+            const { DialogExperiments } = await import("./component/dialog-experiments")
+            return () => <DialogExperiments />
+          })
         },
       },
       {
@@ -1018,10 +1039,15 @@ function App() {
         slash: { name: "open", aliases: ["projects", "project"] },
         run: () => {
           if (dialog.key === DialogOpenKey) return
-          dialog.replace(() => <DialogOpen sessions={openSessions()} onLoad={setOpenSessions} />, undefined, {
-            key: DialogOpenKey,
-            size: "large",
-          })
+          void import("./component/dialog-open")
+            .then(({ DialogOpen }) => {
+              if (dialog.key === DialogOpenKey) return
+              dialog.replace(() => <DialogOpen sessions={openSessions()} onLoad={setOpenSessions} />, undefined, {
+                key: DialogOpenKey,
+                size: "large",
+              })
+            })
+            .catch(toast.error)
         },
       },
       ...Array.from({ length: 9 }, (_, i) => ({
@@ -1138,7 +1164,10 @@ function App() {
         category: "Agent",
         slash: { name: "agents" },
         run: () => {
-          dialog.replace(() => <DialogAgent />)
+          showDialog(async () => {
+            const { DialogAgent } = await import("./component/dialog-agent")
+            return () => <DialogAgent />
+          })
         },
       },
       {
@@ -1147,7 +1176,10 @@ function App() {
         category: "Agent",
         slash: { name: "usage" },
         run: () => {
-          dialog.replace(() => <DialogUsage />)
+          showDialog(async () => {
+            const { DialogUsage } = await import("./component/usage")
+            return () => <DialogUsage />
+          })
         },
       },
       {
@@ -1156,7 +1188,10 @@ function App() {
         category: "Agent",
         slash: { name: "mcps" },
         run: () => {
-          dialog.replace(() => <DialogMcp />)
+          showDialog(async () => {
+            const { DialogMcp } = await import("./component/dialog-mcp")
+            return () => <DialogMcp />
+          })
         },
       },
       {
@@ -1190,7 +1225,10 @@ function App() {
               variant: "info",
             })
           }
-          dialog.replace(() => <DialogVariant />)
+          showDialog(async () => {
+            const { DialogVariant } = await import("./component/dialog-variant")
+            return () => <DialogVariant />
+          })
         },
       },
       {
@@ -1208,9 +1246,12 @@ function App() {
         suggested: !connected(),
         slash: { name: "connect", aliases: ["login", "auth"] },
         run: () => {
-          dialog.replace(() => (
-            <DialogIntegration onConnected={(integrationID) => openAfterSignIn(local, dialog, integrationID)} />
-          ))
+          showDialog(async () => {
+            const { DialogIntegration } = await import("./component/dialog-integration")
+            return () => (
+              <DialogIntegration onConnected={(integrationID) => openAfterSignIn(local, dialog, integrationID)} />
+            )
+          })
         },
         category: "Integration",
       },
@@ -1220,7 +1261,12 @@ function App() {
               name: "opencode.highlights",
               title: "Show release highlights",
               slash: { name: "highlights" },
-              run: () => dialog.replace(() => <DialogHighlights version={app.version} items={app.highlights ?? []} />),
+              run: () => {
+                showDialog(async () => {
+                  const { DialogHighlights } = await import("./component/dialog-highlights")
+                  return () => <DialogHighlights version={app.version} items={app.highlights ?? []} />
+                })
+              },
               category: "System",
             },
           ]
@@ -1231,7 +1277,10 @@ function App() {
         suggested: true,
         slash: { name: "settings" },
         run: () => {
-          dialog.replace(() => <DialogConfig />)
+          showDialog(async () => {
+            const { DialogConfig } = await import("./component/dialog-config")
+            return () => <DialogConfig />
+          })
         },
         category: "System",
       },
@@ -1242,7 +1291,10 @@ function App() {
         category: "Agent",
         slash: { name: "roster", aliases: ["model-router", "router"] },
         run: () => {
-          dialog.replace(() => <DialogRoster />)
+          showDialog(async () => {
+            const { DialogRoster } = await import("./component/dialog-roster")
+            return () => <DialogRoster />
+          })
         },
       },
       {
@@ -1250,7 +1302,10 @@ function App() {
         title: "View status",
         slash: { name: "status" },
         run: () => {
-          dialog.replace(() => <DialogStatus />)
+          showDialog(async () => {
+            const { DialogStatus } = await import("./component/dialog-status")
+            return () => <DialogStatus />
+          })
         },
         category: "System",
       },
@@ -1270,7 +1325,10 @@ function App() {
         title: "Pair device",
         slash: { name: "pair", aliases: ["web"] },
         run: () => {
-          dialog.replace(() => <DialogPair />)
+          showDialog(async () => {
+            const { DialogPair } = await import("./component/dialog-pair")
+            return () => <DialogPair />
+          })
         },
         category: "System",
       },
@@ -1316,7 +1374,10 @@ function App() {
         title: "View debug info",
         slash: { name: "debug" },
         run: () => {
-          dialog.replace(() => <DialogDebug />)
+          showDialog(async () => {
+            const { DialogDebug } = await import("./component/dialog-debug")
+            return () => <DialogDebug />
+          })
         },
         category: "System",
       },
@@ -1325,7 +1386,10 @@ function App() {
         title: "Switch theme",
         slash: { name: "themes" },
         run: () => {
-          dialog.replace(() => <DialogThemeList />)
+          showDialog(async () => {
+            const { DialogThemeList } = await import("./component/dialog-theme-list")
+            return () => <DialogThemeList />
+          })
         },
         category: "System",
       },
@@ -1356,7 +1420,10 @@ function App() {
         title: "Help",
         slash: { name: "help" },
         run: () => {
-          dialog.replace(() => <DialogHelp />)
+          showDialog(async () => {
+            const { DialogHelp } = await import("./ui/dialog-help")
+            return () => <DialogHelp />
+          })
         },
         category: "System",
       },
@@ -1804,15 +1871,24 @@ function App() {
                                 </Switch>
                               }
                             >
-                              <TaskGraphView onClose={() => setTaskGraphOpen(false)} onOpenVcs={openVcs} />
+                              <LazyView
+                                load={() => import("./component/task-graph-view").then((module) => module.TaskGraphView)}
+                                viewProps={{ onClose: () => setTaskGraphOpen(false), onOpenVcs: openVcs }}
+                              />
                             </Show>
                           }
                         >
-                          <VcsView onClose={() => setVcsOpen(false)} />
+                          <LazyView
+                            load={() => import("./component/vcs-view").then((module) => module.VcsView)}
+                            viewProps={{ onClose: () => setVcsOpen(false) }}
+                          />
                         </Show>
                   }
                 >
-                  <DashboardView onClose={() => setDashboardOpen(false)} />
+                  <LazyView
+                    load={() => import("./component/dashboard-view").then((module) => module.DashboardView)}
+                    viewProps={{ onClose: () => setDashboardOpen(false) }}
+                  />
                 </Show>
             </box>
             <Slot path="app" />

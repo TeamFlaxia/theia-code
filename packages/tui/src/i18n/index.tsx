@@ -1475,6 +1475,36 @@ export const ja: Record<string, string> = {
   "Offer a model's faster and slower service tiers (fast, flex…) as speeds of that model: one entry in the model picker with a speed selector, instead of a separate entry per tier such as gpt-5.5-fast.":
     "モデルの高速・低速サービス階層（fast、flex など）をそのモデルの速度として提供します。gpt-5.5-fast のような階層ごとの別エントリではなく、モデルピッカーに速度セレクター付きの 1 エントリとして表示します。",
   "Enable the full Code Mode work in progress.": "開発中の完全な Code Mode を有効にします。",
+  "List the images, videos, audio and documents a session shows at GET /api/experimental/session/:sessionID/asset, from a server-side index that session.asset.* events keep current.":
+    "セッションが GET /api/experimental/session/:sessionID/asset で表示する画像・動画・音声・ドキュメントを、session.asset.* イベントが最新に保つサーバー側インデックスから一覧します。",
+  "Send a model's promotion from models.dev with it (free, or a share off its price until a day), for the model picker to show what's on offer.":
+    "models.dev のモデルのプロモーション（無料、または 1 日までの価格割引）をモデルに付けて送り、モデルピッカーに提供内容を表示します。",
+  "Offer the wait tool for background jobs. Requires full Code Mode and explicit opt-in on every channel.":
+    "バックグラウンドジョブ用の wait ツールを提供します。完全な Code Mode とすべてのチャネルでの明示的なオプトインが必要です。",
+  "Let subagent work join before it reports: mark a shell persistent to keep it running after its session reports, and stop offering the wait tool.":
+    "サブエージェントの作業が報告前に合流できるようにします。シェルを persistent にするとセッション報告後も実行を続け、wait ツールを提供しなくなります。",
+  "Keep Code Mode top-level declarations alive across execute calls within a session, persisted to SQLite with lazy unloading of cold bindings. Requires full_codemode.":
+    "Code Mode のトップレベル宣言をセッション内の execute 呼び出し間で維持し、SQLite に永続化してコールドバインディングを遅延アンロードします。full_codemode が必要です。",
+  "Give the shell tool in Code Mode a `timeout` (default 10 minutes, max 2 hours) that stops the command and returns its output so far with `timedOut: true`, instead of letting it run until it exits.":
+    "Code Mode のシェルツールに `timeout`（既定 10 分、最大 2 時間）を付け、終了まで待つ代わりに停止してそれまでの出力と `timedOut: true` を返します。",
+  "Prepare a summary for idle sessions with at least 200k input tokens before the prompt cache expires and use it on a cold resume. Off by default in every build.":
+    "プロンプトキャッシュの期限切れ前に、入力トークンが 200k 以上のアイドルセッションの要約を準備し、コールド再開時に使います。すべてのビルドで既定はオフです。",
+  "Offer Portkey in /connect and load the models a Portkey API key can use from its Model Catalog, with limits, capabilities and prices from models.dev.":
+    "/connect で Portkey を提供し、Portkey API キーが使えるモデルを Model Catalog から読み込みます。上限・能力・価格は models.dev から取得します。",
+  "Offer Bifrost in /connect and load the models a Bifrost virtual key can use from the gateway, with its limits and prices and capabilities from models.dev.":
+    "/connect で Bifrost を提供し、Bifrost バーチャルキーがゲートウェイで使えるモデルを読み込みます。上限・価格・能力は models.dev から取得します。",
+  "Report a provider that signs in through an OpenID Connect identity as needing a sign-in while nobody is signed in to that identity, before the first sign-in and after signing out, so /connect and the desktop app ask for one.":
+    "OpenID Connect の ID でサインインするプロバイダーについて、その ID に誰もサインインしていない間（初回サインイン前とサインアウト後）はサインインが必要だと報告し、/connect とデスクトップアプリがサインインを求めるようにします。",
+  "In the TUI, show videos inline, in a fullscreen viewer and in picture-in-picture, and attach videos to prompts.":
+    "TUI で動画をインライン・全画面ビューアー・ピクチャーインピクチャーで表示し、プロンプトに動画を添付できるようにします。",
+  "Show MCP Apps (the io.modelcontextprotocol/ui extension) in the desktop app: the interactive view an MCP server attaches to a tool draws in a sandboxed frame under the call, and can call that server's tools with the session's permissions. Tools the server shows only to its app are hidden from the model.":
+    "デスクトップアプリで MCP Apps（io.modelcontextprotocol/ui 拡張）を表示します。MCP サーバーがツールに付けたインタラクティブビューを呼び出しの下のサンドボックスフレームで描画し、セッションの権限でそのサーバーのツールを呼び出せます。サーバーがアプリ専用に表示するツールはモデルに公開されません。",
+  "Start desktop sessions without choosing a project, each in its own persistent working directory.":
+    "デスクトップのセッションをプロジェクトを選ばずに開始し、それぞれ固有の永続的な作業ディレクトリで実行します。",
+  "In the desktop and web app sidebar, select several sessions or tabs with shift-click and cmd/ctrl-click and act on them together: archive, delete, pin, mute, mark read, regenerate titles and close tabs.":
+    "デスクトップと Web アプリのサイドバーで、shift-click と cmd/ctrl-click で複数のセッションやタブを選択し、まとめてアーカイブ・削除・ピン留め・ミュート・既読・タイトル再生成・タブ閉じを行えるようにします。",
+  "Store write-only environment secrets, inject them into shell commands and scrub them from tool output. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=env_secrets or experimental.env_secrets: true.":
+    "書き込み専用の環境シークレットを保存し、シェルコマンドに注入してツール出力から秘匿します。local や dev を含むすべてのビルドで既定はオフです。OPENCODE_FLAGS=env_secrets または experimental.env_secrets: true で有効化します。",
   "Let Code Mode scripts start subagents with agent() and make single model calls with llm(), each optionally returning a value checked against a schema, so one script can fan work out, verify it and combine the results.":
     "Code Mode スクリプトから agent() でサブエージェントを起動し、llm() で単発のモデル呼び出しを行えるようにします。どちらも任意でスキーマ検証済みの戻り値を返せるため、1 つのスクリプトで作業を分散し、検証して結果を統合できます。",
   "Let a tool path name a machine, as in gpu:/work/train.py, and act on that machine's files and processes.":

@@ -1,12 +1,13 @@
 #!/usr/bin/env bun
 
-import { NodeRuntime, NodeServices } from "@effect/platform-node"
-import { Cause, Effect, Layer } from "effect"
-import { defaultTeardown, getErrorReported } from "effect/Runtime"
-import { Commands } from "./commands/commands"
-import { Runtime } from "./framework/runtime"
-import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_LOCAL, OPENCODE_VERSION } from "./version"
-import { isShortInvocation } from "./startup"
+import {
+  OPENCODE_ARTIFACT,
+  OPENCODE_CHANNEL,
+  OPENCODE_CLI_NAME,
+  OPENCODE_LOCAL,
+  OPENCODE_VERSION,
+} from "./version"
+import { isShortInvocation, isVersionInvocation } from "./startup"
 
 // Keep requests to the local service off any proxy. Bun reads lowercase `no_proxy` alone whenever it is set, so both
 // spellings get the same merged list.
@@ -32,6 +33,22 @@ const kept = set === -1 ? args.length : set + (args[set + 2] === "env" ? 4 : 3)
 const loggedArgs = args.map((arg, index) => (index < kept ? arg : "<redacted>"))
 
 const short = isShortInvocation(args)
+
+if (isVersionInvocation(args)) {
+  await new Promise<void>((resolve) => {
+    process.stdout.write(`${OPENCODE_CLI_NAME} v${OPENCODE_VERSION}\n`, () => resolve())
+  })
+  process.exit(0)
+}
+
+const [{ NodeRuntime, NodeServices }, { Cause, Effect, Layer }, { defaultTeardown, getErrorReported }, { Commands }, { Runtime }] =
+  await Promise.all([
+    import("@effect/platform-node"),
+    import("effect"),
+    import("effect/Runtime"),
+    import("./commands/commands"),
+    import("./framework/runtime"),
+  ])
 
 if (!short) {
   const { ensurePluginRuntime } = await import("@opencode/plugin/runtime")

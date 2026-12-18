@@ -25,9 +25,10 @@ import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
 import { sessionStatusGutter } from "./dialog-session-list"
 import { Spinner } from "./spinner"
 import { projectName } from "../util/project"
+import { moveOpenSession } from "./dialog-open-state"
+export { DialogOpenKey, moveOpenSession } from "./dialog-open-state"
 
 const RECENT_LIMIT = 8
-export const DialogOpenKey = Symbol("DialogOpen")
 
 type OpenTarget =
   | { type: "session"; sessionID: string }
@@ -496,16 +497,6 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
       </Show>
     </box>
   )
-}
-
-export function moveOpenSession(session: SessionInfo, event: Extract<OpenCodeEvent, { type: "session.moved" }>) {
-  return {
-    ...session,
-    location: event.data.location,
-    projectID: event.data.projectID ?? session.projectID,
-    subpath: event.data.subpath,
-    time: { ...session.time, updated: Math.max(session.time.updated, event.created) },
-  }
 }
 
 function timeAgo(timestamp: number, t: TuiI18n["t"]) {
