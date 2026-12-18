@@ -62,15 +62,56 @@ export const Budget = Schema.Struct({
   resetsAt: Instant,
 }).annotate({ identifier: "UsageLimits.Budget" })
 
-/** The usage limits of the OpenCode Console workspace a location is signed in to. */
+/** One usage window of a Command Code plan. */
+export interface CommandCodeWindow extends Schema.Schema.Type<typeof CommandCodeWindow> {}
+export const CommandCodeWindow = Schema.Struct({
+  used: Money.USD,
+  cap: Money.USD,
+  percent: Percent,
+  resetsAt: Instant.pipe(optional),
+  exceeded: Schema.Boolean.pipe(optional),
+}).annotate({ identifier: "UsageLimits.CommandCodeWindow" })
+
+/** The credit balances of a Command Code plan. */
+export interface CommandCodeCredits extends Schema.Schema.Type<typeof CommandCodeCredits> {}
+export const CommandCodeCredits = Schema.Struct({
+  monthly: Money.USD,
+  purchased: Money.USD,
+  free: Money.USD,
+  remaining: Money.USD,
+}).annotate({ identifier: "UsageLimits.CommandCodeCredits" })
+
+/** The Command Code subscription plan. */
+export interface CommandCodePlan extends Schema.Schema.Type<typeof CommandCodePlan> {}
+export const CommandCodePlan = Schema.Struct({
+  id: Schema.String,
+  status: Schema.String.pipe(optional),
+  renewsAt: Instant.pipe(optional),
+  cancelAtPeriodEnd: Schema.Boolean.pipe(optional),
+}).annotate({ identifier: "UsageLimits.CommandCodePlan" })
+
+/** Command Code plan and usage. */
+export interface CommandCode extends Schema.Schema.Type<typeof CommandCode> {}
+export const CommandCode = Schema.Struct({
+  plan: CommandCodePlan.pipe(optional),
+  credits: CommandCodeCredits.pipe(optional),
+  fiveHour: CommandCodeWindow.pipe(optional),
+  weekly: CommandCodeWindow.pipe(optional),
+  limited: Schema.Boolean.pipe(optional),
+}).annotate({ identifier: "UsageLimits.CommandCode" })
+
+/** The usage limits of the OpenCode Console workspace a location is signed in to and its Command Code plan, when configured. */
 export interface Info extends Schema.Schema.Type<typeof Info> {}
 export const Info = Schema.Struct({
+  /** The signed-in OpenCode Console workspace, when one is present. */
   workspace: Schema.Struct({
     id: Schema.String,
     name: Schema.String.pipe(optional),
     /** The member's usage page in OpenCode Console. */
     usageURL: Schema.String,
-  }),
+  }).pipe(optional),
   go: Go.pipe(optional),
   budgets: Schema.Array(Budget),
+  commandcode: CommandCode.pipe(optional),
+  commandcodeError: Schema.String.pipe(optional),
 }).annotate({ identifier: "UsageLimits.Info" })

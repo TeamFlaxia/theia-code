@@ -527,6 +527,8 @@ export type WebSearchResult = { url: string; title?: string; content?: string; t
 
 export type UsageLimitsMeter = { percent: number; limited: boolean; resetsAt: number }
 
+export type UsageLimitsCommandCodePlan = { id: string; status?: string; renewsAt?: number; cancelAtPeriodEnd?: boolean }
+
 export type CheckpointID = string
 
 export type SessionRewindScope = "files" | "conversation" | "both"
@@ -637,6 +639,21 @@ export type SessionMessageCompactionRunning = {
 export type SessionSearchMatch = { messageID?: SessionMessageID; type: string; time: string; snippet: string }
 
 export type UsageLimitsBudgetModel = { providerID: ProviderID; modelID: string; name: string; spent?: MoneyUSD }
+
+export type UsageLimitsCommandCodeCredits = {
+  monthly: MoneyUSD
+  purchased: MoneyUSD
+  free: MoneyUSD
+  remaining: MoneyUSD
+}
+
+export type UsageLimitsCommandCodeWindow = {
+  used: MoneyUSD
+  cap: MoneyUSD
+  percent: number
+  resetsAt?: number
+  exceeded?: boolean
+}
 
 export type SessionGenerateResponse = { data: { text: string; tokens: TokenUsageInfo; cost: MoneyUSD } }
 
@@ -1545,6 +1562,14 @@ export type UsageLimitsBudget = {
   picked: boolean
   shared: boolean
   resetsAt: number
+}
+
+export type UsageLimitsCommandCode = {
+  plan?: UsageLimitsCommandCodePlan
+  credits?: UsageLimitsCommandCodeCredits
+  fiveHour?: UsageLimitsCommandCodeWindow
+  weekly?: UsageLimitsCommandCodeWindow
+  limited?: boolean
 }
 
 export type GenerateImageResult = {
@@ -3360,9 +3385,11 @@ export type SessionSearchSearchOutput = {
 }
 
 export type UsageLimitsInfo = {
-  workspace: { id: string; name?: string; usageURL: string }
+  workspace?: { id: string; name?: string; usageURL: string }
   go?: UsageLimitsGo
   budgets: Array<UsageLimitsBudget>
+  commandcode?: UsageLimitsCommandCode
+  commandcodeError?: string
 }
 
 export type GenerateImageResponse = { data: GenerateImageResult }

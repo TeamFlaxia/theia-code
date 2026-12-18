@@ -14036,11 +14036,77 @@ pub struct UsageLimitsBudget {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct UsageLimitsCommandCodePlan {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(
+        rename = "renewsAt",
+        default,
+        serialize_with = "crate::ser::option_number",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub renews_at: Option<f64>,
+    #[serde(rename = "cancelAtPeriodEnd", default, skip_serializing_if = "Option::is_none")]
+    pub cancel_at_period_end: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct UsageLimitsCommandCodeCredits {
+    #[serde(serialize_with = "crate::ser::number")]
+    pub monthly: MoneyUSD,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub purchased: MoneyUSD,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub free: MoneyUSD,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub remaining: MoneyUSD,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct UsageLimitsCommandCodeWindow {
+    #[serde(serialize_with = "crate::ser::number")]
+    pub used: MoneyUSD,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub cap: MoneyUSD,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub percent: f64,
+    #[serde(
+        rename = "resetsAt",
+        default,
+        serialize_with = "crate::ser::option_number",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub resets_at: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exceeded: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct UsageLimitsCommandCode {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<UsageLimitsCommandCodePlan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credits: Option<UsageLimitsCommandCodeCredits>,
+    #[serde(rename = "fiveHour", default, skip_serializing_if = "Option::is_none")]
+    pub five_hour: Option<UsageLimitsCommandCodeWindow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly: Option<UsageLimitsCommandCodeWindow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limited: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct UsageLimitsInfo {
-    pub workspace: UsageLimitsInfoWorkspace,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<UsageLimitsInfoWorkspace>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub go: Option<UsageLimitsGo>,
     pub budgets: Vec<UsageLimitsBudget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commandcode: Option<UsageLimitsCommandCode>,
+    #[serde(rename = "commandcodeError", default, skip_serializing_if = "Option::is_none")]
+    pub commandcode_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

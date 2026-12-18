@@ -19802,7 +19802,7 @@
             }
           }
         },
-        "description": "Return the OpenCode Go allowance and Console budgets of the OpenCode Console workspace the location is signed in to, or null when it isn't signed in.",
+        "description": "Return the OpenCode Go allowance and Console budgets of the signed-in OpenCode Console workspace and the Command Code plan and usage when configured, or null when neither is available.",
         "summary": "Get usage limits"
       }
     },
@@ -34297,6 +34297,91 @@
         "required": ["providerID", "modelID", "name"],
         "additionalProperties": false
       },
+      "UsageLimits.CommandCode": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "$ref": "#/components/schemas/UsageLimits.CommandCodePlan"
+          },
+          "credits": {
+            "$ref": "#/components/schemas/UsageLimits.CommandCodeCredits"
+          },
+          "fiveHour": {
+            "$ref": "#/components/schemas/UsageLimits.CommandCodeWindow"
+          },
+          "weekly": {
+            "$ref": "#/components/schemas/UsageLimits.CommandCodeWindow"
+          },
+          "limited": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UsageLimits.CommandCodeCredits": {
+        "type": "object",
+        "properties": {
+          "monthly": {
+            "$ref": "#/components/schemas/Money.USD"
+          },
+          "purchased": {
+            "$ref": "#/components/schemas/Money.USD"
+          },
+          "free": {
+            "$ref": "#/components/schemas/Money.USD"
+          },
+          "remaining": {
+            "$ref": "#/components/schemas/Money.USD"
+          }
+        },
+        "required": ["monthly", "purchased", "free", "remaining"],
+        "additionalProperties": false
+      },
+      "UsageLimits.CommandCodePlan": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "renewsAt": {
+            "type": "number",
+            "description": "Milliseconds since the Unix epoch"
+          },
+          "cancelAtPeriodEnd": {
+            "type": "boolean"
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      },
+      "UsageLimits.CommandCodeWindow": {
+        "type": "object",
+        "properties": {
+          "used": {
+            "$ref": "#/components/schemas/Money.USD"
+          },
+          "cap": {
+            "$ref": "#/components/schemas/Money.USD"
+          },
+          "percent": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "resetsAt": {
+            "type": "number",
+            "description": "Milliseconds since the Unix epoch"
+          },
+          "exceeded": {
+            "type": "boolean"
+          }
+        },
+        "required": ["used", "cap", "percent"],
+        "additionalProperties": false
+      },
       "UsageLimits.Go": {
         "type": "object",
         "properties": {
@@ -34340,9 +34425,15 @@
             "items": {
               "$ref": "#/components/schemas/UsageLimits.Budget"
             }
+          },
+          "commandcode": {
+            "$ref": "#/components/schemas/UsageLimits.CommandCode"
+          },
+          "commandcodeError": {
+            "type": "string"
           }
         },
-        "required": ["workspace", "budgets"],
+        "required": ["budgets"],
         "additionalProperties": false
       },
       "UsageLimits.Meter": {

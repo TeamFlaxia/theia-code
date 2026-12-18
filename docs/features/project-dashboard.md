@@ -43,6 +43,8 @@ separate line, or middle-truncated on narrow terminals.
 | Card            | Contents                                                                         |
 | --------------- | -------------------------------------------------------------------------------- |
 | Overview        | Tokens, cost, sessions, prompts, and steps for the selected range.                |
+| Budget guard    | Project and global session token/cost budgets and current session usage.           |
+| Plans & usage   | OpenCode Go meters, Console workspace budgets, and Command Code plan, credits, 5-hour/weekly windows, and errors. |
 | Activity        | Calendar of daily activity.                                                      |
 | Metrics         | Subagents, prompts, steps, active days, streak, and tool calls.                  |
 | Top models      | Most-used models, with readable provider / model names.                          |
@@ -74,6 +76,12 @@ launcher and the opening commands are unavailable.
   set to the selected project otherwise. This needs no protocol change.
 - `session.list` for recent sessions, unfiltered for **All projects** and
   scoped to the selected project's directory otherwise.
+- `experimental.usage.limits` (`usage.limits` in the client data layer) for the
+  **Plans & usage** card: OpenCode Go rolling/weekly/monthly meters, Console
+  workspace and budgets, and the configured Command Code provider's plan,
+  credits, 5-hour/weekly windows, and sanitized errors. The dashboard syncs it
+  on mount and invalidates/reloads it with `r`; `null` means neither OpenCode
+  Console nor Command Code is configured.
 
 ## Storybook
 
@@ -84,6 +92,7 @@ OPENCODE_STORY=project-dashboard bun run dev:live
 ```
 
 Story keys: `1`–`4` range, `l` loading, `e` empty, `x` error, `w` narrow/wide
-layout, `↑`/`↓` and `Enter` recent sessions, `r` refresh, `Shift+r` reset, and
-`esc` closes the dock. Use the `⇆` separator or `p` to open the project picker
-and exercise the all-project and per-project scopes.
+layout, `u` cycle Plans & usage states (populated, Command Code only, unsigned
+out, error), `↑`/`↓` and `Enter` recent sessions, `r` refresh, `Shift+r` reset,
+and `esc` closes the dock. Use the `⇆` separator or `p` to open the project
+picker and exercise the all-project and per-project scopes.

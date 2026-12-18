@@ -232,6 +232,95 @@ test("a Go-active refusal points at the model picker", async () => {
   expect(frame).toContain("to continue.")
 })
 
+test("/usage shows Command Code plan, credits, windows and errors without a workspace", async () => {
+  await using state = await tmpdir()
+  const session = {
+    id: "ses_command_code_usage",
+    projectID: "proj_test",
+    location: { directory },
+    title: "Command Code usage",
+    agent: "build",
+    model: { providerID: "opencode", id: "gpt-5.6-sol" },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 1, updated: 1 },
+  }
+  const resetsAt = Date.parse("2026-11-01T00:00:00Z")
+  let limitsData: Record<string, unknown> = {
+    budgets: [],
+    commandcode: {
+      plan: { id: "individual-pro", status: "active", renewsAt: resetsAt, cancelAtPeriodEnd: false },
+      credits: { monthly: 5, purchased: 2, free: 1, remaining: 8 },
+      fiveHour: { used: 3, cap: 5, percent: 60, resetsAt },
+      weekly: { used: 10, cap: 10, percent: 100, resetsAt, exceeded: true },
+      limited: true,
+    },
+  }
+  await using setup = await createAppFixture({
+    width: 110,
+    height: 30,
+    state: state.path,
+    args: { sessionID: session.id },
+    config: { animations: false, tabs: { mode: "off" }, experimental: { "new-designs": true } },
+    fetch: (url) => {
+      if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
+      if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
+      if (url.pathname === `/api/session/${session.id}/message`)
+        return json({
+          data: [{ id: "msg_user", type: "user", text: "Refactor the parser", time: { created: 1 } }],
+          cursor: {},
+        })
+      if ([`/api/session/${session.id}/inbox`, `/api/session/${session.id}/permission`].includes(url.pathname))
+        return json({ data: [] })
+      if (url.pathname === "/api/agent")
+        return json({ location, data: [{ id: "build", mode: "primary", hidden: false, permissions: [] }] })
+      if (url.pathname === "/api/provider")
+        return json({ location, data: [{ id: "opencode", integrationID: "opencode", name: "OpenCode" }] })
+      if (url.pathname === "/api/model")
+        return json({ location, data: [model("gpt-5.6-sol", "GPT 5.6 Sol", 4)] })
+      if (url.pathname === "/api/experimental/usage/limits")
+        return json({ location, data: limitsData })
+      return undefined
+    },
+  })
+
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("Refactor the parser"))
+  await setup.mockInput.typeText("/usage")
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame(
+    (frame) =>
+      frame.includes("Command Code") &&
+      frame.includes("Pro") &&
+      frame.includes("$8 credits") &&
+      frame.includes("60% used") &&
+      frame.includes("100% used") &&
+      frame.includes("exceeded"),
+  )
+  const frame = setup.captureCharFrame()
+  expect(frame).toContain("Active")
+  expect(frame).toContain("$8 credits")
+  expect(frame).toContain("$5 monthly · $2 purchased · $1 free")
+  expect(frame).toContain("5-hour")
+  expect(frame).toContain("$3 / $5")
+  expect(frame).toContain("Weekly")
+  expect(frame).toContain("$10 / $10")
+  expect(frame).toContain("limited")
+  expect(frame).not.toContain("Workspace:")
+
+  setup.mockInput.pressEscape()
+  await setup.waitForFrame((frame) => !frame.includes("$8 credits"))
+  limitsData = { budgets: [], commandcodeError: "Command Code API key was rejected" }
+  await setup.mockInput.typeText("/usage")
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame(
+    (frame) =>
+      frame.includes("Command Code API key was rejected") &&
+      frame.includes("Could not load Command Code usage."),
+  )
+  expect(setup.captureCharFrame()).toContain("Command Code: Command Code API key was rejected")
+})
+
 test("/usage lists the Go allowance above the Console limits once the workspace reports one", async () => {
   const session = {
     id: "ses_go_usage",
@@ -299,6 +388,7 @@ test("/usage lists the Go allowance above the Console limits once the workspace 
   expect(on).toMatch(/5-hour resets .+100% used/)
   expect(on).toMatch(/Weekly resets .+62% used/)
   expect(on).toMatch(/Monthly resets .+30% used/)
+  expect(on).toMatch(/Workspace: Acme · Resets /)
   expect(on).not.toContain("No limits apply")
   // The prompt stays as it was: the allowance shows only in /usage.
   expect(on).not.toMatch(/OpenCode Go +\d+% used/)
@@ -306,4 +396,62 @@ test("/usage lists the Go allowance above the Console limits once the workspace 
   const off = await open(false)
   expect(off).not.toContain("5-hour")
   expect(off).toContain("No limits apply to your models")
+})
+
+test("/usage shows a refresh error instead of the signed-out state while info is null", async () => {
+  await using state = await tmpdir()
+  const session = {
+    id: "ses_usage_null_error",
+    projectID: "proj_test",
+    location: { directory },
+    title: "Usage null error",
+    agent: "build",
+    model: { providerID: "opencode", id: "gpt-5.6-sol" },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 1, updated: 1 },
+  }
+  let usageResponse = () => json({ location, data: null })
+  await using setup = await createAppFixture({
+    width: 110,
+    height: 30,
+    state: state.path,
+    args: { sessionID: session.id },
+    config: { animations: false, tabs: { mode: "off" }, experimental: { "new-designs": true } },
+    fetch: (url) => {
+      if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
+      if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
+      if (url.pathname === `/api/session/${session.id}/message`)
+        return json({
+          data: [{ id: "msg_user", type: "user", text: "Refactor the parser", time: { created: 1 } }],
+          cursor: {},
+        })
+      if ([`/api/session/${session.id}/inbox`, `/api/session/${session.id}/permission`].includes(url.pathname))
+        return json({ data: [] })
+      if (url.pathname === "/api/agent")
+        return json({ location, data: [{ id: "build", mode: "primary", hidden: false, permissions: [] }] })
+      if (url.pathname === "/api/provider")
+        return json({ location, data: [{ id: "opencode", integrationID: "opencode", name: "OpenCode" }] })
+      if (url.pathname === "/api/model")
+        return json({ location, data: [model("gpt-5.6-sol", "GPT 5.6 Sol", 4)] })
+      if (url.pathname === "/api/experimental/usage/limits") return usageResponse()
+      return undefined
+    },
+  })
+
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("Refactor the parser"))
+  await setup.mockInput.typeText("/usage")
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => frame.includes("Sign in to OpenCode Console"))
+
+  setup.mockInput.pressEscape()
+  await setup.waitForFrame((frame) => !frame.includes("Sign in to OpenCode Console"))
+  usageResponse = () => json({ message: "usage unavailable" }, { status: 500 })
+  await setup.mockInput.typeText("/usage")
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame(
+    (frame) => frame.includes("Could not load usage:") && frame.includes("retry"),
+  )
+  expect(setup.captureCharFrame()).not.toContain("Sign in to OpenCode Console")
 })

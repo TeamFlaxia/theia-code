@@ -1,8 +1,15 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import type { UsageLimitsBudget, UsageLimitsInfo } from "@opencode/client"
 import {
+  clampPercent,
+  commandCodeCreditsDetail,
+  commandCodePlanLabel,
+  commandCodePlanStatusLabel,
+  commandCodeWindowName,
+  commandCodeWindowReset,
   formatDollars,
   formatReset,
+  formatUsagePercent,
   goLimitLink,
   limitScope,
   modelUsage,
@@ -89,6 +96,42 @@ describe("util.usage-limits", () => {
     expect(formatReset(new Date(2026, 9, 24, 17).getTime())).toBe("5:00 PM today")
     expect(formatReset(new Date(2026, 10, 1).getTime())).toBe("Nov 1")
     expect(formatReset(new Date(2026, 9, 31, 19).getTime())).toBe("Oct 31, 7:00 PM")
+  })
+
+  test("formats Command Code plans, credits and usage windows", () => {
+    expect(
+      [
+        "individual-go",
+        "individual-goat",
+        "individual-pro",
+        "individual-max-10x",
+        "individual-max-20x",
+        "team-pro",
+        "individual-custom-tier",
+        "enterprise_plus",
+        "team-max-10x",
+      ].map(commandCodePlanLabel),
+    ).toEqual(["Go", "GOAT", "Pro", "Max 10×", "Max 20×", "Team Pro", "Custom Tier", "Enterprise Plus", "Max 10x"])
+
+    expect(
+      ["active", "past_due", "canceled", "paused", "waiting_for_payment", undefined].map(
+        commandCodePlanStatusLabel,
+      ),
+    ).toEqual(["Active", "Past due", "Canceled", "Paused", "Waiting for payment", undefined])
+
+    expect([clampPercent(61.6), clampPercent(-5), clampPercent(140), clampPercent(Number.NaN)]).toEqual([
+      61.6, 0, 100, 0,
+    ])
+    expect([61.6, 100, 140, -5].map(formatUsagePercent)).toEqual(["62%", "100%", "100%", "0%"])
+    expect([commandCodeWindowName("fiveHour"), commandCodeWindowName("weekly")]).toEqual(["5-hour", "Weekly"])
+
+    setSystemTime(new Date(2026, 9, 24, 9))
+    expect(commandCodeWindowReset({})).toBeUndefined()
+    expect(commandCodeWindowReset({ resetsAt: RESET })).toBe("Nov 1")
+
+    expect(
+      commandCodeCreditsDetail({ monthly: 5, purchased: 2, free: 1.5, remaining: 8.5 }),
+    ).toBe("$5 monthly · $2 purchased · $1.50 free")
   })
 
   test("says who spends from a limit and which models it pools", () => {

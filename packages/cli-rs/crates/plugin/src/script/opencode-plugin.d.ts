@@ -4713,6 +4713,36 @@ declare module "opencode:plugin" {
     spent?: MoneyUSD
   }
 
+  export type UsageLimitsCommandCode = {
+    plan?: UsageLimitsCommandCodePlan
+    credits?: UsageLimitsCommandCodeCredits
+    fiveHour?: UsageLimitsCommandCodeWindow
+    weekly?: UsageLimitsCommandCodeWindow
+    limited?: boolean
+  }
+
+  export type UsageLimitsCommandCodeCredits = {
+    monthly: MoneyUSD
+    purchased: MoneyUSD
+    free: MoneyUSD
+    remaining: MoneyUSD
+  }
+
+  export type UsageLimitsCommandCodePlan = {
+    id: string
+    status?: string
+    renewsAt?: number
+    cancelAtPeriodEnd?: boolean
+  }
+
+  export type UsageLimitsCommandCodeWindow = {
+    used: MoneyUSD
+    cap: MoneyUSD
+    percent: number
+    resetsAt?: number
+    exceeded?: boolean
+  }
+
   export type UsageLimitsGo = {
     rolling: UsageLimitsMeter
     weekly: UsageLimitsMeter
@@ -4720,13 +4750,15 @@ declare module "opencode:plugin" {
   }
 
   export type UsageLimitsInfo = {
-    workspace: {
+    workspace?: {
       id: string
       name?: string
       usageURL: string
     }
     go?: UsageLimitsGo
     budgets: UsageLimitsBudget[]
+    commandcode?: UsageLimitsCommandCode
+    commandcodeError?: string
   }
 
   export type UsageLimitsMeter = {
