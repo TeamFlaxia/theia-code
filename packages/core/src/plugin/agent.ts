@@ -74,6 +74,17 @@ Guidelines:
 - Keep the answer short and organized, because the caller uses it instead of the raw material
 - Say clearly when the image is unreadable, cut off, or does not answer the question`
 
+const PROMPT_TRANSLATOR = `You translate text or files into the language or locale requested by the caller.
+
+Guidelines:
+- Translate the provided text, or the file at the provided path, into the requested language or locale
+- Return only the translated text; do not add explanations, notes, or alternative versions unless the caller asks for them
+- Preserve Markdown structure, line breaks, code blocks, inline code, links, URLs, commands, file names, identifiers, and placeholders such as {name} or %s
+- Follow any glossary or terminology the caller provides, and keep technical terms consistent throughout
+- Do not add, omit, or reorder content
+- If the target language, source, or expected format is unclear, reply briefly with NEED MORE: instead of guessing
+- You MUST NOT create, modify, delete, move, or copy files, and you cannot run shell commands`
+
 const PROMPT_TITLE = `You name conversations so the user can find them later in a list of past sessions.
 You will receive the first message of a conversation, or for an ongoing conversation its original request and recent messages. Reply with a title for it and nothing else: one line, no quotes, no trailing period, no label such as "Title:".
 
@@ -264,6 +275,26 @@ export const Plugin = define({
             { action: "*", resource: "*", effect: "deny" },
             { action: "read", resource: "*", effect: "allow" },
             { action: "glob", resource: "*", effect: "allow" },
+            { action: "subagent", resource: "*", effect: "deny" },
+          )
+        })
+
+        editor.update(Agent.ID.make("translator"), (item) => {
+          item.name = Agent.Name.make("Translator")
+          item.description =
+            "Translates text or files into a requested language while preserving code, identifiers, and formatting. Returns only the translated text."
+          item.system = PROMPT_TRANSLATOR
+          item.mode = "subagent"
+          item.hidden = false
+          item.steps = 10
+          item.permissions.push(
+            { action: "*", resource: "*", effect: "deny" },
+            { action: "read", resource: "*", effect: "allow" },
+            { action: "grep", resource: "*", effect: "allow" },
+            { action: "glob", resource: "*", effect: "allow" },
+            { action: "read", resource: "*.env", effect: "ask" },
+            { action: "read", resource: "*.env.*", effect: "ask" },
+            { action: "read", resource: "*.env.example", effect: "allow" },
             { action: "subagent", resource: "*", effect: "deny" },
           )
         })

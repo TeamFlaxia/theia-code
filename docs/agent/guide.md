@@ -12,7 +12,7 @@ TUI で `/flags` を開き、次のフラグを確認してください。
 
 | フラグ | 有効にすると |
 |---|---|
-| `agent_roster` | `librarian` / `architect` / `reviewer` / `designer` / `observer` が増え、委譲の方針と探索系の安い既定が入る |
+| `agent_roster` | `librarian` / `architect` / `reviewer` / `designer` / `observer` / `translator` が増え、委譲の方針と探索系の安い既定が入る |
 | `verify_command` | `/verify` が使える |
 | `council` | `council` ツールと `/council` が使える |
 | `presets` | `presets` 設定と `/preset` が使える |
@@ -334,6 +334,7 @@ ast: { "pattern": "console.log($ARG)", "rewrite": "logger.info($ARG)", "path": "
 - **`reviewer`** — 差分や設計のレビュー。読み取り専用。shell は**実行のたびに承認**が必要
 - **`designer`** — UI の実装と画面検証。編集はできるが、shell は承認制で子エージェントは使えない
 - **`observer`** — 画像やスクリーンショットを読んで要約する。編集も shell も不可
+- **`translator`** — テキストやファイルを指定された言語へ翻訳し、翻訳結果だけを返す。読み取り専用で編集・shell・web・子エージェントは不可。モデルは親から継承
 
 ## 一度だけ別のモデルで走らせる
 

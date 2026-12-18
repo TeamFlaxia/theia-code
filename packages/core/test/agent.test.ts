@@ -253,7 +253,8 @@ describe("Agent", () => {
       const designer = yield* agent.get(Agent.ID.make("designer"))
       const observer = yield* agent.get(Agent.ID.make("observer"))
       const security = yield* agent.get(Agent.ID.make("security"))
-      if (!librarian || !architect || !reviewer || !designer || !observer || !security)
+      const translator = yield* agent.get(Agent.ID.make("translator"))
+      if (!librarian || !architect || !reviewer || !designer || !observer || !security || !translator)
         throw new Error("expected the agent roster")
 
       expect(librarian.mode).toBe("subagent")
@@ -305,6 +306,22 @@ describe("Agent", () => {
       expect(Permission.evaluate("edit", "src/index.ts", security.permissions).effect).toBe("deny")
       expect(Permission.evaluate("shell", "cat .env", security.permissions).effect).toBe("deny")
       expect(Permission.evaluate("subagent", "*", security.permissions).effect).toBe("deny")
+
+      // Translator reads text or files and returns only the translation, without editing or fetching anything.
+      expect(String(translator.name)).toBe("Translator")
+      expect(translator.mode).toBe("subagent")
+      expect(translator.steps).toBe(10)
+      expect(translator.system).toContain("Return only the translated text")
+      expect(Permission.evaluate("read", "docs/guide.md", translator.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("grep", "term", translator.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("glob", "**/*.md", translator.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("read", ".env", translator.permissions).effect).toBe("ask")
+      expect(Permission.evaluate("read", ".env.local", translator.permissions).effect).toBe("ask")
+      expect(Permission.evaluate("read", ".env.example", translator.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("edit", "docs/guide.md", translator.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("shell", "cat docs/guide.md", translator.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("webfetch", "https://example.com", translator.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("subagent", "*", translator.permissions).effect).toBe("deny")
     }),
   )
 
@@ -317,7 +334,7 @@ describe("Agent", () => {
         }),
       )
 
-      for (const id of ["librarian", "architect", "reviewer"])
+      for (const id of ["librarian", "architect", "reviewer", "translator"])
         expect(yield* agent.get(Agent.ID.make(id))).toBeUndefined()
     }),
   )

@@ -206,7 +206,7 @@ JSON と Markdown のどちらでも `variant:` を独立して書けますが�
 
 ## 既定のロスター
 
-> 実装状況: `build` / `plan` / `general` / `explore` / `title` / `summary` / `compaction` は常に登録されます。`librarian` / `architect` / `reviewer` / `designer` / `observer` は `agent_roster` フラグが有効なときに追加されます。
+> 実装状況: `build` / `plan` / `general` / `explore` / `title` / `summary` / `compaction` は常に登録されます。`librarian` / `architect` / `reviewer` / `designer` / `observer` / `translator` は `agent_roster` フラグが有効なときに追加されます。
 
 | エージェント | mode | モデル | 権限 | 用途 |
 |---|---|---|---|---|
@@ -219,6 +219,7 @@ JSON と Markdown のどちらでも `variant:` を独立して書けますが�
 | `reviewer` | all | 継承 | 読み取り専用（shell は都度承認） | 差分と設計のレビュー |
 | `designer` | all | 継承 | 編集可（shell は都度承認、子は不可） | UI の実装と画面検証 |
 | `observer` | subagent | 継承（安いモデルが既定） | 読み取り専用 | 画像・スクリーンショットの観察と要約 |
+| `translator` | subagent | 継承 | 読み取り専用 | テキストやファイルの翻訳（結果のみ返す） |
 
 `explore` / `librarian` / `observer` は、エージェントに `model` を書かなければ**セッションのプロバイダの small モデル**で動きます（`agent_roster` 有効時）。明示的に `model` を書いた場合はそちらが優先されます。
 
