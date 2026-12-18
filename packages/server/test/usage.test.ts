@@ -67,6 +67,26 @@ it.live("returns the usage limits of the OpenCode Console workspace a location i
   }),
 )
 
+it.live("returns Command Code usage without an OpenCode Console workspace", () =>
+  Effect.gen(function* () {
+    const limits: UsageLimits.Info = {
+      budgets: [],
+      commandcode: {
+        credits: {
+          monthly: Money.USD.make(10),
+          purchased: Money.USD.make(0),
+          free: Money.USD.make(0),
+          remaining: Money.USD.make(10),
+        },
+      },
+    }
+    const result = yield* request(() => Effect.succeed(limits))
+
+    expect(result.status).toBe(200)
+    expect(result.body).toMatchObject({ data: limits })
+  }),
+)
+
 it.live("returns null for a location that isn't signed in to OpenCode Console", () =>
   Effect.gen(function* () {
     const result = yield* request(() => Effect.succeed(undefined))

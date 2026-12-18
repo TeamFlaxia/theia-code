@@ -19,6 +19,7 @@ export const register = Effect.fnUntraced(function* (options: {
   readonly shutdown: Effect.Effect<void>
   /** How often the service verifies that it still owns its registration. */
   readonly intervalMs?: number
+  readonly checkInterval?: Duration.Input
 }) {
   const fs = yield* FileSystem.FileSystem
   const temp = options.file + "." + options.id + ".tmp"
@@ -69,7 +70,7 @@ export const register = Effect.fnUntraced(function* (options: {
           }),
     ),
     Effect.filterOrFail(owns),
-    Effect.repeat(Schedule.spaced(Duration.millis(options.intervalMs ?? 5_000))),
+    Effect.repeat(Schedule.spaced(options.checkInterval ?? Duration.millis(options.intervalMs ?? 5_000))),
     Effect.ignore,
     Effect.andThen(options.shutdown),
     Effect.forkScoped,

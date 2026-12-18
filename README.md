@@ -24,14 +24,14 @@ The TUI enables all of these features by default. Turn each one on or off in **S
 
 | Feature              | What it does                                                                                                                                                                                                                                                                                          | Docs                                         |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| Version control dock | Shows jj, Git, or Mercurial status beside the tab bar and opens a built-in version control view. Review diffs, manage bookmarks/branches, describe or split jj changes, and stage, commit, fetch, pull, or push Git changes without leaving the TUI. `lazyjj`, `jjui`, and `lazygit` remain optional. | [docs/vcs-dock.md](docs/vcs-dock.md)         |
-| Task graph           | Shows the agent's tasks, dependencies, and live execution as a chart. `/divide <instruction>` splits an instruction into a task graph and works through it in dependency order, running independent tasks in parallel through subagents. In a jj repository, tasks can carry a bookmark and change.   | [docs/task-graph.md](docs/task-graph.md)     |
-| File manager         | Read-only browser and preview for the current session location. Open it with `<leader>f` or `/files`.                                                                                                                                                                                                 | [docs/file-manager.md](docs/file-manager.md) |
+| Version control dock | Shows jj, Git, or Mercurial status beside the tab bar and opens a built-in version control view. Review diffs, manage bookmarks/branches, describe or split jj changes, and stage, commit, fetch, pull, or push Git changes without leaving the TUI. `lazyjj`, `jjui`, and `lazygit` remain optional. | [docs/features/vcs-dock.md](docs/features/vcs-dock.md)         |
+| Task graph           | Shows the agent's tasks, dependencies, and live execution as a chart. `/divide <instruction>` splits an instruction into a task graph and works through it in dependency order, running independent tasks in parallel through subagents. In a jj repository, tasks can carry a bookmark and change.   | [docs/features/task-graph.md](docs/features/task-graph.md)     |
+| File manager         | Read-only browser and preview for the current session location. Open it with `<leader>f` or `/files`.                                                                                                                                                                                                 | —                                            |
 | TUI tools            | Lets the agent open a terminal in the running TUI (requires server support).                                                                                                                                                                                                                          | —                                            |
 | New designs          | Previews the redesigned TUI surfaces.                                                                                                                                                                                                                                                                 | —                                            |
-| Project dashboard    | Adds a full-pane dashboard dock alongside the TASKS / VCS / FILES docks (not a top-level tab). It summarizes usage with an activity calendar, metrics, readable top-model names, a per-model token usage bar chart, and recent sessions, scoped to all projects by default (30-day range) or to one project via a picker opened with `⇆` or `p`. Open it with `/dashboard` (`/stats` alias), `<leader>d`, or the Dashboard launcher; `esc` returns to chat. | [docs/project-dashboard.md](docs/project-dashboard.md) |
+| Project dashboard    | Adds a full-pane dashboard dock alongside the TASKS / VCS / FILES docks (not a top-level tab). It summarizes usage with an activity calendar, metrics, readable top-model names, a per-model token usage bar chart, and recent sessions, scoped to all projects by default (30-day range) or to one project via a picker opened with `⇆` or `p`. Open it with `/dashboard` (`/stats` alias), `<leader>d`, or the Dashboard launcher; `esc` returns to chat. | [docs/features/project-dashboard.md](docs/features/project-dashboard.md) |
 
-Model selection is explicit in the JSON `agents` config: an agent without `model` inherits the parent session model, and task-type model routing is not used. The retired `opencode-model-router` plugin and migration notes are documented in [docs/model-router.md](docs/model-router.md).
+Model selection is explicit per role instead of automatic: agents are defined in the JSON `agents` config, and an agent without `model` inherits the parent session model. Task-type model routing is not used. Beyond per-role models, experimental flags add a per-call `subagent` model override, model-family system prompts (GPT, Claude, GLM, Kimi, DeepSeek, and others), `council` and `/council` (ask several models the same question in parallel, with an optional synthesizer), a `fallback` chain that escalates a failing request, `presets` with `/preset` to switch a whole model set mid-session, and `ultrawork` / `ulw` as a leading prompt keyword that turns on plan-delegate-verify for that turn. The `agent_roster` flag adds `librarian`, `architect`, `reviewer`, `designer`, and `observer`, gives the read-heavy roles the provider's small model, and `/roster` (aliases `/model-router`, `/router`) lists every agent read-only with unavailable models marked. The `verify_command` flag adds `/verify`. The dashboard shows per-agent steps, tokens and cost under AGENTS. See [docs/agent/guide.md](docs/agent/guide.md), [docs/agent/orchestration.md](docs/agent/orchestration.md), and [docs/agent/roster.md](docs/agent/roster.md).
 
 Fork-specific work also includes the Japanese interface, fork-aware update checks for standalone installs, and the removal of the desktop and web clients.
 
@@ -73,7 +73,7 @@ bun run test
 bun typecheck
 ```
 
-`bun run test:fast` runs test files in parallel for local iteration; CI uses the serial `test` script. `bun run test:affected` from the repository root runs the packages affected by your changes.
+`bun run test:fast` runs test files in parallel with `--parallel=4 --no-isolate` for local iteration; `bun run test:affected` from the repository root runs affected packages with the same runner parallelism. CI runs affected tests with `bun turbo test --affected --concurrency=2 -- --parallel=2 --no-isolate` (turbo concurrency 2, two test workers per package). The root `test` script intentionally exits 1; run tests from a package directory.
 
 Repository layout:
 
@@ -89,7 +89,7 @@ Repository layout:
 | `packages/plugin`   | Server and TUI plugin APIs                              |
 | `docs/`             | Fork design notes and operations guides                 |
 
-See [docs/development.md](docs/development.md) for setup details, the upstream sync workflow, CI, releases, and where to add features.
+See [docs/development/development.md](docs/development/development.md) for setup details, the upstream sync workflow, CI, releases, and where to add features.
 
 ## Working on the fork
 
@@ -122,7 +122,7 @@ bun run sync:upstream --tag v2.4.2   # sync up to a stable release
 bun run sync:upstream                # sync up to upstream/dev
 ```
 
-It fetches upstream, fast-forwards the local `upstream` mirror, merges into `main` through an `upstream-sync` branch, and stops on conflicts instead of guessing. Use `--continue` after resolving them, or `--push-mirror` to also publish the mirror to this fork's `upstream` branch. Resolve conflicts in favor of this fork's features while keeping the upstream structure. See [docs/upstream-sync.md](docs/upstream-sync.md); never rewrite `upstream` or commit fork work to it.
+It fetches upstream, fast-forwards the local `upstream` mirror, merges into `main` through an `upstream-sync` branch, and stops on conflicts instead of guessing. Use `--continue` after resolving them, or `--push-mirror` to also publish the mirror to this fork's `upstream` branch. Resolve conflicts in favor of this fork's features while keeping the upstream structure. See [docs/development/upstream-sync.md](docs/development/upstream-sync.md); never rewrite `upstream` or commit fork work to it.
 
 ## Releases
 
@@ -135,18 +135,24 @@ git tag v2.4.2-theia.1
 git push origin v2.4.2-theia.1
 ```
 
-Fork tags use the upstream semver core plus `-theia.N`; `N` restarts at 1 for each upstream base version. Tags must look like `v<major>.<minor>.<patch>[-prerelease]`, and the tagged commit must be an ancestor of `main`. Tags containing `-` are published as prereleases. The release workflow builds 12 CLI targets, packages Linux archives as `tar.gz` and macOS/Windows archives as `zip`, and publishes them with `SHA256SUMS.txt`. See [docs/development.md](docs/development.md#リリース) for the job layout.
+Fork tags use the upstream semver core plus `-theia.N`; `N` restarts at 1 for each upstream base version. Tags must look like `v<major>.<minor>.<patch>[-prerelease]`, and the tagged commit must be an ancestor of `main`. Tags containing `-` are published as prereleases. The release workflow builds 12 CLI targets, packages Linux archives as `tar.gz` and macOS/Windows archives as `zip`, and publishes them with `SHA256SUMS.txt`. See [docs/development/development.md](docs/development/development.md#リリース) for the job layout.
 
 ## Documentation
 
 - [docs/README.md](docs/README.md) — fork policy, current feature inventory, and scope
-- [docs/development.md](docs/development.md) — setup, branch workflow, upstream sync, verification, and releases
-- [docs/upstream-sync.md](docs/upstream-sync.md) — upstream mirror helper, conflict flow, and version tags
-- [docs/vcs-dock.md](docs/vcs-dock.md) — built-in version control view
-- [docs/task-graph.md](docs/task-graph.md) — task graph and `/divide`
-- [docs/file-manager.md](docs/file-manager.md) — file browser and preview
-- [docs/project-dashboard.md](docs/project-dashboard.md) — the usage dashboard dock (all projects by default, with a project picker)
-- [docs/model-router.md](docs/model-router.md) — retired model routing plugin and migration notes
+- [docs/agent/guide.md](docs/agent/guide.md) — a practical guide to agents and model control
+- [docs/agent/roster.md](docs/agent/roster.md) — agent roster, per-role model and variant, and delegation guidance
+- [docs/agent/orchestration.md](docs/agent/orchestration.md) — model control, Council, escalation chains, and startup keywords
+- [docs/features/feature-flags.md](docs/features/feature-flags.md) — experimental flags, defaults, opt-in/local-only rules, and toggling
+- [docs/features/task-graph.md](docs/features/task-graph.md) — task graph and `/divide`
+- [docs/features/vcs-dock.md](docs/features/vcs-dock.md) — built-in version control view
+- [docs/features/project-dashboard.md](docs/features/project-dashboard.md) — the usage dashboard dock (all projects by default, with a project picker)
+- [docs/development/development.md](docs/development/development.md) — setup, branch workflow, upstream sync, verification, and releases
+- [docs/development/upstream-sync.md](docs/development/upstream-sync.md) — upstream mirror helper, conflict flow, and version tags
+- [docs/plans/agent-extension-plan.md](docs/plans/agent-extension-plan.md) — large agent-platform extension plan (LSP, anchors, specs, checks)
+- [docs/plans/implementation-plan.md](docs/plans/implementation-plan.md) — historical implementation plan for the roadmap candidates
+- [docs/plans/harness-improvements.md](docs/plans/harness-improvements.md) — harness improvements from the Command Code comparison (H1–H4)
+- [docs/archive/model-router.md](docs/archive/model-router.md) — retired model routing plugin and migration notes
 - [AGENTS.md](AGENTS.md) — implementation and style rules
 - [CONTRIBUTING.md](CONTRIBUTING.md) — contribution workflow
 

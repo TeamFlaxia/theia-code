@@ -22,8 +22,10 @@ export function TaskGraphDock(props: {
   const dockWidth = () => props.width ?? TASK_GRAPH_DOCK_WIDTH
   const compact = () => props.orientation !== "below" && dockWidth() < 12
   const model = () => graph.graph()
-  const status = () => graphColor(model())
+  const error = () => graph.error?.()
+  const status = () => (error() ? "blocked" : graphColor(model()))
   const color = (value: TaskNodeStatus | undefined) => {
+    if (error()) return theme.text.muted
     if (value === "done") return theme.text.feedback.success.base
     if (value === "running") return theme.text.feedback.info.base
     if (value === "waiting" || value === "stalled") return theme.text.feedback.warning.base
@@ -38,11 +40,16 @@ export function TaskGraphDock(props: {
         : theme.background.raised.base
   const current = () => model().current
   const title = () => {
+    const failure = error()
+    if (failure) {
+      return t(failure.kind === "plugin" ? "Task graph plugin unavailable" : "Task graph refresh failed")
+    }
     if (current()) return current()!.title
     if (model().goal) return model().goal!.objective
     return t("No tasks yet")
   }
   const detail = () => {
+    if (error()) return t("retry")
     if (current()) return t(statusLabel(current()!.status))
     if (model().goal?.status === "paused") return t("paused")
     if (model().goal?.status === "complete") return t("complete")
@@ -54,6 +61,10 @@ export function TaskGraphDock(props: {
     onMouseUp: (event: { button: number; preventDefault: () => void; stopPropagation: () => void }) => {
       event.preventDefault()
       event.stopPropagation()
+      if (error()) {
+        void graph.refresh()
+        return
+      }
       props.onOpen?.()
     },
   }
@@ -80,11 +91,11 @@ export function TaskGraphDock(props: {
                   </text>
                   <box flexGrow={1} minWidth={0} />
                   <text fg={color(status())} flexShrink={0} selectable={false}>
-                    {current() ? statusMarker(current()!.status) : summarizeGraph(model(), t)}
+                    {error() ? "!" : current() ? statusMarker(current()!.status) : summarizeGraph(model(), t)}
                   </text>
                 </box>
                 <box height={1} flexDirection="row" paddingLeft={1} paddingRight={1} gap={1}>
-                  <text width={Math.max(1, dockWidth() - 10)} fg={theme.text.base} wrapMode="none" truncate selectable={false}>
+                  <text width={Math.max(1, dockWidth() - 10)} fg={current() && !error() ? theme.text.base : theme.text.muted} wrapMode="none" truncate selectable={false}>
                     {Locale.truncateWidth(title(), Math.max(1, dockWidth() - 10))}
                   </text>
                   <box flexGrow={1} minWidth={0} />
@@ -110,11 +121,13 @@ export function TaskGraphDock(props: {
               </box>
               <box height={1} flexDirection="row" justifyContent="center">
                 <text fg={color(status())} selectable={false}>
-                  {model().counts.total > 0
-                    ? `${model().counts.done}/${model().counts.total}`
-                    : current()
-                      ? statusMarker(current()!.status)
-                      : "—"}
+                  {error()
+                    ? "!"
+                    : model().counts.total > 0
+                      ? `${model().counts.done}/${model().counts.total}`
+                      : current()
+                        ? statusMarker(current()!.status)
+                        : "—"}
                 </text>
               </box>
             </box>
@@ -145,7 +158,7 @@ export function TaskGraphDock(props: {
             </Show>
           </box>
           <box height={1} flexDirection="row" paddingLeft={1} paddingRight={1} gap={1}>
-            <text fg={current() ? theme.text.base : theme.text.muted} wrapMode="none" truncate selectable={false}>
+            <text fg={current() && !error() ? theme.text.base : theme.text.muted} wrapMode="none" truncate selectable={false}>
               {title()}
             </text>
             <box flexGrow={1} minWidth={0} />

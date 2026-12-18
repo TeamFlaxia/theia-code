@@ -14,7 +14,7 @@ import { Hash } from "@opencode/util/hash"
 import { withTempDir } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 
-describe("Snapshot", () => {
+describe.concurrent("Snapshot", () => {
   testEffect(Layer.empty).live("keeps lazy repository discovery after the first caller is interrupted", () =>
     withTempDir((tmp) =>
       Effect.gen(function* () {
@@ -80,6 +80,48 @@ describe("Snapshot", () => {
     ),
   )
 
+  testEffect(Layer.empty).live(
+    "doesn't snapshot a home folder, or a folder that holds OpenCode's data, as a Git worktree",
+    () =>
+      withTempDir((tmp) =>
+        Effect.gen(function* () {
+          const home = path.join(tmp.path, "home")
+          const data = path.join(tmp.path, "data")
+          const plain = path.join(tmp.path, "plain")
+          // A project that holds the data folder, as a home folder holds ~/.local/share/opencode.
+          const holder = path.join(tmp.path, "holder")
+          const held = path.join(holder, ".local", "share", "opencode")
+          yield* Effect.promise(async () => {
+            for (const directory of [home, plain, holder]) {
+              await fs.mkdir(directory, { recursive: true })
+              await fs.writeFile(path.join(directory, "tracked.txt"), "one\n")
+              await initGit(directory)
+            }
+            await fs.mkdir(data, { recursive: true })
+            await fs.mkdir(held, { recursive: true })
+          })
+          const capture = (directory: string, store: string) =>
+            Effect.gen(function* () {
+              return yield* (yield* Snapshot.Service).capture()
+            }).pipe(
+              Effect.provide(
+                AppNodeBuilder.build(Snapshot.node, [
+                  Location.node.replace(
+                    Location.boundNode(Location.Ref.make({ directory: AbsolutePath.make(directory) })),
+                  ),
+                  Global.node.replace(Global.layerWith({ data: store, config: path.join(store, "config"), home })),
+                ]),
+              ),
+            )
+
+          expect(yield* capture(home, data)).toBeUndefined()
+          expect(yield* capture(holder, held)).toBeUndefined()
+          expect(yield* exists(path.join(data, "snapshot"))).toBe(false)
+          expect(yield* exists(path.join(held, "snapshot"))).toBe(false)
+          expect(yield* capture(plain, data)).toBeDefined()
+        }),
+      ),
+  )
   testEffect(Layer.empty).live("captures and restores Location-scoped changes", () =>
     withTempDir((tmp) =>
       Effect.gen(function* () {
@@ -483,6 +525,88 @@ describe("Snapshot", () => {
         }).pipe(Effect.provide(layer))
 
         expect(yield* exists(path.join(tmp.path, "snapshot"))).toBe(false)
+      }),
+    ),
+  )
+
+  testEffect(Layer.empty).live("reuses an unchanged capture and invalidates when the worktree changes", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const project = path.join(tmp.path, "project")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(project)
+          await fs.writeFile(path.join(project, "tracked.txt"), "one\n")
+          await fs.writeFile(path.join(project, ".gitignore"), "*.log\n")
+          await initGit(project)
+        })
+
+        const git = yield* Git.Service.pipe(Effect.provide(AppNodeBuilder.build(Git.node)))
+        let captures = 0
+        const instrumented = Git.Service.of({
+          ...git,
+          tree: {
+            ...git.tree,
+            capture: (input) =>
+              Effect.gen(function* () {
+                captures++
+                return yield* git.tree.capture(input)
+              }),
+          },
+        })
+        const layer = AppNodeBuilder.build(Snapshot.node, [
+          Location.node.replace(Location.boundNode(Location.Ref.make({ directory: AbsolutePath.make(project) }))),
+          Global.node.replace(Global.layerWith({ data: tmp.path, config: path.join(tmp.path, "config") })),
+          Git.node.replace(Layer.succeed(Git.Service, instrumented)),
+        ])
+
+        yield* Effect.gen(function* () {
+          const snapshot = yield* Snapshot.Service
+          const first = yield* snapshot.capture()
+          expect(first).toBeDefined()
+          if (!first) return
+          expect(captures).toBe(1)
+
+          // No filesystem change: reuse the cached tree without running a Git capture.
+          expect(yield* snapshot.capture()).toBe(first)
+          expect(captures).toBe(1)
+
+          // Ignored files are not part of the snapshot, so their churn does not invalidate it.
+          yield* Effect.promise(() => fs.writeFile(path.join(project, "debug.log"), "ignored\n"))
+          expect(yield* snapshot.capture()).toBe(first)
+          expect(captures).toBe(1)
+
+          // An external edit invalidates the cache and produces a new tree, even at the same size.
+          yield* Effect.promise(() => fs.writeFile(path.join(project, "tracked.txt"), "two\n"))
+          const second = yield* snapshot.capture()
+          expect(second).toBeDefined()
+          if (!second) return
+          expect(second).not.toBe(first)
+          expect(captures).toBe(2)
+          expect(yield* snapshot.files({ from: first, to: second })).toEqual([RelativePath.make("tracked.txt")])
+
+          // A new untracked file also invalidates it.
+          yield* Effect.promise(() => fs.writeFile(path.join(project, "added.txt"), "added\n"))
+          const third = yield* snapshot.capture()
+          expect(third).toBeDefined()
+          if (!third) return
+          expect(third).not.toBe(second)
+          expect(captures).toBe(3)
+          expect(yield* snapshot.files({ from: second, to: third })).toEqual([RelativePath.make("added.txt")])
+
+          // Deleting that file invalidates it again and restores the earlier content tree.
+          yield* Effect.promise(() => fs.unlink(path.join(project, "added.txt")))
+          const fourth = yield* snapshot.capture()
+          expect(fourth).toBe(second)
+          expect(captures).toBe(4)
+          expect(yield* snapshot.files({ from: third, to: fourth! })).toEqual([RelativePath.make("added.txt")])
+
+          // Restoring a cached tree still works and invalidates the next capture.
+          yield* snapshot.restore({ files: new Map([[RelativePath.make("tracked.txt"), first]]) })
+          expect(yield* read(path.join(project, "tracked.txt"))).toBe("one\n")
+          const fifth = yield* snapshot.capture()
+          expect(fifth).toBe(first)
+          expect(captures).toBe(5)
+        }).pipe(Effect.provide(layer))
       }),
     ),
   )

@@ -1,7 +1,7 @@
 import { batch, createEffect, createMemo, createResource, createSignal, onCleanup, Show } from "solid-js"
 import type { OpenCodeEvent, SessionInfo } from "@opencode/client"
 import path from "path"
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { DIALOG_LIST_INSET, dialogWidth, useDialog } from "../ui/dialog"
 import { DialogSelect, dialogSelectContentWidth, type DialogSelectRef } from "../ui/dialog-select"
 import { DialogPrompt } from "../ui/dialog-prompt"
@@ -20,13 +20,15 @@ import { truncateFilePath } from "../ui/file-path"
 import { useToast } from "../ui/toast"
 import { errorMessage } from "../util/error"
 import { stringWidth } from "../util/string-width"
+import { parseSessionID } from "@opencode/util/session-mention"
 import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
 import { sessionStatusGutter } from "./dialog-session-list"
 import { Spinner } from "./spinner"
 import { projectName } from "../util/project"
+import { moveOpenSession } from "./dialog-open-state"
+export { DialogOpenKey, moveOpenSession } from "./dialog-open-state"
 
 const RECENT_LIMIT = 8
-export const DialogOpenKey = Symbol("DialogOpen")
 
 type OpenTarget =
   | { type: "session"; sessionID: string }
@@ -141,10 +143,7 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
   )
 
   const [matched] = createResource(
-    () => {
-      const value = filter().trim()
-      return /^ses_[0-9A-Za-z]{26}$/.test(value) ? value : undefined
-    },
+    () => parseSessionID(filter()),
     (sessionID) =>
       client.api.session
         .get({ sessionID })
@@ -498,16 +497,6 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
       </Show>
     </box>
   )
-}
-
-export function moveOpenSession(session: SessionInfo, event: Extract<OpenCodeEvent, { type: "session.moved" }>) {
-  return {
-    ...session,
-    location: event.data.location,
-    projectID: event.data.projectID ?? session.projectID,
-    subpath: event.data.subpath,
-    time: { ...session.time, updated: Math.max(session.time.updated, event.created) },
-  }
 }
 
 function timeAgo(timestamp: number, t: TuiI18n["t"]) {

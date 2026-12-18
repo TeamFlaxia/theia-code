@@ -1,6 +1,7 @@
 export * as SessionStats from "./session-stats.js"
 
 import { Schema } from "effect"
+import { Agent } from "./agent.js"
 import { Model } from "./model.js"
 import { Money } from "./money.js"
 import { DateTimeUtcFromMillis, NonNegativeInt, optional } from "./schema.js"
@@ -19,6 +20,14 @@ export const ModelUsage = Schema.Struct({
   cost: Money.USD,
 }).annotate({ identifier: "SessionStats.ModelUsage" })
 export type ModelUsage = typeof ModelUsage.Type
+
+export const AgentUsage = Schema.Struct({
+  agent: Agent.ID,
+  steps: NonNegativeInt,
+  tokens: TokenUsage.Info,
+  cost: Money.USD,
+}).annotate({ identifier: "SessionStats.AgentUsage" })
+export type AgentUsage = typeof AgentUsage.Type
 
 export const ToolUsage = Schema.Struct({
   name: Schema.String,
@@ -64,5 +73,6 @@ export const Info = Schema.Struct({
   streak: NonNegativeInt,
   activity: Schema.Array(Activity),
   models: Schema.Array(ModelUsage),
+  agents: Schema.Array(AgentUsage),
 }).annotate({ identifier: "SessionStats.Info" })
 export type Info = typeof Info.Type

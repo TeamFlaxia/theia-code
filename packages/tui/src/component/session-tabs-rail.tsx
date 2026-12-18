@@ -52,12 +52,13 @@ export function SessionTabHalfRow(props: {
   color: RGBA
   background: RGBA
 }) {
+  const width = () => Math.max(0, props.width)
   return (
     <text
       position="absolute"
       top={props.top}
       left={0}
-      width={props.width}
+      width={width()}
       height={1}
       zIndex={1}
       fg={props.color}
@@ -65,7 +66,7 @@ export function SessionTabHalfRow(props: {
       selectable={false}
       wrapMode="none"
     >
-      {(props.edge === "top" ? "▄" : "▀").repeat(props.width)}
+      {(props.edge === "top" ? "▄" : "▀").repeat(width())}
     </text>
   )
 }

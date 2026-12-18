@@ -21,7 +21,8 @@ import {
   untrack,
   type JSX,
 } from "solid-js"
-import { onAnimationTick, Portal, useRenderer, useTerminalDimensions } from "@opentui/solid"
+import { onAnimationTick, Portal, useRenderer } from "@opentui/solid"
+import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { useConfig } from "../config"
 import { useSessionTabs } from "../context/session-tabs"
 import { useData } from "../context/data"
@@ -572,7 +573,9 @@ function VerticalSessionTabs(props: {
   const animations = () => props.animations ?? config.animations ?? true
   const width = () => props.width ?? SESSION_SIDEBAR_WIDTH
   const compact = createMemo(() => width() < SESSION_TABS_COMPACT_BREAKPOINT)
-  const tooltipWidth = () => Math.min(54, dimensions().width - width())
+  const tooltipWidth = () => Math.max(0, Math.min(54, dimensions().width - width()))
+  const tooltipSession = () =>
+    compact() && !dragging() && !contextMenu() && tooltipWidth() > 0 ? hovered() : undefined
   const stride = () => (compact() ? 1 : 3)
   const unreadColor = () => theme.hue.accent[200]
   const activeNumber = () => theme.hue.interactive[200]
@@ -1156,7 +1159,7 @@ function VerticalSessionTabs(props: {
         </box>
       </scrollbox>
       <Show when={props.footer}>{props.footer}</Show>
-      <Show when={compact() && !dragging() && !contextMenu() && hovered()}>
+      <Show when={tooltipSession()}>
         {(sessionID) => (
           <box
             position="absolute"

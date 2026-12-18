@@ -3,6 +3,7 @@ import { describe, expect } from "bun:test"
 import { Effect, Exit, Fiber, Layer, Scope, Stream } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
+import { Flag } from "@opencode/core/flag"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Location } from "@opencode/core/location"
@@ -20,10 +21,25 @@ const global = Global.make({ data: "/data", config: "/config", tmp: "/tmp/openco
 const globalLayer = Layer.succeed(Global.Service, Global.Service.of(global))
 
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([Agent.node, Bus.node, Location.node]), [
-    Global.node.replace(globalLayer),
-    Location.node.replace(locationLayer),
-  ]) as unknown as Layer.Layer<unknown, never>,
+  Layer.merge(
+    AppNodeBuilder.build(LayerNode.group([Agent.node, Bus.node, Location.node, Flag.node]), [
+      Global.node.replace(globalLayer),
+      Location.node.replace(locationLayer),
+      Flag.node.replace(Flag.testLayer()),
+    ]) as unknown as Layer.Layer<unknown, never>,
+    Flag.testLayer(),
+  ),
+)
+
+const roster = testEffect(
+  Layer.merge(
+    AppNodeBuilder.build(LayerNode.group([Agent.node, Bus.node, Location.node, Flag.node]), [
+      Global.node.replace(globalLayer),
+      Location.node.replace(locationLayer),
+      Flag.node.replace(Flag.testLayer([], { overrides: "agent_roster" })),
+    ]) as unknown as Layer.Layer<unknown, never>,
+    Flag.testLayer([], { overrides: "agent_roster" }),
+  ),
 )
 
 describe("Agent", () => {
@@ -203,7 +219,7 @@ describe("Agent", () => {
     }),
   )
 
-  it.effect("denies the subagent tool for built-in subagents", () =>
+  it.effect("lets general start subagents but not explore", () =>
     Effect.gen(function* () {
       const agent = yield* Agent.Service
       yield* AgentPlugin.Plugin.effect(
@@ -212,15 +228,114 @@ describe("Agent", () => {
         }),
       )
 
-      yield* Effect.forEach(["general", "explore"], (id) =>
-        Effect.gen(function* () {
-          const info = yield* agent.get(Agent.ID.make(id))
-          if (!info) throw new Error(`expected built-in agent: ${id}`)
-          expect(info.mode).toBe("subagent")
-          expect(info.permissions).toContainEqual({ action: "subagent", resource: "*", effect: "deny" })
-          expect(Permission.evaluate("subagent", "*", info.permissions).effect).toBe("deny")
+      const general = yield* agent.get(Agent.ID.make("general"))
+      const explore = yield* agent.get(Agent.ID.make("explore"))
+      expect(general?.mode).toBe("subagent")
+      expect(explore?.mode).toBe("subagent")
+      expect(Permission.evaluate("subagent", "*", general?.permissions ?? []).effect).not.toBe("deny")
+      expect(Permission.evaluate("question", "*", general?.permissions ?? []).effect).toBe("deny")
+      expect(Permission.evaluate("subagent", "*", explore?.permissions ?? []).effect).toBe("deny")
+    }),
+  )
+
+  roster.effect("registers the agent roster when agent_roster is enabled", () =>
+    Effect.gen(function* () {
+      const agent = yield* Agent.Service
+      yield* AgentPlugin.Plugin.effect(
+        host({
+          agent: agentHost(agent),
         }),
       )
+
+      const librarian = yield* agent.get(Agent.ID.make("librarian"))
+      const architect = yield* agent.get(Agent.ID.make("architect"))
+      const reviewer = yield* agent.get(Agent.ID.make("reviewer"))
+      const designer = yield* agent.get(Agent.ID.make("designer"))
+      const observer = yield* agent.get(Agent.ID.make("observer"))
+      const security = yield* agent.get(Agent.ID.make("security"))
+      const translator = yield* agent.get(Agent.ID.make("translator"))
+      if (!librarian || !architect || !reviewer || !designer || !observer || !security || !translator)
+        throw new Error("expected the agent roster")
+
+      expect(librarian.mode).toBe("subagent")
+      expect(librarian.steps).toBe(20)
+      expect(Permission.evaluate("read", "src/index.ts", librarian.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("websearch", "*", librarian.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("webfetch", "https://example.com", librarian.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("edit", "src/index.ts", librarian.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("shell", "git diff", librarian.permissions).effect).toBe("deny")
+
+      for (const info of [architect, reviewer]) {
+        expect(info.mode).toBe("all")
+        expect(info.hidden).toBe(false)
+        expect(Permission.evaluate("read", "src/index.ts", info.permissions).effect).toBe("allow")
+        expect(Permission.evaluate("read", ".env", info.permissions).effect).toBe("ask")
+        expect(Permission.evaluate("edit", "src/index.ts", info.permissions).effect).toBe("deny")
+      }
+      expect(Permission.evaluate("shell", "git diff", architect.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("shell", "git diff", reviewer.permissions).effect).toBe("ask")
+      expect(Permission.evaluate("shell", "rm -rf src", reviewer.permissions).effect).toBe("ask")
+
+      // Designer edits UI code but never runs a shell without approval, and cannot spawn children.
+      expect(designer.mode).toBe("all")
+      expect(designer.steps).toBe(30)
+      expect(Permission.evaluate("edit", "src/ui/button.tsx", designer.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("read", "src/ui/button.tsx", designer.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("shell", "npm test", designer.permissions).effect).toBe("ask")
+      expect(Permission.evaluate("subagent", "*", designer.permissions).effect).toBe("deny")
+
+      // Observer only reads, so it can describe material without changing or fetching anything.
+      expect(observer.mode).toBe("subagent")
+      expect(observer.steps).toBe(10)
+      expect(Permission.evaluate("read", "shot.png", observer.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("edit", "shot.png", observer.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("shell", "ls", observer.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("subagent", "*", observer.permissions).effect).toBe("deny")
+
+      // Security audits dependencies, permissions and secret leakage without touching the tree.
+      expect(String(security.name)).toBe("Security")
+      expect(security.mode).toBe("all")
+      expect(security.steps).toBe(20)
+      expect(security.system).toContain("MUST NOT create, modify, delete, move, or copy files")
+      expect(Permission.evaluate("read", "src/index.ts", security.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("grep", "secret", security.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("glob", "**/package.json", security.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("read", ".env", security.permissions).effect).toBe("ask")
+      expect(Permission.evaluate("read", ".env.local", security.permissions).effect).toBe("ask")
+      expect(Permission.evaluate("read", ".env.example", security.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("edit", "src/index.ts", security.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("shell", "cat .env", security.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("subagent", "*", security.permissions).effect).toBe("deny")
+
+      // Translator reads text or files and returns only the translation, without editing or fetching anything.
+      expect(String(translator.name)).toBe("Translator")
+      expect(translator.mode).toBe("subagent")
+      expect(translator.steps).toBe(10)
+      expect(translator.system).toContain("Return only the translated text")
+      expect(Permission.evaluate("read", "docs/guide.md", translator.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("grep", "term", translator.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("glob", "**/*.md", translator.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("read", ".env", translator.permissions).effect).toBe("ask")
+      expect(Permission.evaluate("read", ".env.local", translator.permissions).effect).toBe("ask")
+      expect(Permission.evaluate("read", ".env.example", translator.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("edit", "docs/guide.md", translator.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("shell", "cat docs/guide.md", translator.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("webfetch", "https://example.com", translator.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("subagent", "*", translator.permissions).effect).toBe("deny")
+    }),
+  )
+
+  it.effect("does not register the agent roster when agent_roster is disabled", () =>
+    Effect.gen(function* () {
+      const agent = yield* Agent.Service
+      yield* AgentPlugin.Plugin.effect(
+        host({
+          agent: agentHost(agent),
+        }),
+      )
+
+      for (const id of ["librarian", "architect", "reviewer", "translator"])
+        expect(yield* agent.get(Agent.ID.make(id))).toBeUndefined()
     }),
   )
 })

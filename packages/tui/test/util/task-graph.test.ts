@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import type { SessionMessageAssistant, SessionMessageAssistantTool, SessionMessageInfo } from "@opencode/client"
 import { TaskGraph } from "@opencode/schema/task-graph"
+import type { TaskScheduler } from "@opencode/schema/task-scheduler"
 import {
   buildTaskGraph,
   graphColor,
@@ -46,7 +47,16 @@ function taskwrite(tasks: TaskGraph.Task[]): SessionMessageAssistantTool {
     time: { created: 0, completed: 1 },
     state: {
       status: "completed",
-      input: { tasks: tasks.map((task) => ({ ...task, dependsOn: [...task.dependsOn] })) },
+      input: {
+        tasks: tasks.map((task) => {
+          const { dependsOn, paths, ...rest } = task
+          return {
+            ...rest,
+            dependsOn: [...dependsOn],
+            ...(paths === undefined ? {} : { paths: [...paths] }),
+          }
+        }),
+      },
       content: [{ type: "text", text: "ok" }],
     },
   }
@@ -349,4 +359,199 @@ test("shows a workspace subagent's worktree name and leaves plain subagents unch
     messages: [assistant("msg_1", [subagentTool("tool-plain", { sessionID: "ses_child", status: "running" })])],
   })
   expect(plain.execution.find((node) => node.id === "tool:tool-plain")?.workspace).toBeUndefined()
+})
+
+test("surfaces declared task isolation, merge, bookmark, and change metadata", () => {
+  const graph = buildTaskGraph({
+    messages: [
+      assistant("msg_1", [
+        taskwrite([
+          {
+            id: "build",
+            title: "Build",
+            status: "active",
+            dependsOn: [],
+            isolation: "worktree",
+            merge: "auto",
+            bookmark: "task/build",
+            change: "znnsty",
+          },
+          { id: "legacy", title: "Legacy", status: "pending", dependsOn: [] },
+        ]),
+      ]),
+    ],
+    running: true,
+  })
+  expect(graph.tasks.find((task) => task.id === "build")).toMatchObject({
+    isolation: "worktree",
+    merge: "auto",
+    bookmark: "task/build",
+    change: "znnsty",
+  })
+  const legacy = graph.tasks.find((task) => task.id === "legacy")!
+  expect(legacy.isolation).toBeUndefined()
+  expect(legacy.merge).toBeUndefined()
+  expect(legacy.bookmark).toBeUndefined()
+  expect(legacy.change).toBeUndefined()
+  expect(legacy.taskWorkspace).toBeUndefined()
+})
+
+test("attaches scheduler workspace state and tracks pending integration", () => {
+  const messages = [
+    assistant("msg_1", [
+      taskwrite([
+        { id: "build", title: "Build", status: "done", dependsOn: [], merge: "manual" },
+        { id: "ship", title: "Ship", status: "done", dependsOn: ["build"], merge: "auto" },
+      ]),
+    ]),
+  ]
+  const scheduler: TaskScheduler.State = {
+    tasks: [
+      {
+        id: "build",
+        title: "Build",
+        status: "done",
+        dependsOn: [],
+        merge: "manual",
+        attempts: 1,
+        workspace: {
+          kind: "git-worktree",
+          state: "verified",
+          path: "/workspace/task-build",
+          branch: "task/build",
+          reason: "Awaiting manual integration",
+          conflictFiles: ["src/a.ts", "src/b.ts"],
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      },
+      {
+        id: "ship",
+        title: "Ship",
+        status: "done",
+        dependsOn: ["build"],
+        merge: "auto",
+        attempts: 1,
+        workspace: {
+          kind: "jj-workspace",
+          state: "verified",
+          path: "/workspace/task-ship",
+          bookmark: "task/ship",
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      },
+    ],
+    integration: { status: "pending", attempts: 0 },
+    updatedAt: 2,
+  }
+  const graph = buildTaskGraph({ messages, running: false, scheduler })
+  const build = graph.tasks.find((task) => task.id === "build")!
+  expect(build.taskWorkspace).toMatchObject({
+    kind: "git-worktree",
+    state: "verified",
+    branch: "task/build",
+    conflictFiles: ["src/a.ts", "src/b.ts"],
+  })
+  expect(build.integrationPending).toBe(true)
+  expect(graph.tasks.find((task) => task.id === "ship")!.integrationPending).toBe(true)
+  expect(graph.integration).toEqual({ status: "pending", attempts: 0 })
+
+  const integrated = buildTaskGraph({
+    messages,
+    running: false,
+    scheduler: {
+      ...scheduler,
+      tasks: [
+        {
+          ...scheduler.tasks[0]!,
+          workspace: { ...scheduler.tasks[0]!.workspace!, state: "integrated", integratedAt: 3 },
+        },
+        scheduler.tasks[1]!,
+      ],
+    },
+  })
+  expect(integrated.tasks.find((task) => task.id === "build")!.integrationPending).toBeUndefined()
+})
+
+test("maps declared agent, model, profile, and tier metadata with legacy fallbacks", () => {
+  const messages = [
+    assistant("msg_1", [
+      taskwrite([
+        {
+          id: "build",
+          title: "Build",
+          status: "active",
+          dependsOn: [],
+          agent: "builder",
+          profile: "fast",
+          tier: "small",
+          model: "provider/model#high",
+        },
+        { id: "legacy", title: "Legacy", status: "pending", dependsOn: [] },
+      ]),
+    ]),
+  ]
+  const graph = buildTaskGraph({ messages, running: true })
+  expect(graph.tasks.find((task) => task.id === "build")).toMatchObject({
+    agent: "builder",
+    profile: "fast",
+    tier: "small",
+    model: "provider/model#high",
+  })
+  expect(graph.tasks.find((task) => task.id === "build")!.taskExecution).toBeUndefined()
+  const legacy = graph.tasks.find((task) => task.id === "legacy")!
+  expect(legacy.agent).toBeUndefined()
+  expect(legacy.model).toBeUndefined()
+  expect(legacy.profile).toBeUndefined()
+  expect(legacy.tier).toBeUndefined()
+  expect(legacy.taskExecution).toBeUndefined()
+})
+
+test("maps scheduler execution selection metadata for every selection source", () => {
+  const selections = ["primary", "ordered", "explicit", "fallback", "tier"] as const
+  const declared: TaskGraph.Task[] = selections.map((selection) => ({
+    id: `task-${selection}`,
+    title: `Task ${selection}`,
+    status: "active",
+    dependsOn: [],
+  }))
+  const messages = [assistant("msg_1", [taskwrite(declared)])]
+  const scheduler: TaskScheduler.State = {
+    tasks: selections.map((selection) => ({
+      id: `task-${selection}`,
+      title: `Task ${selection}`,
+      status: "active",
+      dependsOn: [],
+      attempts: 1,
+      execution: {
+        agent: "builder",
+        model: `provider/${selection}#high`,
+        provider: "provider",
+        selection,
+        profile: `${selection}-profile`,
+        ...(selection === "primary" ? { modelReason: "Picked the best capable candidate" } : {}),
+        ...(selection === "fallback" ? { fallbackFrom: "provider/primary#high" } : {}),
+      },
+    })),
+    updatedAt: 2,
+  }
+  const graph = buildTaskGraph({ messages, running: true, scheduler })
+  for (const selection of selections) {
+    expect(graph.tasks.find((task) => task.id === `task-${selection}`)!.taskExecution).toMatchObject({
+      agent: "builder",
+      model: `provider/${selection}#high`,
+      provider: "provider",
+      selection,
+      profile: `${selection}-profile`,
+    })
+  }
+  expect(graph.tasks.find((task) => task.id === "task-primary")!.taskExecution).toMatchObject({
+    selection: "primary",
+    modelReason: "Picked the best capable candidate",
+  })
+  expect(graph.tasks.find((task) => task.id === "task-fallback")!.taskExecution).toMatchObject({
+    selection: "fallback",
+    fallbackFrom: "provider/primary#high",
+  })
 })

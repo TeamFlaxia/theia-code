@@ -129,7 +129,7 @@ describe("search tools", () => {
               expect(result.metadata).toEqual({ count: expected.length, truncated: false })
               expect(result.content).toHaveLength(1)
               expect(result.content?.[0]?.type === "text" ? result.content[0].text.split("\n").sort() : []).toEqual(
-                expected.map((file) => path.join(tmp.path, file)).sort(),
+                expected.map((file) => path.normalize(file)).sort(),
               )
             }),
           )
@@ -326,6 +326,22 @@ describe("search tools", () => {
     )
   }
 
+  it.live("glob treats null and undefined as literal directory names", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const dirs = ["null", "undefined"]
+      yield* Effect.promise(() => Promise.all(dirs.map((dir) => Bun.write(path.join(tmp.path, dir, "file.txt"), ""))))
+      yield* withTools(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          for (const dir of dirs) {
+            const result = yield* executeTool(registry, call("glob", { path: dir, pattern: "**/*.txt" }))
+            expect(result.output).toEqual([{ path: path.join(dir, "file.txt"), type: "file" }])
+          }
+        }),
+      )
+    }),
+  )
+
   it.live("reports a file used as the glob search path", () =>
     withTempDir((tmp) =>
       Effect.promise(() => fs.writeFile(path.join(tmp.path, "file.txt"), "content\n")).pipe(
@@ -406,6 +422,53 @@ describe("search tools", () => {
         Effect.promise(() =>
           Promise.all([active[Symbol.asyncDispose](), outside[Symbol.asyncDispose]()]).then(() => undefined),
         ),
+    ),
+  )
+})
+
+describe("search output rendering", () => {
+  it.live("bounds glob output by bytes and renders relative paths with a truncation notice", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const names = Array.from(
+          { length: 300 },
+          (_, index) => `${String(index).padStart(3, "0")}-${"x".repeat(200)}.txt`,
+        )
+        yield* Effect.promise(() => Promise.all(names.map((name) => fs.writeFile(path.join(tmp.path, name), ""))))
+        yield* withTools(tmp.path, (registry) =>
+          Effect.gen(function* () {
+            const result = yield* executeTool(registry, call("glob", { pattern: "*.txt", limit: 400 }))
+            expect(result.status).toBe("completed")
+            if (result.status !== "completed") return
+            expect(result.output).toHaveLength(300)
+            expect(result.metadata?.truncated).toBe(true)
+            const text = result.content?.[0]?.type === "text" ? result.content[0].text : ""
+            expect(text).not.toContain(tmp.path)
+            expect(Buffer.byteLength(text)).toBeLessThanOrEqual(50 * 1024)
+            expect(text).toMatch(
+              /\(Results are truncated: showing first \d+ results\. Consider using a more specific path or pattern\.\)$/,
+            )
+          }),
+        )
+      }),
+    ),
+  )
+
+  it.live("renders grep matches with relative paths", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => Bun.write(path.join(tmp.path, "target.txt"), "needle\n"))
+        yield* withTools(tmp.path, (registry) =>
+          Effect.gen(function* () {
+            const result = yield* executeTool(registry, call("grep", { pattern: "needle" }))
+            expect(result.status).toBe("completed")
+            if (result.status !== "completed") return
+            const text = result.content?.[0]?.type === "text" ? result.content[0].text : ""
+            expect(text).toContain("target.txt:")
+            expect(text).not.toContain(tmp.path)
+          }),
+        )
+      }),
     ),
   )
 })

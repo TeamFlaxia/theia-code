@@ -4,22 +4,25 @@ import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { TaskGraph } from "@opencode/schema/task-graph"
-import { Effect, Option, Predicate, Schema } from "effect"
+import { Effect, Predicate, Schema } from "effect"
 import { Agent } from "../../agent.js"
 import { Config } from "../../config.js"
 import { Flag } from "../../flag.js"
 import { Job } from "../../job.js"
 import { Model } from "../../model.js"
+import { ModelSelection } from "../../model-selection.js"
 import { Permission } from "../../permission.js"
 import { Session } from "../../session.js"
 import { SessionSchema } from "../../session/schema.js"
 import { SubagentDepth } from "../../session/subagent-depth.js"
+import { SubagentRank } from "../../session/subagent-rank.js"
 import { SubagentJob } from "../../session/subagent-job.js"
 import { WorkspaceSpawn } from "../../session/workspace-spawn.js"
+import { waitOffered } from "../wait-guidance.js"
 
 export const name = "subagent"
 
-const backgroundResult = (sessionID: SessionSchema.ID, workspace?: WorkspaceSpawn.Info) => ({
+export const backgroundResult = (sessionID: SessionSchema.ID, wait: boolean, join = false, workspace?: WorkspaceSpawn.Info) => ({
   sessionID,
   status: "running" as const,
   ...(workspace === undefined
@@ -32,12 +35,16 @@ const backgroundResult = (sessionID: SessionSchema.ID, workspace?: WorkspaceSpaw
         },
       }),
   output: [
-    `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it goes idle, and again after each later round of work.`,
     ...(workspace === undefined
       ? []
       : [`It runs in worktree "${workspace.name}" at ${workspace.directory}, pinned to this session.`]),
+    join
+      ? `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it goes idle.`
+      : `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it goes idle, and again after each later round of work.`,
     "DO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.",
-    "Work on non-overlapping tasks, or briefly tell the user what you launched and end your response.",
+    wait
+      ? "Keep working on other tasks, or call `wait` when you have nothing else to do."
+      : "Work on non-overlapping tasks, or briefly tell the user what you launched and end your response.",
     "To send it follow-ups or change its instructions while it runs, call subagent again with this sessionID.",
   ].join("\n"),
 })
@@ -51,7 +58,7 @@ export const Input = Schema.Struct({
   prompt: Schema.String.annotate({ description: "The task for the subagent to perform" }),
   model: Schema.optionalKey(Schema.String).annotate({
     description:
-      'NEVER set this unless the user explicitly asks for a particular model or variant. It must be a chat model; image and decision models can\'t run subagents. The value is written as "providerID/modelID", or "providerID/modelID#variant" to include a variant. Do not guess the ID: look the model up with the models tool, filtering to your own provider first.',
+      'Set this only when the agent description names a model, when a routing rule picks one, or when the user asks for a particular model or variant. Omit it to use the agent\'s configured model and then the parent model. It must be a chat model; image and decision models can\'t run subagents. The value is written as "providerID/modelID", or "providerID/modelID#variant" to include a variant. Do not guess the ID: look the model up with the models tool, filtering to your own provider first.',
   }),
   sessionID: Schema.optionalKey(SessionSchema.ID).annotate({
     description: "Send a follow-up to an existing subagent, running or finished. Omit to start a new one.",
@@ -91,14 +98,19 @@ export const Output = Schema.Struct({
   ),
   output: Schema.String,
 })
-export const description = [
-  "Spawns an agent in a child session to work on the specified task.",
-  'Subagents always run in the background: the call returns immediately with a sessionID, and you receive a `<background-result kind="subagent">` message each time the child goes idle, including after later work.',
-  "Keep working on non-overlapping tasks, or briefly tell the user what you launched and end your response. Do not sleep, poll, or proactively check on the child's progress.",
-  "New child sessions start with fresh context, so include all relevant context and instructions when you don't pass a sessionID.",
-  "Pass the returned sessionID to continue that specific child conversation. A follow-up to a running child joins its current run.",
+export const description = (wait: boolean, join = false) =>
+  [
+    "Spawns an agent in a child session to work on the specified task.",
+    join
+      ? 'Subagents always run in the background: the call returns immediately with a sessionID, and you receive a `<background-result kind="subagent">` message when the child goes idle.'
+      : 'Subagents always run in the background: the call returns immediately with a sessionID, and you receive a `<background-result kind="subagent">` message each time the child goes idle, including after later work.',
+    wait
+      ? "Keep working on non-overlapping tasks, or call `wait` when you have nothing else to do. Do not sleep, poll, or proactively check on the child's progress."
+      : "Keep working on non-overlapping tasks, or briefly tell the user what you launched and end your response. Do not sleep, poll, or proactively check on the child's progress.",
+    "New child sessions start with fresh context, so include all relevant context and instructions when you don't pass a sessionID.",
+    "Pass the returned sessionID to continue that specific child conversation. A follow-up to a running child joins its current run.",
   "Set `workspace` to run a new child in its own worktree when the `agent_workspaces` flag is enabled.",
-].join("\n")
+  ].join("\n")
 
 export const Plugin = {
   id: "opencode.tool.subagent",
@@ -107,6 +119,7 @@ export const Plugin = {
     const jobs = yield* Job.Service
     const agents = yield* Agent.Service
     const config = yield* Config.Service
+    const flags = yield* Flag.Service
     const permission = yield* Permission.Service
     const models = yield* Model.Service
     const subagents = yield* SubagentJob.Service
@@ -118,15 +131,14 @@ export const Plugin = {
         editor.add({
           name,
           options: { codemode: false },
-          description,
+          description: description(waitOffered(flags), flags.current().subagent_join.enabled),
           input: Input,
           output: Output,
           execute: (input, context) =>
             Effect.gen(function* () {
-              const flags = Option.getOrUndefined(yield* Effect.serviceOption(Flag.Service))
               yield* WorkspaceSpawn.guard({
                 ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
-                enabled: flags === undefined ? false : yield* flags.enabled("agent_workspaces"),
+                enabled: yield* flags.enabled("agent_workspaces"),
               }).pipe(Effect.mapError((error) => new ToolFailure({ message: error.message, error })))
               const parent = yield* sessions
                 .get(context.sessionID)
@@ -177,14 +189,77 @@ export const Plugin = {
                   message: `Session ${existing.id} already exists; request a workspace only when starting a new subagent.`,
                 })
               const override = input.model === undefined ? undefined : yield* resolveModel(input.model)
+              const candidates = ModelSelection.candidates(agent)
+              if (override !== undefined && candidates.length > 0 && !ModelSelection.isCandidate(candidates, override))
+                return yield* new ToolFailure({
+                  message: `Model ${ModelSelection.refKey(override)} is not a configured candidate for agent ${agent.id}; allowed: ${ModelSelection.describeCandidates(candidates)}.`,
+                })
+              // Candidate-configured agents without a plugin pin resolve their default ordered candidate.
+              let candidateDefault: Model.Ref | undefined
+              if (override === undefined && agent.model === undefined && candidates.length > 0) {
+                const available = yield* models.available().pipe(Effect.orElseSucceed(() => []))
+                const decision = ModelSelection.decide({
+                  agent: {
+                    models: agent.models ?? [],
+                    ...(agent.selection === undefined ? {} : { selection: agent.selection }),
+                  },
+                  usable: ModelSelection.fromAvailable(available, { requiresText: true }),
+                })
+                if (decision.ok) candidateDefault = decision.model
+              }
+              const agentModel = agent.model ?? candidateDefault
+              // A subagent is an independent conversation; don't implicitly inherit persistent reasoning.
+              const inherited =
+                parent.model?.providerID === "openai" && parent.model.variant === "persistent"
+                  ? Model.Ref.make({ id: parent.model.id, providerID: parent.model.providerID })
+                  : parent.model
               // Continuing with a different agent switches the child, mirroring create semantics
               // where an explicit model wins over the agent's configured model, which wins over the inherited one.
+              const switched = existing !== undefined && existing.agent !== agent.id
+              const switchModel = override ?? (switched ? agentModel : undefined)
+              const model =
+                existing === undefined
+                  ? (override ?? agentModel ?? inherited)
+                  : (switchModel ?? existing.model ?? inherited)
+
+              const overrideDecision = SubagentRank.evaluateOverride({ caller: parent, override, agent })
+              if (!overrideDecision.ok)
+                return yield* new ToolFailure({
+                  message: overrideDecision.message ?? `Model override rejected for agent ${agent.id}`,
+                })
+              const callerAgent = parent.agent === undefined ? undefined : yield* agents.resolve(parent.agent)
+              const callerRank = SubagentRank.callerRank(parent, callerAgent)
+              const targetRank = SubagentRank.targetRank({
+                agent,
+                targetModel: model,
+                parentModel: parent.model,
+                callerRank,
+              })
+              const rankDecision = SubagentRank.evaluate({
+                caller: parent,
+                callerRank,
+                targetRank,
+                targetModel: model,
+                targetLabel: `agent ${agent.id}`,
+              })
+              if (!rankDecision.ok)
+                return yield* new ToolFailure({
+                  message: rankDecision.message ?? `Agent ${agent.id} is not allowed from this session`,
+                })
+
               if (existing !== undefined) {
-                const switched = existing.agent !== agent.id
-                const model = override ?? (switched ? agent.model : undefined)
+                const rankChanged =
+                  SubagentRank.read(existing) !== rankDecision.rank ||
+                  (rankDecision.rank === undefined && SubagentRank.RANK_KEY in (existing.metadata ?? {}))
                 yield* Effect.all([
                   switched ? sessions.switchAgent({ sessionID: existing.id, agent: agent.id }) : Effect.void,
-                  model === undefined ? Effect.void : sessions.switchModel({ sessionID: existing.id, model }),
+                  switchModel === undefined ? Effect.void : sessions.switchModel({ sessionID: existing.id, model: switchModel }),
+                  rankChanged
+                    ? sessions.setMetadata({
+                        sessionID: existing.id,
+                        metadata: SubagentRank.withMetadata(existing.metadata, rankDecision.rank),
+                      })
+                    : Effect.void,
                 ]).pipe(
                   Effect.mapError(
                     (error) => new ToolFailure({ message: `Failed to switch subagent session: ${existing.id}`, error }),
@@ -192,7 +267,6 @@ export const Plugin = {
                 )
               }
 
-              const model = override ?? agent.model ?? parent.model
               const child =
                 existing ??
                 (yield* sessions
@@ -201,10 +275,18 @@ export const Plugin = {
                     title: input.description,
                     agent: agent.id,
                     model,
+                    metadata: SubagentRank.withMetadata(parent.metadata, rankDecision.rank),
                   })
                   .pipe(
                     Effect.mapError(
-                      (error) => new ToolFailure({ message: `Parent session not found: ${context.sessionID}`, error }),
+                      (error) =>
+                        new ToolFailure({
+                          message:
+                            error._tag === "Session.FolderNotFoundError"
+                              ? error.message
+                              : `Parent session not found: ${context.sessionID}`,
+                          error,
+                        }),
                     ),
                   ))
 
@@ -269,7 +351,7 @@ export const Plugin = {
                 description: input.description,
               }
               yield* subagents.start(recovery)
-              return backgroundResult(child.id, workspace)
+              return backgroundResult(child.id, waitOffered(flags), flags.current().subagent_join.enabled, workspace)
             }).pipe(
               Effect.map((output) => ({
                 output,
@@ -332,30 +414,7 @@ export const resolveModelRef = Effect.fn("SubagentTool.resolveModel")(function* 
   models: Model.Interface,
   input: string,
 ) {
-  const ref = yield* Effect.try({
-    try: () => Model.Ref.parse(input),
-    catch: () =>
-      new ToolFailure({
-        message: `Invalid model "${input}". Use "providerID/modelID" or "providerID/modelID#variant".`,
-      }),
-  })
-  const model = (yield* models.available()).find((model) => model.providerID === ref.providerID && model.id === ref.id)
-  if (model === undefined) {
-    const other = (yield* models.available(["image", "video", "decision"])).find(
-      (model) => model.providerID === ref.providerID && model.id === ref.id,
-    )
-    return yield* new ToolFailure({
-      message: other
-        ? `Model "${ref.providerID}/${ref.id}" is ${other.type === "image" ? "an image" : other.type === "video" ? "a video" : "a decision"} model; subagents need a chat model. Use the models tool to find one.`
-        : `Model "${ref.providerID}/${ref.id}" is not available. Use the models tool to see what is available.`,
-    })
-  }
-  if (ref.variant !== undefined && !model.variants.some((variant) => variant.id === ref.variant))
-    return yield* new ToolFailure({
-      message:
-        model.variants.length === 0
-          ? `Model "${ref.providerID}/${ref.id}" has no variants. Omit the variant.`
-          : `Variant "${ref.variant}" is not available for "${ref.providerID}/${ref.id}". Available: ${model.variants.map((variant) => variant.id).join(", ")}.`,
-    })
-  return ref
+  return yield* Model.resolveRef(models, input).pipe(
+    Effect.mapError((error) => new ToolFailure({ message: error.reason })),
+  )
 })

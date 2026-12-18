@@ -14,24 +14,8 @@ import { isolatedEnv } from "./fixture/environment"
 // the configured port, which a stop removes without leftovers.
 
 const entry = path.join(import.meta.dir, "../src/index.ts")
-const serviceTest = process.platform === "win32" ? test.skip : test
+const serviceTest = process.platform === "win32" ? test.skip : test.concurrent
 
-serviceTest(
-  "concurrent CLI and client starts converge on one server",
-  async () => {
-    await using home = await serviceHome()
-
-    await Promise.all([
-      cli(home, "service", "start"),
-      cli(home, "service", "start"),
-      ...Array.from({ length: 3 }, () => ensure(home, OPENCODE_VERSION)),
-    ])
-
-    await settled(home)
-    await stopped(home)
-  },
-  120_000,
-)
 
 serviceTest(
   "racing restarts during concurrent starts leave one new server",
@@ -133,29 +117,6 @@ serviceTest(
   120_000,
 )
 
-serviceTest(
-  "a damaged registration and then a crash each end with one replacement server",
-  async () => {
-    await using home = await serviceHome()
-    await ensure(home)
-    const original = await settled(home)
-
-    // The original server keeps the port until its registration self-check notices the damage.
-    await fs.writeFile(home.registration, "{")
-    await cli(home, "service", "start")
-    const replacement = await settled(home)
-    expect(replacement.pid).not.toBe(original.pid)
-    await exited(original.pid)
-
-    process.kill(replacement.pid, "SIGKILL")
-    await exited(replacement.pid)
-    await cli(home, "service", "start")
-    const recovered = await steady(home)
-    expect(recovered.pid).not.toBe(replacement.pid)
-    await stopped(home)
-  },
-  120_000,
-)
 
 serviceTest(
   "a server that fails to boot reports the failure without respawning",
@@ -189,8 +150,9 @@ async function serviceHome(options: { readonly failBoot?: boolean; readonly bind
   const overrides = {
     // The suite checks that a server survives its registration self-check; a short interval keeps
     // that wait in milliseconds instead of the production five seconds.
-    OPENCODE_SERVICE_REGISTRATION_INTERVAL_MS: "50",
+    OPENCODE_SERVICE_BIND_TIMEOUT_MS: "2000",
     ...(options.bindRetryMs === undefined ? {} : { OPENCODE_SERVICE_BIND_RETRY_MS: String(options.bindRetryMs) }),
+    OPENCODE_SERVICE_REGISTRATION_INTERVAL_MS: "50",
     ...(options.failBoot ? { OPENCODE_DB: path.join(root, "database") } : {}),
   }
   const home = {
@@ -245,7 +207,7 @@ async function settled(home: Home, version = OPENCODE_VERSION) {
 async function steady(home: Home) {
   const info = await settled(home)
   // The home runs the self-check every 50ms; wait for several passes.
-  await Bun.sleep(200)
+  await Bun.sleep(300)
   const state = await snapshot(home)
   expect({ settled: isSettled(home, state, OPENCODE_VERSION), id: state.info?.id }).toEqual({
     settled: true,

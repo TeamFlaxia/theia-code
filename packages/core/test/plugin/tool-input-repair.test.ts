@@ -12,17 +12,18 @@ import { host } from "./host"
 function call(
   input: unknown,
   inputSchema: JsonSchema.JsonSchema,
-  options: { readonly info?: boolean; readonly status?: "completed" | "error" } = {},
+  options: { readonly id?: string; readonly info?: boolean; readonly status?: "completed" | "error" } = {},
 ) {
+  const id = options.id ?? "test"
   const tool = {
-    id: "test",
-    name: "test",
+    id,
+    name: id,
     description: "Test repair",
     input: inputSchema,
     execute: () => Effect.succeed({ content: "unused" }),
   }
   const event: ToolHooks["execute.before"] = {
-    tool: "test",
+    tool: id,
     info: options.info === false ? undefined : tool,
     codemode: false,
     input,
@@ -55,8 +56,8 @@ function call(
   ).pipe(Effect.map(() => ({ event, after: settled.after })))
 }
 
-function run(input: unknown, inputSchema: JsonSchema.JsonSchema) {
-  return call(input, inputSchema).pipe(Effect.map(({ event }) => event))
+function run(input: unknown, inputSchema: JsonSchema.JsonSchema, id = "test") {
+  return call(input, inputSchema, { id }).pipe(Effect.map(({ event }) => event))
 }
 
 const object = (properties: Record<string, unknown>, required?: string[]) => ({
@@ -139,6 +140,16 @@ describe("tool input repair plugin", () => {
       expect(input.closed.extra).toBeTrue()
       expect(input.items[0]?.extra).toBeTrue()
       expect((yield* run({ extra: true }, { ...object({}), additionalProperties: false })).input).toEqual({})
+      // Only shell keeps a `cwd` as its `workdir`; other tools drop it like any extra key.
+      const shell = {
+        ...object({ command: { type: "string" }, workdir: { type: "string" } }),
+        additionalProperties: false,
+      }
+      expect((yield* run({ command: "pwd", cwd: "/w" }, shell, "shell")).input).toEqual({
+        command: "pwd",
+        workdir: "/w",
+      })
+      expect((yield* run({ command: "pwd", cwd: "/w" }, shell)).input).toEqual({ command: "pwd" })
     }),
   )
 

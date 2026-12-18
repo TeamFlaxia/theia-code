@@ -2,7 +2,6 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { expect } from "bun:test"
 import { Flag } from "@opencode/core/flag"
-import { ConfigFlag } from "@opencode/schema/config/flag"
 import { Effect } from "effect"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
@@ -37,7 +36,14 @@ it.live("reports full_codemode on by default in dev builds", () =>
     expect(result.status).toBe(200)
     expect(result.body).toEqual({
       location: expect.objectContaining({ directory: result.project }),
-      data: { full_codemode: true, sqlite_fts: true },
+      data: {
+        full_codemode: true,
+        sqlite_fts: true,
+        mcp_apps: true,
+        env_secrets: false,
+        sidebar_multi_select: true,
+        no_project: true,
+      },
     })
   }),
 )
@@ -45,7 +51,14 @@ it.live("reports full_codemode on by default in dev builds", () =>
 it.live("reports full_codemode off by default in releases", () =>
   Effect.gen(function* () {
     const result = yield* request({ channel: "latest" })
-    expect(result.body.data).toEqual({ full_codemode: false, sqlite_fts: false })
+    expect(result.body.data).toEqual({
+      full_codemode: false,
+      sqlite_fts: false,
+      mcp_apps: false,
+      env_secrets: false,
+      sidebar_multi_select: false,
+      no_project: false,
+    })
   }),
 )
 
@@ -53,8 +66,22 @@ it.live("follows the project's opencode.json", () =>
   Effect.gen(function* () {
     const on = yield* request({ channel: "latest", project: { experimental: { full_codemode: true } } })
     const off = yield* request({ channel: "dev", project: { experimental: { full_codemode: false } } })
-    expect(on.body.data).toEqual({ full_codemode: true, sqlite_fts: false })
-    expect(off.body.data).toEqual({ full_codemode: false, sqlite_fts: true })
+    expect(on.body.data).toEqual({
+      full_codemode: true,
+      sqlite_fts: false,
+      mcp_apps: false,
+      env_secrets: false,
+      sidebar_multi_select: false,
+      no_project: false,
+    })
+    expect(off.body.data).toEqual({
+      full_codemode: false,
+      sqlite_fts: true,
+      mcp_apps: true,
+      env_secrets: false,
+      sidebar_multi_select: true,
+      no_project: true,
+    })
   }),
 )
 
@@ -66,44 +93,35 @@ it.live("lets OPENCODE_FLAGS override config", () =>
       project: { experimental: { full_codemode: false } },
     })
     const off = yield* request({ channel: "dev", overrides: "-full_codemode" })
-    expect(on.body.data).toEqual({ full_codemode: true, sqlite_fts: false })
-    expect(off.body.data).toEqual({ full_codemode: false, sqlite_fts: true })
+    expect(on.body.data).toEqual({
+      full_codemode: true,
+      sqlite_fts: false,
+      mcp_apps: false,
+      env_secrets: false,
+      sidebar_multi_select: false,
+      no_project: false,
+    })
+    expect(off.body.data).toEqual({
+      full_codemode: false,
+      sqlite_fts: true,
+      mcp_apps: true,
+      env_secrets: false,
+      sidebar_multi_select: true,
+      no_project: true,
+    })
   }),
 )
 
 it.live("only reports allowlisted flags", () =>
   Effect.gen(function* () {
     const result = yield* request({ channel: "dev", overrides: "all" })
-    expect(Object.keys(result.body.data)).toEqual(["full_codemode", "sqlite_fts"])
-  }),
-)
-
-it.live("lists every registry flag with its resolved state and source", () =>
-  Effect.gen(function* () {
-    const list = yield* request({ channel: "dev", path: "/api/experimental/flag/list" })
-    expect(list.status).toBe(200)
-    expect(list.body.data.channel).toBe("dev")
-    expect(Object.keys(list.body.data.flags)).toEqual(Object.keys(ConfigFlag.registry))
-    expect(list.body.data.flags.full_codemode).toEqual({ enabled: true, source: "default" })
-    expect(list.body.data.flags.sqlite_fts).toEqual({ enabled: true, source: "default" })
-    expect(list.body.data.flags.test_loop).toEqual({ enabled: false, source: "default" })
-    expect(list.body.data.flags.agent_workspaces).toEqual({ enabled: false, source: "default" })
-  }),
-)
-
-it.live("reports config and environment sources in the list", () =>
-  Effect.gen(function* () {
-    const configured = yield* request({
-      channel: "latest",
-      path: "/api/experimental/flag/list",
-      project: { experimental: { full_codemode: true } },
-    })
-    expect(configured.body.data.flags.full_codemode).toEqual({ enabled: true, source: "config" })
-    const environment = yield* request({
-      channel: "latest",
-      overrides: "full_codemode",
-      path: "/api/experimental/flag/list",
-    })
-    expect(environment.body.data.flags.full_codemode).toEqual({ enabled: true, source: "env" })
+    expect(Object.keys(result.body.data)).toEqual([
+      "full_codemode",
+      "sqlite_fts",
+      "mcp_apps",
+      "env_secrets",
+      "sidebar_multi_select",
+      "no_project",
+    ])
   }),
 )

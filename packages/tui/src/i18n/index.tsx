@@ -7,7 +7,7 @@ export type TuiLocale = "ja" | "en"
  * Source-string dictionary: the English text is also the lookup key, so an untranslated
  * label keeps rendering in English instead of falling back to an identifier.
  */
-const ja: Record<string, string> = {
+export const ja: Record<string, string> = {
   // Generic dialog chrome
   Search: "検索",
   "No items available": "項目がありません",
@@ -267,6 +267,25 @@ const ja: Record<string, string> = {
   "Confirm rejection": "拒否を確定",
   "Cancel rejection": "拒否をキャンセル",
   "Permission choices": "権限の選択肢",
+  Reject: "拒否",
+  reject: "拒否",
+  "Cancel permission": "権限をキャンセル",
+  "Permission {{index}} of {{count}}": "権限 {{index}} / {{count}}",
+  fullscreen: "全画面",
+  minimize: "最小化",
+  Reasoning: "推論",
+  Text: "テキスト",
+  Audio: "音声",
+  Video: "動画",
+  PDF: "PDF",
+  "No tools": "ツールなし",
+  "{{tokens}} context": "{{tokens}} コンテキスト",
+  "{{tokens}} input": "{{tokens}} 入力",
+  "View all integrations": "すべての連携を表示",
+  "view all integrations": "すべての連携を表示",
+  "connect integration": "連携を接続",
+  Favorite: "お気に入り",
+  "(Favorite)": "（お気に入り）",
   Goal: "ゴール",
   "Base branch": "ベースブランチ",
   "Search local and remote branches": "ローカルとリモートのブランチを検索",
@@ -697,6 +716,11 @@ const ja: Record<string, string> = {
   "You've used today's free messages.": "今日の無料メッセージを使い切りました。",
   "OpenCode Go gives you reliable access to the best open-source models for $10/month.":
     "OpenCode Go では、月額 $10 で最高のオープンソースモデルに安定してアクセスできます。",
+  "OpenCode Go": "OpenCode Go",
+  "Console limits": "コンソールの上限",
+  "Console limits reset {{time}}": "コンソールの上限は {{time}} にリセットされます",
+  "resets {{time}}": "{{time}} にリセット",
+  "{{cost}} subagents": "{{cost}} サブエージェント",
   "Copied URL to clipboard": "URL をクリップボードにコピーしました",
   "Clear answer edit": "回答の編集をクリア",
   "Next field": "次のフィールド",
@@ -1300,6 +1324,103 @@ const ja: Record<string, string> = {
   "Creating worktree…": "ワークツリーを作成中…",
   now: "たった今",
   default: "デフォルト",
+  "Agent roster": "エージェント一覧",
+  "inherits session model": "セッションのモデルを継承",
+  "Edit agents in opencode.json": "エージェントは opencode.json で編集します",
+  "Model tier": "モデルティア",
+  inherit: "継承",
+  small: "小型",
+  strong: "大型",
+  "Tier updated": "ティアを更新しました",
+  "Failed to update tier": "ティアを更新できませんでした",
+  council: "Council",
+  fallback: "昇格チェーン",
+  Orchestration: "オーケストレーション",
+  Presets: "プリセット",
+  Preset: "プリセット",
+  "Tasks & Scheduler": "タスクとスケジューラー",
+  "Council & Fallback": "Council とフォールバック",
+  "Configure models": "モデルを設定",
+  "Search orchestration sections": "オーケストレーション項目を検索",
+  "Failed to load orchestration state": "オーケストレーション状態を読み込めませんでした",
+  Tiers: "ティア",
+  "Active preset": "アクティブプリセット",
+  Flags: "フラグ",
+  "Run /check for configuration diagnostics": "設定の診断は /check で確認できます",
+  unresolved: "未解決",
+  "Model pin": "モデル固定",
+  "Candidate models": "候補モデル",
+  Selection: "選択方式",
+  "Clear model pin": "モデル固定を解除",
+  "Clear candidate models": "候補モデルをクリア",
+  "Add candidate model": "候補モデルを追加",
+  "Remove candidate model": "候補モデルを削除",
+  "Candidate models updated": "候補モデルを更新しました",
+  "Model updated": "モデルを更新しました",
+  "Clear model": "モデルをクリア",
+  "Use the inherited model": "継承したモデルを使用",
+  "{{count}} choices": "{{count}} 件の選択",
+  "Create preset": "プリセットを作成",
+  "Search presets": "プリセットを検索",
+  "Preset name": "プリセット名",
+  "Preset name is required": "プリセット名は必須です",
+  "Preset already exists": "プリセットはすでに存在します",
+  "Preset created": "プリセットを作成しました",
+  "Set active": "アクティブにする",
+  Deactivate: "解除",
+  "Set agent choice": "エージェントの選択を設定",
+  "Delete preset": "プリセットを削除",
+  "Delete preset {{name}}?": "プリセット {{name}} を削除しますか？",
+  "Preset activated": "プリセットを有効にしました",
+  "Preset deactivated": "プリセットを解除しました",
+  "Preset deleted": "プリセットを削除しました",
+  "Choose agent": "エージェントを選択",
+  "Preset choice": "プリセットの選択",
+  "Inherit (clear override)": "継承（上書きを解除）",
+  "Use model": "モデルを使用",
+  "Use tier": "ティアを使用",
+  "Choose a model": "モデルを選択",
+  "Preset choice updated": "プリセットの選択を更新しました",
+  "Search tasks": "タスクを検索",
+  "Scheduler settings": "スケジューラー設定",
+  "Max concurrent tasks": "最大同時タスク数",
+  Task: "タスク",
+  Verification: "検証",
+  "Default verification": "既定の検証",
+  "Task updated": "タスクを更新しました",
+  "Reset to built-in": "組み込みに戻す",
+  "Delete custom profile": "カスタムプロファイルを削除",
+  Isolation: "分離",
+  "Enter a positive number": "正の数を入力してください",
+  "Scheduler updated": "スケジューラーを更新しました",
+  "Workspace isolation needs the agent_workspaces flag": "ワークスペース分離には agent_workspaces フラグが必要です",
+  Automatic: "自動",
+  "Fallback chain": "フォールバックチェーン",
+  "Council models": "Council モデル",
+  "Add fallback model": "フォールバックモデルを追加",
+  "Remove from fallback": "フォールバックから削除",
+  "Clear fallback": "フォールバックをクリア",
+  "Fallback updated": "フォールバックを更新しました",
+  "Add council model": "Council モデルを追加",
+  "Remove council model": "Council モデルを削除",
+  "Set synthesizer": "統合モデルを設定",
+  "Clear synthesizer": "統合モデルを解除",
+  "Clear council models": "Council モデルをクリア",
+  "Council updated": "Council を更新しました",
+  "Configuration updated": "設定を更新しました",
+  "Failed to update orchestration configuration": "オーケストレーション設定を更新できませんでした",
+  "Preview & apply": "プレビューして適用",
+  "Plan request failed": "プランの取得に失敗しました",
+  "Setup preview": "セットアップのプレビュー",
+  "Apply configuration": "設定を適用",
+  "Back to edit": "編集に戻る",
+  Diagnostics: "診断",
+  "Patch preview": "パッチのプレビュー",
+  "Configuration applied": "設定を適用しました",
+  "Newly enabling task_scheduler or agent_roster may require a restart":
+    "task_scheduler または agent_roster を新たに有効にした場合、再起動が必要なことがあります",
+  "Pick a model for each tier, then preview before applying":
+    "各ティアのモデルを選び、プレビューしてから適用してください",
   "Reading configuration…": "設定を読み込み中…",
   "Expected {{path}}": "想定パス: {{path}}",
   "Connect a provider for access to more models": "プロバイダーに接続すると、より多くのモデルを利用できます",
@@ -1364,6 +1485,8 @@ const ja: Record<string, string> = {
   "{{count}} steps": "{{count}} ステップ",
   "{{count}} tokens": "{{count}} トークン",
   "No model usage in this range.": "この期間にモデルの使用はありません。",
+  Agents: "エージェント",
+  "steps · tokens · cost · share of cost": "ステップ · トークン · コスト · コスト比",
   "No sessions yet in this project.": "このプロジェクトにはまだセッションがありません。",
   "No activity in this range. Start a session or pick a longer range.":
     "この期間にアクティビティはありません。セッションを開始するか、期間を長くしてください。",
@@ -1438,6 +1561,36 @@ const ja: Record<string, string> = {
   "Offer a model's faster and slower service tiers (fast, flex…) as speeds of that model: one entry in the model picker with a speed selector, instead of a separate entry per tier such as gpt-5.5-fast.":
     "モデルの高速・低速サービス階層（fast、flex など）をそのモデルの速度として提供します。gpt-5.5-fast のような階層ごとの別エントリではなく、モデルピッカーに速度セレクター付きの 1 エントリとして表示します。",
   "Enable the full Code Mode work in progress.": "開発中の完全な Code Mode を有効にします。",
+  "List the images, videos, audio and documents a session shows at GET /api/experimental/session/:sessionID/asset, from a server-side index that session.asset.* events keep current.":
+    "セッションが GET /api/experimental/session/:sessionID/asset で表示する画像・動画・音声・ドキュメントを、session.asset.* イベントが最新に保つサーバー側インデックスから一覧します。",
+  "Send a model's promotion from models.dev with it (free, or a share off its price until a day), for the model picker to show what's on offer.":
+    "models.dev のモデルのプロモーション（無料、または 1 日までの価格割引）をモデルに付けて送り、モデルピッカーに提供内容を表示します。",
+  "Offer the wait tool for background jobs. Requires full Code Mode and explicit opt-in on every channel.":
+    "バックグラウンドジョブ用の wait ツールを提供します。完全な Code Mode とすべてのチャネルでの明示的なオプトインが必要です。",
+  "Let subagent work join before it reports: mark a shell persistent to keep it running after its session reports, and stop offering the wait tool.":
+    "サブエージェントの作業が報告前に合流できるようにします。シェルを persistent にするとセッション報告後も実行を続け、wait ツールを提供しなくなります。",
+  "Keep Code Mode top-level declarations alive across execute calls within a session, persisted to SQLite with lazy unloading of cold bindings. Requires full_codemode.":
+    "Code Mode のトップレベル宣言をセッション内の execute 呼び出し間で維持し、SQLite に永続化してコールドバインディングを遅延アンロードします。full_codemode が必要です。",
+  "Give the shell tool in Code Mode a `timeout` (default 10 minutes, max 2 hours) that stops the command and returns its output so far with `timedOut: true`, instead of letting it run until it exits.":
+    "Code Mode のシェルツールに `timeout`（既定 10 分、最大 2 時間）を付け、終了まで待つ代わりに停止してそれまでの出力と `timedOut: true` を返します。",
+  "Prepare a summary for idle sessions with at least 200k input tokens before the prompt cache expires and use it on a cold resume. Off by default in every build.":
+    "プロンプトキャッシュの期限切れ前に、入力トークンが 200k 以上のアイドルセッションの要約を準備し、コールド再開時に使います。すべてのビルドで既定はオフです。",
+  "Offer Portkey in /connect and load the models a Portkey API key can use from its Model Catalog, with limits, capabilities and prices from models.dev.":
+    "/connect で Portkey を提供し、Portkey API キーが使えるモデルを Model Catalog から読み込みます。上限・能力・価格は models.dev から取得します。",
+  "Offer Bifrost in /connect and load the models a Bifrost virtual key can use from the gateway, with its limits and prices and capabilities from models.dev.":
+    "/connect で Bifrost を提供し、Bifrost バーチャルキーがゲートウェイで使えるモデルを読み込みます。上限・価格・能力は models.dev から取得します。",
+  "Report a provider that signs in through an OpenID Connect identity as needing a sign-in while nobody is signed in to that identity, before the first sign-in and after signing out, so /connect and the desktop app ask for one.":
+    "OpenID Connect の ID でサインインするプロバイダーについて、その ID に誰もサインインしていない間（初回サインイン前とサインアウト後）はサインインが必要だと報告し、/connect とデスクトップアプリがサインインを求めるようにします。",
+  "In the TUI, show videos inline, in a fullscreen viewer and in picture-in-picture, and attach videos to prompts.":
+    "TUI で動画をインライン・全画面ビューアー・ピクチャーインピクチャーで表示し、プロンプトに動画を添付できるようにします。",
+  "Show MCP Apps (the io.modelcontextprotocol/ui extension) in the desktop app: the interactive view an MCP server attaches to a tool draws in a sandboxed frame under the call, and can call that server's tools with the session's permissions. Tools the server shows only to its app are hidden from the model.":
+    "デスクトップアプリで MCP Apps（io.modelcontextprotocol/ui 拡張）を表示します。MCP サーバーがツールに付けたインタラクティブビューを呼び出しの下のサンドボックスフレームで描画し、セッションの権限でそのサーバーのツールを呼び出せます。サーバーがアプリ専用に表示するツールはモデルに公開されません。",
+  "Start desktop sessions without choosing a project, each in its own persistent working directory.":
+    "デスクトップのセッションをプロジェクトを選ばずに開始し、それぞれ固有の永続的な作業ディレクトリで実行します。",
+  "In the desktop and web app sidebar, select several sessions or tabs with shift-click and cmd/ctrl-click and act on them together: archive, delete, pin, mute, mark read, regenerate titles and close tabs.":
+    "デスクトップと Web アプリのサイドバーで、shift-click と cmd/ctrl-click で複数のセッションやタブを選択し、まとめてアーカイブ・削除・ピン留め・ミュート・既読・タイトル再生成・タブ閉じを行えるようにします。",
+  "Store write-only environment secrets, inject them into shell commands and scrub them from tool output. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=env_secrets or experimental.env_secrets: true.":
+    "書き込み専用の環境シークレットを保存し、シェルコマンドに注入してツール出力から秘匿します。local や dev を含むすべてのビルドで既定はオフです。OPENCODE_FLAGS=env_secrets または experimental.env_secrets: true で有効化します。",
   "Let Code Mode scripts start subagents with agent() and make single model calls with llm(), each optionally returning a value checked against a schema, so one script can fan work out, verify it and combine the results.":
     "Code Mode スクリプトから agent() でサブエージェントを起動し、llm() で単発のモデル呼び出しを行えるようにします。どちらも任意でスキーマ検証済みの戻り値を返せるため、1 つのスクリプトで作業を分散し、検証して結果を統合できます。",
   "Let a tool path name a machine, as in gpu:/work/train.py, and act on that machine's files and processes.":
@@ -1480,6 +1633,130 @@ const ja: Record<string, string> = {
     "diagnostics ツールを有効にします。最も近いパッケージの typecheck スクリプトを実行し、指定したファイルに関する診断のみを返すため、モデルはエラーの貼り付けを待たずに自己修正できます。リリースビルドでは既定でオフです。",
   "Enable the experimental rewind route, which restores the files changed after a chosen message, drops the messages from it onward, or both.":
     "実験的な rewind ルートを有効にします。指定したメッセージ以降に変更されたファイルを復元するか、そのメッセージ以降のメッセージを削除するか、その両方を行います。",
+
+  // Find view
+  "Find in session...": "セッション内を検索...",
+  Find: "検索",
+  "{{index}} of {{count}}": "{{index}} / {{count}}",
+  next: "次へ",
+  previous: "前へ",
+  "Next match": "次の一致",
+  "Previous match": "前の一致",
+  "Close find": "検索を閉じる",
+
+  // Permission rejection
+  "Could not send permission reply: {{error}}": "権限の返信を送信できませんでした: {{error}}",
+
+  // Usage limits
+  "Workspace: {{name}}": "ワークスペース: {{name}}",
+  "Could not refresh usage: {{error}}": "使用量を更新できませんでした: {{error}}",
+  "Could not load usage: {{error}}": "使用量を読み込めませんでした: {{error}}",
+  "Command Code": "Command Code",
+  "Command Code plan": "Command Code プラン",
+  Plan: "プラン",
+  "ends {{time}}": "{{time}} に終了",
+  "renews {{time}}": "{{time}} に更新",
+  "{{amount}} credits": "クレジット {{amount}}",
+  "{{percent}} used": "{{percent}} 使用",
+  "5-hour": "5時間",
+  Weekly: "週間",
+  Monthly: "月間",
+  Active: "有効",
+  Trialing: "試用中",
+  "Past due": "支払い遅延",
+  Canceled: "解約済み",
+  Incomplete: "未完了",
+  Unpaid: "未払い",
+  Paused: "一時停止",
+  exceeded: "上限超過",
+  limited: "制限中",
+  "Command Code: {{error}}": "Command Code: {{error}}",
+  "Could not load Command Code usage.": "Command Code の使用量を読み込めませんでした。",
+  "Sign in to OpenCode Console with /connect or configure a Command Code API key to see your usage limits.":
+    "/connect で OpenCode Console にサインインするか、Command Code の API キーを設定すると使用量上限を確認できます。",
+  "Plans & usage": "プランと使用量",
+  "Loading usage limits…": "使用量上限を読み込み中…",
+  "Could not load usage limits: {{error}}": "使用量上限を読み込めませんでした: {{error}}",
+  "Console budgets": "コンソールの予算",
+  "Not signed in to OpenCode Console. Run /connect to see Go and Console usage.":
+    "OpenCode Console にサインインしていません。Go とコンソールの使用量を確認するには /connect を実行してください。",
+  "No OpenCode Go allowance on this workspace.": "このワークスペースには OpenCode Go の枠がありません。",
+  "Command Code is not configured. Set CMD_API_KEY or configure a Command Code provider API key.":
+    "Command Code が設定されていません。CMD_API_KEY を設定するか、Command Code プロバイダーの API キーを設定してください。",
+  "+{{count}} more in /usage": "/usage であと {{count}} 件",
+  "Usage limited": "使用量が制限されています",
+
+  // Task graph availability and refresh
+  "Task graph plugin unavailable": "タスクグラフのプラグインを利用できません",
+  "Task graph refresh failed": "タスクグラフの更新に失敗しました",
+
+  // Session search fallback
+  "Could not search sessions on the server. Showing local sessions; retry to search again.":
+    "サーバーでセッションを検索できませんでした。ローカルのセッションを表示しています。再試行してもう一度検索できます。",
+  "Could not load sessions from the server. Showing local sessions; retry to try again.":
+    "サーバーからセッションを読み込めませんでした。ローカルのセッションを表示しています。再試行してください。",
+  "Retry search": "検索を再試行",
+
+  // Help and prompt state
+  "Search keybindings": "キーバインドを検索",
+  Keybindings: "キーバインド",
+  Unbound: "未割り当て",
+  "No matching keybindings": "一致するキーバインドがありません",
+  Application: "アプリケーション",
+  Composer: "コンポーザー",
+  "Which-key": "Which-key",
+  "Normal mode": "通常モード",
+  "exit shell mode": "シェルモードを終了",
+  "{{count}} queued": "{{count}} 件キュー",
+  "{{count}} steered": "{{count}} 件ステア",
+  "+{{count}} more": "+{{count}} 件以上",
+  tabs: "タブ",
+
+  // Home onboarding and settings discoverability
+  "Quick setup": "クイック設定",
+  Customize: "カスタマイズ",
+  "Provider setup": "プロバイダー設定",
+  "Model router": "モデルルーター",
+  "Connect a model provider or integration": "モデルプロバイダーまたは連携を接続します",
+  "View and search every keybinding and shortcut": "すべてのキーバインドとショートカットを表示・検索します",
+  "←/→ toggles a flag, r resets it to its build default":
+    "←/→ でフラグを切り替え、r でビルドの既定値にリセットします",
+  "No experiments available": "利用可能な実験的機能はありません",
+  "Find in session": "セッション内を検索",
+  "Search the open session's messages with /find or <leader>f":
+    "開いているセッションのメッセージを /find または <leader>f で検索します",
+  "Let Core schedule ready tasks in an orchestrated goal's task graph as subagent children, verify completed tasks, and retry or block failed tasks.":
+    "オーケストレーションされたゴールのタスクグラフで、Core が準備完了タスクをサブエージェントの子としてスケジュールし、完了タスクを検証し、失敗タスクを再試行またはブロックできるようにします。",
+  "Add the librarian, architect, reviewer, designer, and observer built-in agents, give explore, librarian, and observer the provider's small model when they have none, and tell the primary agent when to delegate to each. Off by default in releases.":
+    "ライブラリアン、アーキテクト、レビュアー、デザイナー、オブザーバーの組み込みエージェントを追加し、explore・ライブラリアン・オブザーバーにプロバイダーの小型モデルが未設定なら割り当て、プライマリエージェントに各エージェントへ委任すべきタイミングを伝えます。リリースビルドでは既定でオフです。",
+  "Add the /verify command, which runs the affected tests and the nearest package typecheck together and reports both without creating a checkpoint. Off by default in releases.":
+    "影響範囲テストと最も近いパッケージの型チェックを一緒に実行し、チェックポイントを作成せずに両方の結果を報告する /verify コマンドを追加します。リリースビルドでは既定でオフです。",
+  "Add the /check command, which resolves every configured model reference against the available models and reports what would fail. Off by default in releases.":
+    "設定されたすべてのモデル参照を利用可能なモデルに対して解決し、失敗するものを報告する /check コマンドを追加します。リリースビルドでは既定でオフです。",
+  "Add the council tool, which asks several models the same question in parallel and returns each answer for the caller to compare. Explicit only: it runs once per call and never on its own. Off by default in releases.":
+    "同じ質問を複数のモデルに並行して尋ね、呼び出し元が比較できるよう各回答を返す council ツールを追加します。明示的な使用のみ: 呼び出しごとに 1 回実行され、自動では実行されません。リリースビルドでは既定でオフです。",
+  "Switch the models named in a configured preset with /preset, per request only and for this process. Off by default in releases.":
+    "設定されたプリセットで指定されたモデルを /preset で切り替えます。リクエスト単位かつこのプロセス内のみです。リリースビルドでは既定でオフです。",
+  "Recognize an orchestration keyword at the start of a prompt and prepend a plan-delegate-verify directive for that turn. Off by default in releases.":
+    "プロンプト先頭のオーケストレーションキーワードを認識し、そのターン用に plan-delegate-verify ディレクティブを先頭に付けます。リリースビルドでは既定でオフです。",
+  "Switch to the next model in the configured fallback chain when a request keeps failing, then retry. Off by default in releases.":
+    "リクエストが失敗し続けると設定されたフォールバックチェーンの次のモデルに切り替えて再試行します。リリースビルドでは既定でオフです。",
+  "Add the /setup command, which previews a starter agent, preset, fallback and council configuration from the models this installation can use, and can write it to a config document. Off by default in releases.":
+    "このインストールで利用可能なモデルからスターターエージェント・プリセット・フォールバック・council 設定をプレビューし、設定ドキュメントに書き込める /setup コマンドを追加します。リリースビルドでは既定でオフです。",
+  "Add the /spec command, which runs a short structured interview with the question tool and writes the agreed requirements to SPEC.md. Off by default in releases.":
+    "question ツールで短い構造化インタビューを行い、合意した要件を SPEC.md に書き込む /spec コマンドを追加します。リリースビルドでは既定でオフです。",
+  "Add the lsp tool, which starts the language server configured for a file's extension and returns its diagnostics. Off by default in releases.":
+    "ファイル拡張子に設定された言語サーバーを起動し、その診断を返す lsp ツールを追加します。リリースビルドでは既定でオフです。",
+  "Attach language-server diagnostics to edit, write and patch results, starting the server if needed. Off by default in releases.":
+    "必要ならサーバーを起動し、言語サーバーの診断を edit・write・patch の結果に添付します。リリースビルドでは既定でオフです。",
+  "Add the ast tool, which runs a structural ast-grep search when the ast-grep binary is installed. Off by default in releases.":
+    "ast-grep バイナリがインストールされている場合、構造的な ast-grep 検索を実行する ast ツールを追加します。リリースビルドでは既定でオフです。",
+  "Make read emit per-line anchors by default and let edit, write, and patch verify them.":
+    "既定で read が行ごとのアンカーを出力し、edit・write・patch がアンカーを検証できるようにします。",
+  "Return a short unchanged notice when a session reads the same unchanged file range again instead of repeating its content.":
+    "セッションが変更されていない同じファイル範囲を再び読んだとき、内容を繰り返す代わりに短い未変更通知を返します。",
+  "Keep a session's initial top-level tool declarations fixed and send late tool additions, removals and redefinitions as native Message.tools update markers where the route supports them, instead of rewriting the leading tool list.":
+    "セッションの最初のトップレベルツール宣言を固定し、後から追加・削除・再定義されたツールを、対応するルートでは先頭のツール一覧を書き換える代わりにネイティブの Message.tools 更新マーカーとして送信します。",
 }
 
 const Context = createContext<TuiI18n>({

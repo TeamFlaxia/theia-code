@@ -50,19 +50,32 @@ jobs:
             echo "::error::Tag '$TAG' must look like v2.4.2 or v2.4.2-theia.1"
             exit 1
           fi
-          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          if ! git merge-base --is-ancestor HEAD origin/main; then
-            echo "::error::Tag '$TAG' is not on main; release from a commit merged into main"
-            exit 1
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-experimental\.[0-9]+$ ]]; then
+            # Experimental tags ship the experimental branch under its own channel, without touching main.
+            git fetch --no-tags origin +refs/heads/experimental:refs/remotes/origin/experimental
+            if ! git merge-base --is-ancestor HEAD origin/experimental; then
+              echo "::error::Tag '$TAG' is not on the experimental branch; release experimental builds from there"
+              exit 1
+            fi
+            echo "channel=experimental" >> "$GITHUB_OUTPUT"
+          else
+            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            if ! git merge-base --is-ancestor HEAD origin/main; then
+              echo "::error::Tag '$TAG' is not on main; release from a commit merged into main"
+              exit 1
+            fi
+            if [[ "$TAG" == *-* ]]; then
+              echo "channel=beta" >> "$GITHUB_OUTPUT"
+            else
+              echo "channel=latest" >> "$GITHUB_OUTPUT"
+            fi
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
           if [[ "$TAG" == *-* ]]; then
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
-            echo "channel=beta" >> "$GITHUB_OUTPUT"
           else
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
-            echo "channel=latest" >> "$GITHUB_OUTPUT"
           fi
 
   verify-static:

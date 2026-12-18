@@ -107,6 +107,22 @@ describe("ConfigNormalize", () => {
     expect(result.agents?.reviewer?.system).toBe("Use V2")
   })
 
+  test("keeps the fallback chain with provider, model and variant", () => {
+    const source = { fallback: ["anthropic/x", "openai/y#fast"] }
+    const result = normalized(source)
+    expect(result.diagnostics).toEqual([])
+    expect(result.encoded.fallback).toEqual([
+      { providerID: "anthropic", model: "x" },
+      { providerID: "openai", model: "y", variant: "fast" },
+    ])
+    const fallback = decoded(source).fallback
+    expect(fallback?.map((selection) => `${selection.providerID}/${selection.model}`)).toEqual([
+      "anthropic/x",
+      "openai/y",
+    ])
+    expect(`${fallback?.[1]?.variant}`).toBe("fast")
+  })
+
   test("canonicalizes transformed native values through decode then encode", () => {
     const result = normalized({ warming: { interval: "4 minutes", duration: "30 minutes" } })
     expect(result.encoded.warming).toEqual({ interval: "240000 millis", duration: "1800000 millis" })
@@ -837,6 +853,34 @@ describe("ConfigNormalize", () => {
     expect(result.encoded.providers).not.toHaveProperty(["untouched", "compatibility"])
   })
 
+  test("drops V1 Copilot enterpriseUrl and variant disabled flags, which aren't provider options", () => {
+    const result = normalized({
+      provider: {
+        "github-copilot": {
+          options: { enterpriseUrl: "github.example.com" },
+          models: {
+            "gpt-5": { variants: { high: { disabled: true }, low: { disabled: false, reasoningEffort: "low" } } },
+          },
+        },
+      },
+    })
+    expect(result.encoded.providers).toMatchObject({
+      "github-copilot": {
+        settings: {},
+        models: {
+          "gpt-5": {
+            variants: [
+              { id: "high", settings: {} },
+              { id: "low", settings: { reasoningEffort: "low" } },
+            ],
+          },
+        },
+      },
+    })
+    expect(result.encoded.providers).not.toHaveProperty(["github-copilot", "settings", "enterpriseUrl"])
+    expect(JSON.stringify(result.encoded.providers)).not.toContain("disabled")
+  })
+
   test("invalid legacy provider overlays skip only that provider", () => {
     const result = normalized({
       provider: {
@@ -875,5 +919,328 @@ describe("ConfigNormalize", () => {
       experimental: { subagent_depth: 0, location_idle_timeout: false },
     })
     expect(result.encoded.share).toBeUndefined()
+  })
+})
+
+describe("ConfigNormalize agent fields", () => {
+  test("warns about unknown agent keys and keeps valid fields", () => {
+    const result = normalized({
+      agents: { reviewer: { description: "Reviews changes", unexpected: true } },
+    })
+    expect(result.diagnostics).toEqual([
+      {
+        kind: "unsupported",
+        path: ["agents", "reviewer", "unexpected"],
+        message: 'ignored unsupported agent field "unexpected" for agent "reviewer"',
+      },
+    ])
+    expect(decoded({ agents: { reviewer: { description: "Reviews changes", unexpected: true } } }).agents?.reviewer).toMatchObject({
+      description: "Reviews changes",
+    })
+  })
+
+  test("normalizes legacy agent aliases in JSON agent entries", () => {
+    const result = decoded({
+      agents: {
+        reviewer: {
+          model: "example/chat",
+          variant: "high",
+          prompt: "Review carefully.",
+          description: "Reviews changes",
+          maxSteps: 7,
+          permission: { read: "allow", bash: "ask" },
+        },
+      },
+    })
+    const reviewer = result.agents?.reviewer
+    if (!reviewer) throw new Error("expected reviewer agent")
+    expect(reviewer.system).toBe("Review carefully.")
+    expect(reviewer.description).toBe("Reviews changes")
+    expect(reviewer.steps).toBe(7)
+    expect(reviewer.permissions).toEqual([
+      { action: "read", resource: "*", effect: "allow" },
+      { action: "shell", resource: "*", effect: "ask" },
+    ])
+    expect(`${reviewer.model?.providerID}/${reviewer.model?.model}#${reviewer.model?.variant}`).toBe(
+      "example/chat#high",
+    )
+  })
+
+  test("prefers native agent fields over legacy aliases and warns about conflicts", () => {
+    const input = {
+      agents: {
+        reviewer: {
+          permissions: [{ action: "read", resource: "*", effect: "allow" }],
+          permission: { read: "deny" },
+          steps: 10,
+          maxSteps: 20,
+        },
+      },
+    }
+    const result = normalized(input)
+    expect(result.diagnostics).toEqual([
+      {
+        kind: "conflict",
+        path: ["agents", "reviewer", "permission"],
+        message:
+          'ignored legacy agent field "permission" for agent "reviewer" because native fields take precedence',
+      },
+      {
+        kind: "conflict",
+        path: ["agents", "reviewer", "maxSteps"],
+        message: 'ignored legacy agent field "maxSteps" for agent "reviewer" because native fields take precedence',
+      },
+    ])
+    const reviewer = decoded(input).agents?.reviewer
+    if (!reviewer) throw new Error("expected reviewer agent")
+    expect(reviewer.steps).toBe(10)
+    expect(reviewer.permissions).toEqual([{ action: "read", resource: "*", effect: "allow" }])
+  })
+
+  test("warns about unknown keys in legacy JSON agent entries without dropping recognized aliases", () => {
+    const result = normalized({
+      agent: { reviewer: { permission: { read: "allow" }, custom: "value" } },
+    })
+    expect(result.diagnostics).toEqual([
+      {
+        kind: "unsupported",
+        path: ["agent", "reviewer", "custom"],
+        message: 'ignored unsupported agent field "custom" for agent "reviewer"',
+      },
+    ])
+    const reviewer = decoded({
+      agent: { reviewer: { permission: { read: "allow" }, custom: "value" } },
+    }).agents?.reviewer
+    if (!reviewer) throw new Error("expected reviewer agent")
+    expect(reviewer.permissions).toEqual([{ action: "read", resource: "*", effect: "allow" }])
+    expect(reviewer.request?.body).toBeUndefined()
+  })
+
+  test("preserves orchestration and suggests canonical snake_case keys for unknown nested settings", () => {
+    const result = normalized({
+      orchestration: {
+        scheduler: {
+          maxConcurrency: 4,
+          taskTimeoutMinutes: 15,
+          max_per_provider: 3,
+          verification: "integration",
+          allow_parallel_without_paths: false,
+          max_cost_per_task: 0.5,
+          extra: true,
+        },
+        tasks: {
+          review: {
+            agent: "reviewer",
+            tier: "strong",
+            model: "anthropic/claude#high",
+            verify: "typecheck",
+            maxAttempts: 9,
+          },
+        },
+      },
+    })
+    expect(result.diagnostics).toEqual([
+      {
+        kind: "unsupported",
+        path: ["orchestration", "scheduler", "maxConcurrency"],
+        message: 'ignored unsupported orchestration setting "maxConcurrency"; use "max_concurrent" instead',
+      },
+      {
+        kind: "unsupported",
+        path: ["orchestration", "scheduler", "taskTimeoutMinutes"],
+        message: 'ignored unsupported orchestration setting "taskTimeoutMinutes"; use "task_timeout_minutes" instead',
+      },
+      {
+        kind: "unsupported",
+        path: ["orchestration", "scheduler", "extra"],
+        message: 'ignored unsupported orchestration setting "extra"',
+      },
+      {
+        kind: "unsupported",
+        path: ["orchestration", "tasks", "review", "maxAttempts"],
+        message: 'ignored unsupported orchestration setting "maxAttempts"',
+      },
+    ])
+    expect(result.encoded.orchestration).toEqual({
+      scheduler: {
+        max_per_provider: 3,
+        verification: "integration",
+        allow_parallel_without_paths: false,
+        max_cost_per_task: 0.5,
+      },
+      tasks: {
+        review: {
+          agent: "reviewer",
+          tier: "strong",
+          model: "anthropic/claude#high",
+          verify: "typecheck",
+        },
+      },
+    })
+    expect(decoded({ orchestration: result.encoded.orchestration }).orchestration).toMatchObject({
+      scheduler: { max_per_provider: 3, verification: "integration", allow_parallel_without_paths: false },
+      tasks: { review: { agent: "reviewer", tier: "strong", verify: "typecheck" } },
+    })
+  })
+
+  test("recovers valid orchestration leaves and diagnoses invalid values", () => {
+    const result = normalized({
+      orchestration: {
+        scheduler: {
+          max_concurrent: 0,
+          max_attempts: 2,
+          max_cost_per_task: -1,
+          verification: "manual",
+          max_parallel_verifications: 1.5,
+        },
+        tasks: {
+          review: { agent: "reviewer", tier: "huge", verify: "typecheck" },
+          invalid: "not-a-profile",
+        },
+      },
+    })
+    expect(result.encoded.orchestration).toEqual({
+      scheduler: { max_attempts: 2 },
+      tasks: { review: { agent: "reviewer", verify: "typecheck" } },
+    })
+    expect(result.diagnostics.map((item) => [item.kind, item.path])).toEqual([
+      ["invalid", ["orchestration", "scheduler", "max_concurrent"]],
+      ["invalid", ["orchestration", "scheduler", "verification"]],
+      ["invalid", ["orchestration", "scheduler", "max_parallel_verifications"]],
+      ["invalid", ["orchestration", "scheduler", "max_cost_per_task"]],
+      ["invalid", ["orchestration", "tasks", "review", "tier"]],
+      ["invalid", ["orchestration", "tasks", "invalid"]],
+    ])
+    expect(normalized({ orchestration: [] }).encoded).toEqual({})
+    expect(normalized({ orchestration: [] }).diagnostics).toEqual([
+      { kind: "invalid", path: ["orchestration"], message: "skipped malformed recognized value" },
+    ])
+  })
+
+  test("preserves workspace isolation settings and diagnoses invalid values", () => {
+    const result = normalized({
+      orchestration: {
+        scheduler: {
+          isolation: "worktree",
+          workspace_root: "../worktrees",
+          workspace_ttl_minutes: 30,
+          workspace_setup: ["bun install", "bun run build"],
+          keep_failed_workspaces: false,
+          workspaceTTLMinutes: 45,
+        },
+      },
+    })
+    expect(result.encoded.orchestration).toEqual({
+      scheduler: {
+        isolation: "worktree",
+        workspace_root: "../worktrees",
+        workspace_ttl_minutes: 30,
+        workspace_setup: ["bun install", "bun run build"],
+        keep_failed_workspaces: false,
+      },
+    })
+    expect(result.diagnostics).toEqual([
+      {
+        kind: "unsupported",
+        path: ["orchestration", "scheduler", "workspaceTTLMinutes"],
+        message:
+          'ignored unsupported orchestration setting "workspaceTTLMinutes"; use "workspace_ttl_minutes" instead',
+      },
+    ])
+    expect(decoded({ orchestration: result.encoded.orchestration }).orchestration?.scheduler).toMatchObject({
+      isolation: "worktree",
+      workspace_root: "../worktrees",
+      workspace_ttl_minutes: 30,
+      workspace_setup: ["bun install", "bun run build"],
+      keep_failed_workspaces: false,
+    })
+
+    const invalid = normalized({
+      orchestration: {
+        scheduler: {
+          isolation: "container",
+          workspace_root: "  ",
+          workspace_ttl_minutes: 0,
+          workspace_setup: ["valid", " "],
+          keep_failed_workspaces: "yes",
+        },
+      },
+    })
+    expect(invalid.encoded).toEqual({})
+    expect(invalid.diagnostics.map((item) => [item.kind, item.path])).toEqual([
+      ["invalid", ["orchestration", "scheduler", "isolation"]],
+      ["invalid", ["orchestration", "scheduler", "workspace_root"]],
+      ["invalid", ["orchestration", "scheduler", "workspace_ttl_minutes"]],
+      ["invalid", ["orchestration", "scheduler", "workspace_setup"]],
+      ["invalid", ["orchestration", "scheduler", "keep_failed_workspaces"]],
+    ])
+  })
+
+  test("preserves candidate models and selection for native, legacy-map, and mode agents", () => {
+    const result = normalized({
+      agents: { reviewer: { models: [" anthropic/claude#high ", "openai/gpt-5"], selection: "primary" } },
+      agent: { legacy: { description: "Legacy", models: ["openai/gpt-5"], selection: "ordered" } },
+      mode: { planner: { models: ["anthropic/claude"], selection: "primary" } },
+    })
+    expect(result.diagnostics).toEqual([])
+    expect(result.encoded.agents).toEqual({
+      reviewer: { models: ["anthropic/claude#high", "openai/gpt-5"], selection: "primary" },
+      legacy: { description: "Legacy", models: ["openai/gpt-5"], selection: "ordered" },
+      planner: { models: ["anthropic/claude"], selection: "primary", mode: "primary" },
+    })
+    expect(decoded({ agents: result.encoded.agents }).agents?.planner?.selection).toBe("primary")
+  })
+
+  test("keeps model precedence and drops candidate models with a conflict diagnostic", () => {
+    const result = normalized({
+      agents: {
+        reviewer: {
+          model: "anthropic/claude-opus",
+          models: ["openai/gpt-5"],
+          selection: "primary",
+        },
+      },
+    })
+    expect(result.encoded.agents).toEqual({
+      reviewer: { model: { providerID: "anthropic", model: "claude-opus" }, selection: "primary" },
+    })
+    expect(result.diagnostics).toEqual([
+      {
+        kind: "conflict",
+        path: ["agents", "reviewer", "models"],
+        message: 'ignored candidate models for agent "reviewer" because "model" is set and takes precedence',
+      },
+    ])
+  })
+
+  test("removes duplicate candidate models while preserving order", () => {
+    const result = normalized({
+      agents: {
+        reviewer: { models: ["openai/gpt-5", "anthropic/claude#high", "openai/gpt-5"] },
+      },
+    })
+    expect(result.encoded.agents).toEqual({
+      reviewer: { models: ["openai/gpt-5", "anthropic/claude#high"] },
+    })
+    expect(result.diagnostics).toEqual([
+      {
+        kind: "conflict",
+        path: ["agents", "reviewer", "models"],
+        message: 'removed duplicate candidate models for agent "reviewer"',
+      },
+    ])
+  })
+
+  test("rejects invalid candidate model entries without dropping valid agents", () => {
+    const result = normalized({
+      agents: {
+        reviewer: { models: ["openai/gpt-5", "invalid"] },
+        valid: { selection: "primary" },
+      },
+    })
+    expect(result.encoded.agents).toEqual({ valid: { selection: "primary" } })
+    expect(result.diagnostics.map((item) => [item.kind, item.path])).toEqual([
+      ["invalid", ["agents", "reviewer"]],
+    ])
   })
 })

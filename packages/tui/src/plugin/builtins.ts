@@ -9,7 +9,6 @@ import SidebarTodo from "../feature-plugins/sidebar/todo"
 import DiffViewer from "../feature-plugins/system/diff-viewer"
 import Notifications from "../feature-plugins/system/notifications"
 import Plugins from "../feature-plugins/system/plugins"
-import Storybook from "../feature-plugins/system/storybook"
 import Latex from "@opencode/latex/plugin"
 import Merman from "@opencode/merman/plugin"
 
@@ -26,8 +25,5 @@ export const builtins = [
   Plugins,
   Merman,
   Latex,
-  // The storybook is a development tool; keep its route and palette commands out of
-  // normal launches and register it only for OPENCODE_STORY runs.
-  ...(process.env.OPENCODE_STORY ? [Storybook] : []),
   DiffViewer,
 ]

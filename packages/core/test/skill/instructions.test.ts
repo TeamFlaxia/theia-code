@@ -213,4 +213,22 @@ describe("SkillInstructions", () => {
       ).toBe("")
     }).pipe(Effect.provide(layer(() => [effect])))
   })
+
+  it.effect("narrows guidance to the agent's skills allowlist, where an empty list means no skills", () => {
+    const agent = Agent.Info.make(Agent.Info.default(build))
+    const policy = PermissionPolicy.fromRules(agent.permissions)
+    const read = (allowed?: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        const instructions = yield* SkillInstructions.Service
+        return (yield* instructions.load(policy, allowed).pipe(Effect.flatMap(readInitial))).text
+      })
+    return Effect.gen(function* () {
+      const only = yield* read(["effect"])
+      expect(only).toContain("<id>effect</id>")
+      expect(only).not.toContain("<id>manual</id>")
+      expect(yield* read([])).toBe("")
+      expect(yield* read(["missing"])).toBe("")
+      expect(yield* read()).toContain("<id>effect</id>")
+    }).pipe(Effect.provide(layer(() => [hidden, denied, manual, effect])))
+  })
 })

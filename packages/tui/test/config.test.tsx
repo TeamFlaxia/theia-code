@@ -99,10 +99,10 @@ test("resolves message navigation defaults", () => {
   const config = resolve({}, { terminalSuspend: true })
 
   expect(config.keybinds.get("session.first")).toMatchObject([{ key: "ctrl+g,home,alt+home" }])
-  expect(config.keybinds.get("session.message.previous")).toEqual([])
-  expect(config.keybinds.get("session.message.next")).toEqual([])
-  expect(config.keybinds.get("session.message.user.previous")).toEqual([])
-  expect(config.keybinds.get("session.message.user.next")).toEqual([])
+  expect(config.keybinds.get("session.message.previous")).toMatchObject([{ key: "alt+k" }])
+  expect(config.keybinds.get("session.message.next")).toMatchObject([{ key: "alt+j" }])
+  expect(config.keybinds.get("session.message.user.previous")).toMatchObject([{ key: "alt+shift+k" }])
+  expect(config.keybinds.get("session.message.user.next")).toMatchObject([{ key: "alt+shift+j" }])
   expect(config.keybinds.get("session.messages_last_user")).toMatchObject([{ key: "alt+end" }])
 })
 

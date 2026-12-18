@@ -1,0 +1,46 @@
+export * as DelegationPlugin from "./delegation.js"
+
+import { SystemPart } from "@opencode/ai/effect"
+import { define } from "@opencode/plugin/effect/plugin"
+import type { SessionHooks } from "@opencode/plugin/effect/session"
+import { Effect } from "effect"
+import { Agent } from "../agent.js"
+import { Flag } from "../flag.js"
+import { OrchestrationPrompt } from "./orchestration-prompt.js"
+
+const POLICY = `<delegation>
+Deciding to delegate:
+- Read 1 file or make 1 lookup yourself: starting a child session costs more than the call.
+- Read 3 or more files, or search widely, through explore: the child's reading stays out of your context.
+- Delegate when the work needs more than 4 tool calls. Below that, do it yourself.
+- Split implementation into parallel children only when the units touch disjoint files. Dependent work costs more in handoffs.
+- Always delegate review. Do not grade work you wrote yourself.
+
+Delegating well:
+- The child starts with no history. Give it paths, existing patterns, and the exact verification command.
+- Have it answer with DONE:, NEED MORE:, or ESCALATE:.
+- Send independent requests together in one message; decide the next step only after they arrive.
+- Do not build on a result that has not arrived.
+- Treat a child's report as a claim. Check the diff, or run the test yourself. If it fails, re-delegate to a different agent; if it still fails, fix it yourself.
+</delegation>`
+
+export const Plugin = define({
+  id: "opencode.delegation",
+  effect: Effect.fn("DelegationPlugin")(function* (ctx) {
+    const flags = yield* Flag.Service
+    const agents = yield* Agent.Service
+    yield* ctx.session.hook("context", (event: SessionHooks["context"]) =>
+      Effect.gen(function* () {
+        const roster = yield* flags.enabled("agent_roster")
+        const scheduler = yield* flags.enabled("task_scheduler")
+        if (!roster && !scheduler) return
+        const agent = yield* agents.get(event.agent)
+        // An agent we cannot resolve is not known to be primary, so leave its prompt alone.
+        if (!agent || agent.mode === "subagent") return
+        if (roster) event.system.push(SystemPart.make(POLICY))
+        const candidates = OrchestrationPrompt.candidateModels(yield* agents.list())
+        if (candidates !== undefined) event.system.push(SystemPart.make(candidates))
+      }),
+    )
+  }),
+})

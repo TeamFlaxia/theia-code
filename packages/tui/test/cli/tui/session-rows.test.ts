@@ -198,6 +198,42 @@ test("assigns assistant boundaries to the first rendered row instead of the firs
   expect(messageBoundaryIDs(rows, messages)).toEqual(["user-1", "assistant-1", undefined, undefined])
 })
 
+test("memoized message boundaries react to in-place transcript mutations", () => {
+  const user: SessionMessageInfo = { type: "user", id: "user-1", text: "Question", time: { created: 0 } }
+  const messages: SessionMessageInfo[] = [user]
+  const rows = reduceSessionRows(messages)
+  expect(messageBoundaryIDs(rows, messages)).toEqual(["user-1"])
+
+  if (user.type !== "user") throw new Error("Expected user message")
+  user.text = " "
+  expect(messageBoundaryIDs(rows, messages)).toEqual([undefined])
+
+  user.text = "Restored"
+  expect(messageBoundaryIDs(rows, messages)).toEqual(["user-1"])
+
+  messages[0] = { type: "user", id: "user-1", text: " ", time: { created: 0 } }
+  expect(messageBoundaryIDs(rows, messages)).toEqual([undefined])
+})
+
+test("reuses the message map until the message array structure changes", () => {
+  const backing: SessionMessageInfo[] = Array.from({ length: 100 }, (_, index) =>
+    assistant(`assistant-${index}`, []),
+  )
+  let reads = 0
+  const messages = new Proxy(backing, {
+    get(target, property) {
+      if (typeof property === "string" && /^\d+$/.test(property)) reads++
+      // SAFETY: the Proxy wraps a session message array; callers only read array indices, length, and array methods.
+      return target[property as keyof SessionMessageInfo[]]
+    },
+  })
+  const rows: SessionRow[] = [{ type: "assistant-footer", messageID: "assistant-0" }]
+  expect(messageBoundaryIDs(rows, messages)).toEqual(["assistant-0"])
+  const afterFirst = reads
+  expect(messageBoundaryIDs(rows, messages)).toEqual(["assistant-0"])
+  expect(reads - afterFirst).toBeLessThan(10)
+})
+
 test("assigns stable IDs to tool rows for direct navigation", () => {
   const messages: SessionMessageInfo[] = [
     assistant("assistant-1", [

@@ -1,5 +1,4 @@
 import { Global } from "@opencode/util/global"
-import { HeapSnapshot } from "@opencode/util/heap-snapshot"
 import { Effect, Queue } from "effect"
 
 export const listen = Effect.gen(function* () {
@@ -16,7 +15,8 @@ export const listen = Effect.gen(function* () {
   )
   yield* Queue.take(signals).pipe(
     Effect.andThen(
-      HeapSnapshot.write(global.log).pipe(
+      Effect.promise(() => import("@opencode/util/heap-snapshot")).pipe(
+        Effect.flatMap((module) => module.HeapSnapshot.write(global.log)),
         Effect.catchCause((cause) => Effect.logError("failed to write heap snapshot", { cause })),
       ),
     ),

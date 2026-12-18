@@ -1,8 +1,8 @@
-import { emptyInputJsonSchema, ToolFailure, type ToolDefinition } from "@opencode/ai/effect"
+import { ToolFailure, type ToolDefinition } from "@opencode/ai/effect"
 import { isRecord } from "@opencode/util/record"
 import { Tool } from "@opencode/schema/tool"
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
-import { Effect, JsonPointer, JsonSchema, Result, Schema, SchemaIssue, SchemaRepresentation } from "effect"
+import { Effect, JsonPointer, JsonSchema, Result, Schema, SchemaAST, SchemaIssue, SchemaRepresentation } from "effect"
 import { $ZodType, toJSONSchema } from "zod/v4/core"
 import { Permission } from "../permission.js"
 
@@ -18,6 +18,27 @@ export const codecFor = (schema: JsonSchema.JsonSchema) => {
   const codec = Result.try(() => jsonSchema(schema)).pipe(Result.getOrUndefined)
   jsonSchemas.set(schema, codec)
   return codec
+}
+
+/**
+ * The schema without `description` annotations at any depth, for a tool that reuses a documented API schema but
+ * needs a shorter signature. Validation is unchanged.
+ */
+export const withoutDescriptions = <S extends Schema.Top>(schema: S) =>
+  Schema.make<
+    Schema.Codec<
+      Schema.Schema.Type<S>,
+      Schema.Codec.Encoded<S>,
+      Schema.Codec.DecodingServices<S>,
+      Schema.Codec.EncodingServices<S>
+    >
+  >(stripDescriptions(schema.ast))
+
+const stripDescriptions = (ast: SchemaAST.AST): SchemaAST.AST => {
+  const inner = "recur" in ast && typeof ast.recur === "function" ? ast.recur(stripDescriptions) : ast
+  return SchemaAST.resolveDescription(inner) === undefined
+    ? inner
+    : Schema.make<Schema.Top>(inner).annotate({ description: undefined }).ast
 }
 
 const codemodeOverrides = (tool: Tool.Info<any, any>, codemode: boolean) =>
@@ -38,19 +59,17 @@ export const definition = (tool: Tool.Info<any, any>, codemode = false): ToolDef
   }
 }
 
-export const execute = (tool: Tool.Info<any, any>, input: unknown, context: Tool.Context) =>
+/** The input a tool call receives, checked against its direct or Code Mode input schema. */
+export const decode = (tool: Tool.Info<any, any>, input: unknown, codemode = false) =>
+  decodeInput(tool, codemodeOverrides(tool, codemode)?.input ?? tool.input, input, codemode)
+
+/** A tool's result checked against its direct or Code Mode output schema, with its content normalized. */
+export const settle = (tool: Tool.Info<any, any>, result: Tool.Result, codemode = false) =>
   Effect.gen(function* () {
-    const overrides = codemodeOverrides(tool, context.codemode === true)
-    const decoded = yield* decodeInput(tool, overrides?.input ?? tool.input, input)
-    // Tool implementations declare `Tool.Error` but plugins can fail with anything at
-    // runtime. A foreign typed failure would slip past every `catchTag("Tool.Error")`
-    // downstream and leave its call permanently unsettled, so the declared contract is
-    // enforced here at the untrusted boundary. Declines tunnel through as defects and
-    // interrupts are not errors; neither is touched.
-    const result = yield* tool.execute(decoded, context).pipe(Effect.mapError(settleError))
-    const outputSchema = overrides?.output ?? tool.output
+    const outputSchema = codemodeOverrides(tool, codemode)?.output ?? tool.output
     if (outputSchema === undefined) {
-      if ("output" in result) return yield* Effect.die(new Error("Tool result declared output without an output schema"))
+      if ("output" in result)
+        return yield* Effect.die(new Error("Tool result declared output without an output schema"))
       return {
         output: undefined,
         content: normalizeContent(result.content),
@@ -66,7 +85,19 @@ export const execute = (tool: Tool.Info<any, any>, input: unknown, context: Tool
     }
   })
 
-const settleError = (error: unknown): Tool.Error => {
+export const execute = (tool: Tool.Info<any, any>, input: unknown, context: Tool.Context) =>
+  Effect.gen(function* () {
+    const decoded = yield* decode(tool, input, context.codemode === true)
+    // Tool implementations declare `Tool.Error` but plugins can fail with anything at
+    // runtime. A foreign typed failure would slip past every `catchTag("Tool.Error")`
+    // downstream and leave its call permanently unsettled, so the declared contract is
+    // enforced here at the untrusted boundary. Declines tunnel through as defects and
+    // interrupts are not errors; neither is touched.
+    const result = yield* tool.execute(decoded, context).pipe(Effect.mapError(settleError))
+    return yield* settle(tool, result, context.codemode === true)
+  })
+
+export const settleError = (error: unknown): Tool.Error => {
   const settlement = findSettlement(error)
   if (settlement) {
     const message = settlementMessage(settlement)
@@ -97,13 +128,34 @@ const settlementMessage = (error: Permission.Error) => {
   }
 }
 
-const decodeInput = (tool: Pick<Tool.Info, "name" | "options">, schema: Tool.ValueSchema<any>, value: unknown) =>
+const decodeInput = (
+  tool: Pick<Tool.Info, "name" | "options">,
+  schema: Tool.ValueSchema<any>,
+  value: unknown,
+  codemode: boolean,
+) =>
   Effect.gen(function* () {
     const result = yield* validateInput(schema, value)
-    if (result.issues)
-      return yield* new Tool.Error({ message: formatInputIssues(effectiveName(tool), result.issues, value) })
-    return result.value
+    if (!result.issues) return result.value
+    return yield* new Tool.Error({
+      message: codemode
+        ? yield* formatCodeModeIssues(tool, schema, result.issues, value)
+        : formatInputIssues(effectiveName(tool), result.issues, value),
+    })
   })
+
+// A program sees only the error, so it also names the input the program should have sent.
+const formatCodeModeIssues = (
+  tool: Pick<Tool.Info, "name" | "options">,
+  schema: Tool.ValueSchema<any>,
+  issues: ReadonlyArray<StandardSchemaV1.Issue>,
+  value: unknown,
+) =>
+  Effect.promise(() => import("@opencode/codemode")).pipe(
+    Effect.map((codemode) =>
+      formatInputIssues(effectiveName(tool), issues, value, codemode.jsonSchemaToTypeScript(inputJsonSchema(schema))),
+    ),
+  )
 
 const validateInput = (
   schema: Tool.ValueSchema<any>,
@@ -122,18 +174,84 @@ const validateInput = (
   })
 }
 
-const formatInputIssues = (tool: string, issues: ReadonlyArray<StandardSchemaV1.Issue>, value: unknown) => {
-  const details = issues.slice(0, 5).map((issue) => {
+const MAX_ISSUES = 5
+const MAX_ISSUE_BYTES = 512
+const MAX_ARGUMENT_BYTES = 2_048
+const MAX_SIGNATURE_BYTES = 2_048
+
+const utf8Encoder = new TextEncoder()
+const utf8Decoder = new TextDecoder()
+
+const truncateUtf8 = (text: string, maxBytes: number, suffix = "…") => {
+  const encoded = utf8Encoder.encode(text)
+  if (encoded.length <= maxBytes) return text
+  let end = Math.max(0, maxBytes - utf8Encoder.encode(suffix).length)
+  while (end > 0 && (encoded[end]! & 0b1100_0000) === 0b1000_0000) end--
+  return utf8Decoder.decode(encoded.subarray(0, end)) + suffix
+}
+
+const jsonString = (value: unknown, space?: number) =>
+  Result.try(() => JSON.stringify(value, null, space)).pipe(Result.getOrUndefined)
+
+// Keep field names and short previews when echoing huge arguments, without printing the whole payload.
+const summarizeArgument = (value: unknown, depth = 0): unknown => {
+  if (typeof value === "string") {
+    if (value.length <= 240) return value
+    return `${value.slice(0, 160)}…[${value.length.toLocaleString("en-US")} chars total; ${value.length - 220} omitted]…${value.slice(-60)}`
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 4) return `[Array(${value.length})]`
+    const maxItems = 8
+    const shown = value.slice(0, maxItems).map((item) => summarizeArgument(item, depth + 1))
+    if (value.length > maxItems) shown.push(`<${value.length - maxItems} more items>`)
+    return shown
+  }
+  if (isRecord(value)) {
+    if (depth >= 4) return `{${Object.keys(value).length} keys}`
+    const entries = Object.entries(value)
+    const maxKeys = 24
+    const shown: Record<string, unknown> = Object.fromEntries(
+      entries.slice(0, maxKeys).map(([key, item]) => [key, summarizeArgument(item, depth + 1)]),
+    )
+    if (entries.length > maxKeys) shown["…"] = `<${entries.length - maxKeys} more keys>`
+    return shown
+  }
+  return value
+}
+
+const formatArguments = (value: unknown) => {
+  const compact = jsonString(value) ?? String(value)
+  const compactBytes = utf8Encoder.encode(compact).length
+  if (compactBytes <= MAX_ARGUMENT_BYTES) {
+    const pretty = jsonString(value, 2)
+    if (pretty !== undefined && utf8Encoder.encode(pretty).length <= MAX_ARGUMENT_BYTES) return pretty
+    return compact
+  }
+  const summarized = jsonString(summarizeArgument(value), 2) ?? compact
+  const note = `\n... (arguments abbreviated from ${compactBytes.toLocaleString("en-US")} bytes)`
+  return truncateUtf8(summarized, Math.max(64, MAX_ARGUMENT_BYTES - utf8Encoder.encode(note).length)) + note
+}
+
+const formatInputIssues = (
+  tool: string,
+  issues: ReadonlyArray<StandardSchemaV1.Issue>,
+  value: unknown,
+  signature?: string,
+) => {
+  const details = issues.slice(0, MAX_ISSUES).map((issue) => {
     const path =
       issue.path?.reduce<string>((path, segment) => {
         const key = typeof segment === "object" ? segment.key : segment
         if (typeof key === "number") return `${path}[${key}]`
         return path === "" ? String(key) : `${path}.${String(key)}`
       }, "") || "root"
-    return `- ${path}: ${issue.message}`
+    return truncateUtf8(`- ${path}: ${issue.message}`, MAX_ISSUE_BYTES)
   })
-  if (issues.length > 5) details.push(`- ...and ${issues.length - 5} more ${issues.length === 6 ? "issue" : "issues"}`)
-  return `Invalid arguments for tool "${tool}":\n${details.join("\n")}\n\nArguments provided:\n${JSON.stringify(value, null, 2)}\n\nUpdate the arguments and call the tool again.`
+  if (issues.length > MAX_ISSUES)
+    details.push(`- ...and ${issues.length - MAX_ISSUES} more ${issues.length === MAX_ISSUES + 1 ? "issue" : "issues"}`)
+  const renderedSignature =
+    signature === undefined ? undefined : truncateUtf8(signature, MAX_SIGNATURE_BYTES, "… (schema abbreviated)")
+  return `Invalid arguments for tool "${tool}":\n${details.join("\n")}${renderedSignature === undefined ? "" : `\n\nExpected input: ${renderedSignature}`}\n\nArguments provided:\n${formatArguments(value)}\n\nUpdate the arguments and call the tool again.`
 }
 
 const jsonSchema = (schema: JsonSchema.JsonSchema) => {
@@ -208,6 +326,16 @@ const inputJsonSchema = (schema: Tool.ValueSchema<any>): JsonSchema.JsonSchema =
   if (!Schema.isSchema(schema)) return schema
   return cached(inputJsonSchemas, schema, () => emptyInputJsonSchema(schema) ?? toJsonSchema(schema))
 }
+
+// Effect emits `{ not: { type: "null" } }` for an empty struct; providers need tool parameters to describe an object.
+const emptyInputJsonSchema = (schema: Schema.Top): JsonSchema.JsonSchema | undefined => {
+  const { not, ...rest } = Schema.toJsonSchemaDocument(schema, { referencePolicy: () => undefined }).schema
+  if (!isRecord(not) || not.type !== "null" || Object.keys(not).length !== 1) return undefined
+  if (!Object.keys(rest).every((key) => annotationKeywords.has(key))) return undefined
+  return { ...rest, type: "object", properties: {}, additionalProperties: false }
+}
+
+const annotationKeywords = new Set(["title", "description", "default", "examples", "readOnly", "writeOnly"])
 
 const outputJsonSchema = (schema: Tool.ValueSchema<any>): JsonSchema.JsonSchema => {
   if (isStandardSchema(schema)) return cached(outputJsonSchemas, schema, () => standardJsonSchema(schema, "output"))

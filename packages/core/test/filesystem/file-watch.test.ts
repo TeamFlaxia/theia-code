@@ -90,17 +90,20 @@ describe("FileWatch", () => {
       const target = path.join(tmp.path, "a.ts")
       yield* Effect.promise(() => fs.writeFile(target, "a"))
       const input = { location: { directory: AbsolutePath.make(tmp.path) }, file: target }
-      const changed = () => bus.subscribe(FileSystem.Event.Changed)
-      // Wait for the change before deleting: under load the two emits can otherwise coalesce into unlinks.
-      const first = yield* changed().pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped({ startImmediately: true }))
+      const first = yield* Deferred.make<void>()
+      const events = yield* bus.subscribe(FileSystem.Event.Changed).pipe(
+        Stream.tap(() => Deferred.succeed(first, undefined)),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkScoped({ startImmediately: true }),
+      )
       yield* fileWatch.watch(input)
       yield* test.emit({ path: target, type: "update" })
-      const firstEvent = yield* Fiber.join(first)
+      // The watch checks whether the file exists when it handles an update, so remove it only once the first is published.
+      yield* Deferred.await(first)
       yield* Effect.promise(() => fs.rm(target))
-      const second = yield* changed().pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped({ startImmediately: true }))
       yield* test.emit({ path: target, type: "update" })
-      const secondEvent = yield* Fiber.join(second)
-      const received = [...firstEvent, ...secondEvent]
+      const received = yield* Fiber.join(events)
       expect(received.map((event) => ({ directory: event.location?.directory, ...event.data }))).toEqual([
         { directory: AbsolutePath.make(tmp.path), file: target, event: "change" },
         { directory: AbsolutePath.make(tmp.path), file: target, event: "unlink" },

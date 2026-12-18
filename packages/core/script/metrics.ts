@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 /**
- * Phase 0 gate measurement harness for docs/implementation-plan.md.
+ * Phase 0 gate measurement harness for docs/plans/implementation-plan.md.
  *
  * Developer-only tool. It opens the Theia Code SQLite database READ-ONLY and
  * prints the baselines the plan's 観測 section needs. It never writes to the
@@ -44,7 +44,7 @@
  *      from `session_v2.cost`. Grand totals cover all sessions, not just the
  *      listed 20.
  *
- * Usage: bun run script/metrics.ts [--db <path>] [--json] [--limit <n>]
+ * Usage: bun run script/metrics.ts [--db <path>] [--lsp <path>] [--scheduler <path>] [--json] [--limit <n>]
  */
 
 import { Database } from "bun:sqlite"
@@ -52,12 +52,17 @@ import fs from "fs/promises"
 import os from "os"
 import path from "path"
 import { parseArgs } from "util"
+import { read, render, summarize, type Summary } from "../src/metrics/lsp.js"
+
+const scheduler = await import("../src/metrics/scheduler.js")
 
 const root = path.resolve(import.meta.dirname, "../../..")
 const args = parseArgs({
   args: process.argv.slice(2),
   options: {
     db: { type: "string" },
+    lsp: { type: "string" },
+    scheduler: { type: "string" },
     json: { type: "boolean" },
     limit: { type: "string" },
     help: { type: "boolean" },
@@ -70,10 +75,12 @@ if (args.values.help) {
 Usage: bun run script/metrics.ts [options]
 
 Options:
-  --db <path>    Database file (default: $OPENCODE_DB or the XDG data dir)
-  --json         Also write docs/metrics/metrics.json
-  --limit <n>    Number of recent sessions to list (default: 20)
-  --help         Show this message`)
+  --db <path>         Database file (default: $OPENCODE_DB or the XDG data dir)
+  --lsp <path>        LSP events file (default: metrics/lsp.jsonl beside the database)
+  --scheduler <path>  Scheduler events file (default: metrics/scheduler.jsonl beside the database)
+  --json              Also write docs/metrics/metrics.json
+  --limit <n>         Number of recent sessions to list (default: 20)
+  --help              Show this message`)
   process.exit(0)
 }
 
@@ -82,6 +89,7 @@ const limit = parseLimit(args.values.limit)
 
 if (!(await Bun.file(filename).exists())) {
   printNoData(`no data: database not found at ${filename}`)
+  await printMetricsLogs(filename, args.values.lsp, args.values.scheduler)
   process.exit(0)
 }
 
@@ -91,13 +99,20 @@ db.exec("PRAGMA query_only = ON")
 try {
   if (!hasTable("session_v2") || !hasTable("session_message") || !hasTable("session_part")) {
     printNoData(`no data: ${filename} does not contain the session_v2/session_message/session_part tables`)
+    await printMetricsLogs(filename, args.values.lsp, args.values.scheduler)
     process.exit(0)
   }
 
   const sessions = loadSessions()
   const messages = loadMessages()
   const tools = loadToolCalls()
-  const report = buildReport(sessions, messages, tools)
+  const lspFile = args.values.lsp ?? path.join(path.dirname(filename), "metrics", "lsp.jsonl")
+  const schedulerFile = args.values.scheduler ?? path.join(path.dirname(filename), "metrics", "scheduler.jsonl")
+  const report: Report = {
+    ...buildReport(sessions, messages, tools),
+    lsp: summarize(await read(lspFile)),
+    scheduler: scheduler.summarize(await scheduler.read(schedulerFile)),
+  }
 
   printReport(report)
 
@@ -105,7 +120,7 @@ try {
     const target = path.join(root, "docs/metrics/metrics.json")
     await fs.mkdir(path.dirname(target), { recursive: true })
     await Bun.write(target, JSON.stringify(report, null, 2) + "\n")
-    console.log(`\nJSON written to ${target} (uncommitted; docs/metrics has no ignore convention in this repo)`)
+    console.log(`\nJSON written to ${target} (dev-only; docs/metrics/ is gitignored)`)
   }
 } finally {
   db.close()
@@ -203,6 +218,8 @@ interface Report {
   search: { grep: ToolMetrics; glob: ToolMetrics; combined: ToolMetrics }
   testRuns: { total: number; bySession: Array<{ id: string; title: string; calls: number; tokens: number; cost: number }> }
   sessionSummary: SessionSummary[]
+  lsp?: Summary
+  scheduler?: ReturnType<typeof scheduler.summarize>
 }
 
 function loadSessions() {
@@ -390,6 +407,27 @@ function printReport(report: Report) {
   printSearch(report.search)
   printTestRuns(report.testRuns)
   printSessionSummary(report)
+  if (report.lsp) {
+    console.log("")
+    console.log(render(report.lsp))
+  }
+  if (report.scheduler) {
+    console.log("")
+    console.log(scheduler.render(report.scheduler))
+  }
+}
+
+async function printMetricsLogs(
+  filename: string,
+  lspOverride: string | undefined,
+  schedulerOverride: string | undefined,
+) {
+  const lspFile = lspOverride ?? path.join(path.dirname(filename), "metrics", "lsp.jsonl")
+  const schedulerFile = schedulerOverride ?? path.join(path.dirname(filename), "metrics", "scheduler.jsonl")
+  console.log("")
+  console.log(render(summarize(await read(lspFile))))
+  console.log("")
+  console.log(scheduler.render(scheduler.summarize(await scheduler.read(schedulerFile))))
 }
 
 function printSearch(search: Report["search"]) {

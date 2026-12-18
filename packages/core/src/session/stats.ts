@@ -3,6 +3,7 @@ export * as SessionStats from "./stats.js"
 import { DateTime, Effect, Option, Schema, type Types } from "effect"
 import { and, eq, gte, inArray, lt, sql } from "drizzle-orm"
 import { Model } from "@opencode/schema/model"
+import { Agent } from "@opencode/schema/agent"
 import { Money } from "@opencode/schema/money"
 import { Project } from "@opencode/schema/project"
 import { Provider } from "@opencode/schema/provider"
@@ -33,6 +34,7 @@ type MessageRow = {
   providerID: string | null
   modelID: string | null
   variant: string | null
+  agent: string | null
   input: number | null
   output: number | null
   reasoning: number | null
@@ -61,6 +63,13 @@ type ModelAggregate = {
   cost: number
 }
 
+type AgentAggregate = {
+  agent: Agent.ID
+  steps: number
+  tokens: Tokens
+  cost: number
+}
+
 type ToolAggregate = {
   name: string
   calls: number
@@ -82,7 +91,8 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
   const db = (yield* Database.Service).db
   const to = input.to ?? Date.now()
   if (input.from !== undefined && input.from >= to) return yield* new InvalidRangeError({ from: input.from, to })
-  const project = input.projectID === undefined ? sql`` : sql`AND session.project_id = ${input.projectID}`
+  const projectID = input.projectID || undefined
+  const project = projectID === undefined ? sql`` : sql`AND session.project_id = ${projectID}`
   const from =
     input.from ??
     (yield* db
@@ -105,6 +115,7 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
   const subagents = new Set<string>()
   const activity = new Map<string, number>()
   const models = new Map<string, ModelAggregate>()
+  const agents = new Map<string, AgentAggregate>()
   const tools = new Map<string, ToolAggregate>()
   const totals = {
     prompts: 0,
@@ -129,6 +140,7 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
             json_extract(message.data, '$.model.providerID') AS providerID,
             json_extract(message.data, '$.model.id') AS modelID,
             json_extract(message.data, '$.model.variant') AS variant,
+            json_extract(message.data, '$.agent') AS agent,
             json_extract(message.data, '$.tokens.input') AS input,
             json_extract(message.data, '$.tokens.output') AS output,
             json_extract(message.data, '$.tokens.reasoning') AS reasoning,
@@ -162,6 +174,18 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
                 totals.cost += row.cost ?? 0
                 const day = dateKey(row.timeCreated)
                 activity.set(day, (activity.get(day) ?? 0) + 1)
+                if (row.agent) {
+                  const agent = agents.get(row.agent) ?? {
+                    agent: Agent.ID.make(row.agent),
+                    steps: 0,
+                    tokens: emptyTokens(),
+                    cost: 0,
+                  }
+                  agents.set(row.agent, agent)
+                  agent.steps++
+                  agent.cost += row.cost ?? 0
+                  addTokens(agent.tokens, tokens)
+                }
                 if (!row.providerID || !row.modelID) return
                 const key = `${row.providerID}/${row.modelID}#${row.variant ?? ""}`
                 const model = models.get(key) ?? {
@@ -309,35 +333,39 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
   const ids = yield* db
     .select({ id: SessionTable.id })
     .from(SessionTable)
-    .where(input.projectID === undefined ? undefined : eq(SessionTable.project_id, input.projectID))
+    .where(projectID === undefined ? undefined : eq(SessionTable.project_id, projectID))
     .all()
     .pipe(Effect.orDie)
-  const events = (yield* Effect.forEach(
-    DatabaseBatch.batches(
-      ids.map((row) => row.id),
-      1,
-      3,
-    ),
-    (batch) =>
-      db
-        .select({ data: EventTable.data })
-        .from(EventTable)
-        .where(
-          and(
-            inArray(EventTable.aggregate_id, batch),
-            eq(
-              EventTable.type,
-              Event.versionedType(SessionEvent.UsageRecorded.type, SessionEvent.UsageRecorded.durable.version),
-            ),
-            sql`json_extract(${EventTable.data}, '$.source') = 'compaction'`,
-            gte(EventTable.created, from),
-            lt(EventTable.created, to),
+  // Each aggregate_id binds one parameter; 97 IDs plus type/from/to stay within DatabaseBatch.MaxBoundParameters.
+  const events =
+    ids.length === 0 || ranges.length === 0
+      ? []
+      : (yield* Effect.forEach(
+          DatabaseBatch.batches(
+            ids.map((row) => row.id),
+            1,
+            3,
           ),
-        )
-        .all()
-        .pipe(Effect.orDie),
-    { concurrency: 4 },
-  )).flat()
+          (batch) =>
+            db
+              .select({ data: EventTable.data })
+              .from(EventTable)
+              .where(
+                and(
+                  inArray(EventTable.aggregate_id, batch),
+                  eq(
+                    EventTable.type,
+                    Event.versionedType(SessionEvent.UsageRecorded.type, SessionEvent.UsageRecorded.durable.version),
+                  ),
+                  sql`json_extract(${EventTable.data}, '$.source') = 'compaction'`,
+                  gte(EventTable.created, from),
+                  lt(EventTable.created, to),
+                ),
+              )
+              .all()
+              .pipe(Effect.orDie),
+          { concurrency: 4 },
+        )).flat()
   events.forEach((row) => {
     const decoded = decodeUsage(row.data)
     if (Option.isNone(decoded)) return
@@ -379,6 +407,9 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
     models: [...models.values()]
       .sort((a, b) => TokenUsage.total(b.tokens) - TokenUsage.total(a.tokens))
       .map((model) => ({ ...model, cost: Money.USD.make(model.cost) })),
+    agents: [...agents.values()]
+      .sort((a, b) => b.cost - a.cost || b.steps - a.steps)
+      .map((agent) => ({ ...agent, cost: Money.USD.make(agent.cost) })),
   }
 })
 
@@ -389,12 +420,14 @@ function windows(from: number, to: number) {
   }))
 }
 
+// Stored rows can predate the non-negative clamp in SessionUsage (e.g. migrated from v1), so clamp them here too.
 function rowTokens(row: MessageRow): Tokens {
+  const count = (value: number | null) => Math.max(0, value ?? 0)
   return {
-    input: row.input ?? 0,
-    output: row.output ?? 0,
-    reasoning: row.reasoning ?? 0,
-    cache: { read: row.cacheRead ?? 0, write: row.cacheWrite ?? 0 },
+    input: count(row.input),
+    output: count(row.output),
+    reasoning: count(row.reasoning),
+    cache: { read: count(row.cacheRead), write: count(row.cacheWrite) },
   }
 }
 

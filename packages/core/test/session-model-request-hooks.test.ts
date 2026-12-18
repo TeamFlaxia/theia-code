@@ -1,21 +1,30 @@
 import { describe, expect } from "bun:test"
-import { ToolDefinition } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols"
+import { AssistantMessage, Message, ReasoningPart, SystemPart, TextPart, ToolDefinition } from "@opencode/ai/effect"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { Agent } from "@opencode/schema/agent"
 import { Money } from "@opencode/schema/money"
 import { Session } from "@opencode/schema/session"
-import type { SessionRequestKind } from "@opencode/plugin/effect/session"
+import type { SessionRequestKind, SessionRequestMessage } from "@opencode/plugin/effect/session"
+import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { Project } from "@opencode/core/project"
 import { AbsolutePath } from "@opencode/core/schema"
 import { SessionModelRequest } from "@opencode/core/session/model-request"
+import { SessionSystemPrompt } from "@opencode/core/session/system-prompt"
 import { SessionModelTransport } from "@opencode/core/session/model-transport"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
-import { DateTime, Effect, Stream } from "effect"
+import { Context, DateTime, Effect } from "effect"
+import PROMPT_ANTHROPIC from "../src/plugin/system-prompt/anthropic.txt"
+import PROMPT_GPT from "../src/plugin/system-prompt/gpt.txt"
+import PROMPT_GPT_6_2 from "../src/plugin/system-prompt/gpt-6.2.txt"
+import PROMPT_ASTRA from "../src/plugin/system-prompt/gpt-astra.txt"
+import PROMPT_META from "../src/plugin/system-prompt/meta.txt"
+import PROMPT_KIMI from "../src/plugin/system-prompt/kimi.txt"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { testEffect } from "./lib/effect"
 import { PluginTestLayer } from "./plugin/fixture"
+import { languageModel } from "../../ai/test/lib/model"
 
 const it = testEffect(PluginTestLayer)
 
@@ -29,13 +38,20 @@ const session = Session.Info.make({
   time: { created: DateTime.makeUnsafe(0), updated: DateTime.makeUnsafe(0) },
   location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
 })
-const model = SessionRunnerModel.resolved(OpenAIChat.route.model({ id: "gpt-5.5", provider: "test" }), {
-  capabilities: { tools: true, input: ["text"], output: ["text"] },
-  cost: [],
-  limit: { context: 200_000, output: 32_000 },
-})
+const model = SessionRunnerModel.resolved(
+  languageModel({
+    id: "gpt-5.5",
+    provider: "test",
+    api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1" }),
+  }),
+  {
+    capabilities: { tools: true, input: ["text"], output: ["text"] },
+    cost: [],
+    limit: { context: 200_000, output: 32_000 },
+  },
+)
 const transport = SessionModelTransport.Service.of({
-  bind: () => ({ execute: () => Effect.die("unused WebSocket execution") }),
+  context: () => Context.empty(),
   close: () => Effect.void,
   closeAll: Effect.void,
 })
@@ -55,6 +71,7 @@ describe("SessionModelRequest HTTP hooks", () => {
         ),
         execute: () => Effect.die("unused tool execution"),
       }
+      const sorted = [...formats].sort((a, b) => (a.type < b.type ? -1 : a.type > b.type ? 1 : 0))
       const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
       const cases: Array<typeof model.capabilities.freeform> = [undefined, [], ["text", "lark"], ["regex"]]
       for (const supported of cases) {
@@ -68,7 +85,7 @@ describe("SessionModelRequest HTTP hooks", () => {
         })
         expect(
           prepared.request.tools.map((tool) => tool.type === "tool" && [tool.name, tool.inputSchema, tool.freeform]),
-        ).toEqual(formats.map((format) => [format.type, inputSchema, format]))
+        ).toEqual(sorted.map((format) => [format.type, inputSchema, format]))
       }
     }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
   )
@@ -161,6 +178,44 @@ describe("SessionModelRequest HTTP hooks", () => {
     }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
   )
 
+  it.effect("answers a request with a response an http.request hook supplies, without sending it", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      const seen: string[] = []
+      yield* hooks.register("session", "http.request", (event) =>
+        Effect.sync(() => {
+          seen.push(`request:${"response" in event}`)
+          event.response = Response.json({ error: { message: "answered by plugin" } }, { status: 403 })
+        }),
+      )
+      yield* hooks.register("session", "http.response", (event) =>
+        Effect.sync(() => void seen.push(`response:${event.response.status}`)),
+      )
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+      const prepared = yield* requests.primary({
+        session,
+        agent: Agent.ID.make("build"),
+        model,
+        system: [],
+        messages: [],
+      })
+      const http = prepared.options.http
+      if (!http) throw new Error("Expected HTTP middleware")
+      let sent = 0
+      const response = yield* http(HttpClientRequest.post("https://example.test/v1/chat/completions"), (request) =>
+        Effect.sync(() => {
+          sent += 1
+          return HttpClientResponse.fromWeb(request, new Response("{}", { status: 200 }))
+        }),
+      )
+
+      expect(sent).toBe(0)
+      expect(response.status).toBe(403)
+      expect(yield* response.json).toEqual({ error: { message: "answered by plugin" } })
+      expect(seen).toEqual(["request:true", "response:403"])
+    }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+  )
+
   it.effect("keeps hook edits to a tool schema out of later requests", () =>
     Effect.gen(function* () {
       const hooks = yield* PluginHooks.Service
@@ -172,8 +227,9 @@ describe("SessionModelRequest HTTP hooks", () => {
       )
       const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
       const inputSchema = { type: "object", properties: { id: { type: "string" } }, required: ["id"] }
+      const definition = new ToolDefinition({ name: "lookup", description: "Lookup", inputSchema })
       const tools = {
-        definitions: [new ToolDefinition({ name: "lookup", description: "Lookup", inputSchema })],
+        definitions: [definition],
         execute: () => Effect.die("unused tool execution"),
       }
 
@@ -181,6 +237,7 @@ describe("SessionModelRequest HTTP hooks", () => {
         requests.primary({ session, agent: Agent.ID.make("build"), model, system: [], messages: [], tools }).pipe(
           Effect.map((prepared) => {
             const tool = prepared.request.tools[0]
+            expect(tool?.type === "tool" && tool.inputSchema).not.toBe(definition.inputSchema)
             return tool?.type === "tool" ? tool.inputSchema.required : undefined
           }),
         ),
@@ -190,11 +247,183 @@ describe("SessionModelRequest HTTP hooks", () => {
         ["id", "extra"],
         ["id", "extra"],
       ])
-      expect(inputSchema.required).toEqual(["id"])
+      expect(definition.inputSchema.required).toEqual(["id"])
     }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
   )
 
-  it.effect("offers the WebSocket executor alongside HTTP hooks and routes the WebSocket hooks", () =>
+  it.effect("shares tool schemas when no hook mutates them and sorts tools by name", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      const seenOrders: string[][] = []
+      yield* hooks.register("session", "context", (event) =>
+        Effect.sync(() => {
+          seenOrders.push(Object.keys(event.tools))
+          void event.tools.beta!.input
+        }),
+      )
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+      const alphaSchema = { type: "object", properties: { a: { type: "string" } }, required: ["a"] }
+      const betaSchema = { type: "object", properties: { b: { type: "number" } }, required: ["b"] }
+      const prepare = (order: Array<"alpha" | "beta">) => {
+        const definitions = order.map(
+          (name) =>
+            new ToolDefinition({
+              name,
+              description: name,
+              inputSchema: name === "alpha" ? alphaSchema : betaSchema,
+            }),
+        )
+        return requests
+          .primary({
+            session,
+            agent: Agent.ID.make("build"),
+            model,
+            system: [],
+            messages: [],
+            tools: { definitions, execute: () => Effect.die("unused tool execution") },
+          })
+          .pipe(Effect.map((prepared) => ({ prepared, definitions })))
+      }
+
+      const first = yield* prepare(["beta", "alpha"])
+      const second = yield* prepare(["alpha", "beta"])
+      const names = (prepared: typeof first.prepared) =>
+        prepared.request.tools.map((tool) => (tool.type === "tool" ? tool.name : ""))
+      expect(names(first.prepared)).toEqual(["alpha", "beta"])
+      expect(names(second.prepared)).toEqual(["alpha", "beta"])
+      expect(seenOrders).toEqual([
+        ["alpha", "beta"],
+        ["alpha", "beta"],
+      ])
+      for (const { prepared, definitions } of [first, second]) {
+        for (const name of ["alpha", "beta"]) {
+          const outgoing = prepared.request.tools.find((tool) => tool.type === "tool" && tool.name === name)
+          const original = definitions.find((definition) => definition.name === name)
+          expect(original).toBeDefined()
+          expect(outgoing?.type === "tool" ? outgoing.inputSchema : undefined).toEqual(original?.inputSchema)
+        }
+      }
+      expect(alphaSchema.required).toEqual(["a"])
+      expect(betaSchema.required).toEqual(["b"])
+    }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+  )
+
+  it.effect("preserves hook renames and drops while sorting tools by name", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      yield* hooks.register("session", "context", (event) =>
+        Effect.sync(() => {
+          event.tools.zeta = event.tools.alpha!
+          delete event.tools.alpha
+          delete event.tools.drop
+        }),
+      )
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+      const definitions = ["drop", "alpha", "middle"].map(
+        (name) => new ToolDefinition({ name, description: name, inputSchema: { type: "object" } }),
+      )
+      const prepared = yield* requests.primary({
+        session,
+        agent: Agent.ID.make("build"),
+        model,
+        system: [],
+        messages: [],
+        tools: { definitions, execute: () => Effect.die("unused tool execution") },
+      })
+
+      expect(prepared.request.tools.map((tool) => (tool.type === "tool" ? tool.name : ""))).toEqual(["middle", "zeta"])
+    }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+  )
+
+  const signed = (signature: string) => ({ test: { signature } })
+  const transcript = [
+    Message.assistant([ReasoningPart.make("Think", { native: signed("stored") }), TextPart.make("Answer")]),
+  ]
+  const sent = (signature: string) => [
+    ReasoningPart.make("Think", { native: signed(signature) }),
+    TextPart.make("Answer"),
+  ]
+  const editReasoning = (
+    messages: Array<SessionRequestMessage>,
+    edit: (part: Extract<SessionRequestMessage["content"][number], { type: "reasoning" }>) => object,
+  ) =>
+    messages.map((message) =>
+      message.role === "assistant"
+        ? { ...message, content: message.content.map((part) => (part.type === "reasoning" ? edit(part) : part)) }
+        : message,
+    ) as Array<SessionRequestMessage>
+
+  it.effect("lets message hooks read and edit providerMetadata as before", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      const seen: unknown[] = []
+      const hook = (event: { messages: Array<SessionRequestMessage> }) =>
+        Effect.sync(() => {
+          const [reasoning] = event.messages[0]?.content ?? []
+          seen.push(reasoning?.type === "reasoning" ? reasoning.providerMetadata : undefined)
+          event.messages = editReasoning(event.messages, (part) => ({ ...part, providerMetadata: signed("edited") }))
+        })
+      yield* hooks.register("session", "context", hook)
+      yield* hooks.register("session", "compaction", hook)
+      yield* hooks.register("session", "generate", hook)
+      yield* hooks.register("session", "title", hook)
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+
+      for (const kind of KINDS) {
+        const prepared = yield* requests[kind]({
+          session,
+          agent: Agent.ID.make("build"),
+          model,
+          system: [],
+          messages: transcript,
+        })
+        expect(prepared.request.messages[0]?.content).toEqual(sent("edited"))
+      }
+      expect(seen).toEqual(KINDS.map(() => signed("stored")))
+    }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+  )
+
+  it.effect("lets message hooks set native and rebuild messages with AI constructors", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      const edits = [
+        (messages: Array<SessionRequestMessage>) =>
+          editReasoning(messages, (part) => ({ ...part, native: signed("edited") })),
+        (messages: Array<SessionRequestMessage>) =>
+          messages.map((message) =>
+            message.role === "assistant"
+              ? new AssistantMessage({ ...message, content: [...message.content] })
+              : message,
+          ),
+      ]
+      let edit = edits[0]!
+      const seen: unknown[] = []
+      yield* hooks.register("session", "context", (event) =>
+        Effect.sync(() => {
+          event.messages = edit(event.messages)
+        }),
+      )
+      // A later plugin still reads `providerMetadata`, whatever the earlier one did.
+      yield* hooks.register("session", "context", (event) =>
+        Effect.sync(() => {
+          const [reasoning] = event.messages[0]?.content ?? []
+          seen.push(reasoning?.type === "reasoning" ? reasoning.providerMetadata : undefined)
+        }),
+      )
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+      const content = yield* Effect.forEach(edits, (next) => {
+        edit = next
+        return requests
+          .primary({ session, agent: Agent.ID.make("build"), model, system: [], messages: transcript })
+          .pipe(Effect.map((prepared) => prepared.request.messages[0]?.content))
+      })
+
+      expect(content).toEqual([sent("edited"), sent("stored")])
+      expect(seen).toEqual([signed("edited"), signed("stored")])
+    }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+  )
+
+  it.effect("offers WebSocket alongside HTTP hooks and routes the WebSocket hooks", () =>
     Effect.gen(function* () {
       const hooks = yield* PluginHooks.Service
       const seen: string[] = []
@@ -218,22 +447,12 @@ describe("SessionModelRequest HTTP hooks", () => {
           event.frame = event.frame.toUpperCase()
         }),
       )
-      const bound: Array<{ url: string; headers: Record<string, string> }> = []
-      const frames: string[] = []
+      let interceptor: SessionModelTransport.Interceptor | undefined
       const websocketTransport = SessionModelTransport.Service.of({
-        bind: (_sessionID, interceptor) => ({
-          execute: () =>
-            Effect.gen(function* () {
-              if (!interceptor?.handshake || !interceptor.send || !interceptor.receive)
-                throw new Error("Expected a full WebSocket interceptor")
-              bound.push(
-                yield* interceptor.handshake({ url: "wss://example.test/v1/responses", headers: { "api-key": "k" } }),
-              )
-              frames.push(yield* interceptor.send("create"))
-              frames.push(yield* interceptor.receive("created"))
-              return { frames: Stream.empty, complete: Effect.void }
-            }),
-        }),
+        context: (given) => {
+          interceptor = given
+          return Context.empty()
+        },
         close: () => Effect.void,
         closeAll: Effect.void,
       })
@@ -244,12 +463,19 @@ describe("SessionModelRequest HTTP hooks", () => {
       const prepared = yield* requests.primary({
         session,
         agent: Agent.ID.make("build"),
-        model: SessionRunnerModel.resolved(OpenAIChat.route.model({ id: "gpt-5.5", provider: "test" }), {
-          capabilities: { tools: true, input: ["text"], output: ["text"] },
-          cost: [],
-          limit: { context: 200_000, output: 32_000 },
-          transport: "websocket",
-        }),
+        model: SessionRunnerModel.resolved(
+          languageModel({
+            id: "gpt-5.5",
+            provider: "test",
+            api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1" }),
+          }),
+          {
+            capabilities: { tools: true, input: ["text"], output: ["text"] },
+            cost: [],
+            limit: { context: 200_000, output: 32_000 },
+            transport: "websocket",
+          },
+        ),
         system: [],
         messages: [],
         webSocket: "session",
@@ -257,7 +483,12 @@ describe("SessionModelRequest HTTP hooks", () => {
 
       expect(prepared.options.http).toBeDefined()
       expect(prepared.options.webSocket).toBeDefined()
-      yield* prepared.options.webSocket!.execute({} as never)
+      if (!interceptor?.handshake || !interceptor.send || !interceptor.receive)
+        throw new Error("Expected a full WebSocket interceptor")
+      const bound = [
+        yield* interceptor.handshake({ url: "wss://example.test/v1/responses", headers: { "api-key": "k" } }),
+      ]
+      const frames = [yield* interceptor.send("create"), yield* interceptor.receive("created")]
       expect(bound).toEqual([{ url: "wss://example.test/v1/responses", headers: { authorization: "Bearer minted" } }])
       expect(frames).toEqual(["create+plugin", "CREATED"])
       expect(seen).toEqual([
@@ -266,5 +497,307 @@ describe("SessionModelRequest HTTP hooks", () => {
         "receive:primary:created",
       ])
     }),
+  )
+
+  it.effect("keeps the initial tool declaration fixed and emits markers for late hook changes", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      let active = ["read", "edit", "alpha"]
+      let renamed = false
+      yield* hooks.register("session", "context", (event) =>
+        Effect.sync(() => {
+          for (const name of Object.keys(event.tools)) {
+            if (name === "alpha") {
+              if (renamed) {
+                event.tools.zeta = event.tools.alpha!
+                delete event.tools.alpha
+              }
+              continue
+            }
+            if (!active.includes(name)) delete event.tools[name]
+          }
+        }),
+      )
+      const toolSession = Session.Info.make({
+        ...session,
+        id: Session.ID.make("ses_tool_update_markers"),
+      })
+      const definitions = ["read", "edit", "write", "alpha"].map(
+        (name) => new ToolDefinition({ name, description: name, inputSchema: { type: "object" } }),
+      )
+      const flags = yield* Flag.Service
+      const enabled = Flag.Service.of({
+        current: flags.current,
+        changes: flags.changes,
+        all: flags.all,
+        enabled: (key) => (key === "native_tool_updates" ? Effect.succeed(true) : flags.enabled(key)),
+      })
+      const requests = yield* SessionModelRequest.Service.pipe(
+        Effect.provide(SessionModelRequest.layer),
+        Effect.provideService(SessionModelTransport.Service, transport),
+        Effect.provideService(Flag.Service, enabled),
+      )
+      const prepare = (messages: ReadonlyArray<Message>) =>
+        requests.primary({
+          session: toolSession,
+          agent: Agent.ID.make("build"),
+          model,
+          system: [],
+          messages: [...messages],
+          tools: { definitions, execute: () => Effect.die("unused tool execution") },
+        })
+      const names = (prepared: SessionModelRequest.Prepared) =>
+        prepared.request.tools.map((tool) => (tool.type === "tool" ? tool.name : ""))
+      const markers = (prepared: SessionModelRequest.Prepared) =>
+        prepared.request.messages.flatMap((message) =>
+          message.role === "system" && message.tools !== undefined
+            ? [
+                {
+                  add: message.tools.add.map((tool) => tool.name),
+                  remove: [...message.tools.remove],
+                },
+              ]
+            : [],
+        )
+
+      const first = yield* prepare([Message.user("One.")])
+      expect(names(first)).toEqual(["alpha", "edit", "read"])
+
+      active = ["read", "write", "alpha"]
+      const second = yield* prepare([Message.user("One."), Message.assistant("Reply."), Message.user("Two.")])
+      expect(names(second)).toEqual(["alpha", "edit", "read"])
+      expect(markers(second)).toEqual([{ add: ["write"], remove: ["edit"] }])
+
+      const third = yield* prepare([
+        Message.user("One."),
+        Message.assistant("Reply."),
+        Message.user("Two."),
+        Message.assistant("Reply two."),
+        Message.user("Three."),
+      ])
+      expect(names(third)).toEqual(["alpha", "edit", "read"])
+      expect(markers(third)).toEqual([{ add: ["write"], remove: ["edit"] }])
+      expect(third.request.messages[3]?.role).toBe("system")
+
+      active = ["read", "write"]
+      renamed = true
+      const fourth = yield* prepare([
+        Message.user("One."),
+        Message.assistant("Reply."),
+        Message.user("Two."),
+        Message.assistant("Reply two."),
+        Message.user("Three."),
+        Message.assistant("Reply three."),
+        Message.user("Four."),
+      ])
+      expect(names(fourth)).toEqual(["alpha", "edit", "read"])
+      expect(markers(fourth)).toEqual([
+        { add: ["write"], remove: ["edit"] },
+        { add: ["zeta"], remove: ["alpha"] },
+      ])
+    }),
+  )
+
+  it.effect("leaves the current tools in the leading declaration when native_tool_updates is disabled", () =>
+    Effect.gen(function* () {
+      const flags = yield* Flag.Service
+      const disabled = Flag.Service.of({
+        current: flags.current,
+        changes: flags.changes,
+        all: flags.all,
+        enabled: (key) => (key === "native_tool_updates" ? Effect.succeed(false) : flags.enabled(key)),
+      })
+      const toolSession = Session.Info.make({
+        ...session,
+        id: Session.ID.make("ses_tool_update_disabled"),
+      })
+      const definitions = (toolNames: ReadonlyArray<string>) =>
+        toolNames.map((name) => new ToolDefinition({ name, description: name, inputSchema: { type: "object" } }))
+      const requests = yield* SessionModelRequest.Service.pipe(
+        Effect.provide(SessionModelRequest.layer),
+        Effect.provideService(SessionModelTransport.Service, transport),
+        Effect.provideService(Flag.Service, disabled),
+      )
+      const names = (prepared: SessionModelRequest.Prepared) =>
+        prepared.request.tools.map((tool) => (tool.type === "tool" ? tool.name : ""))
+      const hasMarker = (prepared: SessionModelRequest.Prepared) =>
+        prepared.request.messages.some((message) => message.role === "system" && message.tools !== undefined)
+
+      const first = yield* requests.primary({
+        session: toolSession,
+        agent: Agent.ID.make("build"),
+        model,
+        system: [],
+        messages: [Message.user("One.")],
+        tools: { definitions: definitions(["read", "edit"]), execute: () => Effect.die("unused tool execution") },
+      })
+      expect(names(first)).toEqual(["edit", "read"])
+      expect(hasMarker(first)).toBe(false)
+
+      const second = yield* requests.primary({
+        session: toolSession,
+        agent: Agent.ID.make("build"),
+        model,
+        system: [],
+        messages: [Message.user("One."), Message.assistant("Reply."), Message.user("Two.")],
+        tools: { definitions: definitions(["read", "write"]), execute: () => Effect.die("unused tool execution") },
+      })
+      expect(names(second)).toEqual(["read", "write"])
+      expect(hasMarker(second)).toBe(false)
+    }),
+  )
+})
+
+describe("SessionModelRequest Code Mode parallel guidance", () => {
+  const makeTools = (names: ReadonlyArray<string>) => ({
+    definitions: names.map(
+      (name) =>
+        new ToolDefinition({
+          name,
+          description: name,
+          inputSchema: { type: "object", properties: {} },
+        }),
+    ),
+    execute: () => Effect.die("unused tool execution"),
+  })
+
+  it.effect("replaces only the parallel line when full_codemode is on and execute is offered", () =>
+    Effect.gen(function* () {
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+      const base = SessionSystemPrompt.make(["execute", "subagent"])
+      const instructions = SystemPart.make(`Instructions note: ${SessionSystemPrompt.PARALLEL_TOOLS_LINE}`)
+      const inputSystem = [SystemPart.make(base), instructions]
+
+      const prepared = yield* requests.primary({
+        session,
+        agent: Agent.ID.make("build"),
+        model,
+        system: inputSystem,
+        messages: [],
+        tools: makeTools(["execute", "subagent"]),
+      })
+
+      const text = prepared.request.system[0]?.text ?? ""
+      expect(text).toContain(SessionSystemPrompt.CODEMODE_PARALLEL_LINE)
+      expect(text).not.toContain(SessionSystemPrompt.PARALLEL_TOOLS_LINE)
+      expect(text.replace(SessionSystemPrompt.CODEMODE_PARALLEL_LINE, SessionSystemPrompt.PARALLEL_TOOLS_LINE)).toBe(
+        base,
+      )
+      // Later system parts (e.g. instructions) and the caller's input array are untouched.
+      expect(prepared.request.system[1]?.text).toBe(instructions.text)
+      expect(inputSystem[0]?.text).toBe(base)
+    }).pipe(
+      Effect.provideService(SessionModelTransport.Service, transport),
+      Effect.provide(Flag.testLayer([], { overrides: "full_codemode" })),
+    ),
+  )
+
+  for (const [name, mode, template] of [
+    ["gpt", "override", PROMPT_GPT],
+    ["gpt-6.2", "override", PROMPT_GPT_6_2],
+    ["gpt-astra", "override", PROMPT_ASTRA],
+    ["anthropic", "append", PROMPT_ANTHROPIC],
+    ["meta", "append", PROMPT_META],
+    ["kimi", "append", PROMPT_KIMI],
+  ] as const) {
+    it.effect(`applies the replacement after ${name} (${mode}) prompt hook rewrites system[0]`, () =>
+      Effect.gen(function* () {
+        const hooks = yield* PluginHooks.Service
+        yield* hooks.register("session", "context", (event) =>
+          Effect.sync(() => {
+            const first = event.system[0]
+            if (!first) return
+            const rendered = SessionSystemPrompt.render(template, Object.keys(event.tools))
+            event.system[0] = {
+              ...first,
+              text: mode === "append" ? `${first.text}\n\n${rendered}` : rendered,
+            }
+          }),
+        )
+        const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+        const defaultBase = SessionSystemPrompt.make(["execute"])
+        const rendered = SessionSystemPrompt.render(template, ["execute"])
+        const familyBase = mode === "append" ? `${defaultBase}\n\n${rendered}` : rendered
+
+        const prepared = yield* requests.primary({
+          session,
+          agent: Agent.ID.make("build"),
+          model,
+          system: [SystemPart.make(defaultBase)],
+          messages: [],
+          tools: makeTools(["execute"]),
+        })
+
+        const text = prepared.request.system[0]?.text ?? ""
+        expect(text).toContain(SessionSystemPrompt.CODEMODE_PARALLEL_LINE)
+        expect(text).not.toContain(SessionSystemPrompt.PARALLEL_TOOLS_LINE)
+        expect(text.replace(SessionSystemPrompt.CODEMODE_PARALLEL_LINE, SessionSystemPrompt.PARALLEL_TOOLS_LINE)).toBe(
+          familyBase,
+        )
+      }).pipe(
+        Effect.provideService(SessionModelTransport.Service, transport),
+        Effect.provide(Flag.testLayer([], { overrides: "full_codemode" })),
+      ),
+    )
+  }
+
+  it.effect("keeps the original line when full_codemode is off", () =>
+    Effect.gen(function* () {
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+      const base = SessionSystemPrompt.make(["execute", "subagent"])
+
+      const prepared = yield* requests.primary({
+        session,
+        agent: Agent.ID.make("build"),
+        model,
+        system: [SystemPart.make(base)],
+        messages: [],
+        tools: makeTools(["execute", "subagent"]),
+      })
+
+      expect(prepared.request.system[0]?.text).toBe(base)
+      expect(prepared.request.system[0]?.text).toContain(SessionSystemPrompt.PARALLEL_TOOLS_LINE)
+      expect(prepared.request.system[0]?.text).not.toContain(SessionSystemPrompt.CODEMODE_PARALLEL_LINE)
+    }).pipe(
+      Effect.provideService(SessionModelTransport.Service, transport),
+      Effect.provide(Flag.testLayer([], { overrides: "-full_codemode" })),
+    ),
+  )
+
+  it.effect("keeps the original line when execute is not offered or removed by a hook", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+
+      const directBase = SessionSystemPrompt.make(["read", "shell"])
+      const withoutExecute = yield* requests.primary({
+        session,
+        agent: Agent.ID.make("build"),
+        model,
+        system: [SystemPart.make(directBase)],
+        messages: [],
+        tools: makeTools(["read", "shell"]),
+      })
+      expect(withoutExecute.request.system[0]?.text).toBe(directBase)
+
+      yield* hooks.register("session", "context", (event) =>
+        Effect.sync(() => {
+          delete event.tools.execute
+        }),
+      )
+      const hookRemovedBase = SessionSystemPrompt.make(["execute", "subagent"])
+      const hookRemoved = yield* requests.primary({
+        session,
+        agent: Agent.ID.make("build"),
+        model,
+        system: [SystemPart.make(hookRemovedBase)],
+        messages: [],
+        tools: makeTools(["execute", "subagent"]),
+      })
+      expect(hookRemoved.request.system[0]?.text).toBe(hookRemovedBase)
+    }).pipe(
+      Effect.provideService(SessionModelTransport.Service, transport),
+      Effect.provide(Flag.testLayer([], { overrides: "full_codemode" })),
+    ),
   )
 })

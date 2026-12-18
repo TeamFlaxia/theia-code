@@ -42,8 +42,9 @@ describe("ToolOutput", () => {
           if (typeof outputPath !== "string") return
           expect(yield* fs.readFileString(outputPath)).toBe("one\ntwo\nthree")
           expect(result.content).toEqual([
-            { type: "text", text: "one\ntwo" },
-            { type: "text", text: `[showing lines 1-2 of 3; full output saved to ${outputPath}]` },
+            { type: "text", text: "one" },
+            { type: "text", text: `[showing lines 1-1 and 3-3 of 3 (middle omitted); full output saved to ${outputPath}]` },
+            { type: "text", text: "three" },
           ])
         }),
       { maxLines: 2, maxBytes: 1_000 },
@@ -58,13 +59,14 @@ describe("ToolOutput", () => {
           const result = yield* service.truncate({ content: [{ type: "text", text: "one\ntwo\nthree" }] })
           expect(result.metadata).toEqual({ truncated: true })
           expect(result.content).toEqual([
-            { type: "text", text: "one\ntwo" },
+            { type: "text", text: "one" },
             {
               type: "text",
               text: expect.stringMatching(
-                /^\[showing lines 1-2 of 3; full output could not be saved: E[A-Z]+: [^\n]+\]$/,
+                /^\[showing lines 1-1 and 3-3 of 3 \(middle omitted\); full output could not be saved: E[A-Z]+: [^\n]+\]$/,
               ),
             },
+            { type: "text", text: "three" },
           ])
         }),
       { maxLines: 2, maxBytes: 1_000 },
@@ -77,11 +79,14 @@ describe("ToolOutput", () => {
         Effect.gen(function* () {
           const result = yield* output.truncate({ content: [{ type: "text", text: "one\ntwo" }] })
           expect(result.content).toEqual([
-            { type: "text", text: "one\nt" },
+            { type: "text", text: "on" },
             {
               type: "text",
-              text: expect.stringMatching(/^\[showing lines 1-2 of 2 \(last line cut\); full output saved to .+\]$/),
+              text: expect.stringMatching(
+                /^\[showing lines 1-1 and 2-2 of 2 \(middle omitted\); full output saved to .+\]$/,
+              ),
             },
+            { type: "text", text: "two" },
           ])
         }),
       { maxLines: 100, maxBytes: 5 },
@@ -95,13 +100,14 @@ describe("ToolOutput", () => {
           const text = JSON.stringify({ items: Array.from({ length: 50 }, (_, index) => index) })
           const result = yield* output.truncate({ content: [{ type: "text", text }] })
           expect(result.content).toEqual([
-            { type: "text", text: text.slice(0, 20) },
+            { type: "text", text: text.slice(0, 10) },
             {
               type: "text",
               text: expect.stringMatching(
-                new RegExp("^\\[showing lines 1-1 of 1 \\(last line cut\\); full output saved to .+\\]$"),
+                /^\[showing start and end of line 1 of 1 \(middle omitted\); full output saved to .+\]$/,
               ),
             },
+            { type: "text", text: text.slice(-10) },
           ])
         }),
       { maxLines: 100, maxBytes: 20 },
@@ -114,11 +120,11 @@ describe("ToolOutput", () => {
         Effect.gen(function* () {
           const family = "👨‍👩‍👧‍👦"
           const cases = [
-            { text: "ab✓✓✓", shown: "ab✓" },
+            { text: "ab✓✓✓", shown: "ab" },
             { text: `ab${family}cd`, shown: "ab" },
             { text: "ab👍🏽cd", shown: "ab" },
             { text: "ab🇯🇵cd", shown: "ab" },
-            { text: "ab𝒳𝒳", shown: "ab𝒳" },
+            { text: "ab𝒳𝒳", shown: "ab" },
           ]
           for (const item of cases) {
             const result = yield* output.truncate({ content: [{ type: "text", text: item.text }] })
@@ -136,7 +142,8 @@ describe("ToolOutput", () => {
       (output) =>
         Effect.gen(function* () {
           const flags = yield* output.truncate({ content: [{ type: "text", text: "a" + "🇯🇵".repeat(40) }] })
-          expect(flags.content[0]).toEqual({ type: "text", text: "a" + "🇯🇵".repeat(20) })
+          expect(flags.content[0]).toEqual({ type: "text", text: "a" + "🇯🇵".repeat(10) })
+          expect(flags.content.at(-1)).toEqual({ type: "text", text: "🇯🇵".repeat(10) })
           const cluster = "👍" + "🏽\u0301".repeat(60)
           const long = yield* output.truncate({ content: [{ type: "text", text: `ab${cluster}z` }] })
           expect(long.content[0]).toEqual({ type: "text", text: "ab" })
@@ -158,13 +165,10 @@ describe("ToolOutput", () => {
             ],
           })
           expect(inside.content).toEqual([
-            { type: "text", text: "" },
             { type: "text", text: "abc" },
-            { type: "text", text: "de" },
-            {
-              type: "text",
-              text: expect.stringMatching(/^\[showing lines 1-2 of 2 \(last line cut\);/),
-            },
+            { type: "text", text: expect.stringMatching(/^\[showing lines 1-1 and 2-2 of 2 \(middle omitted\);/) },
+            { type: "text", text: "gh" },
+            { type: "text", text: "\n" },
           ])
           const between = yield* output.truncate({
             content: [
@@ -173,8 +177,9 @@ describe("ToolOutput", () => {
             ],
           })
           expect(between.content).toEqual([
-            { type: "text", text: "abcde" },
-            { type: "text", text: expect.stringMatching(/^\[showing lines 1-1 of 2;/) },
+            { type: "text", text: "abc" },
+            { type: "text", text: expect.stringMatching(/^\[showing lines 1-1 and 2-2 of 2 \(middle omitted\);/) },
+            { type: "text", text: "fgh" },
           ])
         }),
       { maxLines: 100, maxBytes: 6 },
@@ -203,8 +208,12 @@ describe("ToolOutput", () => {
         Effect.gen(function* () {
           const result = yield* output.truncate({ content: [{ type: "text", text: "a\n\n\nb" }] })
           expect(result.content).toEqual([
-            { type: "text", text: "a\n" },
-            { type: "text", text: expect.stringMatching(/^\[showing lines 1-2 of 4;/) },
+            { type: "text", text: "a" },
+            {
+              type: "text",
+              text: expect.stringMatching(/^\[showing lines 1-1 and 4-4 of 4 \(middle omitted\);/),
+            },
+            { type: "text", text: "b" },
           ])
         }),
       { maxLines: 2, maxBytes: 1_000 },
@@ -238,9 +247,9 @@ describe("ToolOutput", () => {
           if (typeof outputPath !== "string") return
           expect(yield* fs.readFileString(outputPath)).toBe("one\ntwo\nthree")
           expect(result.content).toEqual([
-            { type: "text", text: "one\n" },
-            { type: "text", text: "two" },
-            { type: "text", text: expect.stringMatching(/^\[showing lines 1-2 of 3;/) },
+            { type: "text", text: "one" },
+            { type: "text", text: expect.stringMatching(/^\[showing lines 1-1 and 3-3 of 3 \(middle omitted\);/) },
+            { type: "text", text: "three" },
           ])
         }),
       { maxLines: 2, maxBytes: 1_000 },
@@ -258,8 +267,11 @@ describe("ToolOutput", () => {
           expect(result.content).toEqual([
             { type: "text", text: "before" },
             file,
-            { type: "text", text: "after" },
-            { type: "text", text: expect.stringMatching(/^\[showing lines 1-2 of 3; full output saved to /) },
+            {
+              type: "text",
+              text: expect.stringMatching(/^\[showing lines 1-1 and 3-3 of 3 \(middle omitted\); full output saved to /),
+            },
+            { type: "text", text: "omitted" },
           ])
         }),
       { maxLines: 2, maxBytes: 1_000 },
@@ -274,7 +286,102 @@ describe("ToolOutput", () => {
         const retained = { content, metadata: { truncated: false, source: "tool" } }
         expect(yield* output.truncate(truncated)).toBe(truncated)
         expect(yield* output.truncate(retained)).toBe(retained)
+        // A stored result is not re-truncated under a smaller model budget.
+        expect(yield* output.truncate(truncated, { contextLimit: 1_000 })).toBe(truncated)
+        expect(yield* output.truncate(retained, { contextLimit: 1_000 })).toBe(retained)
       }),
+    ),
+  )
+
+  it.live("scales the byte budget with the model context window", () =>
+    withStore((output, fs) =>
+      Effect.gen(function* () {
+        const text = "x".repeat(200_000)
+        const small = yield* output.truncate({ content: [{ type: "text", text }] }, { contextLimit: 8_000 })
+        expect(small.metadata?.truncated).toBe(true)
+        const outputPath = small.metadata?.outputPath
+        expect(typeof outputPath).toBe("string")
+        if (typeof outputPath !== "string") return
+        expect(small.content).toEqual([
+          { type: "text", text: text.slice(0, 1_024) },
+          {
+            type: "text",
+            text: `[showing start and end of line 1 of 1 (middle omitted); full output saved to ${outputPath}]`,
+          },
+          { type: "text", text: text.slice(-1_024) },
+        ])
+        expect(yield* fs.readFileString(outputPath)).toBe(text)
+        // A 200k-token model uses the default 50 KiB budget.
+        const standard = yield* output.truncate(
+          { content: [{ type: "text", text }] },
+          { contextLimit: 200_000 },
+        )
+        expect(standard.content[0]).toEqual({ type: "text", text: text.slice(0, 25_600) })
+        expect(standard.content.at(-1)).toEqual({ type: "text", text: text.slice(-25_600) })
+        // A large context window keeps the output without truncating it.
+        const large = yield* output.truncate({ content: [{ type: "text", text }] }, { contextLimit: 1_000_000 })
+        expect(large).toEqual({ content: [{ type: "text", text }], metadata: { truncated: false } })
+      }),
+    ),
+  )
+
+  it.live("scales the line budget with the model context window", () =>
+    withStore((output) =>
+      Effect.gen(function* () {
+        const lines = Array.from({ length: 100 }, (_, index) => `line ${index + 1}`)
+        const text = lines.join("\n")
+        const small = yield* output.truncate({ content: [{ type: "text", text }] }, { contextLimit: 8_000 })
+        expect(small.metadata?.truncated).toBe(true)
+        expect(small.content).toEqual([
+          { type: "text", text: lines.slice(0, 40).join("\n") },
+          {
+            type: "text",
+            text: expect.stringMatching(/^\[showing lines 1-40 and 61-100 of 100 \(middle omitted\); full output saved to /),
+          },
+          { type: "text", text: lines.slice(60).join("\n") },
+        ])
+        const large = yield* output.truncate({ content: [{ type: "text", text }] }, { contextLimit: 1_000_000 })
+        expect(large).toEqual({ content: [{ type: "text", text }], metadata: { truncated: false } })
+      }),
+    ),
+  )
+
+  it.live("falls back to the default budget for unknown or invalid context limits", () =>
+    withStore((output) =>
+      Effect.gen(function* () {
+        const text = "x".repeat(ToolOutput.MAX_BYTES + 10)
+        for (const options of [
+          undefined,
+          {},
+          { contextLimit: undefined },
+          { contextLimit: 0 },
+          { contextLimit: -1 },
+          { contextLimit: Number.NaN },
+          { contextLimit: Number.POSITIVE_INFINITY },
+        ]) {
+          const result = yield* output.truncate({ content: [{ type: "text", text }] }, options)
+          expect(result.metadata?.truncated).toBe(true)
+          expect(result.content[0]).toEqual({ type: "text", text: text.slice(0, 25_600) })
+          expect(result.content[1]).toEqual({
+            type: "text",
+            text: expect.stringMatching(/^\[showing start and end of line 1 of 1 \(middle omitted\); full output saved to /),
+          })
+          expect(result.content[2]).toEqual({ type: "text", text: text.slice(-25_600) })
+        }
+      }),
+    ),
+  )
+
+  it.live("keeps explicit configured limits over the model budget", () =>
+    withStore(
+      (output) =>
+        Effect.gen(function* () {
+          const text = "x".repeat(100)
+          const result = yield* output.truncate({ content: [{ type: "text", text }] }, { contextLimit: 1_000_000 })
+          expect(result.metadata?.truncated).toBe(true)
+          expect(result.content[0]).toEqual({ type: "text", text: text.slice(0, 10) })
+        }),
+      { maxLines: 100, maxBytes: 20 },
     ),
   )
 
@@ -306,14 +413,42 @@ describe("ToolOutput", () => {
         Effect.gen(function* () {
           const result = yield* output.truncate({ content: [{ type: "text", text: "one\n" }] })
           expect(result.content).toEqual([
-            { type: "text", text: "one" },
+            { type: "text", text: "o" },
             {
               type: "text",
-              text: expect.stringMatching(/^\[showing lines 1-1 of 1; full output saved to /),
+              text: expect.stringMatching(/^\[showing start and end of line 1 of 1 \(middle omitted\); full output saved to /),
             },
+            { type: "text", text: "e\n" },
           ])
         }),
       { maxLines: 2, maxBytes: 3 },
+    ),
+  )
+
+  it.live("keeps the head and tail of large output so final failure lines survive", () =>
+    withStore(
+      (output, fs) =>
+        Effect.gen(function* () {
+          const lines = Array.from({ length: 5_000 }, (_, index) =>
+            index === 4_999 ? "FAIL test" : `line ${index + 1} ${"x".repeat(50)}`,
+          )
+          const text = lines.join("\n")
+          expect(Buffer.byteLength(text)).toBeGreaterThan(256 * 1024)
+          const result = yield* output.truncate({ content: [{ type: "text", text }] })
+          expect(result.metadata?.truncated).toBe(true)
+          const outputPath = result.metadata?.outputPath
+          expect(typeof outputPath).toBe("string")
+          if (typeof outputPath !== "string") return
+          expect(yield* fs.readFileString(outputPath)).toBe(text)
+          const first = result.content[0]
+          const last = result.content.at(-1)
+          expect(first?.type === "text" ? first.text : "").toContain("line 1 ")
+          expect(last?.type === "text" ? last.text : "").toContain("FAIL test")
+          expect(
+            result.content.some((item) => item.type === "text" && item.text.includes("middle omitted")),
+          ).toBe(true)
+          expect(result.content.some((item) => item.type === "text" && item.text.includes(outputPath))).toBe(true)
+        }),
     ),
   )
 

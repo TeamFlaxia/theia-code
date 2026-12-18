@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
-import { Effect, Fiber, Schema, Stream } from "effect"
+import { Effect, Fiber, Logger, Schema, Stream } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
+import { ConfigIntegration } from "@opencode/core/config/integration"
 import { Directory, Document, Event, Info } from "@opencode/schema/config"
+import { Integration } from "@opencode/schema/integration"
 import { Model } from "@opencode/schema/model"
 import { ConfigAgentPlugin } from "@opencode/core/config/plugin/agent"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -13,6 +15,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Permission } from "@opencode/core/permission"
+import { Flag } from "@opencode/core/flag"
 import { AgentPlugin } from "@opencode/core/plugin/agent"
 import { AbsolutePath } from "@opencode/core/schema"
 import { ConfigNormalize } from "@opencode/core/config/normalize"
@@ -22,7 +25,11 @@ import { tmpdir, tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
 import { agentHost, host } from "../plugin/host"
 
-const it = testEffect(AppNodeBuilder.build(LayerNode.group([Agent.node, Bus.node, FSUtil.node, Global.node])))
+const it = testEffect(
+  AppNodeBuilder.build(LayerNode.group([Agent.node, Bus.node, FSUtil.node, Global.node, Flag.node]), [
+    Flag.node.replace(Flag.testLayer()),
+  ]),
+)
 const decode = Schema.decodeUnknownSync(Info)
 
 function migrateV1(input: unknown) {
@@ -120,6 +127,15 @@ permissions:
       )
     }
   }
+
+  it.live("loads Markdown agents with candidate model metadata", () =>
+    Effect.gen(function* () {
+      const agent = yield* loadMarkdownAgent(
+        "description: Reviews changes\nmodels:\n  - anthropic/claude#high\n  - openai/gpt-5\nselection: primary",
+      )
+      expect(agent.description).toBe("Reviews changes")
+    }),
+  )
 
   it.live("keeps Markdown legacy permission precedence in source order", () =>
     Effect.gen(function* () {
@@ -428,6 +444,92 @@ permissions: [{ action: edit, resource: "*", effect: deny }]`,
     }),
   )
 
+  it.effect("propagates candidate models and selection into runtime agents", () =>
+    Effect.gen(function* () {
+      const agents = yield* Agent.Service
+      const entries = [
+        new Document({
+          type: "document",
+          info: decode({
+            agents: {
+              reviewer: {
+                models: ["anthropic/claude#high", "openai/gpt-5"],
+                selection: "primary",
+              },
+            },
+          }),
+        }),
+      ]
+
+      yield* ConfigAgentPlugin.Plugin.effect(host({ agent: agentHost(agents) })).pipe(
+        Effect.provide(Config.testLayer(entries)),
+      )
+
+      const reviewer = yield* agents.get(Agent.ID.make("reviewer"))
+      if (!reviewer) throw new Error("expected configured reviewer agent")
+      expect(reviewer.models).toEqual([Model.Ref.parse("anthropic/claude#high"), Model.Ref.parse("openai/gpt-5")])
+      expect(reviewer.selection).toBe("primary")
+    }),
+  )
+
+  it.effect("applies an integration's agents below user and project config", () =>
+    Effect.gen(function* () {
+      const agents = yield* Agent.Service
+      const build = Agent.ID.make("build")
+      yield* agents.transform((editor) => editor.update(build, (agent) => (agent.system = "Built-in.")))
+
+      const entries = [
+        ConfigIntegration.make({
+          integrationID: Integration.ID.make("opencode"),
+          connection: { type: "env", name: "OPENCODE_API_KEY" },
+          info: Schema.decodeUnknownSync(ConfigIntegration.Remote)({
+            providers: { console: { models: { chat: {} } } },
+            agents: {
+              build: { model: "console/chat", system: "Console build." },
+              reviewer: {
+                model: "console/chat",
+                description: "Console reviewer",
+                mode: "subagent",
+                request: { headers: { "x-console": "1" } },
+                permissions: [
+                  { action: "edit", resource: "*", effect: "allow" },
+                  { action: "shell", resource: "*", effect: "deny" },
+                  { action: "webfetch", resource: "*", effect: "ask" },
+                ],
+              },
+            },
+          }),
+        }),
+        new Document({
+          type: "document",
+          info: decode({
+            agents: { build: { model: "anthropic/claude-sonnet" }, reviewer: { description: "My reviewer" } },
+          }),
+        }),
+      ]
+
+      yield* ConfigAgentPlugin.Plugin.effect(host({ agent: agentHost(agents) })).pipe(
+        Effect.provide(Config.testLayer(entries)),
+      )
+
+      expect(yield* agents.get(build)).toMatchObject({
+        system: "Console build.",
+        model: { providerID: "anthropic", id: "claude-sonnet" },
+      })
+      const reviewer = yield* agents.get(Agent.ID.make("reviewer"))
+      if (!reviewer) throw new Error("expected Console's reviewer agent")
+      expect(reviewer).toMatchObject({
+        description: "My reviewer",
+        mode: "subagent",
+        model: { providerID: "console", id: "chat" },
+      })
+      expect(reviewer.request.headers).toEqual({})
+      expect(reviewer.permissions).not.toContainEqual({ action: "edit", resource: "*", effect: "allow" })
+      expect(Permission.evaluate("shell", "ls", reviewer.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("webfetch", "*", reviewer.permissions).effect).toBe("ask")
+    }),
+  )
+
   it.effect("removes a built-in agent disabled by configuration", () =>
     Effect.gen(function* () {
       const agents = yield* Agent.Service
@@ -718,6 +820,135 @@ Mixed fields.`,
       ),
     ),
   )
+
+  it.live("normalizes legacy agent aliases identically from JSON and Markdown", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const fs = yield* FSUtil.Service
+      yield* fs.makeDirectory(path.join(tmp.path, "agents"))
+      yield* fs.writeFileString(
+        path.join(tmp.path, "agents", "markdown.md"),
+        `---
+model: example/chat
+variant: high
+description: Reviews changes
+maxSteps: 7
+permission:
+  read: allow
+  bash: ask
+---
+Review carefully.`,
+      )
+      const agents = yield* Agent.Service
+      const entries = [
+        new Document({
+          type: "document",
+          info: decode(
+            migrateV1({
+              agents: {
+                json: {
+                  model: "example/chat",
+                  variant: "high",
+                  description: "Reviews changes",
+                  maxSteps: 7,
+                  permission: { read: "allow", bash: "ask" },
+                  prompt: "Review carefully.",
+                },
+              },
+            }),
+          ),
+        }),
+        directoryEntry(tmp.path),
+      ]
+      yield* ConfigAgentPlugin.Plugin.effect(host({ agent: agentHost(agents) })).pipe(
+        Effect.provide(Config.testLayer(entries)),
+      )
+      const json = yield* agents.get(Agent.ID.make("json"))
+      const markdown = yield* agents.get(Agent.ID.make("markdown"))
+      if (!json || !markdown) throw new Error("expected configured JSON and Markdown agents")
+      expect(json).toMatchObject({
+        model: { providerID: "example", id: "chat", variant: "high" },
+        system: "Review carefully.",
+        description: "Reviews changes",
+        steps: 7,
+        request: { settings: {}, headers: {}, body: {} },
+      })
+      expect(markdown).toMatchObject({
+        model: { providerID: "example", id: "chat", variant: "high" },
+        system: "Review carefully.",
+        description: "Reviews changes",
+        steps: 7,
+        request: { settings: {}, headers: {}, body: {} },
+      })
+      expect(json.permissions).toEqual(markdown.permissions)
+      expect(json.permissions).toEqual(
+        expect.arrayContaining([
+          { action: "read", resource: "*", effect: "allow" },
+          { action: "shell", resource: "*", effect: "ask" },
+        ]),
+      )
+    }),
+  )
+
+  it.effect("warns with the shared shape for unsupported Markdown agent fields", () => {
+    const output: Array<{ message: string; details: Record<string, unknown> }> = []
+    const logger = Logger.map(Logger.formatStructured, (entry) => {
+      if (!Array.isArray(entry.message) || typeof entry.message[0] !== "string") return
+      const details = entry.message[1]
+      if (typeof details !== "object" || details === null) return
+      if (!entry.message[0].startsWith("ignored unsupported agent field")) return
+      output.push({ message: entry.message[0], details: details as Record<string, unknown> })
+    })
+    return loadMarkdownAgent(
+      `description: Reviews changes
+permissions:
+  - action: read
+    resource: "*"
+    effect: allow
+unexpected: true`,
+    ).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          expect(output).toEqual([
+            {
+              message: 'ignored unsupported agent field "unexpected" for agent "reviewer"',
+              details: expect.objectContaining({
+                agent: "reviewer",
+                field: "unexpected",
+                path: expect.stringContaining("reviewer.md"),
+              }),
+            },
+          ])
+        }),
+      ),
+      Effect.provide(Logger.layer([logger])),
+    )
+  })
+
+  it.live("warns on a legacy alias when a native Markdown field takes precedence", () => {
+    const output: string[] = []
+    const logger = Logger.map(Logger.formatStructured, (entry) => {
+      if (!Array.isArray(entry.message) || typeof entry.message[0] !== "string") return
+      if (entry.message[0].startsWith("ignored legacy agent field")) output.push(entry.message[0])
+    })
+    return loadMarkdownAgent(
+      `permissions:
+  - action: read
+    resource: "*"
+    effect: allow
+permission:
+  read: deny`,
+    ).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          expect(output).toEqual([
+            'ignored legacy agent field "permission" for agent "reviewer" because native fields take precedence',
+          ])
+        }),
+      ),
+      Effect.provide(Logger.layer([logger])),
+    )
+  })
 })
 
 function loadMarkdownAgent(frontmatter: string) {

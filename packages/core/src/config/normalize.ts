@@ -11,6 +11,8 @@ import { ConfigFormatter } from "@opencode/schema/config/formatter"
 import { ConfigLSP } from "@opencode/schema/config/lsp"
 import { ConfigMedia } from "@opencode/schema/config/media"
 import { ConfigModel } from "@opencode/schema/config/model"
+import { ConfigOrchestration } from "@opencode/schema/config/orchestration"
+import { ConfigIdentity } from "@opencode/schema/config/identity"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { ConfigPlugin } from "@opencode/schema/config/plugin"
 import { ConfigPolicy } from "@opencode/schema/config/policy"
@@ -19,6 +21,8 @@ import { ConfigReference } from "@opencode/schema/config/reference"
 import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { Permission } from "@opencode/schema/permission"
 import { ConfigAgentV1 } from "../v1/config/agent.js"
+import { ConfigAgentFields } from "./agent-fields.js"
+import { ConfigMarkdown } from "./markdown.js"
 import { ConfigCommandV1 } from "../v1/config/command.js"
 import { ConfigMCPV1 } from "../v1/config/mcp.js"
 import { ConfigPermissionV1 } from "../v1/config/permission.js"
@@ -130,10 +134,7 @@ export function normalize(input: unknown): Result {
     diagnostics,
   )
 
-  const legacyAgents = mapValues(
-    decodeMap(input.agent, ConfigAgentV1.Info, ["agent"], diagnostics, decodeValue),
-    (value) => canonical(ConfigAgent.Info, ConfigMigrateV1.migrateAgent(value)),
-  )
+  const legacyAgents = normalizeAgentMap(input.agent, ["agent"], diagnostics, { legacyNamespace: true })
   const legacySmallModel = own(input, "small_model")
     ? decodeValue(Schema.String, input.small_model, ["small_model"], diagnostics)
     : undefined
@@ -147,27 +148,16 @@ export function normalize(input: unknown): Result {
   if (migratedSmallModel)
     legacyAgents.title = {
       model: migratedSmallModel,
-      ...legacyAgents.title,
+      ...(isRecord(legacyAgents.title) ? legacyAgents.title : {}),
     }
-  const modeAgents = mapValues(decodeMap(input.mode, ConfigAgentV1.Info, ["mode"], diagnostics, decodeValue), (value) =>
-    canonical(ConfigAgent.Info, ConfigMigrateV1.migrateAgent({ ...value, mode: "primary" })),
-  )
+  const modeAgents = normalizeAgentMap(input.mode, ["mode"], diagnostics, {
+    forcePrimary: true,
+    legacyNamespace: true,
+  })
   const migratedAgents = mergeMaps(legacyAgents, modeAgents, ["agents"], diagnostics)
-  const nativeAgents = decodeMap(
-    isRecord(input.agents)
-      ? mapValues(input.agents, (agent) =>
-          isRecord(agent) && agent.permissions !== undefined
-            ? { ...agent, permissions: renameTools(agent.permissions) }
-            : agent,
-        )
-      : input.agents,
-    ConfigAgent.Info,
-    ["agents"],
-    diagnostics,
-    decodeEncoded,
-  )
-  diagnoseAgentUnsupported(input.agent, ["agent"], diagnostics)
-  diagnoseAgentUnsupported(input.mode, ["mode"], diagnostics)
+  const nativeAgents = normalizeAgentMap(input.agents, ["agents"], diagnostics)
+  diagnoseAgentSelection(input.agent, ["agent"], diagnostics)
+  diagnoseAgentSelection(input.mode, ["mode"], diagnostics)
   mergeMap(
     encoded,
     "agents",
@@ -187,6 +177,9 @@ export function normalize(input: unknown): Result {
     isRecord(input.provider) || isRecord(input.providers),
     diagnostics,
   )
+
+  const identities = decodeMap(input.identities, ConfigIdentity.Info, ["identities"], diagnostics, decodeEncoded)
+  if (Object.keys(identities).length || isRecord(input.identities)) encoded.identities = identities
 
   const toolRules = migrateTools(input.tools, diagnostics)
   const permissionRules = migratePermissions(input.permission, diagnostics)
@@ -210,6 +203,7 @@ export function normalize(input: unknown): Result {
   normalizeSkills(input, encoded, diagnostics)
   normalizeMcp(input, encoded, diagnostics)
   normalizeCompaction(input, encoded, diagnostics)
+  normalizeOrchestration(input, encoded, diagnostics)
   normalizePolicies(input, encoded, diagnostics)
   normalizeExperimental(input, encoded, diagnostics)
   normalizeWatcher(input, encoded, diagnostics)
@@ -225,6 +219,7 @@ export function normalize(input: unknown): Result {
     $schema: Info.fields.$schema,
     shell: Info.fields.shell,
     default_agent: Info.fields.default_agent,
+    fallback: Info.fields.fallback,
     share: Info.fields.share,
     enterprise: Info.fields.enterprise,
     username: Info.fields.username,
@@ -232,6 +227,9 @@ export function normalize(input: unknown): Result {
     automations: Info.fields.automations,
     snapshots: Info.fields.snapshots,
     media: Info.fields.media,
+    presets: Info.fields.presets,
+    preset: Info.fields.preset,
+    council: Info.fields.council,
     tool_output: Info.fields.tool_output,
     websearch: Info.fields.websearch,
     worktree: Info.fields.worktree,
@@ -442,6 +440,132 @@ function normalizeCompaction(
   if (Object.keys(result).length || !Object.keys(input.compaction).length) encoded.compaction = result
 }
 
+function normalizeOrchestration(
+  input: Record<string, unknown>,
+  encoded: Record<string, unknown>,
+  diagnostics: Diagnostic[],
+) {
+  if (!own(input, "orchestration")) return
+  if (!isRecord(input.orchestration)) {
+    invalid(["orchestration"], diagnostics)
+    return
+  }
+  const source = input.orchestration
+  diagnoseUnknownSettings(source, ["orchestration"], Object.keys(ConfigOrchestration.Info.fields), diagnostics)
+  const result: Record<string, unknown> = {}
+
+  if (own(source, "scheduler")) {
+    const raw = source.scheduler
+    if (!isRecord(raw)) invalid(["orchestration", "scheduler"], diagnostics)
+    if (isRecord(raw)) {
+      diagnoseUnknownSettings(
+        raw,
+        ["orchestration", "scheduler"],
+        Object.keys(ConfigOrchestration.Scheduler.fields),
+        diagnostics,
+      )
+      const scheduler: Record<string, unknown> = {}
+      for (const [key, schema] of Object.entries(ConfigOrchestration.Scheduler.fields)) {
+        if (!own(raw, key)) continue
+        const value = decodeEncoded(schema, raw[key], ["orchestration", "scheduler", key], diagnostics)
+        if (value !== undefined) setOwn(scheduler, key, value)
+      }
+      if (Object.keys(scheduler).length || !Object.keys(raw).length) result.scheduler = scheduler
+    }
+  }
+
+  if (own(source, "tasks")) {
+    const raw = source.tasks
+    if (!isRecord(raw)) invalid(["orchestration", "tasks"], diagnostics)
+    if (isRecord(raw)) {
+      const tasks: Record<string, unknown> = {}
+      for (const [name, value] of Object.entries(raw)) {
+        const path = ["orchestration", "tasks", name]
+        if (!isRecord(value)) {
+          invalid(path, diagnostics)
+          continue
+        }
+        diagnoseUnknownSettings(value, path, Object.keys(ConfigOrchestration.TaskProfile.fields), diagnostics)
+        const profile: Record<string, unknown> = {}
+        for (const [key, schema] of Object.entries(ConfigOrchestration.TaskProfile.fields)) {
+          if (!own(value, key)) continue
+          const decoded = decodeEncoded(schema, value[key], [...path, key], diagnostics)
+          if (decoded !== undefined) setOwn(profile, key, decoded)
+        }
+        if (Object.keys(profile).length || !Object.keys(value).length) setOwn(tasks, name, profile)
+      }
+      if (Object.keys(tasks).length || !Object.keys(raw).length) result.tasks = tasks
+    }
+  }
+
+  if (own(source, "tiers")) {
+    const raw = source.tiers
+    if (!isRecord(raw)) invalid(["orchestration", "tiers"], diagnostics)
+    if (isRecord(raw)) {
+      diagnoseUnknownSettings(raw, ["orchestration", "tiers"], Object.keys(ConfigOrchestration.Tiers.fields), diagnostics)
+      const tiers: Record<string, unknown> = {}
+      for (const [key, schema] of Object.entries(ConfigOrchestration.Tiers.fields)) {
+        if (!own(raw, key)) continue
+        const decoded = decodeEncoded(schema, raw[key], ["orchestration", "tiers", key], diagnostics)
+        if (decoded !== undefined) setOwn(tiers, key, decoded)
+      }
+      if (Object.keys(tiers).length || !Object.keys(raw).length) result.tiers = tiers
+    }
+  }
+
+  if (Object.keys(result).length || !Object.keys(source).length) encoded.orchestration = result
+}
+
+// Both camelCase and kebab-case spellings are common mistakes for snake_case config keys; point at the canonical key.
+function diagnoseUnknownSettings(
+  value: Record<string, unknown>,
+  path: string[],
+  known: readonly string[],
+  diagnostics: Diagnostic[],
+) {
+  const canonical = (key: string) => key.replace(/[-_]/gu, "").toLowerCase()
+  Object.keys(value).forEach((key) => {
+    if (known.includes(key)) return
+    const suggestion = closestSetting(key, known, canonical)
+    diagnostics.push({
+      kind: "unsupported",
+      path: [...path, key],
+      message: suggestion
+        ? `ignored unsupported orchestration setting "${key}"; use "${suggestion}" instead`
+        : `ignored unsupported orchestration setting "${key}"`,
+    })
+  })
+}
+
+function closestSetting(key: string, known: readonly string[], canonical: (key: string) => string) {
+  const target = canonical(key)
+  const exact = known.find((candidate) => canonical(candidate) === target)
+  if (exact) return exact
+  const matches = known
+    .map((candidate) => ({ candidate, distance: editDistance(canonical(candidate), target) }))
+    .filter((match) => match.distance <= 2)
+    .toSorted((left, right) => left.distance - right.distance)
+  return matches[0]?.candidate
+}
+
+function editDistance(left: string, right: string) {
+  let previous = Array.from({ length: right.length + 1 }, (_, index) => index)
+  for (const [rowIndex, leftChar] of Array.from(left).entries()) {
+    const current = [rowIndex + 1]
+    for (const [columnIndex, rightChar] of Array.from(right).entries()) {
+      current.push(
+        Math.min(
+          (previous[columnIndex + 1] ?? 0) + 1,
+          (current[columnIndex] ?? 0) + 1,
+          (previous[columnIndex] ?? 0) + (leftChar === rightChar ? 0 : 1),
+        ),
+      )
+    }
+    previous = current
+  }
+  return previous[right.length] ?? 0
+}
+
 // V1 provider lists and `experimental.policies` stay supported and merge into
 // top-level `policies`; within a document, later sources win ties.
 function normalizePolicies(
@@ -555,6 +679,84 @@ function normalizeSelection(
   if (isRecord(value) && (!Object.keys(value).length || Object.keys(entries).length)) encoded[key] = entries
 }
 
+function normalizeAgentMap(
+  value: unknown,
+  path: string[],
+  diagnostics: Diagnostic[],
+  options?: { readonly forcePrimary?: boolean; readonly legacyNamespace?: boolean },
+): Record<string, unknown> {
+  if (value === undefined) return {}
+  if (!isRecord(value)) {
+    invalid(path, diagnostics)
+    return {}
+  }
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([id, raw]): [string, unknown][] => {
+      if (!isRecord(raw)) {
+        invalid([...path, id], diagnostics)
+        return []
+      }
+      const classification = ConfigAgentFields.classify(raw, id, {
+        legacyNamespace: options?.legacyNamespace,
+      })
+      classification.issues.forEach((issue) =>
+        diagnostics.push({
+          kind: issue.reason === "legacy" ? "conflict" : "unsupported",
+          path: [...path, id, issue.field],
+          message: issue.message,
+        }),
+      )
+      const data = options?.forcePrimary
+        ? { ...classification.data, mode: "primary" as const }
+        : classification.data
+      if (classification.format === "legacy") {
+        const legacy = decodeValue(ConfigAgentV1.Info, data, [...path, id], diagnostics)
+        if (legacy === undefined) return []
+        return [[id, canonical(ConfigAgent.Info, ConfigMigrateV1.migrateAgent(legacy))]]
+      }
+      const joined = ConfigMarkdown.joinLegacyVariant(data)
+      const prepared =
+        joined.permissions !== undefined ? { ...joined, permissions: renameTools(joined.permissions) } : joined
+      const decoded = decodeEncoded(ConfigAgent.Info, prepared, [...path, id], diagnostics)
+      if (decoded === undefined) return []
+      if (isRecord(decoded)) normalizeAgentCandidates(decoded, id, [...path, id], diagnostics)
+      return [[id, decoded]]
+    }),
+  )
+}
+
+// An explicit agent model is a hard pin, so candidate models are ignored; duplicates are removed in order.
+function normalizeAgentCandidates(
+  agent: Record<string, unknown>,
+  id: string,
+  path: string[],
+  diagnostics: Diagnostic[],
+) {
+  if (!Array.isArray(agent.models)) return
+  if (agent.model !== undefined) {
+    diagnostics.push({
+      kind: "conflict",
+      path: [...path, "models"],
+      message: `ignored candidate models for agent "${id}" because "model" is set and takes precedence`,
+    })
+    delete agent.models
+    return
+  }
+  const seen = new Set<string>()
+  const unique = agent.models.filter((model): model is string => {
+    if (typeof model !== "string" || seen.has(model)) return false
+    seen.add(model)
+    return true
+  })
+  if (unique.length === agent.models.length) return
+  agent.models = unique
+  diagnostics.push({
+    kind: "conflict",
+    path: [...path, "models"],
+    message: `removed duplicate candidate models for agent "${id}"`,
+  })
+}
+
 function migrateTools(value: unknown, diagnostics: Diagnostic[]) {
   if (value === undefined) return []
   if (!isRecord(value)) {
@@ -662,11 +864,10 @@ function diagnoseProviderUnsupported(value: unknown, path: string[], diagnostics
   })
 }
 
-function diagnoseAgentUnsupported(value: unknown, path: string[], diagnostics: Diagnostic[]) {
+function diagnoseAgentSelection(value: unknown, path: string[], diagnostics: Diagnostic[]) {
   if (!isRecord(value)) return
   Object.entries(value).forEach(([name, agent]) => {
     if (!isRecord(agent)) return
-    unsupportedIfPresent(agent, "name", [...path, name, "name"], diagnostics)
     diagnoseSelection(agent, [...path, name], diagnostics)
   })
 }

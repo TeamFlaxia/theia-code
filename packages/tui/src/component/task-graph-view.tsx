@@ -1,10 +1,12 @@
 /** @jsxImportSource @opentui/solid */
 import { TextAttributes, type BoxRenderable, type RGBA, type ScrollBoxRenderable } from "@opentui/core"
-import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
+import { useKeyboard } from "@opentui/solid"
+import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { useClipboard } from "../context/clipboard"
 import { ExecutionWorkspace } from "./exec"
 import { TaskLink } from "@opencode/schema/task-link"
+import type { TaskScheduler } from "@opencode/schema/task-scheduler"
 import { useRoute } from "../context/route"
 import { useTaskGraph, type TaskGraphController } from "../context/task-graph"
 import { useTheme } from "../context/theme"
@@ -195,6 +197,65 @@ export function TaskGraphView(props: {
     if (!ref) return ""
     const short = ref.length > 8 ? `${ref.slice(0, 7)}…` : ref
     return `${vcsBadge(node)} ${short}`
+  }
+  const boundedText = (value: string, max = 64) => (value.length > max ? Locale.truncateMiddle(value, max) : value)
+  const workspaceColor = (state: TaskScheduler.WorkspaceState | undefined) => {
+    if (state === "integrated" || state === "verified") return theme.text.feedback.success.base
+    if (state === "conflict" || state === "failed") return theme.text.feedback.error.base
+    if (state === "active" || state === "ready" || state === "creating") return theme.text.feedback.info.base
+    return theme.text.muted
+  }
+  const conflictSummary = (files: ReadonlyArray<string> | undefined) => {
+    if (!files || files.length === 0) return undefined
+    const shown = files.slice(0, 3).join(", ")
+    const more = files.length > 3 ? ` +${files.length - 3} more` : ""
+    return boundedText(shown + more, 72)
+  }
+  const integrationLabel = (node: TaskNode) => {
+    const workspace = node.taskWorkspace
+    if (!workspace) return undefined
+    if (workspace.integratedAt !== undefined || workspace.state === "integrated") return t("integrated")
+    if (workspace.state === "verified" || node.integrationPending) {
+      const mode = node.merge ?? "manual"
+      return mode === "manual" ? t("pending (manual)") : t("pending (auto)")
+    }
+    return undefined
+  }
+  const metadataRows = (node: TaskNode) =>
+    [
+      node.taskExecution === undefined && node.agent !== undefined
+        ? { label: t("Agent"), value: boundedText(node.agent) }
+        : undefined,
+      node.taskExecution === undefined && node.model !== undefined
+        ? { label: t("Model"), value: boundedText(node.model) }
+        : undefined,
+      node.taskExecution === undefined && node.profile !== undefined
+        ? { label: t("Profile"), value: boundedText(node.profile) }
+        : undefined,
+      node.taskExecution === undefined && node.tier !== undefined
+        ? { label: t("Tier"), value: t(node.tier) }
+        : undefined,
+      node.isolation === undefined ? undefined : { label: t("Isolation"), value: t(node.isolation) },
+      node.merge === undefined ? undefined : { label: t("Merge"), value: t(node.merge) },
+      node.bookmark === undefined ? undefined : { label: t("Bookmark"), value: node.bookmark },
+      node.change === undefined ? undefined : { label: t("Change"), value: node.change },
+    ].filter((item): item is { label: string; value: string } => item !== undefined)
+  const selectionRows = (node: TaskNode) => {
+    const execution = node.taskExecution
+    if (!execution) return []
+    return [
+      execution.agent ? { label: t("Agent"), value: boundedText(execution.agent) } : undefined,
+      execution.model ? { label: t("Model"), value: boundedText(execution.model) } : undefined,
+      execution.provider ? { label: t("Provider"), value: boundedText(execution.provider) } : undefined,
+      execution.profile ? { label: t("Profile"), value: boundedText(execution.profile) } : undefined,
+      execution.selection ? { label: t("Selection"), value: t(execution.selection) } : undefined,
+      execution.modelReason
+        ? { label: t("Model reason"), value: boundedText(execution.modelReason, 120) }
+        : undefined,
+      execution.fallbackFrom
+        ? { label: t("Fallback from"), value: boundedText(execution.fallbackFrom) }
+        : undefined,
+    ].filter((item): item is { label: string; value: string } => item !== undefined)
   }
   const chart = createMemo(() =>
     layoutTaskChart({
@@ -738,11 +799,12 @@ export function TaskGraphView(props: {
         </box>
         <text fg={theme.text.muted} wrapMode="none" truncate selectable={false}>
           {model().goal
-            ? t("goal {{status}}{{reason}} · round {{round}}/{{max}}", {
+            ? t("goal {{status}}{{reason}} · round {{round}}/{{max}}{{integration}}", {
                 status: t(model().goal!.status),
                 reason: model().goal!.reason ? ` · ${model().goal!.reason}` : "",
                 round: model().goal!.rounds,
                 max: model().goal!.maxRounds,
+                integration: model().integration ? ` · integration ${t(model().integration!.status)}` : "",
               })
             : t("Ask the agent to split work, or start a goal with /goal <objective>.")}
         </text>
@@ -894,6 +956,55 @@ export function TaskGraphView(props: {
                           {t(statusLabel(current().node.status))}
                         </text>
                       </box>
+                      <Show when={metadataRows(current().node).length > 0}>
+                        <box flexDirection="column" gap={1}>
+                          <text fg={theme.text.muted} selectable={false}>
+                            {t("Metadata")}
+                          </text>
+                          <For each={metadataRows(current().node)}>
+                            {(item) => detailRow(item.label, item.value)}
+                          </For>
+                        </box>
+                      </Show>
+                      <Show when={selectionRows(current().node).length > 0}>
+                        <box flexDirection="column" gap={1}>
+                          <text fg={theme.text.muted} selectable={false}>
+                            {t("Execution")}
+                          </text>
+                          <For each={selectionRows(current().node)}>
+                            {(item) => detailRow(item.label, item.value)}
+                          </For>
+                        </box>
+                      </Show>
+                      <Show when={current().node.taskWorkspace}>
+                        {(workspace) => (
+                          <box flexDirection="column" gap={1}>
+                            <text fg={theme.text.muted} selectable={false}>
+                              {t("Workspace")}
+                            </text>
+                            <text fg={workspaceColor(workspace().state)} selectable={false}>
+                              {t(workspace().state)} · {t(workspace().kind)}
+                            </text>
+                            {detailRow(t("Branch"), workspace().branch)}
+                            {detailRow(t("Bookmark"), workspace().bookmark)}
+                            {detailRow(t("Change"), workspace().change)}
+                            {detailRow(t("Path"), boundedText(workspace().path))}
+                            {detailRow(
+                              t("Reason"),
+                              workspace().reason,
+                              workspace().state === "conflict" || workspace().state === "failed"
+                                ? theme.text.feedback.error.base
+                                : theme.text.feedback.warning.base,
+                            )}
+                            {detailRow(t("Conflict files"), conflictSummary(workspace().conflictFiles))}
+                            {detailRow(
+                              t("Integration"),
+                              integrationLabel(current().node),
+                              workspaceColor(workspace().state),
+                            )}
+                          </box>
+                        )}
+                      </Show>
                       {detailRow(t("Reason"), current().node.reason, theme.text.feedback.warning.base)}
                       {detailRow(t("Detail"), current().node.detail)}
                       {current().node.vcs && (

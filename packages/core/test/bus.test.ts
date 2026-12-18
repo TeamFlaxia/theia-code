@@ -4,6 +4,7 @@ import { Bus } from "@opencode/core/bus"
 import { Event } from "@opencode/schema/event"
 import { Session } from "@opencode/schema/session"
 import { SessionEvent } from "@opencode/schema/session-event"
+import { SessionMessage } from "@opencode/core/session/message"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -78,6 +79,20 @@ const CountMessage = Bus.ephemeral({
     count: Schema.Number,
   },
 })
+const StreamDelta = Bus.ephemeral({
+  type: "test.stream-delta",
+  schema: {
+    ordinal: Schema.Number,
+    delta: Schema.String,
+  },
+})
+const StreamEnded = Bus.ephemeral({
+  type: "test.stream-ended",
+  schema: {
+    ordinal: Schema.Number,
+    text: Schema.String,
+  },
+})
 
 const VersionedMessage = Bus.durable({
   type: "test.versioned",
@@ -117,6 +132,13 @@ const itWithoutLocation = testEffect(
 const itWithoutPersistence = testEffect(
   AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node]), [TestDatabase.replacement]),
 )
+const itBounded = testEffect(
+  AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, Location.node]), [
+    TestDatabase.replacement,
+    Location.node.replace(locationLayer),
+    Bus.node.replace(Bus.configured({ persist: true, subscribeBufferSize: 2 })),
+  ]),
+)
 
 describe("Bus", () => {
   it.effect("subscribes to multiple event definitions with a discriminated payload union", () =>
@@ -136,6 +158,160 @@ describe("Bus", () => {
         event.type === "test.message" ? event.data.text : event.data.count,
       )
       expect(received).toEqual(["hello", 2])
+    }),
+  )
+
+  itBounded.effect("bounds live subscriber buffers by dropping oldest events", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const consumedFirst = yield* Deferred.make<void>()
+      const gate = yield* Deferred.make<void>()
+      const received = new Array<string>()
+      const fiber = yield* bus.subscribe(Message).pipe(
+        Stream.take(3),
+        Stream.runForEach((event) => {
+          received.push(event.data.text)
+          return Effect.sync(() => undefined).pipe(
+            Effect.andThen(received.length === 1 ? Deferred.succeed(consumedFirst, undefined) : Effect.void),
+            Effect.andThen(Deferred.await(gate)),
+          )
+        }),
+        Effect.forkScoped,
+      )
+      yield* Effect.yieldNow
+      yield* bus.publish(Message, { text: "m0" })
+      yield* Deferred.await(consumedFirst)
+      yield* bus.publish(Message, { text: "m1" })
+      yield* bus.publish(Message, { text: "m2" })
+      yield* bus.publish(Message, { text: "m3" })
+      yield* bus.publish(Message, { text: "m4" })
+      yield* Deferred.succeed(gate, undefined)
+      yield* Fiber.join(fiber)
+      expect(received).toEqual(["m0", "m3", "m4"])
+    }),
+  )
+
+  itBounded.effect("retains the final full-value event after delta overflow", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const consumedFirst = yield* Deferred.make<void>()
+      const gate = yield* Deferred.make<void>()
+      const received = new Array<{ type: string; delta?: string; text?: string }>()
+      const fiber = yield* bus
+        .subscribe([StreamDelta, StreamEnded])
+        .pipe(
+          Stream.take(3),
+          Stream.runForEach((event) => {
+            received.push(
+              event.type === "test.stream-delta"
+                ? { type: event.type, delta: event.data.delta }
+                : { type: event.type, text: event.data.text },
+            )
+            return Effect.sync(() => undefined).pipe(
+              Effect.andThen(received.length === 1 ? Deferred.succeed(consumedFirst, undefined) : Effect.void),
+              Effect.andThen(Deferred.await(gate)),
+            )
+          }),
+          Effect.forkScoped,
+        )
+      yield* Effect.yieldNow
+      yield* bus.publish(StreamDelta, { ordinal: 0, delta: "a" })
+      yield* Deferred.await(consumedFirst)
+      yield* bus.publish(StreamDelta, { ordinal: 0, delta: "b" })
+      yield* bus.publish(StreamDelta, { ordinal: 0, delta: "c" })
+      yield* bus.publish(StreamDelta, { ordinal: 0, delta: "d" })
+      yield* bus.publish(StreamEnded, { ordinal: 0, text: "abcd" })
+      yield* Deferred.succeed(gate, undefined)
+      yield* Fiber.join(fiber)
+      expect(received).toEqual([
+        { type: "test.stream-delta", delta: "a" },
+        { type: "test.stream-delta", delta: "d" },
+        { type: "test.stream-ended", text: "abcd" },
+      ])
+    }),
+  )
+
+  itBounded.effect("keeps the durable log complete when a live subscriber overflows", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const sessionID = Session.ID.make("ses_bounded")
+      const consumedFirst = yield* Deferred.make<void>()
+      const gate = yield* Deferred.make<void>()
+      const received = new Array<string>()
+      const fiber = yield* bus.subscribe(DurableMessage).pipe(
+        Stream.take(3),
+        Stream.runForEach((event) => {
+          received.push(event.data.title)
+          return Effect.sync(() => undefined).pipe(
+            Effect.andThen(received.length === 1 ? Deferred.succeed(consumedFirst, undefined) : Effect.void),
+            Effect.andThen(Deferred.await(gate)),
+          )
+        }),
+        Effect.forkScoped,
+      )
+      yield* Effect.yieldNow
+      yield* bus.publish(DurableMessage, durableData(sessionID, "s0"))
+      yield* Deferred.await(consumedFirst)
+      for (const text of ["s1", "s2", "s3", "s4"]) {
+        yield* bus.publish(DurableMessage, durableData(sessionID, text))
+      }
+      yield* Deferred.succeed(gate, undefined)
+      yield* Fiber.join(fiber)
+      expect(received).toEqual(["s0", "s3", "s4"])
+      const logged = yield* bus.log({ aggregateID: sessionID, follow: false }).pipe(
+        Stream.filter((item): item is Event.Payload => !Bus.isSynced(item)),
+        Stream.runCollect,
+      )
+      expect(logged.length).toBe(5)
+      expect(logged.at(-1)?.data).toEqual({ sessionID, title: "s4" })
+    }),
+  )
+
+  it.effect("delivers ephemeral session deltas live without recording durable state", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const { db } = yield* Database.Service
+      const sessionID = Session.ID.make("ses_ephemeral_stream")
+      const received = yield* bus
+        .subscribe(SessionEvent.Text.Delta)
+        .pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
+      yield* Effect.yieldNow
+      const event = yield* bus.publish(SessionEvent.Text.Delta, {
+        sessionID,
+        assistantMessageID: SessionMessage.ID.create(),
+        ordinal: 0,
+        delta: "hello",
+      })
+
+      expect(yield* Fiber.join(received)).toEqual([event])
+      expect(event.location).toEqual({
+        directory: AbsolutePath.make("project"),
+        workspaceID: Workspace.ID.make("wrk_test"),
+      })
+      expect(
+        yield* db.select().from(EventSequenceTable).where(eq(EventSequenceTable.aggregate_id, sessionID)).all(),
+      ).toEqual([])
+      expect(yield* db.select().from(EventTable).where(eq(EventTable.aggregate_id, sessionID)).all()).toEqual([])
+    }),
+  )
+
+  itWithoutLocation.effect("delivers unlocated ephemeral session deltas live", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const sessionID = Session.ID.make("ses_ephemeral_unlocated")
+      const received = yield* bus
+        .subscribe(SessionEvent.Text.Delta)
+        .pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
+      yield* Effect.yieldNow
+      const event = yield* bus.publish(SessionEvent.Text.Delta, {
+        sessionID,
+        assistantMessageID: SessionMessage.ID.create(),
+        ordinal: 0,
+        delta: "hello",
+      })
+
+      expect(yield* Fiber.join(received)).toEqual([event])
+      expect(event).not.toHaveProperty("location")
     }),
   )
 
@@ -241,6 +417,24 @@ describe("Bus", () => {
 
       expect(received[0]).toEqual(event)
       expect(received[1]?.data).toEqual({ id: "one", text: "second event" })
+    }),
+  )
+
+  it.effect("stops running a projector after it is unregistered", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const received = new Array<string>()
+      const unproject = yield* bus.project(SyncMessage, (event) =>
+        Effect.sync(() => {
+          received.push(event.data.text)
+        }),
+      )
+
+      yield* bus.publish(SyncMessage, { id: "one", text: "before" })
+      yield* unproject
+      yield* bus.publish(SyncMessage, { id: "one", text: "after" })
+
+      expect(received).toEqual(["before"])
     }),
   )
 

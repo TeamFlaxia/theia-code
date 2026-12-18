@@ -69,6 +69,7 @@ export const groupNames = {
   "server.worktree": "worktree",
   "server.vcs": "vcs",
   "server.config": "config",
+  "server.orchestration": "orchestration",
 } as const
 
 // Experimental routes carry no compatibility promise, so the generated clients nest them under

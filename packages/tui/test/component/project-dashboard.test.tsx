@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import type { SessionStatsInfo } from "@opencode/client"
+import type { SessionStatsInfo, UsageLimitsInfo } from "@opencode/client"
 import type { AbsolutePath } from "@opencode/schema"
 import type { Project } from "@opencode/schema/project"
 import { testRender } from "@opentui/solid"
@@ -58,6 +58,64 @@ const stats: SessionStatsInfo = {
   streak: 1,
   activity: [],
   models: [],
+  agents: [],
+}
+
+const usage: UsageLimitsInfo = {
+  workspace: { id: "wrk_1", name: "Acme", usageURL: "https://opencode.ai/wrk_1/activity/overview" },
+  go: {
+    rolling: { percent: 100, limited: true, resetsAt: NOW },
+    weekly: { percent: 62, limited: false, resetsAt: NOW },
+    monthly: { percent: 30, limited: false, resetsAt: NOW },
+  },
+  budgets: [
+    {
+      id: "all",
+      limit: 100,
+      spent: 40,
+      scope: "combined",
+      per: "set",
+      coverage: "all",
+      models: [],
+      vendors: [],
+      picked: false,
+      shared: true,
+      resetsAt: NOW,
+    },
+    {
+      id: "openai",
+      limit: 50,
+      spent: 50,
+      scope: "each",
+      per: "set",
+      coverage: "models",
+      models: [],
+      vendors: ["OpenAI"],
+      picked: false,
+      shared: false,
+      resetsAt: NOW,
+    },
+    {
+      id: "extra",
+      limit: 25,
+      spent: 0,
+      scope: "each",
+      per: "set",
+      coverage: "all",
+      models: [],
+      vendors: [],
+      picked: false,
+      shared: false,
+      resetsAt: NOW,
+    },
+  ],
+  commandcode: {
+    plan: { id: "individual-pro", status: "active", renewsAt: NOW, cancelAtPeriodEnd: false },
+    credits: { monthly: 5, purchased: 2, free: 1, remaining: 8 },
+    fiveHour: { used: 3, cap: 5, percent: 60, resetsAt: NOW },
+    weekly: { used: 10, cap: 10, percent: 100, resetsAt: NOW, exceeded: true },
+    limited: true,
+  },
 }
 
 function Providers(props: ParentProps) {
@@ -154,6 +212,127 @@ test("shows project and global budget guard bars", async () => {
     expect(frame).toContain("Current session")
   } finally {
     app.renderer.destroy()
+  }
+})
+
+test("shows OpenCode Go, Console budgets and Command Code plan usage", async () => {
+  const app = await renderView({ stats, usage }, 70)
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame(
+      (frame) =>
+        frame.includes("PLANS & USAGE") && frame.includes("OpenCode Go") && frame.includes("Command Code"),
+    )
+    const frame = app.captureCharFrame()
+    expect(frame).toContain("Acme")
+    expect(frame).toContain("100% used")
+    expect(frame).toContain("limited")
+    expect(frame).toContain("Console budgets")
+    expect(frame).toContain("$40 / $100")
+    expect(frame).toContain("Everyone in Acme")
+    expect(frame).toContain("+1 more in /usage")
+    expect(frame).toContain("Pro")
+    expect(frame).toContain("Active")
+    expect(frame).toContain("$8 remaining")
+    expect(frame).toContain("$5 monthly · $2 purchased · $1 free")
+    expect(frame).toContain("Usage limited")
+    expect(frame).toContain("5-hour")
+    expect(frame).toContain("$3 / $5")
+    expect(frame).toContain("60% used")
+    expect(frame).toContain("Weekly")
+    expect(frame).toContain("$10 / $10")
+    expect(frame).toContain("exceeded")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("shows Command Code without a workspace and surfaces Command Code errors", async () => {
+  const codeOnly = await renderView(
+    { stats, usage: { budgets: [usage.budgets[0]!], commandcode: usage.commandcode } },
+    70,
+  )
+
+  try {
+    codeOnly.renderer.start()
+    await codeOnly.waitForFrame(
+      (frame) =>
+        frame.includes("PLANS & USAGE") && frame.includes("Not signed in to OpenCode Console"),
+    )
+    const frame = codeOnly.captureCharFrame()
+    expect(frame).toContain("Command Code")
+    expect(frame).toContain("Pro")
+    expect(frame).toContain("$8 remaining")
+    expect(frame).toContain("60% used")
+    expect(frame).not.toContain("Command Code is not configured")
+    expect(frame).toContain("Console budgets")
+    expect(frame).toContain("$40 / $100")
+    expect(frame).toContain("Everyone in the workspace")
+  } finally {
+    codeOnly.renderer.destroy()
+  }
+
+  const errored = await renderView(
+    { stats, usage: { budgets: [], commandcodeError: "Command Code API key was rejected" } },
+    70,
+  )
+
+  try {
+    errored.renderer.start()
+    await errored.waitForFrame(
+      (frame) =>
+        frame.includes("PLANS & USAGE") && frame.includes("Command Code API key was rejected"),
+    )
+    const frame = errored.captureCharFrame()
+    expect(frame).toContain("Not signed in to OpenCode Console")
+    expect(frame).toContain("Command Code: Command Code API key was rejected")
+    expect(frame).not.toContain("Command Code is not configured")
+  } finally {
+    errored.renderer.destroy()
+  }
+})
+
+test("shows usage loading, error and unconfigured states", async () => {
+  const loading = await renderView({ stats }, 70)
+
+  try {
+    loading.renderer.start()
+    await loading.waitForFrame(
+      (frame) => frame.includes("PLANS & USAGE") && frame.includes("Loading usage limits…"),
+    )
+    expect(loading.captureCharFrame()).toContain("Loading usage limits…")
+  } finally {
+    loading.renderer.destroy()
+  }
+
+  const failed = await renderView({ stats, usageError: "usage unavailable" }, 70)
+
+  try {
+    failed.renderer.start()
+    await failed.waitForFrame((frame) => frame.includes("usage unavailable"))
+    const frame = failed.captureCharFrame()
+    expect(frame).toContain("PLANS & USAGE")
+    expect(frame).toContain("Could not load usage limits:")
+    expect(frame).toContain("retry")
+    expect(frame).not.toContain("Loading usage limits…")
+  } finally {
+    failed.renderer.destroy()
+  }
+
+  const none = await renderView({ stats, usage: null }, 70)
+
+  try {
+    none.renderer.start()
+    await none.waitForFrame(
+      (frame) =>
+        frame.includes("Not signed in to OpenCode Console") &&
+        frame.includes("Command Code is not configured"),
+    )
+    const frame = none.captureCharFrame()
+    expect(frame).toContain("CMD_API_KEY")
+  } finally {
+    none.renderer.destroy()
   }
 })
 
@@ -400,7 +579,10 @@ test("surfaces project fetch failures in the dashboard error state", async () =>
   try {
     app.renderer.start()
     await app.waitForFrame((frame) => frame.includes("Could not load project statistics."))
-    expect(app.captureCharFrame()).toContain("Could not load project statistics.")
+    const frame = app.captureCharFrame()
+    expect(frame).toContain("Could not load project statistics.")
+    expect(frame).toContain("UnexpectedStatus: 500")
+    expect(frame).not.toContain("[object Object]")
   } finally {
     app.renderer.destroy()
   }

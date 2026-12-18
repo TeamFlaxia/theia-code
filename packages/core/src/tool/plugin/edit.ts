@@ -8,13 +8,18 @@ export * as EditTool from "./edit.js"
 
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { ToolFailure } from "@opencode/ai/effect"
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
+import { Config } from "../../config.js"
+import { FileAccess } from "../../file-access.js"
 import { Flag } from "../../flag.js"
+import { record } from "../../metrics/lsp.js"
 import { toolFailure } from "../runtime.js"
 import { FileMutation } from "../../file-mutation.js"
 import { FileWrite } from "../../file-write.js"
 import { Permission } from "../../permission.js"
+import { anchorOf, anchorOfBlock } from "../line-anchor.js"
 import { fileDiff } from "./file-diff.js"
+import { LSPTool } from "./lsp.js"
 
 export const name = "edit"
 
@@ -27,6 +32,10 @@ export const Input = Schema.Struct({
   replaceAll: Schema.optionalKey(Schema.Boolean).annotate({
     description:
       "Whether to replace every occurrence of oldString. When false, oldString must match exactly once. Defaults to false.",
+  }),
+  anchor: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Content anchor of the whole oldString block, from a read with anchors: true. When present and stale, the edit is refused instead of applying to the wrong place; a mismatch reports the block's current anchor.",
   }),
 })
 
@@ -95,8 +104,16 @@ const findLineOccurrences = (content: string, search: string) => {
   }, [])
 }
 
+const hasBareLf = (text: string) => {
+  for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
+    if (index === 0 || text.charCodeAt(index - 1) !== 13) return true
+  }
+  return false
+}
+
 /** The dominant line ending in text, or fallback when there is none. */
 const lineEnding = (text: string, fallback: string) => {
+  if (!text.includes(crlf)) return text.includes("\n") ? "\n" : fallback
   const crlfCount = text.split(crlf).length - 1
   const lfCount = text.split("\n").length - 1 - crlfCount
   if (crlfCount === lfCount) return fallback
@@ -110,6 +127,10 @@ const lineEnding = (text: string, fallback: string) => {
  * `fallback`. Unchanged context inside a match therefore keeps its bytes even in a mixed-ending file.
  */
 const withRegionEndings = (region: string, replacement: string, fallback: string) => {
+  if (!replacement.includes("\n")) return replacement
+  if (!region.includes("\n")) return fallback === "\n" ? replacement : replacement.replaceAll("\n", fallback)
+  if (fallback === "\n" && !region.includes(crlf)) return replacement
+  if (fallback === crlf && !hasBareLf(region)) return replacement.replaceAll("\n", crlf)
   const before = region.split(/\r?\n/)
   const endings = [...region.matchAll(/\r?\n/g)].map((match) => match[0])
   const after = replacement.split("\n")
@@ -162,17 +183,25 @@ const alignLines = (before: string[], after: string[]) => {
  * endings neither block matches nor leak into untouched regions.
  */
 const matchView = (source: string, oldString: string, newString: string) => {
-  const view = source.replaceAll(crlf, "\n")
-  const removed = [...source.matchAll(/\r\n/g)].map((match, index) => match.index - index)
-  const fileEnding = lineEnding(source, "\n")
+  const hasCr = source.includes("\r")
+  const view = hasCr ? source.replaceAll(crlf, "\n") : source
   const search = oldString.replaceAll(crlf, "\n")
   const replacement = newString.replaceAll(crlf, "\n")
   const exact = findOccurrences(view, search)
   // These one-to-one mappings preserve offsets into the LF view.
   const unicode = exact.length > 0 ? [] : findOccurrences(normalizeForMatch(view), normalizeForMatch(search))
   const trailing = exact.length > 0 || unicode.length > 0 ? [] : findLineOccurrences(view, search)
+  const found = exact.length > 0 ? exact : unicode.length > 0 ? unicode : trailing
+  if (!hasCr) {
+    return {
+      matches: found,
+      replace: () => replacement,
+    }
+  }
+  const removed = [...source.matchAll(/\r\n/g)].map((match, index) => match.index - index)
+  const fileEnding = lineEnding(source, "\n")
   return {
-    matches: (exact.length > 0 ? exact : unicode.length > 0 ? unicode : trailing).map((match) => ({
+    matches: found.map((match) => ({
       start: match.start + countBefore(removed, match.start),
       end: match.end + countBefore(removed, match.end),
     })),
@@ -185,6 +214,27 @@ const matchView = (source: string, oldString: string, newString: string) => {
 
 const hintLines = 12
 const hintLineLength = 200
+
+const MAX_DIFF_LINES = 30
+const MAX_DIFF_BYTES = 2_048
+
+const compactDiff = (diff: ReturnType<typeof fileDiff>) => {
+  const lines = diff.patch.split("\n")
+  const start = lines.findIndex((line) => line.startsWith("@@"))
+  if (start === -1) return ""
+  const candidates = lines.slice(start)
+  let bytes = 0
+  const shown: string[] = []
+  for (const line of candidates) {
+    const cost = Buffer.byteLength(line) + 1
+    if (shown.length >= MAX_DIFF_LINES || bytes + cost > MAX_DIFF_BYTES) break
+    shown.push(line)
+    bytes += cost
+  }
+  const summary = `+${diff.additions} -${diff.deletions}`
+  if (shown.length === 0) return `Diff (${summary}) omitted for size.`
+  return `${shown.join("\n")}${shown.length < candidates.length ? `\n... (diff truncated; ${summary})` : ""}`
+}
 
 /**
  * A short hint for an oldString miss, so the next attempt can succeed without rereading the file: newString is
@@ -260,6 +310,7 @@ export const Plugin = {
     const fileWrite = yield* FileWrite.Service
     const permission = yield* Permission.Service
     const flags = yield* Flag.Service
+    const config = yield* Config.Service
 
     yield* ctx.tool
       .transform((editor) =>
@@ -270,13 +321,13 @@ export const Plugin = {
                 codemode: {
                   pinned: true,
                   description:
-                    "Edit a file by replacing `oldString` with `newString` (must differ). Preserve exact indentation without line-number prefixes. Use `\\n` for line breaks; existing LF/CRLF endings are preserved unless `oldString` and `newString` differ only in `\\r`. `oldString` must match once unless `replaceAll` is true; add context to disambiguate.",
+                    "Edit a file by replacing `oldString` with `newString` (must differ). Preserve exact indentation without line-number or anchor prefixes. Use `\\n` for line breaks; existing LF/CRLF endings are preserved unless `oldString` and `newString` differ only in `\\r`. `oldString` must match once unless `replaceAll` is true; add context to disambiguate. Pass `anchor` from a read with `anchors: true` to fail early when that line changed since it was read.",
                 },
                 permission: "edit",
               }
             : { codemode: false, permission: "edit" },
           description:
-            "Edit the contents of a file by finding and replacing exact text. When editing text from Read output, preserve the exact indentation (tabs or spaces) and omit the line-number prefix, such as `1: `. Never include the prefix in oldString or newString. Write line breaks as \\n; the file's existing CRLF or LF line endings are matched and preserved. To change line endings themselves, make oldString and newString differ only in \\r; that edit applies to the exact bytes. If there is no exact match, the edit retries while ignoring typographic quote, dash, and space variants, then trailing whitespace on each line. The edit fails if oldString is not found. By default, oldString must identify a UNIQUE location. Multiple matches FAIL unless replaceAll is true. Add more surrounding context to disambiguate, or set replaceAll to true to replace every occurrence. Use replaceAll when the change should apply to every occurrence, such as renaming a variable.",
+            "Edit the contents of a file by finding and replacing exact text. When editing text from Read output, preserve the exact indentation (tabs or spaces) and omit the line-number or anchor prefix, such as `1: ` or `a1b2c3d4| `. Never include the prefix in oldString or newString. Write line breaks as \\n; the file's existing CRLF or LF line endings are matched and preserved. To change line endings themselves, make oldString and newString differ only in \\r; that edit applies to the exact bytes. If there is no exact match, the edit retries while ignoring typographic quote, dash, and space variants, then trailing whitespace on each line. The edit fails if oldString is not found. By default, oldString must identify a UNIQUE location. Multiple matches FAIL unless replaceAll is true. Add more surrounding context to disambiguate, or set replaceAll to true to replace every occurrence. Use replaceAll when the change should apply to every occurrence, such as renaming a variable. Pass `anchor` from a read with `anchors: true` to make the edit fail early, without changing the file, when that line changed since it was read.",
           input: Input,
           output: Output,
           execute: (input, context) => {
@@ -327,38 +378,90 @@ export const Plugin = {
                 replacements > 0 && (replacements === 1 || input.replaceAll === true)
                   ? fileDiff(target.resource, source, replaced)
                   : undefined
-              yield* fileWrite.authorize(target, context, preview)
-              if (replacements === 0) {
-                // The hint shows file contents, so only when reading this file is already allowed.
-                const readable = yield* permission.allows({
-                  action: "read",
+              const validate = Effect.gen(function* () {
+                if (replacements === 0) {
+                  // The hint shows file contents, so only when reading this file is already allowed.
+                  const readable = yield* permission.allows({
+                    action: "read",
+                    resources: [target.resource],
+                    save: ["*"],
+                    ...Permission.invocation(context),
+                  })
+                  const hint = readable ? missHint(source, input.oldString, input.newString) : undefined
+                  return yield* new ToolFailure({
+                    message: `Could not find oldString in ${input.path}. It must match exactly, including whitespace and indentation.${hint ? `\n\n${hint}` : ""}`,
+                  })
+                }
+                if (input.anchor !== undefined && matches.length > 0) {
+                  // Verify the whole matched block, or accept the first line's anchor emitted by Read, so a read with
+                  // anchors can edit multi-line text while a stale anchor still fails before any write.
+                  const block = source.slice(matches[0]!.start, matches[0]!.end)
+                  const current = anchorOfBlock(block)
+                  const lineAnchors = new Set(block.split("\n").map((line) => anchorOf(line)))
+                  const provided = input.anchor.trim()
+                  if (provided !== current && !lineAnchors.has(provided)) {
+                    return yield* new ToolFailure({
+                      message: `${input.path} changed since it was read, so this edit was not applied. Re-read the file with anchors: true and edit again with the anchor of the whole oldString block or the anchor of one of its lines. current anchor: ${current}`,
+                    })
+                  }
+                }
+                if (replacements > 1 && input.replaceAll !== true) {
+                  return yield* new ToolFailure({
+                    message: `Found ${replacements} matches for oldString, but expected exactly one. Add more surrounding context to make oldString unique, or set replaceAll to true to replace every occurrence.`,
+                  })
+                }
+                if (replaced === source) {
+                  return yield* new ToolFailure({
+                    message: endingsOnly
+                      ? `No changes to apply: ${input.path} already has those line endings.`
+                      : `No changes to apply: the edit leaves ${input.path} unchanged. Line endings follow the file; to change them, write \\r explicitly in oldString or newString.`,
+                  })
+                }
+              })
+              const invalid = yield* validate.pipe(
+                Effect.match({
+                  onFailure: (error) => error,
+                  onSuccess: () => undefined,
+                }),
+              )
+              if (invalid !== undefined) {
+                // An invalid edit must not open an approval prompt. Only an explicit deny policy still takes priority.
+                yield* permission.assertNotDenied({
+                  action: "edit",
                   resources: [target.resource],
-                  save: ["*"],
+                  save: [FileAccess.always(target)],
                   ...Permission.invocation(context),
                 })
-                const hint = readable ? missHint(source, input.oldString, input.newString) : undefined
-                return yield* new ToolFailure({
-                  message: `Could not find oldString in ${input.path}. It must match exactly, including whitespace and indentation.${hint ? `\n\n${hint}` : ""}`,
-                })
+                return yield* Effect.fail(invalid)
               }
-              if (replacements > 1 && input.replaceAll !== true) {
-                return yield* new ToolFailure({
-                  message: `Found ${replacements} matches for oldString, but expected exactly one. Add more surrounding context to make oldString unique, or set replaceAll to true to replace every occurrence.`,
-                })
-              }
-              if (replaced === source) {
-                return yield* new ToolFailure({
-                  message: endingsOnly
-                    ? `No changes to apply: ${input.path} already has those line endings.`
-                    : `No changes to apply: the edit leaves ${input.path} unchanged. Line endings follow the file; to change them, write \\r explicitly in oldString or newString.`,
-                })
-              }
+              yield* fileWrite.authorize(target, context, preview ? { ...preview } : undefined)
               const result = yield* fileWrite.commit(target, replaced)
               const formatted =
                 result.formatted ?? (yield* FileMutation.readText(target.environment.files, target.absolute)).text
+              const allowCold = yield* flags.enabled("lsp_after_edit")
+              const diagnostics = yield* LSPTool.diagnosticsFor(target.absolute, { allowCold }).pipe(
+                Effect.provideService(Config.Service, config),
+                Effect.catch(() => Effect.succeed([])),
+                Effect.timeoutOption("2 seconds"),
+                Effect.map(Option.getOrElse(() => [])),
+              )
+              record({ type: "edit", attached: diagnostics.length > 0, count: diagnostics.length })
+              const base = `Edited ${result.resource} (${replacements} replacement${replacements === 1 ? "" : "s"})`
+              const diff =
+                preview && result.resource === target.resource && formatted === replaced
+                  ? preview
+                  : fileDiff(result.resource, source, formatted)
+              const output = diagnostics.length
+                ? `${base}\n\nDiagnostics:\n${LSPTool.format(diagnostics, result.resource)}`
+                : base
+              const patched = compactDiff(diff)
               return {
-                output: `Edited ${result.resource} (${replacements} replacement${replacements === 1 ? "" : "s"})`,
-                metadata: { files: [fileDiff(result.resource, source, formatted)] },
+                output,
+                ...(patched === "" ? {} : { content: `${output}\n\n${patched}` }),
+                metadata: {
+                  files: [diff],
+                  ...(diagnostics.length ? { diagnostics: diagnostics.length } : {}),
+                },
               }
             }).pipe(fileMutation.withLock([input.path]), Effect.mapError(toolFailure(`Unable to edit ${input.path}`)))
           },

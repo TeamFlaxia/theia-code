@@ -1,6 +1,6 @@
 ---
 name: unit-tests
-description: Use when writing, reviewing, speeding up, or fixing a flaky `bun test` unit test in any package (core, cli, server, ai, codemode, util, client, sdk, plugin, http-recorder, merman, tui, ui, latex, ...), except OpenTUI renderer tests (see tui-tests). Also use when a test "timed out after 5000ms" on Windows CI, fails only on Windows, when the unit job is slow, when adding cli subprocess or service tests, or when adding a package's test task to turbo.json. Covers controlling time instead of sleeping, per-test timeouts, process and git spawn cost on Windows, Windows-only failures, temp dirs and process state, leaks between files, and reading CI timeouts.
+description: Use when writing, reviewing, speeding up, or fixing a flaky `bun test` unit test in any TypeScript package (core, cli, server, ai, codemode, util, client, sdk, plugin, plugin-browser, http-recorder, merman, tui, ui, latex, ...), except OpenTUI renderer tests (see tui-tests). Also use when a test "timed out after 5000ms" on Windows CI, fails only on Windows, when the unit job is slow, when adding cli subprocess or service tests, or when adding a package's test task to turbo.json. Covers controlling time instead of sleeping, per-test timeouts, process and git spawn cost on Windows, Windows-only failures, temp dirs and process state, leaks between files, and reading CI timeouts.
 ---
 
 # Fast, Reliable Unit Tests
@@ -57,8 +57,8 @@ one module registry per worker, so file-level state leaks surface there.
 - **Product Effect code must stay on the caller's clock**, which is what makes both patterns above possible. Read time through `Clock`, wait with `Effect.sleep` or `Schedule`, and run nested effects with the caller's context.
   - A bare `Effect.runPromise` runs on the default real clock. McpStdio does this (`packages/core/src/mcp/stdio.ts:66`, `:82`, `:109`), so `packages/core/test/mcp.test.ts:832` waits the real 2s `CLOSE_GRACE` on every OS.
   - Capture `yield* Effect.context()` and use `Effect.runPromiseWith(context)`, as `packages/cli/src/acp/agent.ts:27` does.
-- **Code outside Effect** (ui): `jest.useFakeTimers()` and `setSystemTime` from `bun:test`, restored in `afterEach`.
-- **Advance fake timers to the next timer** (`jest.advanceTimersToNextTimer()`, `jest.runOnlyPendingTimers()`), not in small fixed steps. The 10ms-step `advance` at `lifecycle.test.ts:37` turns the 1,000-seed fuzz test (`:607`) into about 430k event-loop turns: 2.8-3.8s on Windows, 0.56s on Linux.
+- **Code outside Effect** (ui, plugin, client): `jest.useFakeTimers()` and `setSystemTime` from `bun:test`, restored in `afterEach` (`packages/client/test/solid-connection.test.ts:73`).
+- **Advance fake timers to the next timer** (`jest.advanceTimersToNextTimer()`, `jest.runOnlyPendingTimers()`), not in small fixed steps. Fixed 10ms stepping loops can inflate multi-seed tests into hundreds of thousands of event-loop turns (multi-second slowdowns on Windows).
 
 ## Real-time waits: deadlines, not attempt counts
 
@@ -86,7 +86,8 @@ To avoid adding more:
 - Shorten a production duration through an option, not by waiting it out. Precedent: real product options (`Flock.Options` in `packages/util/src/flock.ts:41-47`, `idleTimeout`/`flushInterval` in `packages/client/src/solid/connection.ts`) and client's hidden seam `withEnsureTiming` (`packages/client/src/service-timing.ts:31`, used by `packages/client/test/fixture/service-timing.ts`).
   - For a spawned process the value must reach the child, as `timeoutMs` does through the worker payload at `packages/core/test/util/flock.test.ts:50-58`.
   - server-process.ts has no override today, so its 15s tests cannot be shortened from the test side.
-- Retry timing belongs in core under TestClock. `packages/server/test/fetch.test.ts:363-408` spends about 5.8s of server's 16s in real 200ms bind retries (`packages/core/src/plugin/provider/openai.ts:21`). The fixed ports 1455/1457 are the contract there; new server tests cover routing and error mapping only.
+  - Prefer real product options over test-only seams; core, cli, util, client and tui allow targeted seams where needed.
+- Retry timing belongs in core under TestClock. `packages/server/test/fetch.test.ts:363-408` spends about 5.8s of server's 16s in real 200ms bind retries (`packages/core/src/plugin/provider/openai.ts:21`). The fixed ports 1455/1457 are the contract there; new server tests cover routing and error mapping only. Elsewhere bind port 0.
 
 ## Do not assert wall-clock speed
 
@@ -102,7 +103,7 @@ To avoid adding more:
   - Do not write per-file `git init` plus `git config` copies. server still has two (`packages/server/test/vcs.test.ts:215-218`, `packages/server/test/worktree.test.ts:131-133`); server already imports core fixtures such as `tmpdir`.
   - Use `-c user.name=… -c user.email=…` only for commits the test makes itself (`npm.test.ts:53`). Repos where production code commits later (snapshot, worktree, vcs) need repo-local identity.
   - Keep identity repo-local. The unit job's "Configure git identity" step sets a global identity, but core's `script/test.ts` and cli's `isolatedEnv` replace HOME, so it is invisible there and visible to server and tui. That HOME isolation keeps core's missing-identity coverage: do not depend on CI's identity, and do not add a global gitconfig in core.
-- **Independent children** start together (`Promise.all`, `packages/ai/test/exports.test.ts:63`).
+- **Independent children** start together (`Promise.all`, `packages/ai/test/exports.test.ts:63`). Avoid sequential `Bun.spawnSync` loops or repeated cold `pwsh`/subprocess starts when a single batched call or concurrent `Promise.all` works.
 - **Size contention and thresholds to the claim.** `flock.test.ts:46` starts 16 bun workers; use only as many as still exceed the 4 CI vCPUs. A hard-coded threshold forces huge fixtures: `packages/core/test/git.test.ts:354` writes 2,100 files to cross `looseObjectLimit = 2048` (`packages/core/src/git.ts:50`), 2.7s locally and slower on Windows. Make the threshold an option with the production default, cross a small value in the test, and assert the default once.
 
 ## Windows-only failures
@@ -111,7 +112,7 @@ To avoid adding more:
 - SIGTERM cannot be caught: `process.kill` ends the target at once with exit code 1, so a shutdown handler runs only on POSIX. Assert per platform with `catchesSigterm`, `stopSignal` and `stoppedExitCode` (`packages/client/test/fixture/service-fixture.ts:7-11`).
 - Do not prove a stopped server released its port by binding it again. Windows hands out ephemeral ports from 49152 up, and any process, including suites running alongside, may take the port for an outgoing connection; a re-bind failed there with "Failed to start server. Is port 65518 in use?". Assert that nothing accepts connections (`expectNotListening`, `service-fixture.ts:108-117`).
 - `os.tmpdir()` reads `TEMP` on Windows and `TMPDIR` on POSIX; set both for a child (`packages/util/test/global.test.ts:22-24`). Compare canonical paths with `fs.realpathSync.native`, which expands 8.3 short names such as `RUNNER~1` (`:84-86`).
-- Reset a test socket once the request has arrived (`data`), not on `open`. Resetting on accept races the client's write, and on Windows the lost race is a write or connect error instead of a reset: `packages/util/src/retry.test.ts:25-30` recorded 2 of its 3 expected failures there.
+- Reset a test socket once the request has arrived (`data`), not on `open`. Resetting on accept races the client's write, and on Windows the lost race is a write or connect error instead of a reset (`write EPIPE`, which `transientMessages` in `packages/util/src/retry.ts` does not list): `packages/util/src/retry.test.ts:25-30` recorded 2 of its 3 expected failures there.
 
 ## Temp dirs, files, process state
 
@@ -125,10 +126,12 @@ To avoid adding more:
 - Each suite runs all its files in one process with one module registry (core: 262 files), so state leaks between files.
 - Do not use `mock.module`; it leaks across files.
   - `packages/cli/test/mini-config.test.ts:25` and `packages/core/test/plugin/provider-gitlab.test.ts:74` already leak in non-isolated suites; do not copy them.
-  - In Effect packages, provide the dependency through a test layer. In ui, drive the real module and entry point, and inject only through a parameter the product already has.
+  - Historically, passing `--isolate` to work around `mock.module` slowed suites by 3–4× (for example, from 2.4s to 9.9s locally and 5.3s to 12–20s on CI).
+  - In Effect packages, provide the dependency through a test layer. In non-Effect packages, drive the real module and entry point, and inject only through a parameter the product already has.
 - Never add `--isolate` or bare `--parallel` (which implies `--isolate`) to a test script: ai went from 7.6s to 26.3s with `--parallel=2`.
   - `--parallel=N --no-isolate` keeps the shared registry and measured 0.47-0.68x serial wall time at about the same CPU in core. It also exposed load-sensitive tests (browser-idle and integration's `eventually`, both since fixed).
   - CI now uses `--parallel=2 --no-isolate` on its 4-vCPU Linux runner; parallel mode is a runner decision for maintainers, not a fix for one slow test.
+- Runtime imports run in every file that loads the module, so pulling in heavy runtime packages when only types are needed slows every test file that imports it. Always use `import type` for type-only imports.
 
 ## Turbo test tasks
 

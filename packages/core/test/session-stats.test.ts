@@ -20,7 +20,9 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { DateTime, Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
+import { sql } from "drizzle-orm"
 import { makeDurableObjectStorage } from "./fixture/durable-object-storage"
+import { recordedSql } from "./fixture/recorded-sql"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(
@@ -34,6 +36,13 @@ const durableIt = testEffect(
     Database.node.replace(
       Database.configuredClient(Layer.suspend(() => sqliteLayer({ storage: makeDurableObjectStorage() }))),
     ),
+  ]),
+)
+const recorded = recordedSql()
+const recordedIt = testEffect(
+  AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node]), [
+    Bus.node.replace(Bus.configured({ persist: true })),
+    Database.node.replace(Database.configuredClient(recorded.layer)),
   ]),
 )
 const projectID = Project.ID.make("stats-project")
@@ -330,6 +339,53 @@ describe("SessionStats", () => {
     }),
   )
 
+  it.effect("aggregates steps, tokens and cost per agent, ordered by cost", () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      yield* db
+        .insert(ProjectTable)
+        .values({ id: projectID, worktree: AbsolutePath.make("/stats"), name: "stats", sandboxes: [] })
+        .run()
+        .pipe(Effect.orDie)
+      yield* db
+        .insert(SessionTable)
+        .values({ id: sessionID, project_id: projectID, slug: "root", directory: "/stats", version: "test" })
+        .run()
+        .pipe(Effect.orDie)
+      const created = Date.UTC(2026, 0, 2, 10)
+      yield* db
+        .insert(SessionMessageTable)
+        .values([
+          messageRow(sessionID, 1, assistant("msg_stats_agent_build", created, [], "sonnet", 1, "build")),
+          messageRow(sessionID, 2, assistant("msg_stats_agent_plan_a", created + 1_000, [], "sonnet", 2, "plan")),
+          messageRow(sessionID, 3, assistant("msg_stats_agent_plan_b", created + 2_000, [], "sonnet", 3, "plan")),
+        ])
+        .run()
+        .pipe(Effect.orDie)
+
+      const stats = yield* SessionStats.get({
+        from: Date.UTC(2026, 0, 1),
+        to: Date.UTC(2026, 1, 1),
+        timezone: "UTC",
+        tools: "none",
+      })
+      expect(stats.agents).toEqual([
+        {
+          agent: Agent.ID.make("plan"),
+          steps: 2,
+          tokens: { input: 50, output: 25, reasoning: 10, cache: { read: 20, write: 5 } },
+          cost: Money.USD.make(7.5),
+        },
+        {
+          agent: Agent.ID.make("build"),
+          steps: 1,
+          tokens: { input: 10, output: 5, reasoning: 2, cache: { read: 4, write: 1 } },
+          cost: Money.USD.make(1.5),
+        },
+      ])
+    }),
+  )
+
   durableIt.effect("aggregates compaction usage across more than 100 sessions under the 100-parameter limit", () =>
     Effect.gen(function* () {
       const db = (yield* Database.Service).db
@@ -397,6 +453,169 @@ describe("SessionStats", () => {
       expect(stats.cost).toBe(Money.USD.make(120 * 1.5 + 1))
     }),
   )
+
+  recordedIt.effect("skips compaction event queries when there are no sessions or no date range", () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      const range = { from: Date.UTC(2026, 0, 1), to: Date.UTC(2026, 1, 1), projectID, tools: "none" as const }
+      const eventQueries = () =>
+        recorded.statements.filter((statement) => /\bfrom\s+[`"]?event[`"]?\b/i.test(statement.query))
+
+      recorded.statements.length = 0
+      yield* SessionStats.get(range)
+      expect(eventQueries()).toEqual([])
+
+      yield* db
+        .insert(ProjectTable)
+        .values({ id: projectID, worktree: AbsolutePath.make("/stats"), name: "stats", sandboxes: [] })
+        .run()
+        .pipe(Effect.orDie)
+      yield* db
+        .insert(SessionTable)
+        .values({ id: sessionID, project_id: projectID, slug: "root", directory: "/stats", version: "test" })
+        .run()
+        .pipe(Effect.orDie)
+
+      // No messages means no discovered range, so event history is skipped.
+      recorded.statements.length = 0
+      const empty = yield* SessionStats.get({ to: Date.UTC(2026, 0, 2), projectID, tools: "none" })
+      expect(empty.sessions).toBe(0)
+      expect(eventQueries()).toEqual([])
+
+      recorded.statements.length = 0
+      yield* SessionStats.get(range)
+      expect(eventQueries()).toHaveLength(1)
+      expect(eventQueries()[0]?.params.length).toBeLessThanOrEqual(DatabaseBatch.MaxBoundParameters)
+    }),
+  )
+
+  recordedIt.effect("batches compaction event lookups under the bound parameter limit", () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      yield* db
+        .insert(ProjectTable)
+        .values({ id: projectID, worktree: AbsolutePath.make("/stats"), name: "stats", sandboxes: [] })
+        .run()
+        .pipe(Effect.orDie)
+      const ids = Array.from({ length: 150 }, (_, i) => Session.ID.make(`ses_stats_batch_${i}`))
+      yield* Effect.forEach(
+        DatabaseBatch.insertBatches(
+          SessionTable,
+          ids.map((id, i) => ({
+            id,
+            project_id: projectID,
+            slug: `session-${i}`,
+            directory: "/stats",
+            version: "test",
+          })),
+        ),
+        (batch) => db.insert(SessionTable).values(batch).run().pipe(Effect.orDie),
+        { discard: true },
+      )
+
+      recorded.statements.length = 0
+      yield* SessionStats.get({
+        from: Date.UTC(2026, 0, 1),
+        to: Date.UTC(2026, 0, 2),
+        projectID,
+        tools: "none",
+      })
+      const eventQueries = recorded.statements.filter((statement) =>
+        /\bfrom\s+[`"]?event[`"]?\b/i.test(statement.query),
+      )
+      expect(eventQueries).toHaveLength(2)
+      expect(eventQueries.every((statement) => statement.params.length <= DatabaseBatch.MaxBoundParameters)).toBe(true)
+    }),
+  )
+
+  it.effect("plans usage event lookups on the aggregate/type/created index", () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      const plan = yield* db
+        .all<{ detail: string }>(
+          sql.raw(`
+            EXPLAIN QUERY PLAN
+            SELECT data FROM event
+            WHERE aggregate_id IN ('ses_a', 'ses_b')
+              AND type = 'session.usage.recorded'
+              AND json_extract(data, '$.source') = 'compaction'
+              AND created >= 1 AND created < 2
+          `),
+        )
+        .pipe(Effect.orDie)
+      expect(plan.map((row) => row.detail).join("\n")).toContain("event_aggregate_type_created_idx")
+    }),
+  )
+
+  it.effect("never returns negative token counters from stored messages", () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      yield* db
+        .insert(ProjectTable)
+        .values({ id: projectID, worktree: AbsolutePath.make("/stats"), name: "stats", sandboxes: [] })
+        .run()
+        .pipe(Effect.orDie)
+      yield* db
+        .insert(SessionTable)
+        .values({ id: sessionID, project_id: projectID, slug: "root", directory: "/stats", version: "test" })
+        .run()
+        .pipe(Effect.orDie)
+      const created = Date.UTC(2026, 0, 2, 10)
+      yield* db
+        .insert(SessionMessageTable)
+        .values([
+          messageRow(sessionID, 1, assistant("msg_stats_valid", created, [])),
+          messageRow(
+            sessionID,
+            2,
+            SessionMessage.Assistant.make({
+              ...assistant("msg_stats_negative", created + 1_000, []),
+              tokens: { input: 100, output: -1, reasoning: 2, cache: { read: -3, write: 0 } },
+            }),
+          ),
+        ])
+        .run()
+        .pipe(Effect.orDie)
+
+      const stats = yield* SessionStats.get({
+        from: Date.UTC(2026, 0, 1),
+        to: Date.UTC(2026, 1, 1),
+        timezone: "UTC",
+        tools: "none",
+      })
+      const expected = { input: 110, output: 5, reasoning: 4, cache: { read: 4, write: 1 } }
+      expect(stats.tokens).toEqual(expected)
+      expect(stats.models.map((model) => model.tokens)).toEqual([expected])
+    }),
+  )
+
+  it.effect("treats an empty projectID like an omitted project", () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      yield* db
+        .insert(ProjectTable)
+        .values({ id: projectID, worktree: AbsolutePath.make("/stats"), name: "stats", sandboxes: [] })
+        .run()
+        .pipe(Effect.orDie)
+      yield* db
+        .insert(SessionTable)
+        .values({ id: sessionID, project_id: projectID, slug: "root", directory: "/stats", version: "test" })
+        .run()
+        .pipe(Effect.orDie)
+      const created = Date.UTC(2026, 0, 2, 10)
+      const to = Date.UTC(2026, 1, 1)
+      yield* db
+        .insert(SessionMessageTable)
+        .values(messageRow(sessionID, 1, assistant("msg_stats_empty_project", created, [])))
+        .run()
+        .pipe(Effect.orDie)
+
+      const omitted = yield* SessionStats.get({ to })
+      const empty = yield* SessionStats.get({ projectID: Project.ID.make(""), to })
+      expect(empty.sessions).toBe(1)
+      expect(empty).toEqual(omitted)
+    }),
+  )
 })
 
 function assistant(
@@ -405,11 +624,12 @@ function assistant(
   content: SessionMessage.AssistantContent[],
   model = "sonnet",
   scale = 1,
+  agent = "build",
 ) {
   return SessionMessage.Assistant.make({
     id: SessionMessage.ID.make(id),
     type: "assistant",
-    agent: Agent.ID.make("build"),
+    agent: Agent.ID.make(agent),
     model: { id: Model.ID.make(model), providerID: Provider.ID.make("anthropic") },
     content,
     cost: Money.USD.make(1.5 * scale),

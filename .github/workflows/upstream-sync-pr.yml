@@ -1,12 +1,14 @@
 name: upstream-sync-pr
 
 # Opens a pull request when a newer stable upstream release is available. Conflicts are resolved in
-# favor of main so the PR can always be created; content conflicts or failed verification keep the PR
-# in draft. It never merges the PR, pushes main, creates release tags, or publishes a GitHub Release.
+# favor of main so the PR is always created; content conflicts or failed regeneration/verification
+# keep the PR in draft. It never merges the PR, pushes main, creates release tags, or publishes a
+# GitHub Release. GitHub cannot subscribe directly to another repository's release events, so the
+# workflow polls upstream hourly.
 
 on:
   schedule:
-    - cron: "17 3 * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       tag:
@@ -26,6 +28,7 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   UPSTREAM_URL: https://github.com/anomalyco/opencode.git
   GH_TOKEN: ${{ github.token }}
+  HUSKY: "0"
 
 jobs:
   sync:
@@ -40,9 +43,6 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Setup Bun
-        uses: ./.github/actions/setup-bun
-
       - name: Configure git identity
         run: |
           git config --global user.name "theia-code CI"
@@ -53,12 +53,13 @@ jobs:
         env:
           REQUESTED_TAG: ${{ inputs.tag }}
         run: |
+          set -euo pipefail
           git remote add upstream "$UPSTREAM_URL" 2>/dev/null || git remote set-url upstream "$UPSTREAM_URL"
           git fetch --force upstream --tags dev
 
           # The root version is the upstream base last merged into main. Release tags on upstream
           # maintenance branches are not ancestors of dev, so ancestry cannot detect "already synced".
-          base="$(bun -p "require('./package.json').version")"
+          base="$(awk -F'"' '/"version":/ { print $4; exit }' package.json)"
           is_newer() {
             [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]
           }
@@ -107,6 +108,10 @@ jobs:
           echo "number=${info%% *}" >> "$GITHUB_OUTPUT"
           echo "state=${info#* }" >> "$GITHUB_OUTPUT"
           echo "PR #${info%% *} already exists (${info#* }); leaving it unchanged."
+
+      - name: Setup Bun
+        if: steps.release.outputs.tag != '' && steps.existing.outputs.number == ''
+        uses: ./.github/actions/setup-bun
 
       - name: Merge upstream release
         id: merge
@@ -219,12 +224,13 @@ jobs:
         if: steps.merge.outcome == 'success'
         env:
           BRANCH: ${{ steps.release.outputs.branch }}
+          HUSKY: "0"
         run: |
           expected=$(git ls-remote origin "refs/heads/$BRANCH" | awk '{print $1}')
           if [ -n "$expected" ]; then
-            git push --force-with-lease="refs/heads/$BRANCH:$expected" origin "HEAD:refs/heads/$BRANCH"
+            git push --no-verify --force-with-lease="refs/heads/$BRANCH:$expected" origin "HEAD:refs/heads/$BRANCH"
           else
-            git push origin "HEAD:refs/heads/$BRANCH"
+            git push --no-verify origin "HEAD:refs/heads/$BRANCH"
           fi
 
       - name: Create pull request
@@ -247,7 +253,7 @@ jobs:
           fi
 
           body=$(cat <<EOF
-          Automated sync of upstream $TAG into main. **This PR is never merged automatically.**
+          Automated sync of upstream $TAG into main. **This PR is never merged automatically.** It is always opened once the branch is pushed, as a draft when conflicts were auto-resolved or regeneration/verification did not pass.
 
           - Upstream release: $TAG
           - Content conflicts resolved in favor of main: ${CONTENT:-0}

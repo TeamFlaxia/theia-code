@@ -5,10 +5,11 @@ import { SplitBorder } from "../../../ui/border"
 import { Keymap } from "../../../context/keymap"
 import { SubagentsTab } from "./subagents-tab"
 import { ShellTab } from "./shell-tab"
-import { ScriptsTab } from "./scripts-tab"
+import { JobsTab } from "./jobs-tab"
 import { TerminalsTab } from "./terminals-tab"
 import { ComposerContext } from "./context"
 import { createComposerTabs } from "./tabs"
+import { useI18n } from "../../../i18n"
 
 export type ComposerProps = {
   sessionID: string
@@ -21,6 +22,7 @@ export type ComposerProps = {
 
 export function Composer(props: ComposerProps) {
   const theme = useTheme()
+  const { t } = useI18n()
 
   const tabs = createComposerTabs({ open: () => props.open, defaultTab: () => props.defaultTab })
   const tabList = tabs.list
@@ -111,7 +113,7 @@ export function Composer(props: ComposerProps) {
             </box>
             <SubagentsTab sessionID={props.sessionID} />
             <ShellTab sessionID={props.sessionID} />
-            <ScriptsTab sessionID={props.sessionID} />
+            <JobsTab sessionID={props.sessionID} />
             <Show when={props.terminals}>
               <TerminalsTab sessionID={props.sessionID} visibleTerminalID={props.visibleTerminalID} />
             </Show>
@@ -129,7 +131,7 @@ export function Composer(props: ComposerProps) {
               <Show when={tabList().length > 1}>
                 <text>
                   <span style={{ fg: theme.text.base }}>
-                    <b>tabs</b>{" "}
+                    <b>{t("tabs")}</b>{" "}
                   </span>
                   <span style={{ fg: theme.text.muted }}>←/→</span>
                 </text>

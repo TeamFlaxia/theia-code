@@ -32,6 +32,20 @@ const stats: SessionStatsInfo = {
       cost: 12.34,
     },
   ],
+  agents: [
+    {
+      agent: "build",
+      steps: 4,
+      tokens: { input: 8_000, output: 1_500, reasoning: 500, cache: { read: 4_000, write: 400 } },
+      cost: 9.5,
+    },
+    {
+      agent: "explore",
+      steps: 2,
+      tokens: { input: 2_000, output: 500, reasoning: 500, cache: { read: 1_000, write: 100 } },
+      cost: 2.84,
+    },
+  ],
 }
 
 describe("stats rendering", () => {

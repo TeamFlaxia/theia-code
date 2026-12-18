@@ -1,11 +1,12 @@
-import type { SessionInfo, SessionStatsInfo } from "@opencode/client"
+import type { SessionInfo, SessionStatsInfo, UsageLimitsInfo } from "@opencode/client"
 import type { Project } from "@opencode/schema/project"
 import { TokenUsage } from "@opencode/schema/token-usage"
 import type { ResolvedTheme } from "@opencode/theme/tui"
 import { TextAttributes } from "@opentui/core"
-import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
+import { useKeyboard } from "@opentui/solid"
+import { useTerminalDimensions } from "../util/terminal-dimensions"
 import path from "path"
-import { createMemo, createResource, createSignal, For, onCleanup, Show, type JSX } from "solid-js"
+import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js"
 import { useClient } from "../context/client"
 import { useData } from "../context/data"
 import { useLocation } from "../context/location"
@@ -14,6 +15,7 @@ import { useI18n } from "../i18n"
 import { useSessionTabs } from "../context/session-tabs"
 import {
   dashboardActivityBars,
+  dashboardAgentRows,
   dashboardBudgets,
   dashboardModelRows,
   dashboardProjects,
@@ -32,7 +34,21 @@ import { useDialog } from "../ui/dialog"
 import { DialogSelect } from "../ui/dialog-select"
 import { tint } from "../theme/color"
 import { Locale } from "../util/locale"
+import { errorMessage } from "../util/error"
+import {
+  clampPercent,
+  commandCodeCreditsDetail,
+  commandCodePlanLabel,
+  commandCodePlanStatusLabel,
+  commandCodeWindowName,
+  commandCodeWindowReset,
+  formatDollars,
+  formatReset,
+  formatUsagePercent,
+  limitScope,
+} from "../util/usage-limits"
 import { DialogProject } from "./dialog-project"
+import { useUsageLimits } from "./usage"
 
 const digits: Record<string, string[]> = {
   "0": ["111", "101", "101", "101", "111"],
@@ -346,6 +362,300 @@ function BudgetBar(props: {
   )
 }
 
+function UsageMeter(props: {
+  label: string
+  percent: number
+  detail?: string
+  danger?: boolean
+  width: number
+  theme: ResolvedTheme
+}) {
+  const percent = () => clampPercent(props.percent)
+  const filled = () => Math.max(0, Math.min(props.width, Math.round((percent() / 100) * props.width)))
+  const color = () =>
+    props.danger || percent() >= 100
+      ? props.theme.text.feedback.error.base
+      : percent() >= 75
+        ? props.theme.text.feedback.warning.base
+        : props.theme.categorical[0][200]
+  return (
+    <box flexDirection="column">
+      <box flexDirection="row" gap={1} flexWrap="wrap">
+        <text fg={props.theme.text.muted}>{props.label}</text>
+        <Show when={props.detail}>
+          <text fg={props.danger ? props.theme.text.feedback.error.base : props.theme.text.base} wrapMode="word">
+            {props.detail}
+          </text>
+        </Show>
+      </box>
+      <text fg={color()} wrapMode="none" selectable={false}>
+        {"█".repeat(filled())}
+        {"░".repeat(Math.max(0, props.width - filled()))}
+      </text>
+    </box>
+  )
+}
+
+function UsageLimitsCard(props: {
+  usage?: UsageLimitsInfo | null
+  error?: string
+  width: number
+  theme: ResolvedTheme
+  onRefresh?: () => void
+}) {
+  const { t } = useI18n()
+  const workspace = () => props.usage?.workspace
+  const workspaceLabel = () => workspace()?.name ?? workspace()?.id
+  const goMeters = () => {
+    const go = props.usage?.go
+    if (!go) return []
+    return [
+      { label: t("5-hour"), meter: go.rolling },
+      { label: t("Weekly"), meter: go.weekly },
+      { label: t("Monthly"), meter: go.monthly },
+    ]
+  }
+  const budgets = () => props.usage?.budgets ?? []
+  const shownBudgets = () => budgets().slice(0, 2)
+  const commandCode = () => props.usage?.commandcode
+  const commandCodeWindows = () => {
+    const value = commandCode()
+    if (!value) return []
+    return [
+      { kind: "fiveHour" as const, meter: value.fiveHour },
+      { kind: "weekly" as const, meter: value.weekly },
+    ].flatMap((item) => (item.meter ? [{ kind: item.kind, meter: item.meter }] : []))
+  }
+
+  return (
+    <box flexDirection="column" gap={1}>
+      <Show when={props.error}>
+        {(error) => (
+          <box flexDirection="row" gap={1} flexShrink={1}>
+            <text fg={props.theme.text.feedback.error.muted} wrapMode="word">
+              {t("Could not load usage limits: {{error}}", { error: error() })}
+            </text>
+            <box flexShrink={0} onMouseUp={props.onRefresh}>
+              <text fg={props.theme.text.action.primary.base}>{t("retry")}</text>
+            </box>
+          </box>
+        )}
+      </Show>
+      <Show
+        when={props.usage !== undefined}
+        fallback={
+          <Show when={!props.error}>
+            <text fg={props.theme.text.muted} wrapMode="word">
+              {t("Loading usage limits…")}
+            </text>
+          </Show>
+        }
+      >
+        <box flexDirection="column" gap={1}>
+          <box flexDirection="column" gap={1}>
+            <box flexDirection="row" gap={1}>
+              <text fg={props.theme.text.base} attributes={TextAttributes.BOLD}>
+                {t("OpenCode Go")}
+              </text>
+              <Show when={workspaceLabel()}>
+                {(name) => (
+                  <text fg={props.theme.text.muted} wrapMode="word">
+                    {`· ${name()}`}
+                  </text>
+                )}
+              </Show>
+            </box>
+            <Show
+              when={workspace() || props.usage?.go}
+              fallback={
+                <text fg={props.theme.text.muted} wrapMode="word">
+                  {t("Not signed in to OpenCode Console. Run /connect to see Go and Console usage.")}
+                </text>
+              }
+            >
+              <Show
+                when={goMeters().length > 0}
+                fallback={
+                  <Show when={workspace()}>
+                    <text fg={props.theme.text.muted} wrapMode="word">
+                      {t("No OpenCode Go allowance on this workspace.")}
+                    </text>
+                  </Show>
+                }
+              >
+                <box flexDirection="column" gap={1}>
+                  <For each={goMeters()}>
+                    {(item) => (
+                      <UsageMeter
+                        label={item.label}
+                        percent={item.meter.percent}
+                        detail={[
+                          t("{{percent}} used", { percent: formatUsagePercent(item.meter.percent) }),
+                          t("resets {{time}}", { time: formatReset(item.meter.resetsAt) }),
+                          item.meter.limited ? t("limited") : undefined,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                        danger={item.meter.limited}
+                        width={props.width}
+                        theme={props.theme}
+                      />
+                    )}
+                  </For>
+                </box>
+              </Show>
+            </Show>
+            <Show when={shownBudgets().length > 0}>
+              <box flexDirection="column" gap={1}>
+                <text fg={props.theme.text.muted}>{t("Console budgets")}</text>
+                <For each={shownBudgets()}>
+                  {(budget) => {
+                    const percent = () =>
+                      budget.limit > 0 ? (budget.spent / budget.limit) * 100 : budget.spent > 0 ? 100 : 0
+                    return (
+                      <box flexDirection="column" gap={1}>
+                        <UsageMeter
+                          label={`${formatDollars(budget.spent)} / ${formatDollars(budget.limit)}`}
+                          percent={percent()}
+                          detail={t("{{percent}} used", { percent: formatUsagePercent(percent()) })}
+                          danger={budget.spent >= budget.limit}
+                          width={props.width}
+                          theme={props.theme}
+                        />
+                        <text fg={props.theme.text.muted} wrapMode="word">
+                          {limitScope(budget, workspace()?.name)}
+                        </text>
+                      </box>
+                    )
+                  }}
+                </For>
+                <Show when={budgets().length > shownBudgets().length}>
+                  <text fg={props.theme.text.muted} wrapMode="word">
+                    {t("+{{count}} more in /usage", { count: budgets().length - shownBudgets().length })}
+                  </text>
+                </Show>
+              </box>
+            </Show>
+          </box>
+          <box flexDirection="column" gap={1}>
+            <box flexDirection="row" gap={1}>
+              <text fg={props.theme.text.base} attributes={TextAttributes.BOLD}>
+                {t("Command Code")}
+              </text>
+              <Show when={commandCode()?.plan}>
+                {(plan) => (
+                  <text fg={props.theme.text.muted} wrapMode="word">
+                    {`· ${commandCodePlanLabel(plan().id)}`}
+                  </text>
+                )}
+              </Show>
+            </box>
+            <Show when={props.usage?.commandcodeError}>
+              {(error) => (
+                <text fg={props.theme.text.feedback.error.muted} wrapMode="word">
+                  {t("Command Code: {{error}}", { error: error() })}
+                </text>
+              )}
+            </Show>
+            <Show
+              when={commandCode()}
+              fallback={
+                <Show when={!props.usage?.commandcodeError}>
+                  <text fg={props.theme.text.muted} wrapMode="word">
+                    {t(
+                      "Command Code is not configured. Set CMD_API_KEY or configure a Command Code provider API key.",
+                    )}
+                  </text>
+                </Show>
+              }
+            >
+              {(value) => (
+                <box flexDirection="column" gap={1}>
+                  <Show when={value().plan}>
+                    {(plan) => {
+                      const status = () => {
+                        const label = commandCodePlanStatusLabel(plan().status)
+                        return label ? t(label) : undefined
+                      }
+                      const timing = () =>
+                        plan().renewsAt === undefined
+                          ? undefined
+                          : plan().cancelAtPeriodEnd
+                            ? t("ends {{time}}", { time: formatReset(plan().renewsAt!) })
+                            : t("renews {{time}}", { time: formatReset(plan().renewsAt!) })
+                      return (
+                        <Show when={status() || timing()}>
+                          <text fg={props.theme.text.muted} wrapMode="word">
+                            {[status(), timing()].filter(Boolean).join(" · ")}
+                          </text>
+                        </Show>
+                      )
+                    }}
+                  </Show>
+                  <Show when={value().limited || value().fiveHour?.exceeded || value().weekly?.exceeded}>
+                    <text fg={props.theme.text.feedback.error.base} wrapMode="word">
+                      {t("Usage limited")}
+                    </text>
+                  </Show>
+                  <Show when={value().credits}>
+                    {(credits) => (
+                      <box flexDirection="column">
+                        <text
+                          fg={
+                            credits().remaining <= 0 ? props.theme.text.feedback.error.base : props.theme.text.base
+                          }
+                          wrapMode="word"
+                        >
+                          {t("{{amount}} remaining", { amount: formatDollars(credits().remaining) })}
+                        </text>
+                        <text fg={props.theme.text.muted} wrapMode="word">
+                          {commandCodeCreditsDetail(credits())}
+                        </text>
+                      </box>
+                    )}
+                  </Show>
+                  <Show when={commandCodeWindows().length > 0}>
+                    <box flexDirection="column" gap={1}>
+                      <For each={commandCodeWindows()}>
+                        {(window) => {
+                          const danger = () =>
+                            value().limited === true ||
+                            window.meter.exceeded === true ||
+                            window.meter.percent >= 100
+                          const resets = commandCodeWindowReset(window.meter)
+                          return (
+                            <UsageMeter
+                              label={t(commandCodeWindowName(window.kind))}
+                              percent={window.meter.percent}
+                              detail={[
+                                `${formatDollars(window.meter.used)} / ${formatDollars(window.meter.cap)}`,
+                                t("{{percent}} used", {
+                                  percent: formatUsagePercent(window.meter.percent),
+                                }),
+                                resets ? t("resets {{time}}", { time: resets }) : undefined,
+                                window.meter.exceeded ? t("exceeded") : undefined,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                              danger={danger()}
+                              width={props.width}
+                              theme={props.theme}
+                            />
+                          )
+                        }}
+                      </For>
+                    </box>
+                  </Show>
+                </box>
+              )}
+            </Show>
+          </box>
+        </box>
+      </Show>
+    </box>
+  )
+}
+
 export type ProjectDashboardViewProps = {
   theme: ResolvedTheme
   stats?: SessionStatsInfo
@@ -366,6 +676,10 @@ export type ProjectDashboardViewProps = {
   budgets?: readonly DashboardBudget[]
   /** Usage of the session the dashboard is showing, in session tokens and US dollars. */
   budgetUsage?: { tokens: number; cost: number }
+  /** OpenCode Go/Console and Command Code plan usage; undefined while loading, null when nothing is configured. */
+  usage?: UsageLimitsInfo | null
+  usageError?: string
+  onRefreshUsage?: () => void
   onRangeChange: (range: DashboardRange) => void
   onRefresh: () => void
   onOpenSessionList?: (kind: "active" | "idle" | "closed") => void
@@ -400,6 +714,7 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
   }
   const totals = createMemo(() => (props.stats ? dashboardTotals(props.stats) : undefined))
   const models = createMemo(() => (props.stats ? dashboardModelRows(props.stats).slice(0, 5) : []))
+  const agents = createMemo(() => (props.stats ? dashboardAgentRows(props.stats).slice(0, 5) : []))
   const projectName = (value: { canonical: string; name?: string }) => value.name ?? path.basename(value.canonical)
   const folderName = () => (props.currentProject ? projectName(props.currentProject) : t("This folder"))
   // The header reserves room for the range chips and refresh hint, so the name is shortened to keep one line.
@@ -533,7 +848,9 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
         {(error) => (
           <box flexGrow={1} minHeight={0} alignItems="center" justifyContent="center" flexDirection="column" gap={1}>
             <text fg={props.theme.text.feedback.error.base}>{t("Could not load project statistics.")}</text>
-            <text fg={props.theme.text.feedback.error.muted}>{String(error())}</text>
+            <text fg={props.theme.text.feedback.error.muted} wrapMode="word">
+              {errorMessage(error())}
+            </text>
             <text fg={props.theme.text.action.primary.base} onMouseUp={props.onRefresh}>
               {t("retry")}
             </text>
@@ -571,6 +888,15 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                     usage={props.budgetUsage}
                     width={budgetBarWidth()}
                     theme={props.theme}
+                  />
+                </Card>
+                <Card title={t("Plans & usage")} theme={props.theme}>
+                  <UsageLimitsCard
+                    usage={props.usage}
+                    error={props.usageError}
+                    width={budgetBarWidth()}
+                    theme={props.theme}
+                    onRefresh={props.onRefreshUsage ?? props.onRefresh}
                   />
                 </Card>
                 <box flexDirection={panelDirection()} gap={1}>
@@ -711,6 +1037,41 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                     )}
                   </Show>
                 </Card>
+                <Show when={agents().length > 0}>
+                  <Card title={t("Agents")} theme={props.theme}>
+                    <box flexDirection="column" gap={1}>
+                      <For each={agents()}>
+                        {(agent, index) => (
+                          <box flexDirection="row" gap={1} alignItems="flex-start">
+                            <text
+                              fg={modelShades()[index() % modelShades().length]}
+                              wrapMode="none"
+                              selectable={false}
+                              flexShrink={0}
+                            >
+                              {String(agent.steps).padStart(3)}
+                            </text>
+                            <text fg={props.theme.text.base} wrapMode="none" truncate flexGrow={1} minWidth={0}>
+                              {Locale.truncateMiddle(agent.label, Math.max(12, Math.floor(props.width * 0.3)))}
+                            </text>
+                            <text fg={props.theme.text.base} wrapMode="none" flexShrink={0}>
+                              {agent.tokensLabel.padStart(tokenWidth())}
+                            </text>
+                            <text fg={props.theme.text.base} wrapMode="none" flexShrink={0}>
+                              {agent.costLabel.padStart(costWidth())}
+                            </text>
+                            <text fg={props.theme.text.action.primary.base} wrapMode="none" flexShrink={0}>
+                              {formatPercent(agent.cost, totals()!.cost).padStart(percentWidth())}
+                            </text>
+                          </box>
+                        )}
+                      </For>
+                      <text fg={props.theme.text.faint} wrapMode="none" truncate selectable={false}>
+                        {t("steps · tokens · cost · share of cost")}
+                      </text>
+                    </box>
+                  </Card>
+                </Show>
                 <Show when={totals()!.tokens === 0 && props.sessions.length === 0}>
                   <text fg={props.theme.text.feedback.info.muted}>
                     {t("No activity in this range. Start a session or pick a longer range.")}
@@ -739,18 +1100,18 @@ export function ProjectDashboard(props: {
   const dialog = useDialog()
   const data = useData()
   const sessionTabs = useSessionTabs()
+  const usage = useUsageLimits()
   const [range, setRange] = createSignal<DashboardRange>(defaultDashboardRange)
   const [project, setProject] = createSignal<Project.ID | undefined>(undefined)
   const [pickerOpen, setPickerOpen] = createSignal(false)
   const [sessionListOpen, setSessionListOpen] = createSignal(false)
-  const [refresh, setRefresh] = createSignal(0)
   const [projects] = createResource(() => dashboardProjects(client.api))
   const [stats, { refetch: refetchStats }] = createResource(
-    () => ({ range: range(), project: project(), refresh: refresh() }),
+    () => ({ range: range(), project: project() }),
     ({ range, project }) => loadDashboardStats(client.api, { range, project }),
   )
   const [sessions, { refetch: refetchSessions }] = createResource(
-    () => ({ project: project(), refresh: refresh() }),
+    () => ({ project: project() }),
     ({ project }) => loadRecentSessions(client.api, 100, project),
   )
   const directory = createMemo(
@@ -763,8 +1124,18 @@ export function ProjectDashboard(props: {
     () => selectedProject()?.canonical ?? location.current?.project.directory ?? directory(),
   )
   const [configEntries, { refetch: refetchConfig }] = createResource(
-    () => ({ directory: projectDirectory(), refresh: refresh() }),
+    () => ({ directory: projectDirectory() }),
     ({ directory }) => client.api.config.get({ location: { directory } }),
+  )
+  // Reload usage for the location the dashboard is showing, once per changed location.
+  createEffect(
+    on(
+      () => {
+        const ref = location.ref ?? data.location.default()
+        return `${ref.directory}\0${ref.workspaceID ?? ""}`
+      },
+      () => void usage.load(),
+    ),
   )
   onCleanup(client.event.on("config.updated", () => void refetchConfig()))
   const budgets = createMemo(() => dashboardBudgets(configEntries() ?? [], projectDirectory()))
@@ -793,10 +1164,10 @@ export function ProjectDashboard(props: {
     return { tokens: TokenUsage.total(session.tokens), cost: session.cost }
   })
   const refreshAll = () => {
-    setRefresh((value) => value + 1)
     void refetchStats()
     void refetchSessions()
     void refetchConfig()
+    void usage.load(true)
   }
   // The location's project is a lightweight descriptor; reconcile it with the loaded project info when possible.
   const folderProject = createMemo(() => {
@@ -883,6 +1254,9 @@ export function ProjectDashboard(props: {
       pickerOpen={pickerOpen() || sessionListOpen()}
       budgets={budgets()}
       budgetUsage={budgetUsage()}
+      usage={usage.info()}
+      usageError={usage.error()}
+      onRefreshUsage={() => void usage.load(true)}
       onProjectChange={setProject}
       onOpenProjectPicker={openProjectPicker}
       onRangeChange={setRange}

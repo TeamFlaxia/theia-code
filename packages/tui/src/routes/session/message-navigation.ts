@@ -5,6 +5,58 @@ type MessageChild = {
   readonly y: number
 }
 
+type MessagePositionIndex = {
+  readonly length: number
+  readonly positions: Map<string, number>
+}
+
+const messageIndexes = new WeakMap<readonly SessionMessageInfo[], MessagePositionIndex>()
+
+function buildMessageIndex(messages: readonly SessionMessageInfo[]): MessagePositionIndex {
+  const positions = new Map<string, number>()
+  for (const [position, message] of messages.entries()) positions.set(message.id, position)
+  return { length: messages.length, positions }
+}
+
+/**
+ * Create an ID lookup for one pass over rows or layout children. The index is
+ * reused while the store array keeps its length; lookups still read live
+ * message objects, and structural changes refresh the index once.
+ */
+export function createMessageLookup(messages: readonly SessionMessageInfo[]) {
+  const cachedIndex = messageIndexes.get(messages)
+  const cached = cachedIndex && cachedIndex.length === messages.length ? cachedIndex : undefined
+  let refreshed = cached === undefined
+  let index = cached ?? buildMessageIndex(messages)
+  if (refreshed) messageIndexes.set(messages, index)
+  const missing = new Set<string>()
+  return (id: string) => {
+    if (missing.has(id)) return undefined
+    if (index.length !== messages.length) {
+      index = buildMessageIndex(messages)
+      messageIndexes.set(messages, index)
+      refreshed = true
+    }
+    const position = index.positions.get(id)
+    if (position !== undefined) {
+      const message = messages[position]
+      if (message?.id === id) return message
+    }
+    if (!refreshed) {
+      index = buildMessageIndex(messages)
+      messageIndexes.set(messages, index)
+      refreshed = true
+      const refreshedPosition = index.positions.get(id)
+      if (refreshedPosition !== undefined) {
+        const message = messages[refreshedPosition]
+        if (message?.id === id) return message
+      }
+    }
+    missing.add(id)
+    return undefined
+  }
+}
+
 export function messageNavigationSlack(input: {
   top: number
   viewportHeight: number
@@ -24,11 +76,11 @@ export function findMessageBoundary(input: {
   currentID?: string
   userOnly?: boolean
 }) {
-  const messages = new Map(input.messages.map((message) => [message.id, message]))
+  const findMessage = createMessageLookup(input.messages)
   const visible = input.children
     .flatMap((child) => {
       if (!child.id) return []
-      const message = messages.get(child.id)
+      const message = findMessage(child.id)
       if (!message) return []
       if (message.type === "user" && message.text.trim()) {
         const y = input.scrollTop + child.y - input.viewportY

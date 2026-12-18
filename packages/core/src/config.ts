@@ -3,6 +3,7 @@ export * as Config from "./config.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import path from "path"
 import { isDeepStrictEqual } from "node:util"
+import { isRecord } from "@opencode/util/record"
 import { applyEdits, modify, type ParseError, parse } from "jsonc-parser"
 import { Context, Effect, FiberHandle, FiberMap, Layer, Option, PubSub, Ref, Schema, Semaphore, Stream } from "effect"
 import { Directory, Document, Info, type Patch, type Entry, Event } from "@opencode/schema/config"
@@ -27,6 +28,7 @@ import { ConfigFlag } from "@opencode/schema/config/flag"
 import { WellKnown } from "./wellknown.js"
 import { AppProcess } from "@opencode/util/process"
 import { ChildProcess } from "effect/process"
+import { ConfigHost } from "#config-host"
 
 const decodeOptions = { errors: "all", onExcessProperty: "ignore" } as const
 const decodeInfo = Schema.decodeUnknownOption(Info, decodeOptions)
@@ -91,6 +93,7 @@ export const Options = Schema.Struct({
   // Packages the CLI installs unless config disables or replaces them. They load
   // below every config document, so a project or global removal still wins.
   defaultPlugins: Schema.optional(ConfigPlugin.Plugins),
+  debounce: Schema.optional(Schema.DurationFromString),
 })
 export type Options = typeof Options.Type
 
@@ -112,6 +115,7 @@ export const testLayer = (
     claude: [],
     agents: [],
   },
+  options: { readonly update?: boolean } = {},
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -125,6 +129,20 @@ export const testLayer = (
           ),
         compatibility: () => Effect.succeed(compatibility),
         changes: () => Stream.fromPubSub(updates),
+        ...(options.update
+          ? {
+              // Applies merge-patch edits to the highest-priority document in memory for tests that need live updates.
+              update: (patch: Patch) =>
+                Ref.update(entries, (current) => {
+                  const latest = current.findLast((entry): entry is Document => entry.type === "document")
+                  const text = latest === undefined ? "{}\n" : JSON.stringify(Schema.encodeSync(Info)(latest.info), null, 2)
+                  const updated = Option.getOrThrow(parseInline(applyPatch(text, patch)))
+                  return latest === undefined
+                    ? [...current, updated]
+                    : current.map((entry) => (entry === latest ? updated : entry))
+                }),
+            }
+          : {}),
         setEntries: (next) => Ref.set(entries, next),
         emitChange: (update) => PubSub.publish(updates, update).pipe(Effect.asVoid),
         integration: (integrationID, document) =>
@@ -178,17 +196,15 @@ export const layer = (options?: Options) =>
           return
         }
         const result = ConfigNormalize.normalize(input)
-        // Every reload repeats routine notes. Rejected configs and dropped malformed or removed settings need a warning.
-        yield* Effect.forEach(result.diagnostics, (diagnostic) => {
-          const warn = result.type === "rejected" || diagnostic.kind === "invalid" || diagnostic.kind === "removed"
-          const log = warn ? Effect.logWarning : Effect.logDebug
-          return log("configuration normalization diagnostic", {
+        // Every reload repeats routine notes. Rejected configs and dropped, conflicting, or unsupported settings warn.
+        yield* Effect.forEach(result.diagnostics, (diagnostic) =>
+          Effect.logWarning("configuration normalization diagnostic", {
             source,
             path: diagnostic.path[0] === "$" ? "$" : `$.${diagnostic.path.join(".")}`,
             kind: diagnostic.kind,
             action: diagnostic.message,
-          })
-        })
+          }),
+        )
         if (result.type === "rejected") return
         const info = Option.getOrUndefined(decodeInfo(result.encoded))
         if (info) return info
@@ -286,7 +302,7 @@ export const layer = (options?: Options) =>
         references: Set<string>,
       ) {
         const result = yield* processes
-          .run(ChildProcess.make("plutil", ["-convert", "json", "-o", "-", plist], { stdin: "ignore" }), {
+          .run(ChildProcess.make("/usr/bin/plutil", ["-convert", "json", "-o", "-", plist], { stdin: "ignore" }), {
             timeout: "10 seconds",
           })
           .pipe(Effect.flatMap(AppProcess.requireSuccess), Effect.option)
@@ -304,6 +320,27 @@ export const layer = (options?: Options) =>
         })
         const info = yield* parseInfo(text, plist)
         return info ? [new Document({ type: "document", path: plist, info })] : []
+      })
+
+      const loadRegistry = Effect.fn("Config.loadRegistry")(function* (references: Set<string>) {
+        const value = yield* Effect.tryPromise({ try: () => ConfigHost.registryConfig(), catch: String }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("failed to read managed registry config", {
+              source: ConfigDiscovery.registryKey,
+              error,
+            }).pipe(Effect.as(undefined)),
+          ),
+        )
+        if (value === undefined) return []
+        const text = yield* ConfigVariable.substitute({
+          type: "virtual",
+          source: ConfigDiscovery.registryKey,
+          dir: ConfigDiscovery.systemDirectory(),
+          text: value,
+          references,
+        })
+        const info = yield* parseInfo(text, ConfigDiscovery.registryKey)
+        return info ? [new Document({ type: "document", info })] : []
       })
 
       const loadDirectory = Effect.fnUntraced(function* (directory: AbsolutePath, references: Set<string>) {
@@ -344,12 +381,13 @@ export const layer = (options?: Options) =>
             : []
 
         // Managed settings load last so they override everything, and MDM
-        // preferences outrank the system directory as in V1. Policies evaluate
-        // in reverse load order, so managed policies split off and load first
-        // to keep final file-based authority.
+        // preferences and Group Policy outrank the system directory as in V1.
+        // Policies evaluate in reverse load order, so managed policies split
+        // off and load first to keep final file-based authority.
         const managed = [
           ...(sources.system?.present ? yield* loadDirectory(sources.system.path, references).pipe(Effect.orDie) : []),
           ...(sources.preferences ? yield* loadPreferences(sources.preferences, references).pipe(Effect.orDie) : []),
+          ...(sources.registry ? yield* loadRegistry(references).pipe(Effect.orDie) : []),
         ]
         const managedPolicies = managed
           .flatMap((entry) =>
@@ -496,7 +534,7 @@ export const layer = (options?: Options) =>
       // Subscribe eagerly so synchronous watch readiness isn't dropped.
       const pendingReloads = yield* PubSub.subscribe(reloads)
       yield* Stream.fromSubscription(pendingReloads).pipe(
-        Stream.debounce("100 millis"),
+        Stream.debounce(options?.debounce ?? "100 millis"),
         Stream.runForEach(() =>
           reload().pipe(Effect.catchCause((cause) => Effect.logError("failed to reload config", { cause }))),
         ),
@@ -560,25 +598,14 @@ export const layer = (options?: Options) =>
                 )).at(-1) ?? path.join(directory, "theiacode.jsonc"))
           const text = (yield* fs.readFileStringSafe(filepath)) ?? "{}\n"
           const updated = yield* Effect.try({
-            try: () => {
-              const options = { formattingOptions: { tabSize: 2, insertSpaces: true } }
-              let next = text
-              const set = (keyPath: (string | number)[], value: unknown) => {
-                next = applyEdits(next, modify(next, keyPath, value, options))
-              }
-              if (patch.shell !== undefined) set(["shell"], patch.shell ?? undefined)
-              if (patch.budget !== undefined) set(["experimental", "budget"], patch.budget ?? undefined)
-              // Flags are limited to registry keys: the experimental object is not a general config writer.
-              for (const [key, value] of Object.entries(patch.experimental ?? {})) {
-                if (!(key in ConfigFlag.registry)) continue
-                set(["experimental", key], value ?? undefined)
-              }
-              return next
-            },
+            try: () => applyPatch(text, patch),
             catch: (cause) => new FSUtil.FileSystemError({ method: "config.update", cause }),
           })
           yield* fs.writeWithDirs(filepath, updated.endsWith("\n") ? updated : `${updated}\n`)
-          yield* requestReload
+          yield* reload().pipe(
+            Effect.provide(context),
+            Effect.catchCause((cause) => Effect.logError("failed to reload config", { cause })),
+          )
         },
         (effect) => updateLock.withPermit(effect),
       )
@@ -643,3 +670,216 @@ export function configured(options?: Options) {
 }
 
 export const node = configured()
+
+type MergeResult = { readonly text: string; readonly value: unknown }
+type MergeEntry = (text: string, path: readonly string[], existing: unknown, patch: object) => MergeResult
+
+function applyPatch(text: string, patch: Patch) {
+  let next = text
+  if (patch.$schema !== undefined) next = editConfigJson(next, ["$schema"], patch.$schema ?? undefined)
+  if (patch.shell !== undefined) next = editConfigJson(next, ["shell"], patch.shell ?? undefined)
+  if (patch.budget !== undefined) next = editConfigJson(next, ["experimental", "budget"], patch.budget ?? undefined)
+  if (patch.presets !== undefined) {
+    if (patch.presets === null) next = editConfigJson(next, ["presets"], undefined)
+    else
+      next = mergeMapOf(mergeMapOf(mergeFields))(
+        next,
+        ["presets"],
+        rawAtPath(next, ["presets"]),
+        patch.presets,
+      ).text
+  }
+  if (patch.preset !== undefined) next = editConfigJson(next, ["preset"], patch.preset ?? undefined)
+  if (patch.council !== undefined) {
+    if (patch.council === null) next = editConfigJson(next, ["council"], undefined)
+    else next = mergeFields(next, ["council"], rawAtPath(next, ["council"]), patch.council).text
+  }
+  if (patch.fallback !== undefined) next = editConfigJson(next, ["fallback"], patch.fallback ?? undefined)
+  if (patch.orchestration !== undefined) {
+    if (patch.orchestration === null) next = editConfigJson(next, ["orchestration"], undefined)
+    else next = mergeOrchestration(next, ["orchestration"], rawAtPath(next, ["orchestration"]), patch.orchestration).text
+  }
+  if (patch.agents !== undefined) {
+    if (patch.agents === null) next = editConfigJson(next, ["agents"], undefined)
+    else {
+      const genericAgents: Record<string, unknown> = {}
+      for (const [id, agent] of Object.entries(patch.agents)) {
+        if (agent === null) {
+          genericAgents[id] = null
+          continue
+        }
+        const defined = Object.entries(agent).filter(([, value]) => value !== undefined)
+        if (defined.length === 1 && defined[0]![0] === "model" && (agent.model === null || typeof agent.model === "string")) {
+          next = applyAgentModelPatch(next, id, agent.model)
+        } else {
+          genericAgents[id] = agent
+        }
+      }
+      // Agents merge per id so a setup patch does not drop fields or agents the user already wrote by hand.
+      if (Object.keys(genericAgents).length > 0)
+        next = mergeMapOf(mergeFields)(next, ["agents"], rawAtPath(next, ["agents"]), genericAgents).text
+    }
+  }
+  // Flags are limited to registry keys: the experimental object is not a general config writer.
+  for (const [key, value] of Object.entries(patch.experimental ?? {})) {
+    if (key === "mcp_apps" || key === "env_secrets") continue
+    if (!(key in ConfigFlag.registry)) continue
+    next = editConfigJson(next, ["experimental", key], value ?? undefined)
+  }
+  if (patch.experimental?.mcp_apps !== undefined)
+    next = editConfigJson(next, ["experimental", "mcp_apps"], patch.experimental.mcp_apps ?? undefined)
+  if (patch.experimental?.env_secrets !== undefined)
+    next = editConfigJson(next, ["experimental", "env_secrets"], patch.experimental.env_secrets ?? undefined)
+  return next
+}
+
+function rawAtPath(text: string, path: readonly string[]): unknown {
+  let current: unknown = parse(text, [], { allowTrailingComma: true })
+  for (const key of path) {
+    if (!isRecord(current) || !Object.hasOwn(current, key)) return undefined
+    current = current[key]
+  }
+  return current
+}
+
+/** Merge-patch a block's fields: null deletes a field, any other defined value replaces it. */
+function mergeFields(text: string, path: readonly string[], existing: unknown, patch: object): MergeResult {
+  return mergeObject(text, path, existing, patch)
+}
+
+/** Merge-patch a keyed map whose entries are themselves merge-patched. */
+function mergeMapOf(entry: MergeEntry): MergeEntry {
+  return (text, path, existing, patch) => mergeObject(text, path, existing, patch, () => entry)
+}
+
+function mergeOrchestration(text: string, path: readonly string[], existing: unknown, patch: object): MergeResult {
+  return mergeObject(text, path, existing, patch, (key) =>
+    key === "scheduler" || key === "tiers" ? mergeFields : key === "tasks" ? mergeMapOf(mergeFields) : undefined,
+  )
+}
+
+function mergeObject(
+  text: string,
+  path: readonly string[],
+  existing: unknown,
+  patch: object,
+  nested?: (key: string) => MergeEntry | undefined,
+): MergeResult {
+  const entries = Object.entries(patch).filter(([, value]) => value !== undefined)
+  if (entries.length === 0) return { text, value: existing }
+  const base = isRecord(existing) ? existing : undefined
+  const result: Record<string, unknown> = { ...(base ?? {}) }
+  let next = text
+  for (const [key, value] of entries) {
+    const childPath = [...path, key]
+    if (value === null) {
+      if (base && Object.hasOwn(base, key)) {
+        next = editConfigJson(next, childPath, undefined)
+        delete result[key]
+      }
+      continue
+    }
+    if (isRecord(value)) {
+      const child = nested?.(key)
+      if (child) {
+        const merged = child(next, childPath, base?.[key], value)
+        next = merged.text
+        if (merged.value === undefined) delete result[key]
+        else result[key] = merged.value
+        continue
+      }
+    }
+    next = editConfigJson(next, childPath, value)
+    result[key] = value
+  }
+  // Empty objects removed by deletion also disappear from their parent so JSONC stays clean.
+  if (Object.keys(result).length === 0) {
+    if (base !== undefined) return { text: editConfigJson(next, [...path], undefined), value: undefined }
+    return { text: next, value: undefined }
+  }
+  return { text: next, value: result }
+}
+
+function applyAgentModelPatch(text: string, id: string, model: string | null) {
+  const parsed: unknown = parse(text, [], { allowTrailingComma: true })
+  if (!isRecord(parsed)) return model !== null ? editConfigJson(text, ["agents", id, "model"], model) : text
+  const nativeAgent = ownRecord(parsed.agents, id)
+  const legacyRoots = legacyAgentRoots(parsed, id)
+
+  // Edit legacy V1 `agent.<id>` / `mode.<id>` entries in place when no native `agents.<id>` exists,
+  // avoiding a duplicate native block that would silently shadow later edits to the legacy entry.
+  if (!nativeAgent && legacyRoots.length > 0) {
+    if (model !== null) {
+      const target = legacyRoots[0]!
+      const entry = ownRecord(parsed[target], id)!
+      const [base, variant] = splitModelVariant(model)
+      const withModel = editConfigJson(text, [target, id, "model"], base)
+      if (variant) return editConfigJson(withModel, [target, id, "variant"], variant)
+      return Object.hasOwn(entry, "variant") ? editConfigJson(withModel, [target, id, "variant"], undefined) : withModel
+    }
+
+    const cleared = legacyRoots.reduce((current, root) => {
+      const entry = ownRecord(parsed[root], id)
+      const withoutModel =
+        entry && Object.hasOwn(entry, "model") ? editConfigJson(current, [root, id, "model"], undefined) : current
+      const withoutVariant =
+        entry && Object.hasOwn(entry, "variant")
+          ? editConfigJson(withoutModel, [root, id, "variant"], undefined)
+          : withoutModel
+      return pruneEmptyObjectPath(withoutVariant, [root, id])
+    }, text)
+    if (id === "title" && typeof parsed.small_model === "string") return editConfigJson(cleared, ["agents", "title"], {})
+    return cleared
+  }
+
+  if (model !== null) return editConfigJson(text, ["agents", id, "model"], model)
+
+  const withoutModel =
+    nativeAgent && Object.hasOwn(nativeAgent, "model") ? editConfigJson(text, ["agents", id, "model"], undefined) : text
+  // Keep an explicit native `agents.<id>` when legacy V1 keys still supply a model (such as `small_model`
+  // for `title`, or a legacy block alongside a native one) without deleting the legacy keys.
+  if (hasLegacyAgentModel(parsed, id))
+    return nativeAgent ? withoutModel : editConfigJson(withoutModel, ["agents", id], {})
+  return nativeAgent ? pruneEmptyObjectPath(withoutModel, ["agents", id]) : withoutModel
+}
+
+function ownRecord(parent: unknown, key: string) {
+  if (!isRecord(parent) || !Object.hasOwn(parent, key)) return undefined
+  const value = parent[key]
+  return isRecord(value) ? value : undefined
+}
+
+function legacyAgentRoots(parsed: Record<string, unknown>, id: string): readonly ("mode" | "agent")[] {
+  // `mode` outranks `agent` in ConfigNormalize, so list it first.
+  const roots: ("mode" | "agent")[] = []
+  if (ownRecord(parsed.mode, id)) roots.push("mode")
+  if (ownRecord(parsed.agent, id)) roots.push("agent")
+  return roots
+}
+
+function hasLegacyAgentModel(parsed: Record<string, unknown>, id: string) {
+  if (id === "title" && typeof parsed.small_model === "string") return true
+  return legacyAgentRoots(parsed, id).some((root) => ownRecord(parsed[root], id)?.model !== undefined)
+}
+
+function splitModelVariant(model: string): readonly [string, string | undefined] {
+  const hash = model.indexOf("#")
+  if (hash === -1) return [model, undefined]
+  return [model.slice(0, hash), model.slice(hash + 1) || undefined]
+}
+
+function pruneEmptyObjectPath(text: string, [rootKey, childKey]: readonly [string, string]) {
+  const parsed: unknown = parse(text, [], { allowTrailingComma: true })
+  if (!isRecord(parsed)) return text
+  const root = parsed[rootKey]
+  if (!isRecord(root)) return text
+  const child = root[childKey]
+  const emptyChild = isRecord(child) && Object.keys(child).length === 0
+  const withoutChild = emptyChild ? editConfigJson(text, [rootKey, childKey], undefined) : text
+  const remaining = Object.keys(root).filter((key) => key !== childKey || !emptyChild)
+  return remaining.length === 0 ? editConfigJson(withoutChild, [rootKey], undefined) : withoutChild
+}
+
+function editConfigJson(text: string, jsonPath: string[], value: unknown) {
+  return applyEdits(text, modify(text, jsonPath, value, { formattingOptions: { tabSize: 2, insertSpaces: true } }))
+}

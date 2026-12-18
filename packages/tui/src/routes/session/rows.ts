@@ -1,5 +1,5 @@
 import type { SessionInboxEnqueued, SessionMessageAssistant, SessionMessageInfo } from "@opencode/client"
-import { createEffect, on, onCleanup, type Accessor } from "solid-js"
+import { batch, createEffect, on, onCleanup, type Accessor } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { useConfig } from "../../config"
 import { useData } from "../../context/data"
@@ -7,8 +7,10 @@ import { useClient } from "../../context/client"
 import {
   append,
   completePrevious,
-  groupRefs,
+  firstGroupRef,
+  groupHasRef,
   hasPart,
+  invalidateGroupingCaches,
   messagePath,
   partitionPending,
   partPath,
@@ -21,6 +23,7 @@ import {
   type Verbosity,
   defaultVerbosity,
 } from "./grouping/session"
+import { createMessageLookup } from "./message-navigation"
 import { groupID } from "./anchors"
 export type { CacheUsage, PartRef, SessionRow } from "./grouping/session"
 
@@ -48,6 +51,7 @@ export function createSessionRows(
   sessionID: Accessor<string>,
   onSynced?: (sessionID: string) => void,
   beforePublish?: () => void,
+  onRebuilt?: (delta: number) => void,
 ) {
   const data = useData()
   const client = useClient()
@@ -66,8 +70,11 @@ export function createSessionRows(
     )
     const visible = queued.size === 0 ? messages : messages.filter((message) => !queued.has(message.id))
     const boundary = revertBoundary()
+    // IDs don't follow the transcript: a queued or steered prompt keeps the ID it was admitted with and moves to the end
+    // on delivery, so hide from the boundary's place. Only a boundary that isn't loaded falls back to IDs.
+    const cut = boundary ? visible.findIndex((message) => message.id === boundary) : -1
     const rows = reduceSessionRows(
-      boundary ? visible.filter((message) => message.id < boundary) : visible,
+      !boundary ? visible : cut === -1 ? visible.filter((message) => message.id < boundary) : visible.slice(0, cut),
       inputs,
       turnTokens(),
       verbosity(),
@@ -88,19 +95,24 @@ export function createSessionRows(
   // row into another store object whenever older history is prepended, remounting the whole transcript.
   // Rows inserted live carry no key, so key the current rows too before matching.
   function rebuild() {
-    setRows(
-      produce((draft) => {
-        draft.forEach((row) => {
-          row.key = rowKey(row)
-        })
-      }),
-    )
-    setRows(
-      reconcile(
-        reduce().map((row) => ({ ...row, key: rowKey(row) })),
-        { key: "key" },
-      ),
-    )
+    const before = rows.length
+    batch(() => {
+      invalidateGroupingCaches()
+      setRows(
+        produce((draft) => {
+          draft.forEach((row) => {
+            row.key = rowKey(row)
+          })
+        }),
+      )
+      setRows(
+        reconcile(
+          reduce().map((row) => ({ ...row, key: rowKey(row) })),
+          { key: "key" },
+        ),
+      )
+      onRebuilt?.(rows.length - before)
+    })
   }
 
   function pendingPermissions() {
@@ -210,12 +222,7 @@ export function createSessionRows(
           return
         }
         if (part.type !== "reasoning" || part.time?.completed === undefined) return
-        const row = draft.find(
-          (row) =>
-            row.type === "group" &&
-            row.kind === "reasoning" &&
-            groupRefs(row).some((item) => item.messageID === ref.messageID && item.partID === ref.partID),
-        )
+        const row = draft.find((row) => row.type === "group" && row.kind === "reasoning" && groupHasRef(row, ref))
         if (row?.type === "group" && row.kind === "reasoning") row.completed = true
       }),
     )
@@ -447,10 +454,10 @@ function tokenTotal(tokens: NonNullable<SessionMessageAssistant["tokens"]>) {
 }
 
 export function messageBoundaryIDs(rows: SessionRow[], messages: SessionMessageInfo[]) {
-  const byID = new Map(messages.map((message) => [message.id, message]))
+  const findMessage = createMessageLookup(messages)
   const seen = new Set<string>()
   return rows.map((row) => {
-    const id = rowBoundaryMessageID(row, byID)
+    const id = rowBoundaryMessageID(row, findMessage)
     if (!id || seen.has(id)) return undefined
     seen.add(id)
     return id
@@ -462,9 +469,9 @@ export function sessionRowID(row: SessionRow, boundaryID?: string) {
   if (row.type === "part") return `session-part:${row.ref.messageID}:${row.ref.partID}`
 }
 
-function rowBoundaryMessageID(row: SessionRow, messages: Map<string, SessionMessageInfo>) {
+function rowBoundaryMessageID(row: SessionRow, findMessage: (id: string) => SessionMessageInfo | undefined) {
   if (row.type === "message") {
-    const message = messages.get(row.messageID)
+    const message = findMessage(row.messageID)
     if (message?.type === "user" && message.text.trim()) return message.id
     return undefined
   }
@@ -472,14 +479,14 @@ function rowBoundaryMessageID(row: SessionRow, messages: Map<string, SessionMess
     row.type === "part"
       ? row.ref.messageID
       : row.type === "group"
-        ? groupRefs(row)[0]?.messageID
+        ? firstGroupRef(row)?.messageID
         : row.type === "assistant-footer"
           ? row.messageID
           : row.type === "turn-usage"
             ? row.messageIDs[0]
             : undefined
   if (!messageID) return undefined
-  const message = messages.get(messageID)
+  const message = findMessage(messageID)
   if (message?.type === "assistant") return message.id
 }
 

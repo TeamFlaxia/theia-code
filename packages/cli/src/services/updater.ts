@@ -13,9 +13,9 @@ import { action, parseReleaseVersion, type Policy } from "./updater-action"
 import { releaseAsset, releaseChecksum, releaseTarget, releaseURL, sha256 } from "./updater-release"
 import { errorMessage } from "../util/error"
 
-export const methods = ["curl", "npm", "pnpm", "bun", "yarn", "vp", "brew", "winget"] as const
+import { methods, type Method } from "./updater-methods"
 
-export type Method = (typeof methods)[number]
+export { methods, type Method }
 export type RunResult = { readonly type: "available" | "installed"; readonly version: string }
 export type CheckResult = RunResult | { readonly type: "unavailable"; readonly message: string }
 
@@ -339,19 +339,24 @@ const make = Effect.gen(function* () {
           ),
       })
       const stable = channel === "latest" || channel === "prod"
-      const selected = releases.find(
+      const experimental = channel === "experimental"
+      const matches = releases.filter(
         (release) =>
           !release.draft &&
           (!stable || !release.prerelease) &&
           typeof release.tag_name === "string" &&
           parseReleaseVersion(release.tag_name),
       )
+      // The experimental channel follows only experimental tags, so it never picks up a beta or a stable build.
+      const selected =
+        (experimental ? matches.find((release) => release.tag_name?.includes("-experimental.")) : undefined) ??
+        (experimental ? undefined : matches[0])
       if (!selected?.tag_name) return { package: "opencode", version: OPENCODE_VERSION }
       return { package: "opencode", version: selected.tag_name.replace(/^v/, "") }
     }
     // npm-family installs are published as `@theiacode/cli`; its registry dist-tags are the release source.
     if (method !== "brew") {
-      const tag = channel === "beta" ? "beta" : "latest"
+      const tag = channel === "beta" ? "beta" : channel === "experimental" ? "experimental" : "latest"
       const response = yield* Effect.tryPromise({
         try: (signal) =>
           fetch("https://registry.npmjs.org/-/package/%40theiacode%2Fcli/dist-tags", {
@@ -375,7 +380,7 @@ const make = Effect.gen(function* () {
             retry: "Try again in a few minutes.",
           }),
         )
-      const tags: { latest?: string; beta?: string } = yield* Effect.tryPromise({
+      const tags: { latest?: string; beta?: string; experimental?: string } = yield* Effect.tryPromise({
         try: () => response.json(),
         catch: (cause) =>
           new UpgradeError(

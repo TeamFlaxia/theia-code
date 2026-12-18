@@ -13,6 +13,8 @@ import { SessionInstructions } from "../../session/instructions.js"
 import { AbsolutePath } from "../../schema.js"
 import { Skill } from "../../skill.js"
 import { ReadToolFileSystem } from "../read-filesystem.js"
+import { ReadDedup } from "../read-dedup.js"
+import { anchorOf } from "../line-anchor.js"
 import { Environment } from "../../environment/index.js"
 
 export const name = "read"
@@ -24,6 +26,10 @@ const LocationInput = Schema.Struct({
   limit: ReadToolFileSystem.PageInput.fields.limit.annotate({
     description: "The maximum number of lines or directory entries to read (defaults to and capped at 2000)",
   }),
+  anchors: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Whether to prefix each text line with a short content anchor as <8 hex>| <content> instead of its line number. Pass an anchor to edit so a stale edit fails early. Defaults to the hash_anchors flag, which is on in local and dev builds.",
+  }),
 })
 export const Input = LocationInput
 type Missing = { input: string; requested: FileAccess.Target; context: FileAccess.Invocation }
@@ -34,11 +40,13 @@ const description = (codemode: boolean) =>
         "Read a file or directory: text, images, and PDFs.",
         "An image or PDF is attached to the execute result even if the program doesn't return it.",
         `A call returns one page, at most ${ReadToolFileSystem.MAX_READ_LINES} lines or ${ReadToolFileSystem.MAX_READ_BYTES / 1024} KB, and \`next\` is where the following page starts.`,
+        "Set `anchors: true` to prefix each text line with a short content anchor as <8 hex>| <content> instead of its line number; pass that anchor to edit so a stale edit fails early.",
         "Use `Bun.file` to read files without these limits.",
       ].join(" ")
     : [
         "Read the contents of a file or directory. Supports text files, images, and PDFs.",
         "Each text line is prefixed by its 1-based line number as <line>: <content>. The prefix is for reference and is not part of the file content. Directory entries are returned one per line.",
+        "With `anchors: true` each text line is prefixed by a short content anchor as <8 hex>| <content> instead of its line number; pass that anchor to edit so a stale edit fails early.",
         "Use offset and limit to read large files or directories in sections. Prefer one larger read over many small slices, and use grep to find specific content in large files.",
       ].join(" ")
 
@@ -53,13 +61,14 @@ export const Plugin = {
     const currentWorkingDirectory = yield* Environment.workingDirectoryResolver
     const flags = yield* Flag.Service
     const discovery = yield* InstructionDiscovery.Service
+    const dedup = ReadDedup.createTracker()
 
     yield* ctx.tool
       .transform((editor) =>
         editor.add({
           name,
           options: flags.current().full_codemode.enabled
-            ? { codemode: { pinned: true, description: description(true) } }
+            ? { codemode: { pinned: true, description: description(true), idempotent: true } }
             : { codemode: false },
           description: description(false),
           input: Input,
@@ -120,7 +129,7 @@ export const Plugin = {
                     () => Effect.fail(new ToolFailure({ message: `File not found: ${input.path}` })),
                   ),
                 )
-                return { output, path: input.path }
+                return { output, path: input.path, target: undefined }
               }
 
               const read = (target: FileAccess.Target) =>
@@ -171,22 +180,60 @@ export const Plugin = {
                   Effect.catch(() => Effect.void),
                   Effect.catchDefect(() => Effect.void),
                 )
-              return { output: result.content, path: result.path }
+              return { output: result.content, path: result.path, target: result.target }
             }).pipe(
-              Effect.flatMap((result) => {
-                const page = result.output.type === "text" ? result.output : undefined
-                // A script gets exact file text, so a line too large for a page fails its read instead.
-                if (page?.oversized && context.codemode)
-                  return Effect.fail(new ToolFailure({ message: tooLarge(page.oversized, page.next) }))
-                return Effect.succeed({
-                  output: toOutput(result.output),
-                  content: toModelContent(result.path, input.offset, result.output),
-                  metadata: {
-                    truncated:
-                      result.output.type !== "media" && (result.output.next !== undefined || !!page?.oversized),
-                  },
-                })
-              }),
+              Effect.flatMap((result) =>
+                Effect.gen(function* () {
+                  // An explicit `anchors` wins; otherwise the flag decides, so local and dev builds default to anchors.
+                  const anchors = input.anchors ?? (yield* flags.enabled("hash_anchors"))
+                  const page = result.output.type === "text" ? result.output : undefined
+                  // A script gets exact file text, so a line too large for a page fails its read instead.
+                  if (page?.oversized && context.codemode)
+                    return yield* new ToolFailure({ message: tooLarge(page.oversized, page.next) })
+                  const metadata = {
+                    truncated: result.output.type !== "media" && (result.output.next !== undefined || !!page?.oversized),
+                  }
+                  // Only deduplicate text reads made directly by the model within one message. That result is in
+                  // the newest step, which prompt trimming always keeps, and compaction only runs between steps.
+                  // Code Mode scripts and automations need exact content, and media is never compacted.
+                  if (
+                    page &&
+                    !context.codemode &&
+                    context.automation === undefined &&
+                    (yield* flags.enabled("read_dedup"))
+                  ) {
+                    const target = result.target
+                    const identity = [
+                      target ? `${target.environment.id}\u0000${target.absolute}` : `virtual\u0000${result.path}`,
+                      result.path,
+                      input.offset ?? "",
+                      input.limit ?? "",
+                      anchors ? "anchors" : "numbered",
+                    ].join("\u0000")
+                    const hash = new Bun.CryptoHasher("sha256")
+                      .update(JSON.stringify([page.offset, page.next ?? null, page.content, page.lineCount]))
+                      .digest("hex")
+                    if (dedup.seen({ sessionID: context.sessionID, messageID: context.messageID, identity, hash })) {
+                      const notice = unchangedNotice(result.path, input.offset, page)
+                      return {
+                        output: {
+                          type: "text" as const,
+                          offset: page.offset,
+                          ...(page.next === undefined ? {} : { next: page.next }),
+                          content: notice,
+                        },
+                        content: notice,
+                        metadata,
+                      }
+                    }
+                  }
+                  return {
+                    output: toOutput(result.output),
+                    content: toModelContent(result.path, input.offset, result.output, anchors),
+                    metadata,
+                  }
+                }),
+              ),
               Effect.mapError((error) => {
                 if (error instanceof ToolFailure) return error
                 const message =
@@ -370,17 +417,45 @@ const size = (bytes: number) =>
   bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`
 
 const tooLarge = (line: ReadToolFileSystem.OversizedLine, next: number | undefined) =>
-  `Line ${line.line} is ${size(line.bytes)}, more than the ${size(ReadToolFileSystem.MAX_READ_BYTES)} one read returns, so it isn't shown.` +
-  (next === undefined ? "" : ` Continue reading with offset: ${next}.`)
+  `Line ${line.line} is ${size(line.bytes)} (${line.bytes.toLocaleString("en-US")} bytes; more than ${excerptChars} characters), more than the ${size(ReadToolFileSystem.MAX_READ_BYTES)} one read returns, so it is not shown in full. Read the rest with the shell (for example cut, fold, dd, or sed) or grep -o; offset reads are line-based and cannot continue inside a line.` +
+  (next === undefined ? "" : ` Continue reading with offset: ${next} to read later lines.`)
 
+const unchangedNotice = (path: string, offset: number | undefined, output: ReadToolFileSystem.TextPage) => {
+  if (output.oversized) {
+    const notice = `Read file ${path}, line ${output.oversized.line}: unchanged since the previous read; content not repeated.`
+    return output.next === undefined
+      ? notice
+      : `${notice}\n[Output truncated. Continue reading with offset: ${output.next}]`
+  }
+  const start = output.offset
+  // A page that starts before the requested offset is the file's tail, returned for an offset past the end.
+  const pastEnd = offset !== undefined && start < offset
+  const lines = output.lineCount === 0 ? [] : output.content.split("\n").slice(0, output.lineCount)
+  const total = start + lines.length - 1
+  const heading =
+    (lines.length === 0 ? `Read file ${path}, 0 lines` : `Read file ${path}, lines ${start}-${total}`) +
+    (pastEnd ? ` (offset ${offset} is past the end; the file has ${total} ${total === 1 ? "line" : "lines"})` : "")
+  const notice = `${heading}: unchanged since the previous read; content not repeated.`
+  return output.next === undefined
+    ? notice
+    : `${notice}\n[Output truncated. Continue reading with offset: ${output.next}]`
+}
+
+const mediaKind = (mime: string) => {
+  if (mime === "application/pdf") return "PDF"
+  if (mime.startsWith("audio/")) return "Audio"
+  if (mime.startsWith("video/")) return "Video"
+  return "Image"
+}
 export const toModelContent = (
   path: string,
   offset: number | undefined,
   output: ReadToolFileSystem.TextPage | ReadToolFileSystem.DirectoryContent | ReadToolFileSystem.Media,
+  anchors = false,
 ) => {
   if (output.type === "media")
     return [
-      { type: "text", text: output.mime === "application/pdf" ? "PDF read successfully" : "Image read successfully" },
+      { type: "text", text: `${mediaKind(output.mime)} read successfully` },
       {
         type: "file",
         uri: `data:${output.mime};base64,${Buffer.from(output.bytes).toString("base64")}`,
@@ -411,7 +486,7 @@ export const toModelContent = (
         (pastEnd
           ? ` (offset ${offset} is past the end; the file has ${oversized.line} ${oversized.line === 1 ? "line" : "lines"})`
           : ""),
-      `${oversized.line}: [line ${oversized.line} is ${size(oversized.bytes)}; only its first ${excerptChars} characters are shown below]`,
+      `${oversized.line}: [line ${oversized.line} is ${size(oversized.bytes)} (${oversized.bytes.toLocaleString("en-US")} bytes; more than ${excerptChars} characters); only its first ${excerptChars} characters are shown below. Read the rest with the shell (for example cut, fold, dd, or sed) or grep -o; offset reads are line-based.]`,
       oversized.excerpt,
     ]
     if (output.next !== undefined) content.push(`[Output truncated. Continue reading with offset: ${output.next}]`)
@@ -425,7 +500,9 @@ export const toModelContent = (
     (lines.length === 0 ? `Read file ${path}, 0 lines` : `Read file ${path}, lines ${start}-${total}`) +
       (pastEnd ? ` (offset ${offset} is past the end; the file has ${total} ${total === 1 ? "line" : "lines"})` : ""),
   ]
-  lines.forEach((line, index) => content.push(`${start + index}: ${line}`))
+  lines.forEach((line, index) =>
+    content.push(anchors ? `${anchorOf(line)}| ${line}` : `${start + index}: ${line}`),
+  )
   if (output.next !== undefined) content.push(`[Output truncated. Continue reading with offset: ${output.next}]`)
   return content.join("\n")
 }

@@ -14,12 +14,38 @@ import { safeWatch } from "../util/watch"
 // spurious onChange); all die with dispose(). Missing retryable targets are
 // polled until they can be armed without relying on a racy chain of ancestor
 // watches.
+const POLL_MIN = 250
+const POLL_MAX = 5_000
+
 export function createSourceWatcher(onChange: () => void) {
   const watchers = new Map<string, FSWatcher>()
   const watched = new Map<string, Set<string> | null>()
   const missing = new Set<string>()
   const arming = new Map<string, Promise<void>>()
   let disposed = false
+  let pollTimer: ReturnType<typeof setTimeout> | undefined
+  let pollDelay = POLL_MIN
+  const clearPoll = () => {
+    if (pollTimer === undefined) return
+    clearTimeout(pollTimer)
+    pollTimer = undefined
+  }
+  const schedulePoll = () => {
+    if (disposed || missing.size === 0 || pollTimer !== undefined) return
+    pollTimer = setTimeout(() => {
+      pollTimer = undefined
+      if (disposed || missing.size === 0) return
+      missing.forEach((target) => arm(target, true))
+      pollDelay = Math.min(pollDelay * 2, POLL_MAX)
+      schedulePoll()
+    }, pollDelay)
+    pollTimer.unref?.()
+  }
+  const resetPoll = () => {
+    pollDelay = POLL_MIN
+    clearPoll()
+    schedulePoll()
+  }
   const notify = () => {
     if (!disposed) onChange()
   }
@@ -35,6 +61,7 @@ export function createSourceWatcher(onChange: () => void) {
       .then((info) => {
         if (disposed) return
         const appeared = missing.delete(target)
+        if (appeared) resetPoll()
         const dir = info.isDirectory() ? target : path.dirname(target)
         // Directories accept every filename (null); files accept their basename.
         const name = info.isDirectory() ? null : path.basename(target)
@@ -73,7 +100,13 @@ export function createSourceWatcher(onChange: () => void) {
         if (appeared) notify()
       })
       .catch((error: unknown) => {
-        if (!disposed && retry && isMissing(error)) missing.add(target)
+        if (disposed || !retry || !isMissing(error)) return
+        if (missing.has(target)) {
+          schedulePoll()
+          return
+        }
+        missing.add(target)
+        resetPoll()
       })
       .finally(() => arming.delete(target))
     arming.set(target, result)
@@ -91,14 +124,12 @@ export function createSourceWatcher(onChange: () => void) {
   }
   const dispose = () => {
     disposed = true
-    clearInterval(poll)
+    clearPoll()
     for (const watcher of watchers.values()) watcher.close()
     watchers.clear()
     watched.clear()
     missing.clear()
   }
-  const poll = setInterval(() => missing.forEach((target) => arm(target, true)), 500)
-  poll.unref()
   return {
     add: (target: string) => add(target, false),
     wait: (target: string) => add(target, true),

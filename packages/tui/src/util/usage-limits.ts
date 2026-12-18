@@ -1,4 +1,10 @@
-import type { UsageLimitsBudget, UsageLimitsInfo } from "@opencode/client"
+import type {
+  UsageLimitsBudget,
+  UsageLimitsCommandCodeCredits,
+  UsageLimitsCommandCodeWindow,
+  UsageLimitsInfo,
+} from "@opencode/client"
+import type { GoRefusal } from "@opencode/schema/go-refusal"
 
 /** A model as the usage limits read it: its OpenCode IDs, its price and context window, and its provider. */
 export type LimitedModel = {
@@ -89,6 +95,101 @@ export function formatReset(at: number) {
   if (date.toDateString() === new Date().toDateString()) return `${time} today`
   const day = date.toLocaleDateString("en-US", { month: "short", day: "numeric" })
   return date.getHours() === 0 && date.getMinutes() === 0 ? day : `${day}, ${time}`
+}
+
+/** A day as limits read it, such as "Dec 20". */
+export function formatDay(at: number) {
+  return new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" })
+}
+
+/** A Go usage window as people say it: 5-hour, weekly or monthly. */
+export function goWindowName(limitName: string | undefined) {
+  return limitName === "5 hour" ? "5-hour" : limitName
+}
+
+/** Command Code plan ids as the plan is sold, falling back to a title-cased id without its individual/team prefix. */
+export function commandCodePlanLabel(id: string) {
+  const known: Record<string, string> = {
+    "individual-go": "Go",
+    "individual-goat": "GOAT",
+    "individual-pro": "Pro",
+    "individual-max-10x": "Max 10×",
+    "individual-max-20x": "Max 20×",
+    "team-pro": "Team Pro",
+  }
+  const label = known[id]
+  if (label !== undefined) return label
+  return id
+    .replace(/^(?:individual|team)-/, "")
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((word) => word[0].toUpperCase() + word.slice(1))
+    .join(" ")
+}
+
+/** A Command Code subscription status as people read it. */
+export function commandCodePlanStatusLabel(status: string | undefined) {
+  if (status === undefined || status === "") return undefined
+  const known: Record<string, string> = {
+    active: "Active",
+    trialing: "Trialing",
+    past_due: "Past due",
+    canceled: "Canceled",
+    cancelled: "Canceled",
+    incomplete: "Incomplete",
+    unpaid: "Unpaid",
+    paused: "Paused",
+  }
+  const label = known[status.toLowerCase()]
+  if (label !== undefined) return label
+  const cleaned = status.replace(/[_-]+/g, " ").trim()
+  if (cleaned === "") return undefined
+  return cleaned[0].toUpperCase() + cleaned.slice(1)
+}
+
+export type CommandCodeWindowKind = "fiveHour" | "weekly"
+
+/** One of a Command Code plan's usage windows as people say it: 5-hour or Weekly. */
+export function commandCodeWindowName(kind: CommandCodeWindowKind) {
+  return kind === "fiveHour" ? "5-hour" : "Weekly"
+}
+
+/** A usage percentage clamped to the 0–100 range the schema promises. */
+export function clampPercent(percent: number) {
+  if (!Number.isFinite(percent)) return 0
+  return Math.min(100, Math.max(0, percent))
+}
+
+/** A usage percentage as limits read it, rounded to a whole percent. */
+export function formatUsagePercent(percent: number) {
+  return `${Math.round(clampPercent(percent))}%`
+}
+
+/** When a Command Code window resets, formatted like other limit resets. */
+export function commandCodeWindowReset(window: Pick<UsageLimitsCommandCodeWindow, "resetsAt">) {
+  return window.resetsAt === undefined ? undefined : formatReset(window.resetsAt)
+}
+
+/** The monthly, purchased and free parts of a Command Code credit balance. */
+export function commandCodeCreditsDetail(credits: UsageLimitsCommandCodeCredits) {
+  return [
+    `${formatDollars(credits.monthly)} monthly`,
+    `${formatDollars(credits.purchased)} purchased`,
+    `${formatDollars(credits.free)} free`,
+  ].join(" · ")
+}
+
+/** The label for a next step OpenCode Console offers on a Go refusal, naming `plan` where it renews or resumes. */
+export function goActionLabel(kind: GoRefusal.ActionKind, plan = "Go") {
+  return {
+    renew: `Renew ${plan}`,
+    pay: "Pay for next month",
+    update_payment: "Update payment method",
+    resume: `Resume ${plan}`,
+    extra_usage: "Turn on Use balance",
+    upgrade: "Upgrade to Go Plus",
+    add_balance: "Add balance",
+  }[kind]
 }
 
 /** When a refused request's limit resets: OpenCode Console names it `resetsAt` in every protocol's error envelope. */

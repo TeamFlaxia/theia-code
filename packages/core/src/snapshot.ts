@@ -2,6 +2,7 @@ export * as Snapshot from "./snapshot.js"
 
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import path from "path"
+import { lstat, readlink } from "node:fs/promises"
 import { Clock, Context, Effect, Fiber, Layer, Schema, Scope } from "effect"
 import { FileDiff } from "@opencode/schema/file-diff"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -13,6 +14,7 @@ import { AbsolutePath, RelativePath } from "./schema.js"
 import { ID } from "@opencode/schema/snapshot"
 import { Hash } from "@opencode/util/hash"
 import { State } from "./state.js"
+import { gitExecutable } from "./util/git-executable.js"
 
 export { ID }
 
@@ -130,6 +132,31 @@ const layer = Layer.effect(
 
     const enabled = () => location.vcs?.type === "git" && state.get().enabled
 
+    // Last captured tree and its worktree validity fingerprint, so a repeated
+    // capture with no intervening filesystem change can reuse it. The fingerprint
+    // is taken before capture: any change racing with capture leaves a different
+    // fingerprint, forcing the next call to capture again rather than reusing a
+    // tree that may not match the current worktree.
+    let lastCapture: { readonly validity: string; readonly tree: ID } | undefined
+
+    // A home folder or the filesystem root, opened as a Git worktree (a dotfiles repository), would be copied into the
+    // store on every turn, the store's own files included. Such a folder isn't snapshotted.
+    const tooBroad = yield* Effect.cached(
+      Effect.gen(function* () {
+        const real = (value: string) => fs.realPath(value).pipe(Effect.orElseSucceed(() => path.resolve(value)))
+        const directory = yield* real(location.directory)
+        const reason =
+          directory === path.parse(directory).root
+            ? "the filesystem root"
+            : directory === (yield* real(global.home))
+              ? "the home folder"
+              : FSUtil.contains(directory, yield* real(global.data))
+                ? "a folder that holds OpenCode's own data"
+                : undefined
+        if (reason) yield* Effect.logWarning(`snapshots are off because ${directory} is ${reason}`)
+        return reason !== undefined
+      }),
+    )
     // `objects.pack` takes a cross-process lock, so a run that outlasts the interval never overlaps the next.
     let lastPackCheck = Number.NEGATIVE_INFINITY
     const packWhenDue = Effect.fnUntraced(function* (repository: Git.Repository) {
@@ -143,15 +170,20 @@ const layer = Layer.effect(
     })
 
     const capture = Effect.fn("Snapshot.capture")(function* () {
-      if (!enabled()) return undefined
+      if (!enabled() || (yield* tooBroad)) return undefined
       return yield* Effect.gen(function* () {
         const repo = yield* repository
+        const capturedScope = yield* scope(repo.worktree)
+        const validity = yield* worktreeValidity(repo.worktree, capturedScope)
+        if (validity !== undefined && lastCapture !== undefined && lastCapture.validity === validity)
+          return lastCapture.tree
         const tree = yield* git.tree.capture({
           repository: repo.snapshotRepository,
-          scopes: [yield* scope(repo.worktree)],
+          scopes: [capturedScope],
           ignores: repo.source,
           maximumUntrackedFileBytes: 2 * 1024 * 1024,
         })
+        if (validity !== undefined) lastCapture = { validity, tree: ID.make(tree) }
         yield* packWhenDue(repo.snapshotRepository)
         return ID.make(tree)
       }).pipe(
@@ -239,6 +271,63 @@ export const node = makeLocationNode({
 })
 
 export const noopLayer = Layer.succeed(Service, Service.of(noop))
+
+/**
+ * A cheap worktree fingerprint over the same scoped file set Git captures.
+ * `ls-files --cached --others --exclude-standard` applies Git's ignore rules
+ * without scanning ignored trees; stat metadata of every candidate catches
+ * content, mode, symlink, deletion, and replacement changes. Returns undefined
+ * when the probe cannot establish validity: embedded repositories (directory
+ * entries) and failed Git probes always fall back to a real capture.
+ */
+function worktreeValidity(worktree: string, scope: string) {
+  return Effect.promise(() => probeWorktree(worktree, scope))
+}
+
+async function probeWorktree(worktree: string, scope: string) {
+  try {
+    const process = Bun.spawn(
+      [
+        gitExecutable(),
+        "-c",
+        "core.fsmonitor=false",
+        "ls-files",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "-z",
+        "--",
+        `:(literal)${scope}`,
+      ],
+      { cwd: worktree, stdin: "ignore", stdout: "pipe", stderr: "ignore" },
+    )
+    const [output, exitCode] = await Promise.all([new Response(process.stdout).text(), process.exited])
+    if (exitCode !== 0) return undefined
+    const files = output.split("\0").filter(Boolean).toSorted()
+    const records: string[] = []
+    for (let index = 0; index < files.length; index += 64) {
+      const batch = await Promise.all(files.slice(index, index + 64).map((file) => statRecord(worktree, file)))
+      if (batch.includes(undefined)) return undefined
+      records.push(...(batch as string[]))
+    }
+    return Hash.sha256([scope, ...records].join("\0"))
+  } catch {
+    return undefined
+  }
+}
+
+async function statRecord(worktree: string, file: string) {
+  const absolute = path.join(worktree, file)
+  const info = await lstat(absolute).catch(() => undefined)
+  if (!info) return `${file}\0missing`
+  // A directory means an embedded repository or gitlink; let Git decide every time.
+  if (info.isDirectory()) return undefined
+  if (info.isSymbolicLink()) {
+    const target = await readlink(absolute).catch(() => undefined)
+    return `${file}\0link\0${target ?? "missing"}\0${info.mode}\0${info.mtimeMs}\0${info.ctimeMs}`
+  }
+  return `${file}\0file\0${info.mode}\0${info.size}\0${info.mtimeMs}\0${info.ctimeMs}\0${info.ino}`
+}
 
 function failure(operation: Error["operation"], cause: unknown) {
   if (cause instanceof Error && cause.operation === operation) return cause

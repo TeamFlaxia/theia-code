@@ -1,9 +1,10 @@
 import type { Plugin } from "@opencode/plugin/tui"
-import type { SessionInfo, SessionStatsInfo } from "@opencode/client"
+import type { SessionInfo, SessionStatsInfo, UsageLimitsInfo } from "@opencode/client"
 import type { AbsolutePath } from "@opencode/schema"
 import type { Project } from "@opencode/schema/project"
 import { TextAttributes } from "@opentui/core"
-import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
+import { useKeyboard } from "@opentui/solid"
+import { useTerminalDimensions } from "../../../util/terminal-dimensions"
 import path from "path"
 import { createSignal, For, Show } from "solid-js"
 import { ProjectDashboardView } from "../../../component/dashboard"
@@ -39,6 +40,11 @@ const FIXTURE_STATS: SessionStatsInfo = {
     { model: { id: "gemini", providerID: "google", variant: "think" }, steps: 24, tokens: tokens(120_000, 42_000, 8_000, 240_000, 6_000), cost: 1.12 },
     { model: { id: "haiku", providerID: "anthropic" }, steps: 12, tokens: tokens(40_000, 18_000, 2_000, 60_000, 4_000), cost: 0.12 },
   ],
+  agents: [
+    { agent: "build", steps: 118, tokens: tokens(820_000, 260_000, 60_000, 1_400_000, 30_000), cost: 8.4 },
+    { agent: "plan", steps: 44, tokens: tokens(300_000, 92_000, 20_000, 520_000, 12_000), cost: 2.55 },
+    { agent: "explore", steps: 22, tokens: tokens(120_000, 28_000, 10_000, 180_000, 3_000), cost: 0.89 },
+  ],
 }
 
 const EMPTY_STATS: SessionStatsInfo = {
@@ -54,6 +60,7 @@ const EMPTY_STATS: SessionStatsInfo = {
   streak: 0,
   activity: [],
   models: [],
+  agents: [],
 }
 
 const FIXTURE_SESSIONS: SessionInfo[] = [
@@ -124,7 +131,70 @@ const FIXTURE_BUDGETS: DashboardBudget[] = [
 
 const FIXTURE_BUDGET_USAGE = { tokens: 137_000, cost: 1.24 }
 
+const FIXTURE_USAGE: UsageLimitsInfo = {
+  workspace: {
+    id: "wrk_theia",
+    name: "Theia Co",
+    usageURL: "https://opencode.ai/wrk_theia/activity/overview",
+  },
+  go: {
+    rolling: { percent: 47, limited: false, resetsAt: NOW + 2 * 3_600_000 },
+    weekly: { percent: 68, limited: false, resetsAt: NOW + 3 * DAY },
+    monthly: { percent: 100, limited: true, resetsAt: NOW + 12 * DAY },
+  },
+  budgets: [
+    {
+      id: "all",
+      limit: 100,
+      spent: 42,
+      scope: "combined",
+      per: "set",
+      coverage: "all",
+      models: [],
+      vendors: [],
+      picked: false,
+      shared: true,
+      resetsAt: NOW + 12 * DAY,
+    },
+    {
+      id: "openai",
+      limit: 50,
+      spent: 44,
+      scope: "each",
+      per: "set",
+      coverage: "models",
+      models: [],
+      vendors: ["OpenAI"],
+      picked: false,
+      shared: false,
+      resetsAt: NOW + 12 * DAY,
+    },
+    {
+      id: "selected",
+      limit: 25,
+      spent: 10,
+      scope: "each",
+      per: "set",
+      coverage: "models",
+      models: [{ providerID: "anthropic", modelID: "sonnet-4-5", name: "Sonnet 4.5" }],
+      vendors: [],
+      picked: true,
+      shared: false,
+      resetsAt: NOW + 12 * DAY,
+    },
+  ],
+  commandcode: {
+    plan: { id: "individual-pro", status: "active", renewsAt: NOW + 12 * DAY, cancelAtPeriodEnd: false },
+    credits: { monthly: 8.5, purchased: 2, free: 1.5, remaining: 12 },
+    fiveHour: { used: 3.25, cap: 5, percent: 65, resetsAt: NOW + 2 * 3_600_000 },
+    weekly: { used: 8, cap: 10, percent: 80, resetsAt: NOW + 3 * DAY, exceeded: false },
+    limited: false,
+  },
+}
+
 type StoryMode = "normal" | "loading" | "empty" | "error"
+type UsageMode = "populated" | "commandcode" | "unsigned" | "error"
+const usageModes: UsageMode[] = ["populated", "commandcode", "unsigned", "error"]
 
 function ProjectDashboardStory(props: { context: Plugin.Context }) {
   const dimensions = useTerminalDimensions()
@@ -137,10 +207,24 @@ function ProjectDashboardStory(props: { context: Plugin.Context }) {
   const [pickerOpen, setPickerOpen] = createSignal(false)
   const [pickerIndex, setPickerIndex] = createSignal(0)
   const [chart, setChart] = createSignal(true)
+  const [usageMode, setUsageMode] = createSignal<UsageMode>("populated")
   const [message, setMessage] = createSignal("fixture data · no network requests")
 
   const stats = () => (mode() === "empty" ? EMPTY_STATS : FIXTURE_STATS)
   const sessions = () => (mode() === "empty" ? [] : FIXTURE_SESSIONS)
+  const usage = () => {
+    switch (usageMode()) {
+      case "populated":
+        return FIXTURE_USAGE
+      case "commandcode":
+        return { budgets: [], commandcode: FIXTURE_USAGE.commandcode } satisfies UsageLimitsInfo
+      case "unsigned":
+        return null
+      case "error":
+        return undefined
+    }
+  }
+  const usageError = () => (usageMode() === "error" ? "fixture: usage limits unavailable" : undefined)
   const projectLabel = (id: Project.ID | undefined) => {
     const found = FIXTURE_PROJECTS.find((item) => item.id === id)
     return found ? (found.name ?? path.basename(found.canonical)) : "All projects"
@@ -166,6 +250,7 @@ function ProjectDashboardStory(props: { context: Plugin.Context }) {
     setCurrentFolder(FIXTURE_PROJECTS[0])
     setPickerOpen(false)
     setChart(true)
+    setUsageMode("populated")
     setMessage("reset to the default 30-day view")
   }
 
@@ -174,6 +259,13 @@ function ProjectDashboardStory(props: { context: Plugin.Context }) {
     if (!pickerOpen()) return
     if (event.ctrl || event.meta || event.option || event.super || event.hyper || event.shift) return
     const count = pickerOptions().length
+    if (event.name === "p" || event.sequence === "p") {
+      event.preventDefault()
+      event.stopPropagation()
+      setPickerOpen(false)
+      setMessage("project picker closed")
+      return
+    }
     if (event.name === "up" || event.name === "down") {
       event.preventDefault()
       event.stopPropagation()
@@ -196,19 +288,6 @@ function ProjectDashboardStory(props: { context: Plugin.Context }) {
 
   props.context.keymap.layer(() => ({
     commands: [
-      {
-        bind: "p",
-        title: "Project picker",
-        group: "Storybook",
-        run() {
-          if (pickerOpen()) {
-            setPickerOpen(false)
-            setMessage("project picker closed")
-            return
-          }
-          openPicker()
-        },
-      },
       {
         bind: "f",
         title: "Toggle current-folder project",
@@ -269,6 +348,16 @@ function ProjectDashboardStory(props: { context: Plugin.Context }) {
         },
       },
       {
+        bind: "u",
+        title: "Cycle usage card state",
+        group: "Storybook",
+        run() {
+          const next = usageModes[(usageModes.indexOf(usageMode()) + 1) % usageModes.length]
+          setUsageMode(next)
+          setMessage(`usage ${next}`)
+        },
+      },
+      {
         bind: "shift+r",
         title: "Reset story",
         group: "Storybook",
@@ -301,6 +390,9 @@ function ProjectDashboardStory(props: { context: Plugin.Context }) {
         pickerOpen={pickerOpen()}
         budgets={mode() === "empty" ? [] : FIXTURE_BUDGETS}
         budgetUsage={FIXTURE_BUDGET_USAGE}
+        usage={usage()}
+        usageError={usageError()}
+        onRefreshUsage={() => setMessage("refreshed usage fixture data (no network)")}
         onOpenProjectPicker={openPicker}
         showChart={chart()}
         onRangeChange={(value) => {
@@ -359,6 +451,7 @@ function ProjectDashboardStory(props: { context: Plugin.Context }) {
           `project ${projectLabel(project())}`,
           `folder ${folderLabel()}`,
           `chart ${chart() ? "on" : "off"}`,
+          `usage ${usageMode()}`,
           wide() ? "wide" : "narrow",
           `width ${wide() ? 120 : 76}`,
         ]}
@@ -372,6 +465,7 @@ function ProjectDashboardStory(props: { context: Plugin.Context }) {
           { shortcut: "e", label: "empty" },
           { shortcut: "x", label: "error" },
           { shortcut: "w", label: "narrow/wide" },
+          { shortcut: "u", label: "usage state" },
           { shortcut: "r", label: "refresh" },
           { shortcut: "shift+r", label: "reset" },
           { shortcut: "esc", label: "back" },

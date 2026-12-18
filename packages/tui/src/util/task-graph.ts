@@ -1,4 +1,5 @@
 import type { Goal } from "@opencode/schema/goal"
+import type { TaskScheduler } from "@opencode/schema/task-scheduler"
 import type { SessionMessageAssistantTool, SessionMessageInfo } from "@opencode/client"
 import { TaskGraph } from "@opencode/schema/task-graph"
 import { TaskLink } from "@opencode/schema/task-link"
@@ -37,10 +38,23 @@ export type TaskNode = {
   // Worktree name for a subagent that runs in its own workspace; undefined when it shares the parent's directory.
   workspace?: string
   vcs?: VcsLinkInfo & { ref: string; current: boolean; broken?: boolean }
+  isolation?: TaskGraph.Isolation
+  merge?: TaskGraph.MergeMode
+  bookmark?: string
+  change?: string
+  // Declared task metadata from taskwrite; runtime execution metadata comes from scheduler state.
+  agent?: string
+  model?: string
+  profile?: string
+  tier?: TaskGraph.Tier
+  taskWorkspace?: TaskScheduler.Workspace
+  taskExecution?: TaskScheduler.Execution
+  integrationPending?: boolean
 }
 
 export type TaskGraphModel = {
   goal?: Goal.State
+  integration?: TaskScheduler.Integration
   tasks: TaskNode[]
   execution: TaskNode[]
   dependents: Record<string, string[]>
@@ -74,6 +88,7 @@ export type SessionSummary = {
 export function buildTaskGraph(input: {
   messages: ReadonlyArray<SessionMessageInfo>
   goal?: Goal.State
+  scheduler?: TaskScheduler.State
   sessions?: ReadonlyArray<SessionSummary>
   running?: boolean
   waiting?: boolean
@@ -87,6 +102,7 @@ export function buildTaskGraph(input: {
   const declared = declaredTasks(input.messages)
   const layers = taskLayers(declared)
   const dependents = dependentsOf(declared)
+  const scheduled = new Map((input.scheduler?.tasks ?? []).map((task) => [task.id, task]))
   const tasks = declared.map((task): TaskNode => {
     const status = taskStatus(task, {
       goal: input.goal,
@@ -96,6 +112,10 @@ export function buildTaskGraph(input: {
     })
     const link = resolveLink(task, input.links?.[task.id], input.declaredAt)
     const vcs = vcsFor(link, input.vcsLinks?.[task.id], input.vcsHead)
+    const scheduledTask = scheduled.get(task.id)
+    const workspace = scheduledTask?.workspace
+    const taskExecution = scheduledTask?.execution
+    const integrationPending = workspace?.state === "verified" && workspace.integratedAt === undefined
     return {
       id: task.id,
       kind: "task",
@@ -106,6 +126,17 @@ export function buildTaskGraph(input: {
       detail: detailFor(task),
       layer: layers.get(task.id) ?? 0,
       vcs,
+      ...(task.agent === undefined ? {} : { agent: task.agent }),
+      ...(task.model === undefined ? {} : { model: task.model }),
+      ...(task.profile === undefined ? {} : { profile: task.profile }),
+      ...(task.tier === undefined ? {} : { tier: task.tier }),
+      ...(task.isolation === undefined ? {} : { isolation: task.isolation }),
+      ...(task.merge === undefined ? {} : { merge: task.merge }),
+      ...(task.bookmark === undefined ? {} : { bookmark: task.bookmark }),
+      ...(task.change === undefined ? {} : { change: task.change }),
+      ...(workspace === undefined ? {} : { taskWorkspace: workspace }),
+      ...(taskExecution === undefined ? {} : { taskExecution }),
+      ...(integrationPending ? { integrationPending: true } : {}),
     }
   })
   tasks.sort(byLayerThenStatus)
@@ -125,7 +156,15 @@ export function buildTaskGraph(input: {
     tasks.find((node) => node.status === "running") ??
     execution.find((node) => node.status === "running") ??
     tasks.find((node) => node.status === "waiting" || node.status === "blocked" || node.status === "stalled")
-  return { goal: input.goal, tasks, execution, dependents, counts, current }
+  return {
+    goal: input.goal,
+    ...(input.scheduler?.integration === undefined ? {} : { integration: input.scheduler.integration }),
+    tasks,
+    execution,
+    dependents,
+    counts,
+    current,
+  }
 }
 
 /** A one-line summary for the dock and the view header. */

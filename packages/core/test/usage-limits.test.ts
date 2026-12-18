@@ -1,12 +1,17 @@
 import { expect } from "bun:test"
+import { Config } from "@opencode/core/config"
 import { Credential } from "@opencode/core/credential"
 import { Integration } from "@opencode/core/integration"
+import { ProviderRefresh } from "@opencode/core/plugin/provider/refresh"
+import { Provider } from "@opencode/core/provider"
 import { UsageLimits } from "@opencode/core/usage-limits"
+import { Document, type Entry, Info } from "@opencode/schema/config"
 import { Model } from "@opencode/schema/model"
 import { Money } from "@opencode/schema/money"
-import { Provider } from "@opencode/schema/provider"
-import { Effect, Exit, Layer } from "effect"
+import { Effect, Exit, Layer, Schema } from "effect"
 import { HttpClient, type HttpClientRequest, HttpClientResponse } from "effect/http"
+import { TestClock } from "effect/testing"
+import { withEnv } from "./fixture/env"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(Layer.empty)
@@ -49,67 +54,124 @@ const budget = {
 
 const meter = (status: string, percent: number) => ({ status, percent, resetsAt: "2026-10-24T17:00:00.000Z" })
 
-/** Reads usage limits for a location whose active OpenCode Console connection resolves to `credential`. */
-const read = (
+const goUsage = {
+  usage: { rolling: meter("ok", 42), weekly: meter("ok", 18), monthly: meter("rate-limited", 100) },
+}
+
+/** Usage limits for a location whose active OpenCode Console connection resolves to `credential`. */
+const withLimits = <A, E>(
   credential: Credential.Value | undefined,
   respond: (url: string) => Response,
-  requests: HttpClientRequest.HttpClientRequest[] = [],
-) =>
-  Effect.flatMap(UsageLimits.Service, (limits) => limits.get()).pipe(
-    Effect.provide(
-      UsageLimits.layer.pipe(
-        Layer.provide(
-          Layer.merge(
-            Layer.mock(Integration.Service, {
-              revision: () => 0,
-              get: unused,
-              connection: {
-                active: () =>
-                  Effect.succeed(
-                    credential && {
-                      type: "credential" as const,
-                      id: Credential.ID.make("console"),
-                      label: "Anomaly",
-                      method: "oauth" as const,
+  input: {
+    /** Every Console, inference and Command Code request the limits made. */
+    readonly requests?: HttpClientRequest.HttpClientRequest[]
+    /** Every provider config reload the limits asked for. */
+    readonly refreshes?: string[]
+    /** Environment variables set for the read; Command Code variables are cleared by default. */
+    readonly env?: Record<string, string | undefined>
+    /** The Command Code provider info the read sees. */
+    readonly provider?: Provider.Info
+    /** Config documents the read sees. */
+    readonly entries?: readonly Entry[]
+  },
+  body: (limits: UsageLimits.Interface) => Effect.Effect<A, E>,
+) => {
+  const requests = input.requests ?? []
+  const refreshes = input.refreshes ?? []
+  return withEnv(
+    {
+      CMD_API_KEY: undefined,
+      COMMAND_CODE_API_KEY: undefined,
+      COMMANDCODE_API_URL: undefined,
+      ...input.env,
+    },
+    () =>
+      Effect.flatMap(UsageLimits.Service, body).pipe(
+        Effect.provide(
+          UsageLimits.layer.pipe(
+            Layer.provide(
+              Layer.merge(
+                Layer.merge(
+                  Layer.mock(Provider.Service, {
+                    get: (id) => Effect.succeed(id === "commandcode" ? input.provider : undefined),
+                  }),
+                  Layer.mock(Config.Service, {
+                    entries: () => Effect.succeed([...(input.entries ?? [])]),
+                  }),
+                ),
+                Layer.merge(
+                  Layer.mock(Integration.Service, {
+                    revision: () => 0,
+                    get: unused,
+                    connection: {
+                      active: () =>
+                        Effect.succeed(
+                          credential && {
+                            type: "credential" as const,
+                            id: Credential.ID.make("console"),
+                            label: "Anomaly",
+                            method: "oauth" as const,
+                          },
+                        ),
+                      resolve: () => Effect.succeed(credential),
+                      key: unused,
+                      external: unused,
+                      activate: unused,
+                      remove: unused,
+                      status: unused,
                     },
+                    oauth: { connect: unused, status: unused, complete: unused, cancel: unused },
+                    command: { connect: unused, status: unused, cancel: unused },
+                  }),
+                  Layer.merge(
+                    Layer.succeed(
+                      HttpClient.HttpClient,
+                      HttpClient.make((request: HttpClientRequest.HttpClientRequest) =>
+                        Effect.sync(() => {
+                          requests.push(request)
+                          return HttpClientResponse.fromWeb(request, respond(request.url))
+                        }),
+                      ),
+                    ),
+                    Layer.mock(ProviderRefresh.Service, {
+                      register: () => Effect.void,
+                      request: (integrationID) =>
+                        Effect.sync(() => {
+                          refreshes.push(integrationID)
+                        }),
+                    }),
                   ),
-                resolve: () => Effect.succeed(credential),
-                key: unused,
-                external: unused,
-                activate: unused,
-                remove: unused,
-                status: unused,
-              },
-              oauth: { connect: unused, status: unused, complete: unused, cancel: unused },
-              command: { connect: unused, status: unused, cancel: unused },
-            }),
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.make((request: HttpClientRequest.HttpClientRequest) =>
-                Effect.sync(() => {
-                  requests.push(request)
-                  return HttpClientResponse.fromWeb(request, respond(request.url))
-                }),
+                ),
               ),
             ),
           ),
         ),
       ),
-    ),
   )
+}
+
+/** Reads usage limits once. */
+const read = (
+  credential: Credential.Value | undefined,
+  respond: (url: string) => Response,
+  requests: HttpClientRequest.HttpClientRequest[] = [],
+  refreshes: string[] = [],
+  input: {
+    readonly env?: Record<string, string | undefined>
+    readonly provider?: Provider.Info
+    readonly entries?: readonly Entry[]
+  } = {},
+) => withLimits(credential, respond, { requests, refreshes, ...input }, (limits) => limits.get())
 
 it.effect("reads the member's Go allowance and budgets from the Console they signed in to", () =>
   Effect.gen(function* () {
     const requests: HttpClientRequest.HttpClientRequest[] = []
+    const refreshes: string[] = []
     const limits = yield* read(
       signedIn,
-      (url) =>
-        url.endsWith("/zen/go/v1/usage")
-          ? Response.json({
-              usage: { rolling: meter("ok", 42), weekly: meter("ok", 18), monthly: meter("rate-limited", 100) },
-            })
-          : Response.json([budget]),
+      (url) => (url.endsWith("/zen/go/v1/usage") ? Response.json(goUsage) : Response.json([budget])),
       requests,
+      refreshes,
     )
 
     expect(limits).toEqual({
@@ -147,6 +209,8 @@ it.effect("reads the member's Go allowance and budgets from the Console they sig
         },
       ],
     })
+    // A Go allowance is what the provider config may still lack, so the read asks for a reload.
+    expect(refreshes).toEqual(["opencode"])
     // Console reads the workspace from x-org-id; inference, which serves Go, from x-opencode-org-id.
     expect(
       requests
@@ -171,10 +235,39 @@ it.effect("reads the member's Go allowance and budgets from the Console they sig
   }),
 )
 
+it.effect("asks for a config reload once a minute while Console reports Go", () =>
+  Effect.gen(function* () {
+    const refreshes: string[] = []
+    yield* withLimits(
+      signedIn,
+      (url) => (url.endsWith("/current-budgets") ? Response.json([]) : Response.json(goUsage)),
+      { refreshes },
+      (limits) =>
+        Effect.gen(function* () {
+          yield* limits.get()
+          yield* TestClock.adjust("30 seconds")
+          yield* limits.get()
+          expect(refreshes).toEqual(["opencode"])
+          yield* TestClock.adjust("31 seconds")
+          yield* limits.get()
+        }),
+    )
+
+    expect(refreshes).toEqual(["opencode", "opencode"])
+  }),
+)
+
 it.effect("has no Go allowance or budgets to show where Console refuses them", () =>
   Effect.gen(function* () {
     // Go refuses a workspace without the member's subscription; Console refuses budgets to a service account's key.
-    const limits = yield* read(signedIn, () => Response.json({ type: "error" }, { status: 403 }))
+    const requests: HttpClientRequest.HttpClientRequest[] = []
+    const refreshes: string[] = []
+    const limits = yield* read(
+      signedIn,
+      () => Response.json({ type: "error" }, { status: 403 }),
+      requests,
+      refreshes,
+    )
 
     expect(limits).toEqual({
       workspace: {
@@ -184,6 +277,8 @@ it.effect("has no Go allowance or budgets to show where Console refuses them", (
       },
       budgets: [],
     })
+    // Without Go there is no subscription for the cached config to have missed.
+    expect(refreshes).toEqual([])
   }),
 )
 
@@ -205,5 +300,338 @@ it.effect("reports a Console that can't answer as unavailable", () =>
     expect(Exit.isFailure(exit) && Exit.findErrorOption(exit)).toMatchObject({
       value: { _tag: "UsageLimits.UnavailableError" },
     })
+  }),
+)
+
+it.effect("reads Command Code plan, credits and usage windows when an API key is configured", () =>
+  Effect.gen(function* () {
+    const requests: HttpClientRequest.HttpClientRequest[] = []
+    const limits = yield* read(
+      undefined,
+      (url) => {
+        const path = new URL(url).pathname
+        if (path === "/alpha/whoami") return Response.json({ org: { id: "org_cc" } })
+        if (path === "/alpha/billing/credits")
+          return Response.json({
+            credits: { monthlyCredits: 10, purchasedCredits: 5, freeCredits: 1, belowThreshold: false },
+            windowLimits: {
+              limited: false,
+              exceeded: null,
+              fiveHour: { used: 25, cap: 100, resetAt: "1790000000.5" },
+              weekly: { used: 120, cap: 100, resetAt: "2026-10-24T17:00:00.000Z", exceeded: true },
+            },
+          })
+        if (path === "/alpha/billing/subscriptions")
+          return Response.json({
+            success: true,
+            data: { planId: "pro", status: "active", currentPeriodEnd: 1790000000000, cancelAtPeriodEnd: true },
+          })
+        return new Response(null, { status: 404 })
+      },
+      requests,
+      [],
+      { env: { CMD_API_KEY: "cc-secret" } },
+    )
+
+    expect(limits).toEqual({
+      budgets: [],
+      commandcode: {
+        plan: { id: "pro", status: "active", renewsAt: 1790000000000, cancelAtPeriodEnd: true },
+        credits: {
+          monthly: Money.USD.make(10),
+          purchased: Money.USD.make(5),
+          free: Money.USD.make(1),
+          remaining: Money.USD.make(16),
+        },
+        fiveHour: { used: Money.USD.make(25), cap: Money.USD.make(100), percent: 25, resetsAt: 1790000000500 },
+        weekly: {
+          used: Money.USD.make(120),
+          cap: Money.USD.make(100),
+          percent: 100,
+          resetsAt: Date.parse("2026-10-24T17:00:00.000Z"),
+          exceeded: true,
+        },
+        limited: false,
+      },
+    })
+    expect(
+      requests
+        .map((request) => ({ url: request.url, authorization: request.headers.authorization }))
+        .toSorted((a, b) => a.url.localeCompare(b.url)),
+    ).toEqual([
+      {
+        url: "https://api.commandcode.ai/alpha/billing/credits?orgId=org_cc",
+        authorization: "Bearer cc-secret",
+      },
+      {
+        url: "https://api.commandcode.ai/alpha/billing/subscriptions?orgId=org_cc",
+        authorization: "Bearer cc-secret",
+      },
+      { url: "https://api.commandcode.ai/alpha/whoami", authorization: "Bearer cc-secret" },
+    ])
+  }),
+)
+
+it.effect("reports a rejected Command Code key without failing the read", () =>
+  Effect.gen(function* () {
+    const limits = yield* read(
+      undefined,
+      (url) =>
+        new URL(url).pathname === "/alpha/whoami"
+          ? Response.json({ error: "unauthorized" }, { status: 401 })
+          : new Response(null, { status: 404 }),
+      [],
+      [],
+      { env: { CMD_API_KEY: "bad-secret" } },
+    )
+
+    expect(limits).toEqual({ budgets: [], commandcodeError: "Command Code API key was rejected" })
+    expect(JSON.stringify(limits)).not.toContain("bad-secret")
+  }),
+)
+
+it.effect("keeps OpenCode limits when Command Code credits are unavailable", () =>
+  Effect.gen(function* () {
+    const limits = yield* read(
+      signedIn,
+      (url) => {
+        const path = new URL(url).pathname
+        if (path === "/console/api/policies/current-budgets") return Response.json([])
+        if (path === "/zen/go/v1/usage") return Response.json({ type: "error" }, { status: 403 })
+        if (path === "/alpha/whoami") return Response.json({ org: { id: "org_cc" } })
+        if (path === "/alpha/billing/credits") return Response.json({ error: "cc-secret leaked" }, { status: 502 })
+        if (path === "/alpha/billing/subscriptions") return Response.json({ success: true, data: null })
+        return new Response(null, { status: 404 })
+      },
+      [],
+      [],
+      { env: { CMD_API_KEY: "cc-secret" } },
+    )
+
+    expect(limits?.workspace).toEqual({
+      id: "wrk_anomaly",
+      name: "Anomaly",
+      usageURL: "https://dev.opencode.ai/console/wrk_anomaly/activity/overview",
+    })
+    expect(limits?.budgets).toEqual([])
+    expect(limits?.commandcode).toBeUndefined()
+    expect(limits?.commandcodeError).toContain("Command Code usage is unavailable")
+    expect(JSON.stringify(limits)).not.toContain("cc-secret")
+  }),
+)
+
+it.effect("omits the Command Code plan when subscriptions fail and accepts nested window limits", () =>
+  Effect.gen(function* () {
+    const limits = yield* read(
+      undefined,
+      (url) => {
+        const path = new URL(url).pathname
+        if (path === "/alpha/whoami") return Response.json({ org: { id: "org_cc" } })
+        if (path === "/alpha/billing/credits")
+          return Response.json({
+            credits: {
+              monthlyCredits: 3,
+              windowLimits: {
+                limited: true,
+                fiveHour: { used: 5, cap: 10, resetAt: 1790000000000 },
+              },
+            },
+          })
+        if (path === "/alpha/billing/subscriptions") return new Response("down", { status: 500 })
+        return new Response(null, { status: 404 })
+      },
+      [],
+      [],
+      { env: { COMMAND_CODE_API_KEY: "cc-fallback" } },
+    )
+
+    expect(limits).toEqual({
+      budgets: [],
+      commandcode: {
+        credits: {
+          monthly: Money.USD.make(3),
+          purchased: Money.USD.make(0),
+          free: Money.USD.make(0),
+          remaining: Money.USD.make(3),
+        },
+        fiveHour: { used: Money.USD.make(5), cap: Money.USD.make(10), percent: 50, resetsAt: 1790000000000 },
+        limited: true,
+      },
+    })
+  }),
+)
+
+it.effect("uses the Command Code provider settings API key when no environment key is set", () =>
+  Effect.gen(function* () {
+    const requests: HttpClientRequest.HttpClientRequest[] = []
+    const limits = yield* read(
+      undefined,
+      (url) => {
+        const path = new URL(url).pathname
+        if (path === "/alpha/whoami") return Response.json({ org: { id: "org_cc" } })
+        if (path === "/alpha/billing/credits")
+          return Response.json({ credits: { monthlyCredits: 1 }, windowLimits: { limited: false } })
+        if (path === "/alpha/billing/subscriptions") return Response.json({ success: true, data: null })
+        return new Response(null, { status: 404 })
+      },
+      requests,
+      [],
+      {
+        provider: {
+          id: Provider.ID.make("commandcode"),
+          name: "CommandCode",
+          activation: "auto",
+          package: "",
+          settings: { apiKey: "settings-key" },
+        },
+      },
+    )
+
+    expect(limits?.commandcode?.credits?.monthly).toBe(Money.USD.make(1))
+    expect(requests.every((request) => request.headers.authorization === "Bearer settings-key")).toBe(true)
+  }),
+)
+
+it.effect("prefers Command Code config document settings over provider settings", () =>
+  Effect.gen(function* () {
+    const requests: HttpClientRequest.HttpClientRequest[] = []
+    const limits = yield* read(
+      undefined,
+      (url) => {
+        const path = new URL(url).pathname
+        if (path === "/alpha/whoami") return Response.json({ org: { id: "org_cc" } })
+        if (path === "/alpha/billing/credits")
+          return Response.json({ credits: { monthlyCredits: 1 }, windowLimits: { limited: false } })
+        if (path === "/alpha/billing/subscriptions") return Response.json({ success: true, data: null })
+        return new Response(null, { status: 404 })
+      },
+      requests,
+      [],
+      {
+        provider: {
+          id: Provider.ID.make("commandcode"),
+          name: "CommandCode",
+          activation: "auto",
+          package: "",
+          settings: { apiKey: "provider-key" },
+        },
+        entries: [
+          new Document({
+            type: "document",
+            info: Schema.decodeUnknownSync(Info)({
+              providers: { commandcode: { settings: { apiKey: "config-key" } } },
+            }),
+          }),
+        ],
+      },
+    )
+
+    expect(limits?.commandcode?.credits?.monthly).toBe(Money.USD.make(1))
+    expect(requests.every((request) => request.headers.authorization === "Bearer config-key")).toBe(true)
+  }),
+)
+
+it.effect("returns Command Code limits when the Console branch fails", () =>
+  Effect.gen(function* () {
+    const limits = yield* read(
+      signedIn,
+      (url) => {
+        const path = new URL(url).pathname
+        if (path === "/console/api/policies/current-budgets") return new Response("down", { status: 502 })
+        if (path === "/zen/go/v1/usage") return Response.json({ type: "error" }, { status: 403 })
+        if (path === "/alpha/whoami") return Response.json({ org: { id: "org_cc" } })
+        if (path === "/alpha/billing/credits")
+          return Response.json({ credits: { monthlyCredits: 4 }, windowLimits: { limited: false } })
+        if (path === "/alpha/billing/subscriptions") return Response.json({ success: true, data: null })
+        return new Response(null, { status: 404 })
+      },
+      [],
+      [],
+      { env: { CMD_API_KEY: "cc-secret" } },
+    )
+
+    expect(limits).toEqual({
+      budgets: [],
+      commandcode: {
+        credits: {
+          monthly: Money.USD.make(4),
+          purchased: Money.USD.make(0),
+          free: Money.USD.make(0),
+          remaining: Money.USD.make(4),
+        },
+        limited: false,
+      },
+    })
+  }),
+)
+
+it.effect("parses Command Code flags and ignores non-positive reset timestamps", () =>
+  Effect.gen(function* () {
+    const limits = yield* read(
+      undefined,
+      (url) => {
+        const path = new URL(url).pathname
+        if (path === "/alpha/whoami") return Response.json({ org: { id: "org_cc" } })
+        if (path === "/alpha/billing/credits")
+          return Response.json({
+            credits: { monthlyCredits: 2 },
+            windowLimits: {
+              exceeded: "false",
+              fiveHour: { used: 1, cap: 10, resetAt: 0, exceeded: "none" },
+              weekly: { used: 2, cap: 10, resetAt: "1790000000.5", exceeded: "yes" },
+            },
+          })
+        if (path === "/alpha/billing/subscriptions") return Response.json({ success: true, data: null })
+        return new Response(null, { status: 404 })
+      },
+      [],
+      [],
+      { env: { CMD_API_KEY: "cc-secret" } },
+    )
+
+    expect(limits).toEqual({
+      budgets: [],
+      commandcode: {
+        credits: {
+          monthly: Money.USD.make(2),
+          purchased: Money.USD.make(0),
+          free: Money.USD.make(0),
+          remaining: Money.USD.make(2),
+        },
+        fiveHour: {
+          used: Money.USD.make(1),
+          cap: Money.USD.make(10),
+          percent: 10,
+          exceeded: false,
+        },
+        weekly: {
+          used: Money.USD.make(2),
+          cap: Money.USD.make(10),
+          percent: 20,
+          resetsAt: 1790000000500,
+          exceeded: true,
+        },
+        limited: false,
+      },
+    })
+  }),
+)
+
+it.effect("reports a malformed Command Code API URL without leaking the key", () =>
+  Effect.gen(function* () {
+    const limits = yield* read(
+      undefined,
+      () => Response.json({}),
+      [],
+      [],
+      { env: { CMD_API_KEY: "cc-secret", COMMANDCODE_API_URL: "not a url" } },
+    )
+
+    expect(limits?.budgets).toEqual([])
+    expect(limits?.commandcode).toBeUndefined()
+    expect(limits?.commandcodeError).toBe(
+      "Command Code usage is unavailable: COMMANDCODE_API_URL is not a valid HTTP(S) URL",
+    )
+    expect(JSON.stringify(limits)).not.toContain("cc-secret")
   }),
 )

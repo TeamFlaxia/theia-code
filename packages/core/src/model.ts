@@ -1,11 +1,14 @@
 import { Model } from "@opencode/schema/model"
 import { Provider } from "./provider.js"
 import type { DeepMutable } from "./schema.js"
-import { Context, Effect, Layer, Stream } from "effect"
+import { Context, Effect, Layer, Schema, Stream } from "effect"
+import { and, desc, isNotNull, isNull } from "drizzle-orm"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Bus } from "./bus.js"
 import { State } from "./state.js"
 import { Location } from "./location.js"
+import { Database } from "./database/database.js"
+import { SessionTable } from "./session/sql.js"
 import { freeze } from "immer"
 import { AISDKNative } from "./aisdk-native.js"
 
@@ -45,9 +48,17 @@ export const Cost = Model.Cost
 export const Type = Model.Type
 export type Type = Model.Type
 
+export const RealtimeAuth = Model.RealtimeAuth
+export type RealtimeAuth = Model.RealtimeAuth
+
+export const Realtime = Model.Realtime
+export type Realtime = Model.Realtime
+
 export const Ref = Model.Ref
 export type Ref = typeof Ref.Type
 
+export const Promotion = Model.Promotion
+export type Promotion = Model.Promotion
 export const Info = Model.Info
 export type Info = Model.Info
 
@@ -81,10 +92,51 @@ export interface Interface extends State.Transformable<Editor> {
   /** Enabled models of the given types, chat when none are given. Only chat models are offered for sessions. */
   readonly available: (types?: readonly Model.Type[]) => Effect.Effect<readonly Info[]>
   readonly default: () => Effect.Effect<Info | undefined>
+  /** Resolves a capability tier from the provider's active text models. */
+  readonly tier: (providerID: Provider.ID, tier: Tier) => Effect.Effect<Info | undefined>
+  /** The cheapest active text model, equivalent to `tier(providerID, "small")`. */
   readonly small: (providerID: Provider.ID) => Effect.Effect<Info | undefined>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Model") {}
+
+export class ResolveRefError extends Schema.TaggedError<ResolveRefError>()("Model.ResolveRefError", {
+  reason: Schema.String,
+}) {
+  override get message() {
+    return this.reason
+  }
+}
+
+/** A model a caller named as "providerID/modelID" or "providerID/modelID#variant", checked to be an available chat model. */
+export const resolveRef = Effect.fn("Model.resolveRef")(function* (models: Interface, input: string) {
+  const ref = yield* Effect.try({
+    try: () => Ref.parse(input),
+    catch: () =>
+      new ResolveRefError({
+        reason: `Invalid model "${input}". Use "providerID/modelID" or "providerID/modelID#variant".`,
+      }),
+  })
+  const model = (yield* models.available()).find((model) => model.providerID === ref.providerID && model.id === ref.id)
+  if (model === undefined) {
+    const other = (yield* models.available(["image", "video", "decision"])).find(
+      (model) => model.providerID === ref.providerID && model.id === ref.id,
+    )
+    return yield* new ResolveRefError({
+      reason: other
+        ? `Model "${ref.providerID}/${ref.id}" is ${other.type === "image" ? "an image" : other.type === "video" ? "a video" : "a decision"} model; subagents need a chat model. Use the models tool to find one.`
+        : `Model "${ref.providerID}/${ref.id}" is not available. Use the models tool to see what is available.`,
+    })
+  }
+  if (ref.variant !== undefined && !model.variants.some((variant) => variant.id === ref.variant))
+    return yield* new ResolveRefError({
+      reason:
+        model.variants.length === 0
+          ? `Model "${ref.providerID}/${ref.id}" has no variants. Omit the variant.`
+          : `Variant "${ref.variant}" is not available for "${ref.providerID}/${ref.id}". Available: ${model.variants.map((variant) => variant.id).join(", ")}.`,
+    })
+  return ref
+})
 
 type Data = {
   models: Map<Provider.ID, ReadonlyMap<ID, Info>>
@@ -97,6 +149,7 @@ const layer = Layer.effect(
     const providers = yield* Provider.Service
     const bus = yield* Bus.Service
     const location = yield* Location.Service
+    const { db } = yield* Database.Service
     const disableFree = ["1", "true"].includes(process.env.OPENCODE_DISABLE_FREE_MODELS?.toLowerCase() ?? "")
     let input: Provider.Snapshot | undefined
     const state: State.Interface<Data, Editor> = State.create<Data, Editor>({
@@ -289,6 +342,10 @@ const layer = Layer.effect(
       Stream.runForEach(() => notify),
       Effect.forkScoped({ startImmediately: true }),
     )
+    const tier = Effect.fn("Model.tier")(function* (providerID: Provider.ID, tier: Tier) {
+      const value = yield* read()
+      return tierFrom(value.available, providerID, tier)
+    })
     return Service.of({
       transform: (update) => prepare.pipe(Effect.andThen(state.transform(update))),
       reload,
@@ -309,36 +366,44 @@ const layer = Layer.effect(
       ),
       default: Effect.fn("Model.default")(function* () {
         const value = yield* read()
-        const requested = value.data.defaultModel
-        const model = requested && value.byProvider.get(requested.providerID)?.get(requested.modelID)
-        return model?.enabled ? model : value.available.find(supportsText)
-      }),
-      small: Effect.fn("Model.small")(function* (providerID) {
-        const value = yield* read()
-        const models = value.available.filter(
-          (model) =>
-            model.providerID === providerID &&
-            model.status === "active" &&
-            model.capabilities.input.some((item) => item.startsWith("text")) &&
-            model.capabilities.output.some((item) => item.startsWith("text")),
+        const enabled = (selected: { providerID: string; modelID: string } | undefined) => {
+          const model =
+            selected && value.byProvider.get(Provider.ID.make(selected.providerID))?.get(ID.make(selected.modelID))
+          return model?.enabled ? model : undefined
+        }
+        const configured = enabled(value.data.defaultModel)
+        if (configured) return configured
+        // Without a configured default, follow the last unarchived top-level Session, across all projects.
+        const recent = yield* db
+          .select({ model: SessionTable.model })
+          .from(SessionTable)
+          .where(and(isNull(SessionTable.parent_id), isNull(SessionTable.time_archived), isNotNull(SessionTable.model)))
+          .orderBy(desc(SessionTable.time_updated))
+          .limit(1)
+          .get()
+          .pipe(Effect.orDie)
+        return (
+          enabled(recent?.model ? { providerID: recent.model.providerID, modelID: recent.model.id } : undefined) ??
+          value.available.find(supportsText)
         )
-        return ["gpt-luna", "gemini-flash-lite", "gemini-flash", "claude-haiku"].flatMap(
-          (family) => models.find((model) => model.family === family) ?? [],
-        )[0]
+      }),
+      tier,
+      small: Effect.fn("Model.small")(function* (providerID) {
+        return yield* tier(providerID, "small")
       }),
     })
   }),
 )
 
-export const node = makeLocationNode({ service: Service, layer, deps: [Provider.node, Bus.node, Location.node] })
+export const node = makeLocationNode({
+  service: Service,
+  layer,
+  deps: [Provider.node, Bus.node, Location.node, Database.node],
+})
 
 // Signed out, only free OpenCode models are enabled. Clients default to the first available model, so keep
 // these free models ahead of each new free launch instead of letting release order pick the default.
-const PREFERRED_FREE = [
-  "big-pickle",
-  "deepseek-v4.1-flash-free",
-  "muse-spark-1.3-contributor-free",
-]
+const PREFERRED_FREE = ["big-pickle", "deepseek-v4.1-flash-free", "muse-spark-1.3-contributor-free"]
 
 function preferFree(models: Info[]) {
   const freeOnly = models.every(
@@ -347,6 +412,123 @@ function preferFree(models: Info[]) {
   if (!freeOnly) return models
   const picks = PREFERRED_FREE.flatMap((id) => models.find((model) => model.id === id) ?? [])
   return [...picks, ...models.filter((model) => !picks.includes(model))]
+}
+
+export type Tier = "small" | "medium" | "strong"
+
+/** Preferred families per tier, most preferred first, as they appear in the models.dev snapshot. */
+export const TIER_FAMILIES: Record<Tier, readonly string[]> = {
+  small: [
+    "gpt-luna",
+    "gpt-nano",
+    "gpt-mini",
+    "o-mini",
+    "gemini-flash-lite",
+    "gemini-flash",
+    "claude-haiku",
+    "deepseek-flash",
+    "glm-flash",
+    "glm-air",
+    "kimi-free",
+    "qwen-flash",
+    "qwen-turbo",
+    "mistral-small",
+    "ministral",
+    "muse-ember",
+    "muse-spark-free",
+    "beam-free",
+    "nemotron-nano",
+    "nemotron-lightning",
+    "step-flash",
+    "mimo-flash",
+    "ling-flash",
+    "nova-lite",
+    "gemma",
+    "llama",
+  ],
+  medium: [
+    "gpt",
+    "gpt-oss",
+    "o",
+    "gemini",
+    "claude-sonnet",
+    "deepseek",
+    "glm",
+    "glm-turbo",
+    "kimi",
+    "kimi-code",
+    "qwen-plus",
+    "qwen",
+    "qwen-coder",
+    "mistral-medium",
+    "grok-code",
+    "muse-glimmer",
+    "muse-spark",
+    "nemotron-super",
+    "step",
+    "mimo",
+    "inkling",
+    "seed",
+    "codestral",
+  ],
+  strong: [
+    "gpt-pro",
+    "gpt-sol",
+    "gpt-terra",
+    "gpt-astra",
+    "gpt-codex",
+    "claude-opus",
+    "claude-fable",
+    "gemini-pro",
+    "deepseek-pro",
+    "deepseek-r",
+    "glm-turbo",
+    "glm",
+    "kimi-pro",
+    "qwen-max",
+    "qwen-coder-plus",
+    "mistral-large",
+    "grok",
+    "grok-build",
+    "muse-wonder",
+    "beam",
+    "nemotron-ultra",
+    "fugu-ultra",
+    "hy",
+    "jev",
+    "auto",
+  ],
+}
+
+/**
+ * Picks a model for a capability tier: the first preferred family wins, otherwise cost decides, from cheapest to most
+ * expensive with medium in the middle.
+ */
+export function pickTier(models: readonly Info[], tier: Tier): Info | undefined {
+  const preferred = TIER_FAMILIES[tier].flatMap((family) => models.find((model) => model.family === family) ?? [])[0]
+  if (preferred) return preferred
+  if (models.length === 0) return undefined
+  const sorted = [...models].sort((left, right) => modelCost(left) - modelCost(right))
+  if (tier === "small") return sorted[0]
+  if (tier === "strong") return sorted[sorted.length - 1]
+  return sorted[Math.floor((sorted.length - 1) / 2)]
+}
+
+/** Provider-relative tier heuristic over an available model list, shared with pure tier resolution. */
+export function tierFrom(models: readonly Info[], providerID: Provider.ID, tier: Tier): Info | undefined {
+  const active = models.filter(
+    (model) =>
+      model.providerID === providerID &&
+      model.status === "active" &&
+      model.capabilities.input.some((item) => item.startsWith("text")) &&
+      model.capabilities.output.some((item) => item.startsWith("text")),
+  )
+  return pickTier(active, tier)
+}
+
+function modelCost(model: Info) {
+  const cost = model.cost.at(0)
+  return cost ? cost.input + cost.output : 0
 }
 
 export function supportsText(model: Pick<Info, "capabilities">) {

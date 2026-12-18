@@ -1,0 +1,3842 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opencode.ai/config.json",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON schema reference for configuration validation"
+    },
+    "shell": {
+      "type": "string",
+      "description": "Default shell to use for terminal and shell tool execution"
+    },
+    "model": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Config.ModelShort"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "providerID": {
+              "type": "string",
+              "pattern": "^[^/#]+$"
+            },
+            "model": {
+              "type": "string",
+              "pattern": "^[^#]+$"
+            },
+            "variant": {
+              "type": "string",
+              "pattern": "^[^#]+$"
+            }
+          },
+          "required": [
+            "providerID",
+            "model"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "Default model to use when no session or agent model is selected"
+    },
+    "fallback": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Config.ModelSelectionEncoded"
+      },
+      "description": "Fallback candidates to escalate through when a request keeps failing. The session keeps its own model and the failed request retries on the next candidate; entries matching the current model are skipped."
+    },
+    "default_agent": {
+      "type": "string",
+      "description": "Default primary agent to use when no session agent is selected"
+    },
+    "update": {
+      "type": "string",
+      "enum": [
+        "disable",
+        "notify",
+        "auto"
+      ],
+      "description": "Disable updates, notify when one is available, or install updates automatically"
+    },
+    "share": {
+      "type": "string",
+      "enum": [
+        "manual",
+        "auto",
+        "disabled"
+      ],
+      "description": "Control whether sessions may be shared manually, automatically, or not at all"
+    },
+    "enterprise": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "Enterprise URL"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Enterprise sharing service configuration"
+    },
+    "username": {
+      "type": "string",
+      "description": "Username displayed in conversations and used for telemetry identity"
+    },
+    "timezone": {
+      "type": "string",
+      "description": "IANA time zone for schedules, e.g. America/Los_Angeles. Defaults to the server's local zone"
+    },
+    "automations": {
+      "type": "boolean",
+      "description": "Run prompts, shell commands or Code Mode actions on a timer, on a cron schedule, or on push events from connected MCP servers. Defaults to true; set false to disable."
+    },
+    "permissions": {
+      "$ref": "#/$defs/Permission.Ruleset",
+      "description": "Ordered tool permission rules applied to agent tool use"
+    },
+    "policies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "provider.use",
+              "tool.use",
+              "experimental.tool.auto",
+              "experimental.permission.save",
+              "experimental.server.pair",
+              "integration.connect",
+              "integration.use",
+              "mcp.use",
+              "skill.use",
+              "plugin.use",
+              "websearch.use"
+            ]
+          },
+          "resource": {
+            "type": "string"
+          },
+          "effect": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "deny"
+            ]
+          }
+        },
+        "required": [
+          "action",
+          "resource",
+          "effect"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Ordered policies controlling access to providers, tools, and integrations"
+    },
+    "agents": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Config.AgentEncoded"
+      },
+      "description": "Named built-in agent overrides and custom agent definitions"
+    },
+    "presets": {
+      "$ref": "#/$defs/Config.Presets",
+      "description": "Named per-agent model sets that /preset applies at request time"
+    },
+    "preset": {
+      "type": "string",
+      "description": "Active model preset name from `presets`; set by `/preset <name>` and cleared by `/preset off`"
+    },
+    "council": {
+      "type": "object",
+      "properties": {
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Config.ModelSelectionEncoded"
+          }
+        },
+        "synthesizer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Config.ModelShort"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "providerID": {
+                  "type": "string",
+                  "pattern": "^[^/#]+$"
+                },
+                "model": {
+                  "type": "string",
+                  "pattern": "^[^#]+$"
+                },
+                "variant": {
+                  "type": "string",
+                  "pattern": "^[^#]+$"
+                }
+              },
+              "required": [
+                "providerID",
+                "model"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "Models for /council and the council tool, and an optional synthesizer"
+    },
+    "orchestration": {
+      "type": "object",
+      "properties": {
+        "scheduler": {
+          "type": "object",
+          "properties": {
+            "max_concurrent": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0,
+              "description": "Maximum number of tasks that may run concurrently. (default: 3)"
+            },
+            "max_per_provider": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0,
+              "description": "Maximum number of concurrent tasks using the same provider. (default: 2)"
+            },
+            "task_timeout_minutes": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0,
+              "description": "Minutes a task may run before its child session is interrupted. (default: 10)"
+            },
+            "max_attempts": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0,
+              "description": "Maximum number of execution attempts before a task is blocked. (default: 3)"
+            },
+            "verification": {
+              "type": "string",
+              "enum": [
+                "off",
+                "typecheck",
+                "task",
+                "integration"
+              ],
+              "description": "Verification level run after a task succeeds. (default: \"task\")"
+            },
+            "max_parallel_verifications": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0,
+              "description": "Maximum number of verification runs that may execute concurrently. (default: 1)"
+            },
+            "allow_parallel_without_paths": {
+              "type": "boolean",
+              "description": "Allow tasks without declared file paths to run in parallel. (default: true)"
+            },
+            "max_cost_per_task": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Maximum cost for one task in USD. (default: unlimited)"
+            },
+            "max_tokens_per_task": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0,
+              "description": "Maximum total tokens for one task (input + output + reasoning + cache). (default: unlimited)"
+            },
+            "isolation": {
+              "type": "string",
+              "enum": [
+                "none",
+                "auto",
+                "worktree",
+                "jj"
+              ],
+              "description": "Default workspace isolation mode for tasks that do not declare one: none, auto, worktree, or jj. \"none\" runs in the shared tree. (default: \"none\")"
+            },
+            "workspace_root": {
+              "type": "string",
+              "description": "Directory under which isolated task workspaces are created"
+            },
+            "workspace_ttl_minutes": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0,
+              "description": "Minutes an unused isolated task workspace is retained before cleanup. (default: 60)"
+            },
+            "workspace_setup": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 8,
+              "description": "Commands run to prepare each isolated task workspace (up to 8 commands of 500 characters each)"
+            },
+            "keep_failed_workspaces": {
+              "type": "boolean",
+              "description": "Keep isolated task workspaces after a task failure for inspection. (default: true)"
+            }
+          },
+          "additionalProperties": false,
+          "description": "Concurrency, timeout, retry, and verification limits for orchestrated goal tasks"
+        },
+        "tasks": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Config.Orchestration.TaskProfileEncoded"
+          },
+          "description": "Named task execution profiles selected by task profile name"
+        },
+        "tiers": {
+          "type": "object",
+          "properties": {
+            "small": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Config.ModelShort"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "providerID": {
+                      "type": "string",
+                      "pattern": "^[^/#]+$"
+                    },
+                    "model": {
+                      "type": "string",
+                      "pattern": "^[^#]+$"
+                    },
+                    "variant": {
+                      "type": "string",
+                      "pattern": "^[^#]+$"
+                    }
+                  },
+                  "required": [
+                    "providerID",
+                    "model"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "Model selection for the small tier; defaults to the provider's heuristic small model"
+            },
+            "medium": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Config.ModelShort"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "providerID": {
+                      "type": "string",
+                      "pattern": "^[^/#]+$"
+                    },
+                    "model": {
+                      "type": "string",
+                      "pattern": "^[^#]+$"
+                    },
+                    "variant": {
+                      "type": "string",
+                      "pattern": "^[^#]+$"
+                    }
+                  },
+                  "required": [
+                    "providerID",
+                    "model"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "Model selection for the medium tier; defaults to the provider's heuristic medium model"
+            },
+            "strong": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Config.ModelShort"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "providerID": {
+                      "type": "string",
+                      "pattern": "^[^/#]+$"
+                    },
+                    "model": {
+                      "type": "string",
+                      "pattern": "^[^#]+$"
+                    },
+                    "variant": {
+                      "type": "string",
+                      "pattern": "^[^#]+$"
+                    }
+                  },
+                  "required": [
+                    "providerID",
+                    "model"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "Model selection for the strong tier; defaults to the provider's heuristic strong model"
+            }
+          },
+          "additionalProperties": false,
+          "description": "Concrete model selections for the small, medium, and strong capability tiers"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Task scheduler limits and per-task execution profiles for orchestrated goals"
+    },
+    "snapshots": {
+      "type": "boolean",
+      "description": "Enable snapshots used for undo and revert behavior"
+    },
+    "watcher": {
+      "type": "object",
+      "properties": {
+        "ignore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "description": "Filesystem watcher configuration"
+    },
+    "formatter": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Config.Formatter.EntryEncoded"
+          }
+        }
+      ],
+      "description": "Enable built-in formatters or configure formatter overrides"
+    },
+    "lsp": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "disabled": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "disabled"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "$ref": "#/$defs/Config.LSP.ServerEncoded"
+              }
+            ]
+          }
+        }
+      ],
+      "description": "Enable built-in language servers or configure server overrides"
+    },
+    "media": {
+      "type": "object",
+      "properties": {
+        "image": {
+          "type": "object",
+          "properties": {
+            "auto_resize": {
+              "type": "boolean"
+            },
+            "max_width": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0
+            },
+            "max_height": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0
+            },
+            "max_base64_bytes": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "Media processing configuration"
+    },
+    "tool_output": {
+      "type": "object",
+      "properties": {
+        "max_lines": {
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "exclusiveMinimum": 0,
+          "description": "Maximum lines of tool output before it is truncated and saved to disk (default: 2000)"
+        },
+        "max_bytes": {
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "exclusiveMinimum": 0,
+          "description": "Maximum bytes of tool output before it is truncated and saved to disk (default: 51200)"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Tool output truncation thresholds"
+    },
+    "mcp": {
+      "type": "object",
+      "properties": {
+        "timeout": {
+          "type": "object",
+          "properties": {
+            "startup": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0,
+              "description": "Maximum time in milliseconds to establish and initialize the MCP server."
+            },
+            "catalog": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0,
+              "description": "Maximum time in milliseconds to wait for MCP discovery requests such as tools/list and prompts/list."
+            },
+            "execution": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0,
+              "description": "Maximum time in milliseconds to wait for MCP tool and prompt execution."
+            }
+          },
+          "additionalProperties": false
+        },
+        "servers": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Mcp.LocalConfigEncoded"
+              },
+              {
+                "$ref": "#/$defs/Mcp.RemoteConfigEncoded"
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/McpLocalConfig"
+              },
+              {
+                "$ref": "#/$defs/McpRemoteConfig"
+              }
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "enabled"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "deprecated": true
+      },
+      "description": "MCP server configuration"
+    },
+    "compaction": {
+      "type": "object",
+      "properties": {
+        "auto": {
+          "type": "boolean",
+          "description": "Enable automatic compaction when context is full (default: true)"
+        },
+        "background": {
+          "type": "boolean",
+          "description": "Write the summary in the background as the session nears automatic compaction, so it does not wait for one (default: true). A summary that is never used still costs tokens."
+        },
+        "keep": {
+          "type": "object",
+          "properties": {
+            "tokens": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "additionalProperties": false
+        },
+        "buffer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Config.Compaction.Percent"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          ],
+          "description": "Room kept free below the model's context window before automatic compaction, as a share of the window from \"1%\" to \"99%\", such as \"20%\" to compact at 80% full. A token count is also accepted."
+        },
+        "prune": {
+          "type": "boolean",
+          "description": "Enable pruning of old tool outputs (default: false)",
+          "deprecated": true
+        },
+        "tail_turns": {
+          "minimum": 0,
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "description": "Maximum number of recent user turns, including their following assistant/tool responses, to keep verbatim during compaction. By default retention is limited only by the preserved token budget.",
+          "deprecated": true
+        },
+        "preserve_recent_tokens": {
+          "minimum": 0,
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "description": "Maximum number of tokens from recent turns to preserve verbatim after compaction",
+          "deprecated": true
+        },
+        "reserved": {
+          "minimum": 0,
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "description": "Token buffer for compaction. Leaves enough window to avoid overflow during compaction.",
+          "deprecated": true
+        }
+      },
+      "additionalProperties": false,
+      "description": "Conversation compaction behavior"
+    },
+    "skills": {
+      "description": "Additional paths or URLs to discover skills from",
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Additional paths or URLs to discover skills from"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional paths to skill folders"
+            },
+            "urls": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "URLs to fetch skills from (e.g., https://example.com/.well-known/skills/)"
+            }
+          },
+          "additionalProperties": false,
+          "description": "Additional skill folder paths",
+          "deprecated": true
+        }
+      ]
+    },
+    "commands": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Config.CommandEncoded"
+      },
+      "description": "Named slash command definitions"
+    },
+    "instructions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Additional paths or URLs supplying ambient instructions"
+    },
+    "references": {
+      "type": "object",
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/Config.Reference.GitEncoded"
+          },
+          {
+            "$ref": "#/$defs/Config.Reference.LocalEncoded"
+          }
+        ]
+      },
+      "description": "Named local directories or Git repositories available as external context",
+      "properties": {}
+    },
+    "websearch": {
+      "anyOf": [
+        {
+          "type": "boolean",
+          "enum": [
+            false
+          ]
+        },
+        {
+          "$ref": "#/$defs/ConfigWebSearch.InfoEncoded"
+        }
+      ],
+      "description": "Web search provider selection"
+    },
+    "plugins": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/Config.Plugin.EntryEncoded"
+          }
+        ]
+      },
+      "description": "Ordered plugin enablement directives and external package declarations"
+    },
+    "worktree": {
+      "$ref": "#/$defs/Config.Worktree",
+      "description": "Directory defaults for local worktree creation"
+    },
+    "warming": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/Config.WarmingEncoded"
+        }
+      ],
+      "description": "Keep recently active sessions warm with transient model requests (default: false)"
+    },
+    "providers": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Config.ProviderEncoded"
+      }
+    },
+    "identities": {
+      "type": "object",
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Config.Identity.OidcEncoded"
+          },
+          {
+            "$ref": "#/$defs/Config.Identity.CommandEncoded"
+          }
+        ]
+      },
+      "description": "Named ways to get a token from a company identity provider, which providers and remote MCP servers name in `identity`."
+    },
+    "experimental": {
+      "type": "object",
+      "properties": {
+        "portable_shell_scanner": {
+          "type": "boolean",
+          "description": "Deprecated: the built-in shell permission scanner is now always enabled."
+        },
+        "codemode_vm": {
+          "type": "boolean",
+          "description": "Deprecated: ignored because Code Mode always runs on the VM."
+        },
+        "session_tools": {
+          "type": "boolean",
+          "description": "Deprecated: opencode.session.create and opencode.session.prompt are now always available in local sessions."
+        },
+        "all_flags": {
+          "type": "boolean",
+          "description": "Enable all flags except opt-in-only flags on any build channel, like OPENCODE_FLAGS=all. Per-flag config settings take precedence over all_flags; false leaves the build defaults in effect."
+        },
+        "todo": {
+          "type": "boolean",
+          "description": "Enable the experimental todowrite tool. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=todo or experimental.todo: true."
+        },
+        "media_blob": {
+          "type": "boolean",
+          "description": "Store new session media once in a deduplicated blob table instead of inline in every message row. Defaults to on in local and dev builds and off in releases."
+        },
+        "session_asset": {
+          "type": "boolean",
+          "description": "List the images, videos, audio and documents a session shows at GET /api/experimental/session/:sessionID/asset, from a server-side index that session.asset.* events keep current. Defaults to on in local and dev builds and off in releases."
+        },
+        "artifacts": {
+          "type": "boolean",
+          "description": "Enable experimental artifacts backed by pluggable providers. Defaults to on in local and dev builds and off in releases."
+        },
+        "console_watches": {
+          "type": "boolean",
+          "description": "Watch Slack threads, GitHub pull requests, issues, commits and Actions runs, and the workspace's MCP servers' events through OpenCode Console, and wake sessions when they change. Defaults to on in local and dev builds and off in releases."
+        },
+        "model_promotions": {
+          "type": "boolean",
+          "description": "Send a model's promotion from models.dev with it (free, or a share off its price until a day), for the model picker to show what's on offer. Defaults to on in local and dev builds and off in releases."
+        },
+        "model_speeds": {
+          "type": "boolean",
+          "description": "Offer a model's faster and slower service tiers (fast, flex…) as speeds of that model: one entry in the model picker with a speed selector, instead of a separate entry per tier such as gpt-5.5-fast."
+        },
+        "full_codemode": {
+          "type": "boolean",
+          "description": "Enable the full Code Mode work in progress. Defaults to on in local and dev builds and off in releases."
+        },
+        "codemode_wait": {
+          "type": "boolean",
+          "description": "Offer the wait tool for background jobs. Requires full Code Mode and explicit opt-in on every channel."
+        },
+        "subagent_join": {
+          "type": "boolean",
+          "description": "Let subagent work join before it reports: mark a shell persistent to keep it running after its session reports, and stop offering the wait tool. Defaults to on in local and dev builds and off in releases."
+        },
+        "codemode_repl": {
+          "type": "boolean",
+          "description": "Keep Code Mode top-level declarations alive across execute calls within a session, persisted to SQLite with lazy unloading of cold bindings. Requires full_codemode. Defaults to on in local and dev builds and off in releases."
+        },
+        "codemode_shell_timeout": {
+          "type": "boolean",
+          "description": "Give the shell tool in Code Mode a `timeout` (default 10 minutes, max 2 hours) that stops the command and returns its output so far with `timedOut: true`, instead of letting it run until it exits. Defaults to on in local and dev builds and off in releases."
+        },
+        "codemode_agents": {
+          "type": "boolean",
+          "description": "Let Code Mode scripts start subagents with agent() and make single model calls with llm(), each optionally returning a value checked against a schema, so one script can fan work out, verify it and combine the results. Defaults to on in local and dev builds and off in releases."
+        },
+        "machines": {
+          "type": "boolean",
+          "description": "Let a tool path name a machine, as in gpu:/work/train.py, and act on that machine's files and processes. Defaults to on in local and dev builds and off in releases."
+        },
+        "home_memory": {
+          "type": "boolean",
+          "description": "Give sessions a shared global memory/, docs/ and scripts/ workspace the agent can use freely, tidied by a daily maintenance session that reads recent conversations across projects. Defaults to on in local and dev builds and off in releases."
+        },
+        "project_overlay": {
+          "type": "boolean",
+          "description": "Load a personal config dir for each project from ~/.config/opencode/project/<project-id>/, read like an extra .opencode dir that ranks above the repo's own. Defaults to on in local and dev builds and off in releases."
+        },
+        "opencode_api": {
+          "type": "boolean",
+          "description": "Let Code Mode scripts call the OpenCode HTTP API with fetch(\"opencode:///api/...\"), in-process and already signed in, with calls checked as the equivalent opencode api shell command. On by default in local and dev builds and unavailable in releases."
+        },
+        "idle_compaction": {
+          "type": "boolean",
+          "description": "Prepare a summary for idle sessions with at least 200k input tokens before the prompt cache expires and use it on a cold resume. Off by default in every build."
+        },
+        "compaction_jobs": {
+          "type": "boolean",
+          "description": "List a session's subagents, with their session IDs, and its running background jobs in its compaction checkpoints, so the agent can still continue or account for them after compacting. Defaults to on in local and dev builds and off in releases."
+        },
+        "sqlite_fts": {
+          "type": "boolean",
+          "description": "Build an SQLite full-text index of session titles and message text in the background, and enable the opencode.session.search and opencode.session.read tools. The index covers every session in the database and starts while any loaded location enables it; SQLite keeps it current from then on, also after this is turned off. Defaults to on in local and dev builds and off in releases."
+        },
+        "portkey": {
+          "type": "boolean",
+          "description": "Offer Portkey in /connect and load the models a Portkey API key can use from its Model Catalog, with limits, capabilities and prices from models.dev. Defaults to on in local and dev builds and off in releases."
+        },
+        "bifrost": {
+          "type": "boolean",
+          "description": "Offer Bifrost in /connect and load the models a Bifrost virtual key can use from the gateway, with its limits and prices and capabilities from models.dev. Defaults to on in local and dev builds and off in releases."
+        },
+        "identity_status": {
+          "type": "boolean",
+          "description": "Report a provider that signs in through an OpenID Connect identity as needing a sign-in while nobody is signed in to that identity, before the first sign-in and after signing out, so /connect and the desktop app ask for one. Defaults to on in local and dev builds and off in releases."
+        },
+        "browser_stream_tunnel": {
+          "type": "boolean",
+          "description": "Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC. Defaults to on in local and dev builds and off in releases."
+        },
+        "task-graph": {
+          "type": "boolean",
+          "description": "Enable the experimental task graph: /divide splits an instruction into a task graph the session works through, and the taskwrite tool lets it record the graph. Defaults to on in local and dev builds and off in releases."
+        },
+        "task_scheduler": {
+          "type": "boolean",
+          "description": "Let Core schedule ready tasks in an orchestrated goal's task graph as subagent children, verify completed tasks, and retry or block failed tasks. Defaults to on in local and dev builds and off in releases."
+        },
+        "budget_guard": {
+          "type": "boolean",
+          "description": "Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded. Defaults to on in local and dev builds and off in releases."
+        },
+        "test_loop": {
+          "type": "boolean",
+          "description": "Run the repository's affected tests with the runaffectedtests tool, creating a checkpoint when they fail. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=test_loop or experimental.test_loop: true."
+        },
+        "prompt_spotlight": {
+          "type": "boolean",
+          "description": "Mark content fetched from the web (webfetch and websearch results) as untrusted in model messages, wrapped in clear delimiters, so instructions inside fetched pages are not mistaken for the user's own. Defaults to on in local and dev builds and off in releases."
+        },
+        "prompt_trim": {
+          "type": "boolean",
+          "description": "Replace old tool results in model requests with a short notice once the prompt fills half the model window, keeping the newest 20, and keep only the newest 10 past four fifths, so less is sent without the request being summarized. Defaults to on in local and dev builds and off in releases."
+        },
+        "native_tool_updates": {
+          "type": "boolean",
+          "description": "Keep a session's initial top-level tool declarations fixed and send late tool additions, removals and redefinitions as native Message.tools update markers where the route supports them, instead of rewriting the leading tool list. Defaults to on in local and dev builds and off in releases."
+        },
+        "shell_readonly": {
+          "type": "boolean",
+          "description": "Skip the default permission ask for a shell command the portable scanner can prove read-only, such as ls, git status, rg, or a pipeline of read-only commands. Explicit allow, ask, and deny rules for the command still win. Defaults to on in local and dev builds and off in releases."
+        },
+        "agent_workspaces": {
+          "type": "boolean",
+          "description": "Let the subagent tool run a child in its own worktree (a jj workspace when the repo uses jj, a git worktree otherwise), reporting back with the worktree, bookmark and diff. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=agent_workspaces or experimental.agent_workspaces: true."
+        },
+        "integration_review": {
+          "type": "boolean",
+          "description": "Add a read-only review tool that summarizes each workspace child's changes, flags files touched in more than one worktree as merge-conflict candidates, and leaves merging to the user. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=integration_review or experimental.integration_review: true."
+        },
+        "diagnostics": {
+          "type": "boolean",
+          "description": "Enable the diagnostics tool, which runs the nearest package's typecheck script and returns only the diagnostics that mention the given files, so the model can self-correct instead of waiting for errors to be pasted. Off by default in releases. Defaults to on in local and dev builds and off in releases."
+        },
+        "session_rewind": {
+          "type": "boolean",
+          "description": "Enable the experimental rewind route, which restores the files changed after a chosen message, drops the messages from it onward, or both. Defaults to on in local and dev builds and off in releases."
+        },
+        "agent_roster": {
+          "type": "boolean",
+          "description": "Add the librarian, architect, reviewer, designer, and observer built-in agents, give explore, librarian, and observer the provider's small model when they have none, and tell the primary agent when to delegate to each. Off by default in releases. Defaults to on in local and dev builds and off in releases."
+        },
+        "verify_command": {
+          "type": "boolean",
+          "description": "Add the /verify command, which runs the affected tests and the nearest package typecheck together and reports both without creating a checkpoint. Off by default in releases. Defaults to on in local and dev builds and off in releases."
+        },
+        "health_check": {
+          "type": "boolean",
+          "description": "Add the /check command, which resolves every configured model reference against the available models and reports what would fail. Off by default in releases. Defaults to on in local and dev builds and off in releases."
+        },
+        "council": {
+          "type": "boolean",
+          "description": "Add the council tool, which asks several models the same question in parallel and returns each answer for the caller to compare. Explicit only: it runs once per call and never on its own. Off by default in releases. Defaults to on in local and dev builds and off in releases."
+        },
+        "presets": {
+          "type": "boolean",
+          "description": "Switch the models named in a configured preset with /preset, per request only and for this process. Off by default in releases. Defaults to on in local and dev builds and off in releases."
+        },
+        "orchestration_keyword": {
+          "type": "boolean",
+          "description": "Recognize an orchestration keyword at the start of a prompt and prepend a plan-delegate-verify directive for that turn. Off by default in releases. Defaults to on in local and dev builds and off in releases."
+        },
+        "model_fallback": {
+          "type": "boolean",
+          "description": "Switch to the next model in the configured fallback chain when a request keeps failing, then retry. Off by default in releases. Defaults to on in local and dev builds and off in releases."
+        },
+        "setup_command": {
+          "type": "boolean",
+          "description": "Add the /setup command, which previews a starter agent, preset, fallback and council configuration from the models this installation can use, and can write it to a config document. Off by default in releases. Defaults to on in local and dev builds and off in releases."
+        },
+        "spec_command": {
+          "type": "boolean",
+          "description": "Add the /spec command, which runs a short structured interview with the question tool and writes the agreed requirements to SPEC.md. Off by default in releases. Defaults to on in local and dev builds and off in releases."
+        },
+        "lsp_tool": {
+          "type": "boolean",
+          "description": "Add the lsp tool, which starts the language server configured for a file's extension and returns its diagnostics. Off by default in releases. Defaults to on in local and dev builds and off in releases."
+        },
+        "lsp_after_edit": {
+          "type": "boolean",
+          "description": "Attach language-server diagnostics to edit, write and patch results, starting the server if needed. Off by default in releases. Defaults to on in local and dev builds and off in releases."
+        },
+        "ast_tool": {
+          "type": "boolean",
+          "description": "Add the ast tool, which runs a structural ast-grep search when the ast-grep binary is installed. Off by default in releases. Defaults to on in local and dev builds and off in releases."
+        },
+        "hash_anchors": {
+          "type": "boolean",
+          "description": "Make read emit per-line anchors by default and let edit, write, and patch verify them. Defaults to on in local and dev builds and off in releases."
+        },
+        "read_dedup": {
+          "type": "boolean",
+          "description": "Return a short unchanged notice when a session reads the same unchanged file range again instead of repeating its content. Defaults to on in local and dev builds and off in releases."
+        },
+        "rich_media": {
+          "type": "boolean",
+          "description": "In the TUI, show videos inline, in a fullscreen viewer and in picture-in-picture, and attach videos to prompts. Defaults to on in local and dev builds and off in releases."
+        },
+        "mcp_apps": {
+          "type": "boolean",
+          "description": "Show MCP Apps (the io.modelcontextprotocol/ui extension) in the desktop app: the interactive view an MCP server attaches to a tool draws in a sandboxed frame under the call, and can call that server's tools with the session's permissions. Tools the server shows only to its app are hidden from the model. Defaults to on in local and dev builds and off in releases."
+        },
+        "no_project": {
+          "type": "boolean",
+          "description": "Start desktop sessions without choosing a project, each in its own persistent working directory. Defaults to on in local and dev builds and off in releases."
+        },
+        "sidebar_multi_select": {
+          "type": "boolean",
+          "description": "In the desktop and web app sidebar, select several sessions or tabs with shift-click and cmd/ctrl-click and act on them together: archive, delete, pin, mute, mark read, regenerate titles and close tabs. Defaults to on in local and dev builds and off in releases."
+        },
+        "env_secrets": {
+          "type": "boolean",
+          "description": "Store write-only environment secrets, inject them into shell commands and scrub them from tool output. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=env_secrets or experimental.env_secrets: true."
+        },
+        "video_generate": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "model": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Config.ModelShort"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "providerID": {
+                          "type": "string",
+                          "pattern": "^[^/#]+$"
+                        },
+                        "model": {
+                          "type": "string",
+                          "pattern": "^[^#]+$"
+                        },
+                        "variant": {
+                          "type": "string",
+                          "pattern": "^[^#]+$"
+                        }
+                      },
+                      "required": [
+                        "providerID",
+                        "model"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "duration": {
+                  "type": "integer",
+                  "maximum": 9007199254740991,
+                  "exclusiveMinimum": 0
+                }
+              },
+              "additionalProperties": false
+            }
+          ],
+          "description": "Settings for the generate_video tool, which is offered while a connected provider has a video model."
+        },
+        "part_rows": {
+          "type": "boolean",
+          "description": "Write each assistant part as its own session_part row instead of rewriting the whole message on every event. Defaults to true; set false to fall back to whole-message writes."
+        },
+        "image_generate": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "model": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Config.ModelShort"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "providerID": {
+                          "type": "string",
+                          "pattern": "^[^/#]+$"
+                        },
+                        "model": {
+                          "type": "string",
+                          "pattern": "^[^#]+$"
+                        },
+                        "variant": {
+                          "type": "string",
+                          "pattern": "^[^#]+$"
+                        }
+                      },
+                      "required": [
+                        "providerID",
+                        "model"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          ],
+          "description": "Settings for the generate_image tool, which is offered while a connected provider has an image model."
+        },
+        "subagent_depth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Maximum subagent nesting depth. Defaults to 2."
+        },
+        "budget": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "object",
+              "properties": {
+                "tokens": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "Total token budget for one session (input + output + reasoning + cache). (default: unlimited)"
+                },
+                "cost_microcents": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "Total cost budget for one session in microcents (USD). (default: unlimited)"
+                },
+                "on_exceed": {
+                  "type": "string",
+                  "enum": [
+                    "ask",
+                    "deny"
+                  ],
+                  "description": "What happens when a budget is exceeded. (default: \"ask\")"
+                }
+              },
+              "additionalProperties": false
+            },
+            "fanout": {
+              "type": "object",
+              "properties": {
+                "max_children": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "Maximum number of workspace child sessions one session may spawn. (default: 3)"
+                },
+                "max_tree_tokens": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "Total token budget shared by one session's workspace children. (default: unlimited)"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false,
+          "description": "Per-session token and cost budgets (experimental)."
+        },
+        "location_idle_timeout": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean",
+              "enum": [
+                false
+              ]
+            }
+          ],
+          "description": "How long a location can go without session activity before its services are unloaded. Running sessions and background jobs keep a location loaded. Set to false to never unload (default: \"60 minutes\")"
+        },
+        "machine_relays": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "boolean",
+              "enum": [
+                false
+              ]
+            }
+          ],
+          "description": "Iroh relay server URLs (`http://` or `https://`) for machine connections. Omit to use n0's public relays, set to `false` or `[]` to disable relays (direct UDP only), or provide one or more custom relay URLs. Changes take effect on server restart."
+        },
+        "policies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "provider.use",
+                  "tool.use",
+                  "experimental.tool.auto",
+                  "experimental.permission.save",
+                  "experimental.server.pair",
+                  "integration.connect",
+                  "integration.use",
+                  "mcp.use",
+                  "skill.use",
+                  "plugin.use",
+                  "websearch.use"
+                ]
+              },
+              "resource": {
+                "type": "string"
+              },
+              "effect": {
+                "type": "string",
+                "enum": [
+                  "allow",
+                  "deny"
+                ]
+              }
+            },
+            "required": [
+              "action",
+              "resource",
+              "effect"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Deprecated: use top-level policies. Ordered policies controlling access to configured resources"
+        },
+        "disable_paste_summary": {
+          "type": "boolean",
+          "deprecated": true
+        },
+        "batch_tool": {
+          "type": "boolean",
+          "description": "Enable the batch tool",
+          "deprecated": true
+        },
+        "openTelemetry": {
+          "type": "boolean",
+          "description": "Enable OpenTelemetry spans for AI SDK calls (using the 'experimental_telemetry' flag)",
+          "deprecated": true
+        },
+        "primary_tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tools that should only be available to primary agents.",
+          "deprecated": true
+        },
+        "continue_loop_on_deny": {
+          "type": "boolean",
+          "description": "Continue the agent loop when a tool call is denied",
+          "deprecated": true
+        },
+        "mcp_timeout": {
+          "exclusiveMinimum": 0,
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "description": "Timeout in milliseconds for model context protocol (MCP) requests",
+          "deprecated": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "logLevel": {
+      "$ref": "#/$defs/LogLevel",
+      "description": "Log level",
+      "deprecated": true
+    },
+    "server": {
+      "$ref": "#/$defs/ServerConfig",
+      "description": "Server configuration for opencode serve and web commands",
+      "deprecated": true
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "template": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "$ref": "https://models.dev/model-schema.json#/$defs/Model"
+          },
+          "variant": {
+            "type": "string"
+          },
+          "subtask": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "template"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Command configuration, see https://opencode.ai/docs/commands",
+      "deprecated": true
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/ConfigV2.Reference.Git"
+          },
+          {
+            "$ref": "#/$defs/ConfigV2.Reference.Local"
+          }
+        ]
+      },
+      "description": "@deprecated Use 'references' field instead. Named git or local directory references",
+      "deprecated": true
+    },
+    "snapshot": {
+      "type": "boolean",
+      "description": "Enable or disable snapshot tracking. When false, filesystem snapshots are not recorded and undoing or reverting will not undo/redo file changes. Defaults to true.",
+      "deprecated": true
+    },
+    "plugin": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2
+          }
+        ]
+      },
+      "deprecated": true
+    },
+    "autoshare": {
+      "type": "boolean",
+      "description": "@deprecated Use 'share' field instead. Share newly created sessions automatically",
+      "deprecated": true
+    },
+    "autoupdate": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string",
+          "enum": [
+            "notify"
+          ]
+        }
+      ],
+      "description": "Check for new versions and show an update notice. Updates are never installed automatically; run /update or `opencode upgrade`. Set to false to disable update checks. true and 'notify' behave the same",
+      "deprecated": true
+    },
+    "disabled_providers": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Disable providers that are loaded automatically",
+      "deprecated": true
+    },
+    "enabled_providers": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "When set, ONLY these providers will be enabled. All other providers will be ignored",
+      "deprecated": true
+    },
+    "small_model": {
+      "type": "string",
+      "description": "Small model to use for tasks like title generation in the format of provider/model",
+      "$ref": "https://models.dev/model-schema.json#/$defs/Model",
+      "deprecated": true
+    },
+    "subagent_depth": {
+      "minimum": 0,
+      "type": "integer",
+      "maximum": 9007199254740991,
+      "description": "Maximum subagent nesting depth. Defaults to 1, which prevents subagents from launching subagents.",
+      "deprecated": true
+    },
+    "mode": {
+      "type": "object",
+      "properties": {
+        "build": {
+          "$ref": "#/$defs/AgentConfig"
+        },
+        "plan": {
+          "$ref": "#/$defs/AgentConfig"
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/AgentConfig"
+      },
+      "description": "@deprecated Use `agent` field instead.",
+      "deprecated": true
+    },
+    "agent": {
+      "type": "object",
+      "properties": {
+        "plan": {
+          "$ref": "#/$defs/AgentConfig"
+        },
+        "build": {
+          "$ref": "#/$defs/AgentConfig"
+        },
+        "general": {
+          "$ref": "#/$defs/AgentConfig"
+        },
+        "explore": {
+          "$ref": "#/$defs/AgentConfig"
+        },
+        "title": {
+          "$ref": "#/$defs/AgentConfig"
+        },
+        "summary": {
+          "$ref": "#/$defs/AgentConfig"
+        },
+        "compaction": {
+          "$ref": "#/$defs/AgentConfig"
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/AgentConfig"
+      },
+      "description": "Agent configuration, see https://opencode.ai/docs/agents",
+      "deprecated": true
+    },
+    "provider": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/ProviderConfig"
+      },
+      "description": "Custom provider configurations and model overrides",
+      "deprecated": true
+    },
+    "layout": {
+      "$ref": "#/$defs/LayoutConfig",
+      "description": "@deprecated Always uses stretch layout.",
+      "deprecated": true
+    },
+    "permission": {
+      "$ref": "#/$defs/PermissionConfig",
+      "deprecated": true
+    },
+    "tools": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "boolean"
+      },
+      "deprecated": true
+    },
+    "attachment": {
+      "$ref": "#/$defs/AttachmentConfig",
+      "description": "Attachment processing configuration, including image size limits and resizing behavior",
+      "deprecated": true
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "LogLevel": {
+      "type": "string",
+      "enum": [
+        "DEBUG",
+        "INFO",
+        "WARN",
+        "ERROR"
+      ],
+      "description": "Log level"
+    },
+    "ServerConfig": {
+      "type": "object",
+      "properties": {
+        "port": {
+          "exclusiveMinimum": 0,
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "description": "Port to listen on"
+        },
+        "hostname": {
+          "type": "string",
+          "description": "Hostname to listen on"
+        },
+        "mdns": {
+          "type": "boolean",
+          "description": "Enable mDNS service discovery"
+        },
+        "mdnsDomain": {
+          "type": "string",
+          "description": "Custom domain name for mDNS service (default: opencode.local)"
+        },
+        "cors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Additional domains to allow for CORS"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ConfigV2.Reference.Git": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "hidden": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "repository"
+      ],
+      "additionalProperties": false
+    },
+    "ConfigV2.Reference.Local": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "hidden": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "PermissionActionConfig": {
+      "type": "string",
+      "enum": [
+        "ask",
+        "allow",
+        "deny"
+      ]
+    },
+    "PermissionObjectConfig": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/PermissionActionConfig"
+      }
+    },
+    "PermissionRuleConfig": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PermissionActionConfig"
+        },
+        {
+          "$ref": "#/$defs/PermissionObjectConfig"
+        }
+      ]
+    },
+    "PermissionConfig": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PermissionActionConfig"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "read": {
+              "$ref": "#/$defs/PermissionRuleConfig"
+            },
+            "edit": {
+              "$ref": "#/$defs/PermissionRuleConfig"
+            },
+            "glob": {
+              "$ref": "#/$defs/PermissionRuleConfig"
+            },
+            "grep": {
+              "$ref": "#/$defs/PermissionRuleConfig"
+            },
+            "list": {
+              "$ref": "#/$defs/PermissionRuleConfig"
+            },
+            "bash": {
+              "$ref": "#/$defs/PermissionRuleConfig"
+            },
+            "task": {
+              "$ref": "#/$defs/PermissionRuleConfig"
+            },
+            "external_directory": {
+              "$ref": "#/$defs/PermissionRuleConfig"
+            },
+            "todowrite": {
+              "$ref": "#/$defs/PermissionActionConfig"
+            },
+            "question": {
+              "$ref": "#/$defs/PermissionActionConfig"
+            },
+            "webfetch": {
+              "$ref": "#/$defs/PermissionActionConfig"
+            },
+            "websearch": {
+              "$ref": "#/$defs/PermissionActionConfig"
+            },
+            "lsp": {
+              "$ref": "#/$defs/PermissionRuleConfig"
+            },
+            "doom_loop": {
+              "$ref": "#/$defs/PermissionActionConfig"
+            },
+            "skill": {
+              "$ref": "#/$defs/PermissionRuleConfig"
+            }
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/PermissionRuleConfig"
+          }
+        }
+      ]
+    },
+    "AgentConfig": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string",
+          "$ref": "https://models.dev/model-schema.json#/$defs/Model"
+        },
+        "variant": {
+          "type": "string",
+          "description": "Default model variant for this agent (applies only when using the agent's configured model)."
+        },
+        "temperature": {
+          "type": "number"
+        },
+        "top_p": {
+          "type": "number"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "tools": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "description": "@deprecated Use 'permission' field instead"
+        },
+        "disable": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string",
+          "description": "Description of when to use the agent"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "subagent",
+            "primary",
+            "all"
+          ]
+        },
+        "hidden": {
+          "type": "boolean",
+          "description": "Hide this subagent from the @ autocomplete menu (default: false, only applies to mode: subagent)"
+        },
+        "options": {
+          "type": "object"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "pattern": "^#[0-9a-fA-F]{6}$",
+              "type": "string"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "primary",
+                "secondary",
+                "accent",
+                "success",
+                "warning",
+                "error",
+                "info"
+              ]
+            }
+          ],
+          "description": "Hex color code (e.g., #FF5733) or theme color (e.g., primary)"
+        },
+        "steps": {
+          "exclusiveMinimum": 0,
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "description": "Maximum number of agentic iterations before forcing text-only response"
+        },
+        "maxSteps": {
+          "exclusiveMinimum": 0,
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "description": "@deprecated Use 'steps' field instead."
+        },
+        "permission": {
+          "$ref": "#/$defs/PermissionConfig"
+        }
+      }
+    },
+    "ProviderConfig": {
+      "type": "object",
+      "properties": {
+        "api": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "env": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "type": "string"
+        },
+        "npm": {
+          "type": "string"
+        },
+        "whitelist": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "blacklist": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "options": {
+          "type": "object",
+          "properties": {
+            "apiKey": {
+              "type": "string"
+            },
+            "baseURL": {
+              "type": "string"
+            },
+            "enterpriseUrl": {
+              "type": "string",
+              "description": "GitHub Enterprise URL for copilot authentication"
+            },
+            "setCacheKey": {
+              "type": "boolean",
+              "description": "Enable promptCacheKey for this provider (default false)"
+            },
+            "timeout": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer",
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "boolean",
+                  "enum": [
+                    false
+                  ]
+                }
+              ],
+              "description": "Timeout in milliseconds for full requests to this provider. Set to false to disable timeout."
+            },
+            "headerTimeout": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer",
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "boolean",
+                  "enum": [
+                    false
+                  ]
+                }
+              ],
+              "description": "Timeout in milliseconds to wait for response headers (default: 300000). Set to false to disable timeout."
+            },
+            "chunkTimeout": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer",
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "boolean",
+                  "enum": [
+                    false
+                  ]
+                }
+              ],
+              "description": "Timeout in milliseconds between streamed SSE chunks for this provider (default: 300000). If no chunk arrives within this window, the request is aborted. Set to false to disable timeout."
+            }
+          }
+        },
+        "models": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "family": {
+                "type": "string"
+              },
+              "release_date": {
+                "type": "string"
+              },
+              "attachment": {
+                "type": "boolean"
+              },
+              "reasoning": {
+                "type": "boolean"
+              },
+              "temperature": {
+                "type": "boolean"
+              },
+              "tool_call": {
+                "type": "boolean"
+              },
+              "interleaved": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "reasoning",
+                          "reasoning_content",
+                          "reasoning_text"
+                        ]
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "field": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "reasoning",
+                              "reasoning_content",
+                              "reasoning_text"
+                            ]
+                          },
+                          {
+                            "type": "string"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "field"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "cost": {
+                "type": "object",
+                "properties": {
+                  "input": {
+                    "type": "number"
+                  },
+                  "output": {
+                    "type": "number"
+                  },
+                  "cache_read": {
+                    "type": "number"
+                  },
+                  "cache_write": {
+                    "type": "number"
+                  },
+                  "context_over_200k": {
+                    "type": "object",
+                    "properties": {
+                      "input": {
+                        "type": "number"
+                      },
+                      "output": {
+                        "type": "number"
+                      },
+                      "cache_read": {
+                        "type": "number"
+                      },
+                      "cache_write": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "input",
+                      "output"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "input",
+                  "output"
+                ],
+                "additionalProperties": false
+              },
+              "limit": {
+                "type": "object",
+                "properties": {
+                  "context": {
+                    "type": "number"
+                  },
+                  "input": {
+                    "type": "number"
+                  },
+                  "output": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "context",
+                  "output"
+                ],
+                "additionalProperties": false
+              },
+              "modalities": {
+                "type": "object",
+                "properties": {
+                  "input": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "text",
+                        "audio",
+                        "image",
+                        "video",
+                        "pdf"
+                      ]
+                    }
+                  },
+                  "output": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "text",
+                        "audio",
+                        "image",
+                        "video",
+                        "pdf"
+                      ]
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "experimental": {
+                "type": "boolean"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "alpha",
+                  "beta",
+                  "deprecated",
+                  "active"
+                ]
+              },
+              "provider": {
+                "type": "object",
+                "properties": {
+                  "npm": {
+                    "type": "string"
+                  },
+                  "api": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "options": {
+                "type": "object"
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "variants": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "disabled": {
+                      "type": "boolean",
+                      "description": "Disable this variant for the model"
+                    }
+                  }
+                },
+                "description": "Variant-specific configuration"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "McpLocalConfig": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "local"
+          ],
+          "description": "Type of MCP server connection"
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Command and arguments to run the MCP server"
+        },
+        "cwd": {
+          "type": "string",
+          "description": "Working directory for the MCP server process. Relative paths resolve from the workspace directory."
+        },
+        "environment": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Environment variables to set when running the MCP server"
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable or disable the MCP server on startup"
+        },
+        "timeout": {
+          "exclusiveMinimum": 0,
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "description": "Timeout in ms for MCP server requests. Defaults to 5000 (5 seconds) if not specified."
+        }
+      },
+      "required": [
+        "type",
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "McpOAuthConfig": {
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string",
+          "description": "OAuth client ID. If not provided, dynamic client registration (RFC 7591) will be attempted."
+        },
+        "clientSecret": {
+          "type": "string",
+          "description": "OAuth client secret (if required by the authorization server)"
+        },
+        "scope": {
+          "type": "string",
+          "description": "OAuth scopes to request during authorization"
+        },
+        "callbackPort": {
+          "minimum": 1,
+          "maximum": 65535,
+          "type": "integer",
+          "description": "Port for the local OAuth callback server (default: 19876). Shorthand for redirectUri when only the port needs changing. Ignored if redirectUri is set."
+        },
+        "redirectUri": {
+          "type": "string",
+          "description": "OAuth redirect URI (default: http://127.0.0.1:19876/mcp/oauth/callback)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "McpRemoteConfig": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "remote"
+          ],
+          "description": "Type of MCP server connection"
+        },
+        "url": {
+          "type": "string",
+          "description": "URL of the remote MCP server"
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable or disable the MCP server on startup"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Headers to send with the request"
+        },
+        "oauth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpOAuthConfig"
+            },
+            {
+              "type": "boolean",
+              "enum": [
+                false
+              ]
+            }
+          ],
+          "description": "OAuth authentication configuration for the MCP server. Set to false to disable OAuth auto-detection."
+        },
+        "timeout": {
+          "exclusiveMinimum": 0,
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "description": "Timeout in ms for MCP server requests. Defaults to 5000 (5 seconds) if not specified."
+        }
+      },
+      "required": [
+        "type",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "LayoutConfig": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "stretch"
+      ]
+    },
+    "ImageAttachmentConfig": {
+      "type": "object",
+      "properties": {
+        "auto_resize": {
+          "type": "boolean",
+          "description": "Resize images before sending them to the model when they exceed configured limits (default: true)"
+        },
+        "max_width": {
+          "exclusiveMinimum": 0,
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "description": "Maximum image width before resizing or rejecting the attachment (default: 2000)"
+        },
+        "max_height": {
+          "exclusiveMinimum": 0,
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "description": "Maximum image height before resizing or rejecting the attachment (default: 2000)"
+        },
+        "max_base64_bytes": {
+          "exclusiveMinimum": 0,
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "description": "Maximum base64 payload bytes for an image attachment (default: 5242880)"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AttachmentConfig": {
+      "type": "object",
+      "properties": {
+        "image": {
+          "$ref": "#/$defs/ImageAttachmentConfig",
+          "description": "Image attachment configuration"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Policy.Effect": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "deny"
+      ]
+    },
+    "ConfigV2.Experimental.Policy": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "provider.use"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "effect": {
+          "$ref": "#/$defs/Policy.Effect"
+        },
+        "resource": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "effect",
+        "resource"
+      ],
+      "additionalProperties": false
+    },
+    "Config.ModelShort": {
+      "type": "string",
+      "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+    },
+    "Config.ModelSelectionEncoded": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Config.ModelShort"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "providerID": {
+              "type": "string",
+              "pattern": "^[^/#]+$"
+            },
+            "model": {
+              "type": "string",
+              "pattern": "^[^#]+$"
+            },
+            "variant": {
+              "type": "string",
+              "pattern": "^[^#]+$"
+            }
+          },
+          "required": [
+            "providerID",
+            "model"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Permission.Effect": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "deny",
+        "ask"
+      ]
+    },
+    "Permission.Rule": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "resource": {
+          "type": "string"
+        },
+        "effect": {
+          "$ref": "#/$defs/Permission.Effect"
+        }
+      },
+      "required": [
+        "action",
+        "resource",
+        "effect"
+      ],
+      "additionalProperties": false
+    },
+    "Permission.Ruleset": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Permission.Rule"
+      }
+    },
+    "Config.AgentEncoded": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Config.ModelShort"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "providerID": {
+                  "type": "string",
+                  "pattern": "^[^/#]+$"
+                },
+                "model": {
+                  "type": "string",
+                  "pattern": "^[^#]+$"
+                },
+                "variant": {
+                  "type": "string",
+                  "pattern": "^[^#]+$"
+                }
+              },
+              "required": [
+                "providerID",
+                "model"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "description": "Ordered candidate model references (provider/model#variant) for this agent. The ordered selection uses the first available candidate; primary lets the primary session agent choose from the candidates."
+        },
+        "selection": {
+          "type": "string",
+          "enum": [
+            "ordered",
+            "primary"
+          ],
+          "description": "How this agent selects a model: ordered uses the first available candidate model, primary lets the primary session agent choose from candidates. Defaults to ordered when omitted."
+        },
+        "request": {
+          "type": "object",
+          "properties": {
+            "headers": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "body": {
+              "type": "object"
+            }
+          },
+          "additionalProperties": false
+        },
+        "system": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "subagent",
+            "primary",
+            "all"
+          ]
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "steps": {
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "exclusiveMinimum": 0
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "permissions": {
+          "$ref": "#/$defs/Permission.Ruleset"
+        },
+        "tier": {
+          "type": "string",
+          "enum": [
+            "small",
+            "medium",
+            "strong"
+          ]
+        },
+        "rank": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "User-configured strength rank for this agent as a non-negative integer. Higher values are stronger; a subagent may not spawn an agent with a higher rank than its own."
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "mcps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Config.ModelChoiceEncoded": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Config.ModelShort"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "providerID": {
+                  "type": "string",
+                  "pattern": "^[^/#]+$"
+                },
+                "model": {
+                  "type": "string",
+                  "pattern": "^[^#]+$"
+                },
+                "variant": {
+                  "type": "string",
+                  "pattern": "^[^#]+$"
+                }
+              },
+              "required": [
+                "providerID",
+                "model"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "tier": {
+          "type": "string",
+          "enum": [
+            "small",
+            "medium",
+            "strong"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Config.Presets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/$defs/Config.ModelChoiceEncoded"
+        }
+      }
+    },
+    "Config.Orchestration.TaskProfileEncoded": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "description": "Agent used to run the task. Defaults to the scheduler's general agent."
+        },
+        "tier": {
+          "type": "string",
+          "enum": [
+            "small",
+            "medium",
+            "strong"
+          ],
+          "description": "Provider-relative model size class used when no concrete model is set."
+        },
+        "rank": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "User-configured strength rank for this task profile as a non-negative integer. Higher values are stronger; a subagent may not spawn a task with a higher rank than its own."
+        },
+        "model": {
+          "type": "string",
+          "description": "Model reference in provider/model or provider/model#variant form."
+        },
+        "verify": {
+          "type": "string",
+          "enum": [
+            "off",
+            "typecheck",
+            "task",
+            "integration"
+          ],
+          "description": "Override the scheduler's verification level for this task."
+        }
+      },
+      "additionalProperties": false
+    },
+    "Config.Formatter.EntryEncoded": {
+      "type": "object",
+      "properties": {
+        "disabled": {
+          "type": "boolean"
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "environment": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "extensions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Config.LSP.ServerEncoded": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "extensions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "initialization": {
+          "type": "object"
+        },
+        "idleTimeoutMs": {
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "exclusiveMinimum": 0
+        },
+        "requestTimeoutMs": {
+          "type": "integer",
+          "maximum": 9007199254740991,
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "Mcp.Protocol": {
+      "type": "string",
+      "enum": [
+        "legacy",
+        "auto",
+        "2026-07-28"
+      ],
+      "description": "MCP protocol negotiation. \"auto\" (default) probes for the 2026-07-28 revision and falls back to legacy when the server does not support it. \"legacy\" opens with the initialize handshake and speaks protocol revisions up to 2025-11-25. \"2026-07-28\" requires that revision and fails otherwise."
+    },
+    "Mcp.LocalConfigEncoded": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "local"
+          ]
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cwd": {
+          "type": "string",
+          "description": "Working directory for the MCP server process. Relative paths resolve from the workspace directory."
+        },
+        "environment": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "codemode": {
+          "type": "boolean",
+          "description": "Expose this server's tools through Code Mode. Defaults to true."
+        },
+        "timeout": {
+          "type": "object",
+          "properties": {
+            "startup": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0,
+              "description": "Maximum time in milliseconds to establish and initialize the MCP server."
+            },
+            "catalog": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0,
+              "description": "Maximum time in milliseconds to wait for MCP discovery requests such as tools/list and prompts/list."
+            },
+            "execution": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0,
+              "description": "Maximum time in milliseconds to wait for MCP tool and prompt execution."
+            }
+          },
+          "additionalProperties": false
+        },
+        "protocol": {
+          "$ref": "#/$defs/Mcp.Protocol",
+          "description": "MCP protocol negotiation. \"auto\" (default) probes for the 2026-07-28 revision and falls back to legacy when the server does not support it. \"legacy\" opens with the initialize handshake and speaks protocol revisions up to 2025-11-25. \"2026-07-28\" requires that revision and fails otherwise."
+        },
+        "pool": {
+          "type": "boolean",
+          "description": "Share one connection to this server across every directory that configures it identically, instead of one per directory. Only connections that negotiate the 2026-07-28 revision are shared; an unset \"protocol\" becomes \"auto\", and \"legacy\" never shares. Defaults to false."
+        }
+      },
+      "required": [
+        "type",
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "Mcp.OAuthConfigEncoded": {
+      "type": "object",
+      "properties": {
+        "client_id": {
+          "type": "string"
+        },
+        "client_secret": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "callback_port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "redirect_uri": {
+          "type": "string"
+        },
+        "auth_server_metadata_url": {
+          "type": "string",
+          "description": "URL of the OAuth or OpenID Connect authorization server metadata document. Set when the MCP server does not publish protected resource metadata that names its authorization server."
+        }
+      },
+      "additionalProperties": false
+    },
+    "Mcp.RemoteConfigEncoded": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "remote"
+          ]
+        },
+        "url": {
+          "type": "string"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "oauth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mcp.OAuthConfigEncoded"
+            },
+            {
+              "type": "boolean",
+              "enum": [
+                false
+              ]
+            }
+          ]
+        },
+        "identity": {
+          "type": "string",
+          "description": "ID of an entry in `identities` whose token is sent as `Authorization: Bearer <token>`, instead of the server's own OAuth."
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "codemode": {
+          "type": "boolean",
+          "description": "Expose this server's tools through Code Mode. Defaults to true."
+        },
+        "timeout": {
+          "type": "object",
+          "properties": {
+            "startup": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0,
+              "description": "Maximum time in milliseconds to establish and initialize the MCP server."
+            },
+            "catalog": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0,
+              "description": "Maximum time in milliseconds to wait for MCP discovery requests such as tools/list and prompts/list."
+            },
+            "execution": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0,
+              "description": "Maximum time in milliseconds to wait for MCP tool and prompt execution."
+            }
+          },
+          "additionalProperties": false
+        },
+        "protocol": {
+          "$ref": "#/$defs/Mcp.Protocol",
+          "description": "MCP protocol negotiation. \"auto\" (default) probes for the 2026-07-28 revision and falls back to legacy when the server does not support it. \"legacy\" opens with the initialize handshake and speaks protocol revisions up to 2025-11-25. \"2026-07-28\" requires that revision and fails otherwise."
+        },
+        "pool": {
+          "type": "boolean",
+          "description": "Share one connection to this server across every directory that configures it identically, instead of one per directory. Only connections that negotiate the 2026-07-28 revision are shared; an unset \"protocol\" becomes \"auto\", and \"legacy\" never shares. Defaults to true."
+        }
+      },
+      "required": [
+        "type",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "Config.Compaction.Percent": {
+      "type": "string",
+      "pattern": "^([1-9]\\d?(\\.\\d+)?)%$"
+    },
+    "Config.CommandEncoded": {
+      "type": "object",
+      "properties": {
+        "template": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Config.ModelShort"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "providerID": {
+                  "type": "string",
+                  "pattern": "^[^/#]+$"
+                },
+                "model": {
+                  "type": "string",
+                  "pattern": "^[^#]+$"
+                },
+                "variant": {
+                  "type": "string",
+                  "pattern": "^[^#]+$"
+                }
+              },
+              "required": [
+                "providerID",
+                "model"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "subagent": {
+          "type": "boolean"
+        },
+        "subtask": {
+          "type": "boolean",
+          "description": "Deprecated alias for subagent."
+        }
+      },
+      "required": [
+        "template"
+      ],
+      "additionalProperties": false
+    },
+    "Config.Reference.GitEncoded": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "hidden": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "repository"
+      ],
+      "additionalProperties": false
+    },
+    "Config.Reference.LocalEncoded": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "hidden": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "WebSearch.ID": {
+      "type": "string"
+    },
+    "ConfigWebSearch.InfoEncoded": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "random"
+              ],
+              "description": "Reuse a randomly selected provider until it is rate limited, then switch to another available provider."
+            },
+            {
+              "$ref": "#/$defs/WebSearch.ID"
+            }
+          ],
+          "description": "Reuse a randomly selected provider until it is rate limited, then switch to another available provider."
+        }
+      },
+      "required": [
+        "provider"
+      ],
+      "additionalProperties": false
+    },
+    "Config.Plugin.EntryEncoded": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string"
+        },
+        "options": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "package"
+      ],
+      "additionalProperties": false
+    },
+    "Config.Worktree": {
+      "type": "object",
+      "properties": {
+        "directory": {
+          "type": "string",
+          "description": "Parent directory for new worktrees, relative to the project's primary checkout when not absolute"
+        }
+      },
+      "required": [
+        "directory"
+      ],
+      "additionalProperties": false
+    },
+    "Config.WarmingEncoded": {
+      "type": "object",
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "description": "Prompt sent for keep-alive requests"
+        },
+        "interval": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "auto"
+              ]
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Idle time between keep-alive requests (default: \"auto\"). \"auto\" uses 90% of the model's cache.ttl, or 4 minutes when it has none."
+        },
+        "duration": {
+          "type": "string",
+          "description": "Time after the last active request to keep a session warm (default: \"30 minutes\")"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Provider.ID": {
+      "type": "string"
+    },
+    "Model.ReasoningField": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "reasoning",
+            "reasoning_content",
+            "reasoning_text"
+          ]
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "Model.MaxTokensField": {
+      "type": "string",
+      "enum": [
+        "max_completion_tokens",
+        "max_tokens"
+      ]
+    },
+    "Model.CacheFormat": {
+      "type": "string",
+      "enum": [
+        "anthropic",
+        "alibaba"
+      ]
+    },
+    "Model.MediaInput": {
+      "type": "string",
+      "enum": [
+        "assets",
+        "state",
+        "root"
+      ]
+    },
+    "Provider.Compatibility": {
+      "type": "object",
+      "properties": {
+        "reasoningField": {
+          "$ref": "#/$defs/Model.ReasoningField"
+        },
+        "requireReasoning": {
+          "type": "boolean"
+        },
+        "maxTokensField": {
+          "$ref": "#/$defs/Model.MaxTokensField"
+        },
+        "requireFinishReason": {
+          "type": "boolean"
+        },
+        "requireAssistantAfterTool": {
+          "type": "boolean"
+        },
+        "supportsPromptCacheKey": {
+          "type": "boolean"
+        },
+        "streamUsage": {
+          "type": "boolean"
+        },
+        "cacheFormat": {
+          "$ref": "#/$defs/Model.CacheFormat"
+        },
+        "requireSignature": {
+          "type": "boolean"
+        },
+        "mediaInput": {
+          "$ref": "#/$defs/Model.MediaInput"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Provider.Compaction": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "summary"
+              ]
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "native"
+              ]
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Provider.CacheTTL": {
+      "type": "string",
+      "pattern": "^[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[Ee][+-]?\\d+)?(?:ms|s|m|h|d)$"
+    },
+    "Provider.CacheWarming": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "interval": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "auto"
+                  ]
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "duration": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Provider.Cache": {
+      "type": "object",
+      "properties": {
+        "ttl": {
+          "$ref": "#/$defs/Provider.CacheTTL"
+        },
+        "warming": {
+          "$ref": "#/$defs/Provider.CacheWarming"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Provider.Transport": {
+      "type": "string",
+      "enum": [
+        "http",
+        "websocket"
+      ]
+    },
+    "Provider.Encoding": {
+      "type": "string",
+      "enum": [
+        "zstd",
+        "gzip",
+        "none"
+      ]
+    },
+    "Provider.Tls": {
+      "type": "object",
+      "properties": {
+        "cert": {
+          "type": "string",
+          "description": "PEM client certificate, usually `{file:/path/to/client.pem}`"
+        },
+        "key": {
+          "type": "string",
+          "description": "PEM private key, usually `{file:/path/to/client.key}`"
+        },
+        "passphrase": {
+          "type": "string",
+          "description": "Passphrase for an encrypted private key"
+        }
+      },
+      "required": [
+        "cert",
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "Config.Provider.Settings": {
+      "type": "object",
+      "properties": {
+        "timeout": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean",
+              "enum": [
+                false
+              ]
+            }
+          ]
+        },
+        "headerTimeout": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean",
+              "enum": [
+                false
+              ]
+            }
+          ]
+        },
+        "chunkTimeout": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean",
+              "enum": [
+                false
+              ]
+            }
+          ]
+        },
+        "compaction": {
+          "$ref": "#/$defs/Provider.Compaction"
+        },
+        "cache": {
+          "$ref": "#/$defs/Provider.Cache"
+        },
+        "transport": {
+          "$ref": "#/$defs/Provider.Transport"
+        },
+        "encoding": {
+          "$ref": "#/$defs/Provider.Encoding"
+        },
+        "tls": {
+          "$ref": "#/$defs/Provider.Tls"
+        }
+      },
+      "allOf": [
+        {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "Config.Provider.DiscoveryFormat": {
+      "type": "string",
+      "enum": [
+        "openai",
+        "openrouter",
+        "litellm"
+      ],
+      "description": "How to read the gateway's model list: `openai` reads model IDs, `openrouter` also limits, modalities, tool and reasoning support and prices, `litellm` reads LiteLLM's `/v1/model/info`."
+    },
+    "Model.Type": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "chat",
+            "decision",
+            "image",
+            "video",
+            "realtime",
+            "embedding",
+            "transcription",
+            "speech"
+          ]
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "Model.Compatibility": {
+      "type": "object",
+      "properties": {
+        "reasoningField": {
+          "$ref": "#/$defs/Model.ReasoningField"
+        },
+        "requireReasoning": {
+          "type": "boolean"
+        },
+        "maxTokensField": {
+          "$ref": "#/$defs/Model.MaxTokensField"
+        },
+        "requireFinishReason": {
+          "type": "boolean"
+        },
+        "requireAssistantAfterTool": {
+          "type": "boolean"
+        },
+        "supportsPromptCacheKey": {
+          "type": "boolean"
+        },
+        "streamUsage": {
+          "type": "boolean"
+        },
+        "cacheFormat": {
+          "$ref": "#/$defs/Model.CacheFormat"
+        },
+        "requireSignature": {
+          "type": "boolean"
+        },
+        "supportsThinkingBlockBinding": {
+          "type": "boolean"
+        },
+        "supportsEffortUpdates": {
+          "type": "boolean"
+        },
+        "supportsSystemUpdates": {
+          "type": "boolean"
+        },
+        "mediaInput": {
+          "$ref": "#/$defs/Model.MediaInput"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Model.RealtimeAuth": {
+      "type": "string",
+      "enum": [
+        "ephemeral",
+        "none",
+        "direct"
+      ]
+    },
+    "Model.Realtime": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string"
+        },
+        "transports": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "webrtc",
+              "websocket"
+            ]
+          }
+        },
+        "auth": {
+          "$ref": "#/$defs/Model.RealtimeAuth"
+        }
+      },
+      "required": [
+        "protocol"
+      ],
+      "additionalProperties": false
+    },
+    "Config.Model.Settings": {
+      "type": "object",
+      "properties": {
+        "compaction": {
+          "$ref": "#/$defs/Provider.Compaction"
+        },
+        "cache": {
+          "$ref": "#/$defs/Provider.Cache"
+        },
+        "encoding": {
+          "$ref": "#/$defs/Provider.Encoding"
+        }
+      },
+      "allOf": [
+        {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "Tool.FreeformFormat": {
+      "type": "string",
+      "enum": [
+        "text",
+        "regex",
+        "lark"
+      ]
+    },
+    "Config.Model.Reasoning": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "supported": {
+              "type": "boolean",
+              "enum": [
+                false
+              ]
+            }
+          },
+          "required": [
+            "supported"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "supported": {
+              "type": "boolean",
+              "enum": [
+                true
+              ]
+            },
+            "toggle": {
+              "type": "boolean"
+            },
+            "effort": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "budget": {
+              "type": "object",
+              "properties": {
+                "min": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "max": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "supported"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Config.Model.Capabilities": {
+      "type": "object",
+      "properties": {
+        "tools": {
+          "type": "boolean"
+        },
+        "freeform": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Tool.FreeformFormat"
+          }
+        },
+        "input": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "output": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "temperature": {
+          "type": "boolean"
+        },
+        "reasoning": {
+          "$ref": "#/$defs/Config.Model.Reasoning"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Config.Model.VariantSettings": {
+      "type": "object",
+      "properties": {
+        "compaction": {
+          "$ref": "#/$defs/Provider.Compaction"
+        },
+        "encoding": {
+          "$ref": "#/$defs/Provider.Encoding"
+        }
+      },
+      "allOf": [
+        {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "Money.USDPerMillionTokens": {
+      "type": "number"
+    },
+    "Config.Model.CostEncoded": {
+      "type": "object",
+      "properties": {
+        "tier": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "context"
+              ]
+            },
+            "size": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "type",
+            "size"
+          ],
+          "additionalProperties": false
+        },
+        "input": {
+          "$ref": "#/$defs/Money.USDPerMillionTokens"
+        },
+        "output": {
+          "$ref": "#/$defs/Money.USDPerMillionTokens"
+        },
+        "cache": {
+          "type": "object",
+          "properties": {
+            "read": {
+              "$ref": "#/$defs/Money.USDPerMillionTokens"
+            },
+            "write": {
+              "$ref": "#/$defs/Money.USDPerMillionTokens"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "input",
+        "output"
+      ],
+      "additionalProperties": false
+    },
+    "Config.ModelEncoded": {
+      "type": "object",
+      "properties": {
+        "modelID": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/Model.Type"
+        },
+        "family": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "releaseDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}(-\\d{2})?$",
+          "description": "Release date as YYYY-MM-DD or YYYY-MM"
+        },
+        "compatibility": {
+          "$ref": "#/$defs/Model.Compatibility"
+        },
+        "package": {
+          "type": "string"
+        },
+        "realtime": {
+          "$ref": "#/$defs/Model.Realtime"
+        },
+        "settings": {
+          "$ref": "#/$defs/Config.Model.Settings"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "body": {
+          "type": "object"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/Config.Model.Capabilities"
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "settings": {
+                "$ref": "#/$defs/Config.Model.VariantSettings"
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "body": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "cost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Config.Model.CostEncoded"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Config.Model.CostEncoded"
+              }
+            }
+          ]
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "limit": {
+          "type": "object",
+          "properties": {
+            "context": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "input": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "output": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "Config.ProviderEncoded": {
+      "type": "object",
+      "properties": {
+        "canonical": {
+          "$ref": "#/$defs/Provider.ID"
+        },
+        "name": {
+          "type": "string"
+        },
+        "env": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "package": {
+          "type": "string"
+        },
+        "compatibility": {
+          "$ref": "#/$defs/Provider.Compatibility"
+        },
+        "settings": {
+          "$ref": "#/$defs/Config.Provider.Settings"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "body": {
+          "type": "object"
+        },
+        "identity": {
+          "type": "string",
+          "description": "ID of an entry in `identities` whose token is sent as `Authorization: Bearer <token>`."
+        },
+        "discovery": {
+          "type": "object",
+          "properties": {
+            "format": {
+              "$ref": "#/$defs/Config.Provider.DiscoveryFormat",
+              "description": "How to read the gateway's model list: `openai` reads model IDs, `openrouter` also limits, modalities, tool and reasoning support and prices, `litellm` reads LiteLLM's `/v1/model/info`."
+            },
+            "path": {
+              "type": "string",
+              "pattern": "^\\/(?![/\\\\])[^\\\\\\s]*$",
+              "description": "The model list's URL path on the host of `settings.baseURL`, such as `/v1/models`. It isn't appended to the base URL's path. Defaults to the base URL's path plus `/models`, or for `litellm` that path without a trailing `/v1` plus `/v1/model/info`."
+            }
+          },
+          "required": [
+            "format"
+          ],
+          "additionalProperties": false,
+          "description": "Discover the provider's models from its gateway's model list."
+        },
+        "models": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Config.ModelEncoded"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Config.Identity.Token": {
+      "type": "string",
+      "enum": [
+        "access",
+        "id"
+      ],
+      "description": "Which token to send: \"access\" (default), the access token, or \"id\", the OpenID Connect ID token, for gateways that validate ID tokens."
+    },
+    "Config.Identity.OidcEncoded": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "oidc"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Name of the sign-in, such as Acme SSO. Providers offer it as \"Sign in with <name>\" in /connect."
+        },
+        "issuer": {
+          "type": "string",
+          "description": "OpenID Connect issuer URL. Its endpoints are discovered from /.well-known/openid-configuration."
+        },
+        "client_id": {
+          "type": "string",
+          "description": "Client ID registered with the identity provider."
+        },
+        "client_secret": {
+          "type": "string",
+          "description": "Client secret, for identity providers that require one. A public client with PKCE is preferred."
+        },
+        "scope": {
+          "type": "string",
+          "description": "Scope to request. Defaults to \"openid\". Include offline_access (or the provider's equivalent) to renew tokens without signing in again."
+        },
+        "token": {
+          "$ref": "#/$defs/Config.Identity.Token",
+          "description": "Which token to send: \"access\" (default), the access token, or \"id\", the OpenID Connect ID token, for gateways that validate ID tokens."
+        },
+        "callback_port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "Port for the sign-in callback on 127.0.0.1, for identity providers that register a fixed redirect."
+        },
+        "redirect_uri": {
+          "type": "string",
+          "description": "Redirect URI registered with the identity provider. Defaults to http://127.0.0.1:<port>/callback."
+        }
+      },
+      "required": [
+        "type",
+        "name",
+        "issuer",
+        "client_id"
+      ],
+      "additionalProperties": false
+    },
+    "Config.Identity.CommandEncoded": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "command"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Name shown in messages, such as Acme SSO."
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Program and arguments that print a token: either the bare token, or JSON with \"token\" and an optional \"expires_at\" (ISO 8601 or Unix seconds). Runs on the machine running the opencode server."
+        }
+      },
+      "required": [
+        "type",
+        "name",
+        "command"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "allowComments": true,
+  "allowTrailingCommas": true
+}

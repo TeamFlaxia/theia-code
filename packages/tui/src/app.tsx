@@ -1,6 +1,7 @@
 import { existsSync } from "fs"
 import path from "path"
-import { render, useRenderer, useTerminalDimensions } from "@opentui/solid"
+import { render, useRenderer } from "@opentui/solid"
+import { useTerminalDimensions } from "./util/terminal-dimensions"
 import "./component/spinner-renderable"
 import { Effect, Latch } from "effect"
 import { Service, type Endpoint } from "@opencode/client/effect/service"
@@ -26,6 +27,7 @@ import { RouteProvider, useRoute } from "./context/route"
 import {
   Switch,
   Match,
+  createComponent,
   createEffect,
   createMemo,
   ErrorBoundary,
@@ -34,6 +36,9 @@ import {
   onCleanup,
   batch,
   Show,
+  on,
+  type Component,
+  type JSX,
 } from "solid-js"
 import {
   TuiLifecycleProvider,
@@ -48,7 +53,7 @@ import {
   type TuiApp,
 } from "./context/runtime"
 import { DialogProvider, useDialog } from "./ui/dialog"
-import { DialogIntegration } from "./component/dialog-integration"
+
 import { ErrorComponent } from "./component/error-component"
 import { PluginRouteMissing } from "./component/plugin-route-missing"
 import { EditorContextProvider } from "./context/editor"
@@ -65,30 +70,12 @@ import { LocalProvider, useLocal } from "./context/local"
 import { PermissionProvider } from "./context/permission"
 import { DialogModel, openAfterSignIn } from "./component/dialog-model"
 import { useConnected } from "./component/use-connected"
-import { DialogMcp } from "./component/dialog-mcp"
-import { DialogUsage } from "./component/usage"
-import { DialogStatus } from "./component/dialog-status"
-import { DialogConfig } from "./component/dialog-config"
-import { DialogDebug } from "./component/dialog-debug"
-import { DialogPair } from "./component/dialog-pair"
-import { DialogHighlights } from "./component/dialog-highlights"
 import { claim } from "./util/highlights"
-import { DialogThemeList } from "./component/dialog-theme-list"
-import { DialogHelp } from "./ui/dialog-help"
-import { DialogAgent } from "./component/dialog-agent"
-import { DialogSessionList } from "./component/dialog-session-list"
-import { DialogOpen, DialogOpenKey, moveOpenSession } from "./component/dialog-open"
-import { DialogSessionSearch } from "./ui/dialog-session-search"
-import { DialogFeatureFlags } from "./component/dialog-feature-flags"
-import { DialogBudgetGuard } from "./component/dialog-budget-guard"
-import { DialogExperiments } from "./component/dialog-experiments"
+import { DialogOpenKey, moveOpenSession } from "./component/dialog-open-state"
 import { SessionTabs } from "./component/session-tabs"
 import { DashboardDock } from "./component/dashboard-dock"
-import { DashboardView } from "./component/dashboard-view"
 import { VcsDock, VCS_DOCK_MIN_TERMINAL_WIDTH, VCS_DOCK_WIDTH } from "./component/vcs-dock"
 import { TaskGraphDock } from "./component/task-graph-dock"
-import { TaskGraphView } from "./component/task-graph-view"
-import { VcsView } from "./component/vcs-view"
 import { VcsProvider, useVcs } from "./context/vcs"
 import { TaskGraphProvider, useTaskGraph } from "./context/task-graph"
 import {
@@ -122,8 +109,6 @@ import { PluginRoute, Slot } from "./plugin/render"
 import { CommandPaletteDialog } from "./component/command-palette"
 import { COMMAND_PALETTE_COMMAND, Keymap, type KeymapCommand } from "./context/keymap"
 
-import { DialogVariant } from "./component/dialog-variant"
-import { DialogSpeed } from "./component/dialog-speed"
 import { destroyRenderer, setTerminalTitle } from "./util/renderer"
 import { cliErrorMessage, errorFormat } from "./util/error"
 import { AttentionProvider } from "./context/attention"
@@ -131,10 +116,12 @@ import { StorageProvider, useStorage } from "./context/storage"
 import { SessionTerminalsProvider } from "./context/session-terminals"
 import { ClientMcp } from "./context/client-mcp"
 import { PanelProvider, usePanel } from "./context/panel"
+import { MediaHost, MediaProvider, useMedia } from "./context/media"
 import { SessionFrame } from "./component/session-frame"
 import { createTuiClipboard } from "./clipboard"
 
-const appGlobalBindingCommands = ["session.list", "session.new", "open.menu", "terminal.suspend"] as const
+// Stopped while the media viewer is open: it shows one session's media, over that session.
+const appGlobalBindingCommands = ["session.list", "session.new", "open.menu"] as const
 
 const sessionTabBindingCommands = [
   "session.tab.next",
@@ -181,8 +168,6 @@ const appBindingCommands = [
   "agent.cycle.reverse",
   "variant.cycle",
   "variant.list",
-  "speed.cycle",
-  "speed.list",
   "provider.connect",
   "opencode.settings",
   "opencode.status",
@@ -215,6 +200,7 @@ export type TuiInput = {
   app: TuiApp
   server: {
     endpoint: Endpoint
+    storageKey?: string
     local?: boolean
     service?: {
       reconnect: (signal: AbortSignal) => Promise<Endpoint>
@@ -234,6 +220,7 @@ export type TuiInput = {
       }
     | undefined
   >
+  reconnectDelay?: number
   log?: LogSink
 }
 
@@ -256,6 +243,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
   )
   const directory = location.directory
   const pluginDirectories = yield* Effect.promise(() => localPluginDirectories(process.cwd(), global.config))
+  const mediaDirectory = path.join(global.cache, "media")
   const handoff = input.terminalHandoff ? yield* Effect.promise(input.terminalHandoff) : undefined
   const managed = input.server.service
   const service = managed
@@ -284,6 +272,8 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
         autoFocus: false,
         openConsoleOnError: false,
         useMouse: config.mouse,
+        // Kitty frames pass through files in TMPDIR, which on a disk costs writes; the runtime directory is in memory.
+        environment: process.env.XDG_RUNTIME_DIR ? { TMPDIR: process.env.XDG_RUNTIME_DIR } : undefined,
         consoleOptions: {
           keyBindings: [{ name: "y", ctrl: true, action: "copy-selection" }],
         },
@@ -375,7 +365,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                           worktree: global.data + "/worktree",
                         }}
                       >
-                        <StorageProvider>
+                        <StorageProvider serverKey={input.server.storageKey}>
                           <TuiLifecycleProvider
                             value={{
                               add(finalizer) {
@@ -435,6 +425,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                                 url={input.server.endpoint.url}
                                                 headers={headers}
                                                 service={service}
+                                                reconnectDelay={input.reconnectDelay}
                                               >
                                                 <PermissionProvider>
                                                   <DataProvider directory={directory}>
@@ -450,32 +441,34 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                                             <LocalProvider>
                                                               <PromptStashProvider>
                                                                 <VcsProvider>
-                                                                    <DialogProvider>
-                                                                      <FrecencyProvider>
-                                                                        <PromptHistoryProvider>
-                                                                          <PromptRefProvider>
-                                                                            <EditorContextProvider>
-                                                                              <AttentionProvider>
-                                                                                <UpdateNotificationProvider
-                                                                                  updater={input.updater}
-                                                                                >
-                                                                                  <PanelProvider>
-                                                                                    <TaskGraphProvider>
+                                                                  <DialogProvider>
+                                                                    <FrecencyProvider>
+                                                                      <PromptHistoryProvider>
+                                                                        <PromptRefProvider>
+                                                                          <EditorContextProvider>
+                                                                            <AttentionProvider>
+                                                                              <UpdateNotificationProvider
+                                                                                updater={input.updater}
+                                                                              >
+                                                                                <PanelProvider>
+                                                                                  <TaskGraphProvider>
+                                                                                    <MediaProvider directory={mediaDirectory}>
                                                                                       <PluginProvider
                                                                                         packages={input.packages}
                                                                                         directories={pluginDirectories}
                                                                                       >
                                                                                         <App />
                                                                                       </PluginProvider>
-                                                                                    </TaskGraphProvider>
-                                                                                  </PanelProvider>
-                                                                                </UpdateNotificationProvider>
-                                                                              </AttentionProvider>
-                                                                            </EditorContextProvider>
-                                                                          </PromptRefProvider>
-                                                                        </PromptHistoryProvider>
-                                                                      </FrecencyProvider>
-                                                                    </DialogProvider>
+                                                                                    </MediaProvider>
+                                                                                  </TaskGraphProvider>
+                                                                                </PanelProvider>
+                                                                              </UpdateNotificationProvider>
+                                                                            </AttentionProvider>
+                                                                          </EditorContextProvider>
+                                                                        </PromptRefProvider>
+                                                                      </PromptHistoryProvider>
+                                                                    </FrecencyProvider>
+                                                                  </DialogProvider>
                                                                 </VcsProvider>
                                                               </PromptStashProvider>
                                                             </LocalProvider>
@@ -521,6 +514,20 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
     if (text) process.stdout.write(text + "\n")
   })
 })
+
+type LazyViewProps = { onClose: () => void; onOpenVcs?: () => void }
+
+// Full-pane views load the first time their dock opens, keeping their component graphs out of startup.
+function LazyView(props: { load: () => Promise<Component<LazyViewProps>>; viewProps: LazyViewProps }) {
+  const [view, setView] = createSignal<Component<LazyViewProps>>()
+  onMount(() => {
+    void props
+      .load()
+      .then((component) => setView(() => component))
+      .catch(() => undefined)
+  })
+  return <>{view() ? createComponent(view()!, props.viewProps) : null}</>
+}
 
 function App() {
   const app = useTuiApp()
@@ -569,11 +576,18 @@ function App() {
     setTaskGraphOpen(false)
     setDashboardOpen(false)
   })
+  const media = useMedia()
   const panels = usePanel()
   const keymap = Keymap.use()
   const event = useEvent()
   const client = useClient()
   const toast = useToast()
+  // Dialog modules load on first open so the initial render does not evaluate every dialog's component graph.
+  const showDialog = (load: () => Promise<() => JSX.Element>) => {
+    void load()
+      .then((render) => dialog.replace(render))
+      .catch(toast.error)
+  }
   const updater = useUpdateNotification()
   const theme = useTheme()
   const { mode, supports, setMode, locked, lock, unlock, afterPaint } = useThemes()
@@ -693,6 +707,30 @@ function App() {
 
     renderer.clearSelection()
   }
+  const args = useArgs()
+  // Explicit --session (existing or new) takes precedence over --continue.
+  const shouldContinue = Boolean(args.continue && !args.sessionID && !args.newSessionID)
+  const startupText = args.sessionID || shouldContinue ? args.takePrompt() : undefined
+  const startupPrompt = startupText ? { text: startupText, files: [], agents: [], pasted: [] } : undefined
+  // Only --fork with --session, or --continue without an explicit --session, waits on the server before mounting.
+  const [resolving, setResolving] = createSignal(Boolean(args.sessionID ? args.fork : shouldContinue))
+  const finishStartup = (sessionID?: string) => {
+    batch(() => {
+      route.navigate(
+        sessionID
+          ? { type: "session", sessionID, prompt: startupPrompt }
+          : startupPrompt
+            ? { type: "home", prompt: startupPrompt }
+            : { type: "home" },
+      )
+      setResolving(false)
+    })
+  }
+  const failStartup = (error: unknown) => {
+    if (disposed) return
+    toast.error(error)
+    finishStartup()
+  }
   const terminalTitleEnabled = () => config.data.terminal?.title ?? true
   const pasteSummaryEnabled = () => config.data.prompt?.paste !== "full"
   const tabsVertical = () => config.data.tabs.layout === "vertical"
@@ -700,7 +738,8 @@ function App() {
   // A vertical bar stays on the left when the terminal gets narrow; it collapses to the compact rail
   // instead of moving to the top, so the user's chosen position does not change under them.
   const tabsWidth = () => (tabsExpanded() ? tabsResize.size() : SESSION_TABS_COMPACT_WIDTH)
-  const tabsAvailable = () => sessionTabs.enabled() && sessionTabs.tabs().length > 0 && route.data.type !== "plugin"
+  const tabsAvailable = () =>
+    !resolving() && sessionTabs.enabled() && sessionTabs.tabs().length > 0 && route.data.type !== "plugin"
   const fullscreenPanel = () =>
     route.data.type === "session" &&
     panels.current()?.sessionID === route.data.sessionID &&
@@ -766,21 +805,19 @@ function App() {
     }
   })
 
-  const args = useArgs()
-  const startupText = args.sessionID || args.continue ? args.takePrompt() : undefined
-  const startupPrompt = startupText ? { text: startupText, files: [], agents: [], pasted: [] } : undefined
   onMount(() => {
     batch(() => {
       if (args.agent) local.agent.set(args.agent)
       if (args.model) {
         const { providerID, modelID } = Model.parse(args.model)
-        if (!providerID || !modelID)
-          return toast.show({
+        if (!providerID || !modelID) {
+          toast.show({
             variant: "warning",
             message: `Invalid model format: ${args.model}`,
             duration: 3000,
           })
-        local.model.set({ providerID, modelID }, { recent: true })
+        }
+        if (providerID && modelID) local.model.set({ providerID, modelID }, { recent: true })
       }
       if (args.sessionID && !args.fork) {
         route.navigate({
@@ -794,7 +831,7 @@ function App() {
 
   let continued = false
   createEffect(() => {
-    if (continued || !args.continue) return
+    if (continued || !shouldContinue) return
     continued = true
     const location = data.location.default()
     void client.api.session
@@ -806,18 +843,25 @@ function App() {
         directory: location.directory,
       })
       .then((response) => {
+        if (disposed) return
         const match = response.data[0]?.id
-        if (!match) return
+        if (!match) {
+          finishStartup()
+          return
+        }
         if (!args.fork) {
-          route.navigate({ type: "session", sessionID: match, prompt: startupPrompt })
+          finishStartup(match)
           return
         }
         void client.api.session
           .fork({ sessionID: match })
-          .then((result) => route.navigate({ type: "session", sessionID: result.id, prompt: startupPrompt }))
-          .catch(toast.error)
+          .then((result) => {
+            if (disposed) return
+            finishStartup(result.id)
+          })
+          .catch(failStartup)
       })
-      .catch(toast.error)
+      .catch(failStartup)
   })
 
   // Handle --session with --fork once.
@@ -827,8 +871,11 @@ function App() {
     forked = true
     void client.api.session
       .fork({ sessionID: args.sessionID })
-      .then((result) => route.navigate({ type: "session", sessionID: result.id, prompt: startupPrompt }))
-      .catch(toast.error)
+      .then((result) => {
+        if (disposed) return
+        finishStartup(result.id)
+      })
+      .catch(failStartup)
   })
 
   // Opens the release highlights once after an update, but only into an idle home screen during startup.
@@ -849,8 +896,11 @@ function App() {
       history: existsSync(path.join(paths.state, "prompt-history.jsonl")),
     })
       .then((show) => {
-        if (show && dialog.stack.length === 0)
-          dialog.replace(() => <DialogHighlights version={app.version} items={items} />)
+        if (!show || dialog.stack.length === 0) return
+        showDialog(async () => {
+          const { DialogHighlights } = await import("./component/dialog-highlights")
+          return () => <DialogHighlights version={app.version} items={items} />
+        })
       })
       .catch(toast.error)
   })
@@ -874,7 +924,10 @@ function App() {
         suggested: data.session.list().length > 0,
         slash: { name: "sessions", aliases: ["resume", "continue"] },
         run: () => {
-          dialog.replace(() => <DialogSessionList />)
+          showDialog(async () => {
+            const { DialogSessionList } = await import("./component/dialog-session-list")
+            return () => <DialogSessionList />
+          })
         },
       },
       {
@@ -883,7 +936,10 @@ function App() {
         category: "Session",
         slash: { name: "history", aliases: ["search"] },
         run: () => {
-          dialog.replace(() => <DialogSessionSearch />)
+          showDialog(async () => {
+            const { DialogSessionSearch } = await import("./ui/dialog-session-search")
+            return () => <DialogSessionSearch />
+          })
         },
       },
       {
@@ -892,7 +948,10 @@ function App() {
         category: "Developer",
         slash: { name: "flags" },
         run: () => {
-          dialog.replace(() => <DialogFeatureFlags />)
+          showDialog(async () => {
+            const { DialogFeatureFlags } = await import("./component/dialog-feature-flags")
+            return () => <DialogFeatureFlags />
+          })
         },
       },
       {
@@ -901,7 +960,10 @@ function App() {
         category: "Developer",
         slash: { name: "budget_guard" },
         run: () => {
-          dialog.replace(() => <DialogBudgetGuard />)
+          showDialog(async () => {
+            const { DialogBudgetGuard } = await import("./component/dialog-budget-guard")
+            return () => <DialogBudgetGuard />
+          })
         },
       },
       {
@@ -910,7 +972,10 @@ function App() {
         category: "Developer",
         slash: { name: "experiments" },
         run: () => {
-          dialog.replace(() => <DialogExperiments />)
+          showDialog(async () => {
+            const { DialogExperiments } = await import("./component/dialog-experiments")
+            return () => <DialogExperiments />
+          })
         },
       },
       {
@@ -974,10 +1039,15 @@ function App() {
         slash: { name: "open", aliases: ["projects", "project"] },
         run: () => {
           if (dialog.key === DialogOpenKey) return
-          dialog.replace(() => <DialogOpen sessions={openSessions()} onLoad={setOpenSessions} />, undefined, {
-            key: DialogOpenKey,
-            size: "large",
-          })
+          void import("./component/dialog-open")
+            .then(({ DialogOpen }) => {
+              if (dialog.key === DialogOpenKey) return
+              dialog.replace(() => <DialogOpen sessions={openSessions()} onLoad={setOpenSessions} />, undefined, {
+                key: DialogOpenKey,
+                size: "large",
+              })
+            })
+            .catch(toast.error)
         },
       },
       ...Array.from({ length: 9 }, (_, i) => ({
@@ -1094,7 +1164,10 @@ function App() {
         category: "Agent",
         slash: { name: "agents" },
         run: () => {
-          dialog.replace(() => <DialogAgent />)
+          showDialog(async () => {
+            const { DialogAgent } = await import("./component/dialog-agent")
+            return () => <DialogAgent />
+          })
         },
       },
       {
@@ -1103,7 +1176,10 @@ function App() {
         category: "Agent",
         slash: { name: "usage" },
         run: () => {
-          dialog.replace(() => <DialogUsage />)
+          showDialog(async () => {
+            const { DialogUsage } = await import("./component/usage")
+            return () => <DialogUsage />
+          })
         },
       },
       {
@@ -1112,7 +1188,10 @@ function App() {
         category: "Agent",
         slash: { name: "mcps" },
         run: () => {
-          dialog.replace(() => <DialogMcp />)
+          showDialog(async () => {
+            const { DialogMcp } = await import("./component/dialog-mcp")
+            return () => <DialogMcp />
+          })
         },
       },
       {
@@ -1146,31 +1225,12 @@ function App() {
               variant: "info",
             })
           }
-          dialog.replace(() => <DialogVariant />)
+          showDialog(async () => {
+            const { DialogVariant } = await import("./component/dialog-variant")
+            return () => <DialogVariant />
+          })
         },
       },
-      // Only for a model that has other speeds, so nothing about speeds shows for the rest.
-      ...(local.model.speed.list().length > 0
-        ? [
-            {
-              name: "speed.cycle",
-              title: "Speed cycle",
-              category: "Agent",
-              run: () => {
-                local.model.speed.cycle()
-              },
-            },
-            {
-              name: "speed.list",
-              title: "Switch model speed",
-              category: "Agent",
-              slash: { name: "speed", aliases: ["fast"] },
-              run: () => {
-                dialog.replace(() => <DialogSpeed />)
-              },
-            },
-          ]
-        : []),
       {
         name: "agent.cycle.reverse",
         title: "Agent cycle reverse",
@@ -1186,9 +1246,12 @@ function App() {
         suggested: !connected(),
         slash: { name: "connect", aliases: ["login", "auth"] },
         run: () => {
-          dialog.replace(() => (
-            <DialogIntegration onConnected={(integrationID) => openAfterSignIn(local, dialog, integrationID)} />
-          ))
+          showDialog(async () => {
+            const { DialogIntegration } = await import("./component/dialog-integration")
+            return () => (
+              <DialogIntegration onConnected={(integrationID) => openAfterSignIn(local, dialog, integrationID)} />
+            )
+          })
         },
         category: "Integration",
       },
@@ -1198,7 +1261,12 @@ function App() {
               name: "opencode.highlights",
               title: "Show release highlights",
               slash: { name: "highlights" },
-              run: () => dialog.replace(() => <DialogHighlights version={app.version} items={app.highlights ?? []} />),
+              run: () => {
+                showDialog(async () => {
+                  const { DialogHighlights } = await import("./component/dialog-highlights")
+                  return () => <DialogHighlights version={app.version} items={app.highlights ?? []} />
+                })
+              },
               category: "System",
             },
           ]
@@ -1209,16 +1277,35 @@ function App() {
         suggested: true,
         slash: { name: "settings" },
         run: () => {
-          dialog.replace(() => <DialogConfig />)
+          showDialog(async () => {
+            const { DialogConfig } = await import("./component/dialog-config")
+            return () => <DialogConfig />
+          })
         },
         category: "System",
+      },
+      {
+        name: "opencode.orchestration",
+        title: "Orchestration",
+        suggested: true,
+        category: "Agent",
+        slash: { name: "orchestration", aliases: ["roster", "model-router", "router"] },
+        run: () => {
+          showDialog(async () => {
+            const { DialogRoster } = await import("./component/dialog-roster")
+            return () => <DialogRoster />
+          })
+        },
       },
       {
         name: "opencode.status",
         title: "View status",
         slash: { name: "status" },
         run: () => {
-          dialog.replace(() => <DialogStatus />)
+          showDialog(async () => {
+            const { DialogStatus } = await import("./component/dialog-status")
+            return () => <DialogStatus />
+          })
         },
         category: "System",
       },
@@ -1238,7 +1325,10 @@ function App() {
         title: "Pair device",
         slash: { name: "pair", aliases: ["web"] },
         run: () => {
-          dialog.replace(() => <DialogPair />)
+          showDialog(async () => {
+            const { DialogPair } = await import("./component/dialog-pair")
+            return () => <DialogPair />
+          })
         },
         category: "System",
       },
@@ -1284,7 +1374,10 @@ function App() {
         title: "View debug info",
         slash: { name: "debug" },
         run: () => {
-          dialog.replace(() => <DialogDebug />)
+          showDialog(async () => {
+            const { DialogDebug } = await import("./component/dialog-debug")
+            return () => <DialogDebug />
+          })
         },
         category: "System",
       },
@@ -1293,7 +1386,10 @@ function App() {
         title: "Switch theme",
         slash: { name: "themes" },
         run: () => {
-          dialog.replace(() => <DialogThemeList />)
+          showDialog(async () => {
+            const { DialogThemeList } = await import("./component/dialog-theme-list")
+            return () => <DialogThemeList />
+          })
         },
         category: "System",
       },
@@ -1324,7 +1420,10 @@ function App() {
         title: "Help",
         slash: { name: "help" },
         run: () => {
-          dialog.replace(() => <DialogHelp />)
+          showDialog(async () => {
+            const { DialogHelp } = await import("./ui/dialog-help")
+            return () => <DialogHelp />
+          })
         },
         category: "System",
       },
@@ -1511,20 +1610,35 @@ function App() {
 
   Keymap.createLayer(() => ({
     mode: "global",
+    bindings: ["terminal.suspend"],
+  }))
+
+  Keymap.createLayer(() => ({
+    mode: "global",
+    enabled: () => !media.viewer(),
     bindings: appGlobalBindingCommands,
   }))
 
   Keymap.createLayer(() => ({
     mode: "global",
-    enabled: sessionTabs.enabled,
+    enabled: () => sessionTabs.enabled() && !media.viewer(),
     bindings: sessionTabBindingCommands,
   }))
 
   Keymap.createLayer(() => ({
     mode: "global",
-    enabled: () => !sessionTabs.enabled(),
+    enabled: () => !sessionTabs.enabled() && !media.viewer(),
     bindings: pinnedSessionBindingCommands,
   }))
+
+  // A route change, however it comes, closes the viewer over the session it left.
+  createEffect(
+    on(
+      () => (route.data.type === "session" ? route.data.sessionID : route.data.type),
+      () => media.closeViewer(),
+      { defer: true },
+    ),
+  )
 
   Keymap.createLayer(() => ({
     enabled: () => {
@@ -1662,7 +1776,7 @@ function App() {
           />
         </Show>
         <box flexGrow={1} minWidth={0} flexDirection="column">
-          <Show when={plugins.ready()}>
+          <Show when={plugins.ready() && !resolving()}>
             <box flexGrow={1} minHeight={0} flexDirection="column">
               <Show when={tabsVisible() && !tabsVertical()}>
                   <Show
@@ -1757,15 +1871,24 @@ function App() {
                                 </Switch>
                               }
                             >
-                              <TaskGraphView onClose={() => setTaskGraphOpen(false)} onOpenVcs={openVcs} />
+                              <LazyView
+                                load={() => import("./component/task-graph-view").then((module) => module.TaskGraphView)}
+                                viewProps={{ onClose: () => setTaskGraphOpen(false), onOpenVcs: openVcs }}
+                              />
                             </Show>
                           }
                         >
-                          <VcsView onClose={() => setVcsOpen(false)} />
+                          <LazyView
+                            load={() => import("./component/vcs-view").then((module) => module.VcsView)}
+                            viewProps={{ onClose: () => setVcsOpen(false) }}
+                          />
                         </Show>
                   }
                 >
-                  <DashboardView onClose={() => setDashboardOpen(false)} />
+                  <LazyView
+                    load={() => import("./component/dashboard-view").then((module) => module.DashboardView)}
+                    viewProps={{ onClose: () => setDashboardOpen(false) }}
+                  />
                 </Show>
             </box>
             <Slot path="app" />
@@ -1779,11 +1902,15 @@ function App() {
         <DevToolsBar />
       </Show>
       <Show when={!startup.skipInitialLoading}>
-        <StartupLoading ready={plugins.ready} />
+        <StartupLoading
+          ready={() => plugins.ready() && !resolving()}
+          label={() => (plugins.ready() ? "Loading session…" : "Loading plugins…")}
+        />
       </Show>
       <Show when={showReconnecting()}>
         <Reconnecting managed={client.restart !== undefined} />
       </Show>
+      <MediaHost />
       <MigrationOverlay />
       <Toast />
     </box>
