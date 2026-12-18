@@ -412,7 +412,7 @@ describe("search tools", () => {
               expect(assertions.map((input) => input.action)).toEqual(["glob"])
               expect(result).toMatchObject({
                 output: [{ path: path.join("linked", "outside.txt"), type: "file" }],
-                content: [{ type: "text", text: path.join(active.path, "linked", "outside.txt") }],
+                content: [{ type: "text", text: path.join("linked", "outside.txt") }],
               })
             }),
           ),

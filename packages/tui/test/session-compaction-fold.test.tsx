@@ -32,7 +32,7 @@ const open = (messages: object[], verbosity: "medium" | "high") =>
       animations: false,
       session: { verbosity },
       tabs: { enabled: true },
-      experimental: { compaction_fold: true, "session-find": true },
+      experimental: { compaction_fold: true, "session-find": true, "project-dashboard": false },
     },
     fetch: (url) => {
       const tokens = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }
@@ -46,8 +46,8 @@ const open = (messages: object[], verbosity: "medium" | "high") =>
   })
 type App = Awaited<ReturnType<typeof open>>
 
-// Below the tab strip.
-const top = 1
+// Below the tab strip and its spacer row.
+const top = 2
 const rowOf = (frame: string, text: string) => frame.split("\n").findIndex((line) => line.includes(text))
 
 async function command(app: App, title: string) {

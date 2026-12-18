@@ -673,7 +673,8 @@ const layer = (options: Options) =>
       // row delete or re-attach while leaving its idle deadline behind, and a stale deadline would
       // make an external alarm suspend an ID that no longer has a provider resource.
       const janitor = Effect.fn("Workspace.janitor")(function* () {
-        const pending = yield* listPendingIdle()
+        // Use the in-memory deadline index hydrated at startup; reconciling persisted deadlines does not need a KV scan.
+        const pending = [...deadlines.keys()].map((id) => ({ id }))
         const cleaned = yield* Effect.forEach(
           pending,
           (entry) =>

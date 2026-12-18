@@ -974,7 +974,7 @@ function DialogSelectRow(props: {
     if (props.active) return text()
     return theme.text.muted
   }
-  const titleWidth = () => Math.max(1, props.titleWidth ?? props.contentWidth - 2)
+  const titleWidth = () => Math.max(1, props.titleWidth ?? props.contentWidth)
 
   const row = () => (
     // A marker or gutter takes its cell plus the row gap out of the left padding,

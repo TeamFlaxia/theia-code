@@ -60,7 +60,7 @@ test.each([
           </TuiAppProvider>
         </TestTuiContexts>
       ),
-      { width: 100, height: 24, kittyKeyboard: true },
+      { width: 100, height: 40, kittyKeyboard: true },
     )
     try {
       await app.renderOnce()

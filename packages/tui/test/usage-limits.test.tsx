@@ -27,7 +27,7 @@ test("shows what the workspace's limits leave and why a refused turn stopped", a
     location: { directory },
     title: "Usage limits",
     agent: "build",
-    model: { providerID: "opencode", id: "gpt-5.6-sol" },
+    model: { providerID: "opencode", id: "gpt-5.6-sol-limits" },
     cost: 0,
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     time: { created: 1, updated: 1 },
@@ -45,7 +45,7 @@ test("shows what the workspace's limits leave and why a refused turn stopped", a
         per: "set",
         coverage: "models",
         models: [
-          { providerID: "opencode", modelID: "gpt-5.6-sol", name: "GPT 5.6 Sol" },
+          { providerID: "opencode", modelID: "gpt-5.6-sol-limits", name: "GPT 5.6 Sol" },
           { providerID: "opencode", modelID: "claude-opus-5", name: "Claude Opus 5" },
         ],
         vendors: [],
@@ -101,7 +101,7 @@ test("shows what the workspace's limits leave and why a refused turn stopped", a
       if (url.pathname === "/api/model")
         return json({
           location,
-          data: [model("gpt-5.6-sol", "GPT 5.6 Sol", 4), model("claude-opus-5", "Claude Opus 5", 5)],
+          data: [model("gpt-5.6-sol-limits", "GPT 5.6 Sol", 4), model("claude-opus-5", "Claude Opus 5", 5)],
         })
       if (url.pathname === "/api/integration")
         return json({

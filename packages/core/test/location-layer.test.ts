@@ -502,6 +502,7 @@ describe("LocationServiceMap", () => {
           const builtIn = (name: string) => name !== "execute" && !media.includes(name)
           const blockedTools = blockedState.tools.map((tool) => tool.name)
           expect(blockedTools.filter(builtIn).sort()).toEqual([
+            "council",
             "edit",
             "glob",
             "grep",
@@ -522,6 +523,7 @@ describe("LocationServiceMap", () => {
           expect(blockedTools.includes("execute")).toBe(allowedTools.includes("execute"))
           media.forEach((name) => expect(allowedTools.includes(name)).toBe(blockedTools.includes(name)))
           expect(allowedTools.filter(builtIn).sort()).toEqual([
+            "council",
             "edit",
             "glob",
             "grep",
@@ -759,21 +761,21 @@ describe("LocationServiceMap", () => {
               agent: Agent.ID.make("compaction"),
             })
             target.providerID = Provider.ID.make("other")
-            const crossed = yield* models
-              .resolve(session, modelState.available, { kind: "primary", agent: Agent.ID.make("build") })
-              .pipe(Effect.flip)
+            const crossed = yield* models.resolve(session, modelState.available, {
+              kind: "primary",
+              agent: Agent.ID.make("build"),
+            })
             return { resolved, crossed, seen }
           }).pipe(Effect.scoped, Effect.provide(LocationServiceMap.Service.get(location)))
 
           expect(result.seen[0]).toEqual({ kind: "compaction", agent: "compaction", model: "auto" })
           expect(result.resolved.ref).toEqual(Model.Ref.make({ id: Model.ID.make("hidden"), providerID: router }))
           expect(String(result.resolved.model.id)).toBe("hidden")
-          // A model from another provider would bypass the selection's credentials and provider hooks.
-          expect(result.crossed).toMatchObject({
-            _tag: "SessionRunnerModel.ModelUnavailableError",
-            providerID: "other",
-            modelID: "hidden",
-          })
+          // A hook may route to another provider; the model resolves with its own credentials and hooks.
+          expect(result.crossed.ref).toEqual(
+            Model.Ref.make({ id: Model.ID.make("hidden"), providerID: Provider.ID.make("other") }),
+          )
+          expect(String(result.crossed.model.id)).toBe("hidden")
         }),
       ),
     ),

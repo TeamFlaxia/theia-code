@@ -57,5 +57,6 @@ test("clamps detail inside a small terminal and omits it when no list rows fit",
   await setup.renderOnce()
   const tiny = setup.captureCharFrame()
   expect(tiny).toContain("Skills")
-  expect(tiny).not.toContain("Review pull requests")
+  expect(tiny).toContain("Review pull requests for subt…")
+  expect(tiny).not.toContain("in this repository.")
 })

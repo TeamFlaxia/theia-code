@@ -41,7 +41,21 @@ test.each([70])(
         return json({ location, data: [{ id: "build", mode: "primary", hidden: false, permissions: [] }] })
       if (url.pathname === "/api/provider") return json({ location, data: [{ id: "demo", name: "Demo" }] })
       if (url.pathname === "/api/model")
-        return json({ location, data: [{ id: "model", providerID: "demo", name: "Demo Model", variants: [] }] })
+        return json({
+          location,
+          data: [
+            {
+              id: "model",
+              providerID: "demo",
+              name: "Demo Model",
+              variants: [],
+              cost: [],
+              capabilities: { input: ["text"], output: ["text"], tools: true },
+              limit: { context: 200000, output: 32000 },
+              time: { released: 0 },
+            },
+          ],
+        })
       if (url.pathname === `/api/session/${sessionID}/model`) {
         mutations.push("model")
         modelRequested.resolve()
@@ -144,6 +158,8 @@ test.each(["first", "second"])(
             name: `${id} model`,
             variants: [],
             cost: [],
+            capabilities: { input: ["text"], output: ["text"], tools: true },
+            limit: { context: 200000, output: 32000 },
             time: { released: 0 },
           })),
         })

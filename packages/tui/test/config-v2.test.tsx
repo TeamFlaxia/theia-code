@@ -23,13 +23,15 @@ test("exposes the language setting", () => {
 test("exposes theia-code features as settings toggles", () => {
   const features = settings.filter((setting) => setting.category === "Features" && setting.action === undefined)
   expect(features.map((setting) => setting.path.join("."))).toEqual([
+    "experimental.subagent_depth",
     "experimental.vcs-dock",
     "experimental.task-graph",
     "experimental.project-dashboard",
     "experimental.client-mcp",
     "experimental.new-designs",
   ])
-  for (const feature of features) {
+  expect(features.find((setting) => setting.path.join(".") === "experimental.subagent_depth")?.default).toBe(2)
+  for (const feature of features.filter((setting) => setting.values !== undefined)) {
     expect(feature.default).toBe(true)
     expect(feature.values).toEqual([false, true])
     expect(feature.labels).toEqual(["off", "on"])

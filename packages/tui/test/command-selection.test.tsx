@@ -46,6 +46,8 @@ test("custom commands commit the captured agent, model and variant before execut
             name: `${id} model`,
             variants: [{ id: "low" }, { id: "high" }],
             cost: [],
+            capabilities: { input: ["text"], output: ["text"], tools: true },
+            limit: { context: 200000, output: 32000 },
             time: { released: 0 },
           })),
         })

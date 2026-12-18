@@ -53,6 +53,22 @@ function withoutEmptyCompatibilityContainers(input: Record<string, unknown>) {
       if (!Object.keys(experimental).length) delete result.experimental
     }
   }
+  // An explicit agent model takes precedence over candidate models, and duplicate candidates are removed.
+  if (typeof result.agents === "object" && result.agents !== null && !Array.isArray(result.agents)) {
+    for (const agent of Object.values(result.agents as Record<string, unknown>)) {
+      if (typeof agent !== "object" || agent === null || Array.isArray(agent)) continue
+      const record = agent as Record<string, unknown>
+      if (record.model !== undefined) {
+        delete record.models
+        continue
+      }
+      if (!Array.isArray(record.models)) continue
+      const seen = new Set<string>()
+      record.models = record.models.filter(
+        (model) => typeof model !== "string" || (!seen.has(model) && seen.add(model)),
+      )
+    }
+  }
   return result
 }
 

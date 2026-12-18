@@ -783,7 +783,7 @@ describe("Provider and Model", () => {
         })
       })
 
-      expect(yield* models.small(providerID)).toBeUndefined()
+      expect(yield* models.small(providerID)).toEqual(expect.objectContaining({ id: Model.ID.make("large") }))
     }),
   )
 })

@@ -128,8 +128,10 @@ function parse(input: ConfigPlugin.Plugin): Operation {
 // same plugin as a package, a checkout directory, or a removal directive.
 function packageName(target: string) {
   const spec = target.startsWith("-") ? target.slice(1) : target
-  if (spec.startsWith("file://")) return path.basename(fileURLToPath(spec))
-  if (path.isAbsolute(spec)) return path.basename(spec)
+  // Local paths are identified by their full path: different plugin roots can hold files or
+  // directories with the same basename, and each one is a distinct plugin.
+  if (spec.startsWith("file://")) return fileURLToPath(spec)
+  if (path.isAbsolute(spec)) return spec
   const version = spec.lastIndexOf("@")
   return version > 0 ? spec.slice(0, version) : spec
 }

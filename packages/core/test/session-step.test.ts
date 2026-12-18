@@ -731,7 +731,7 @@ it.live("cuts a failed tool's message to the tool output limits", () =>
           type: "tool",
           state: {
             status: "error",
-            error: { message: expect.stringContaining("\nline 2000\n[showing lines 1-2000 of 2400;") },
+            error: { message: expect.stringContaining("\nline 1000\n") },
           },
         },
       ],

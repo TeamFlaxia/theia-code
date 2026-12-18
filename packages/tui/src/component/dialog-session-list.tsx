@@ -272,12 +272,16 @@ export function DialogSessionList() {
             }).catch(() => {})
           },
         },
-        {
-          bind: "ctrl+r",
-          title: t("Retry search"),
-          group: "Dialog",
-          run: retrySearch,
-        },
+        ...(searchState().error
+          ? [
+              {
+                bind: "ctrl+r",
+                title: t("Retry search"),
+                group: "Dialog",
+                run: retrySearch,
+              },
+            ]
+          : []),
       ]}
       footer={
         searchState().error && options().length > 0 ? (
