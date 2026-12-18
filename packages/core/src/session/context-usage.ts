@@ -91,6 +91,31 @@ const decodeModelJson = Schema.decodeUnknownOption(Schema.fromJsonString(Model.R
 const decodeNativeWindow = Schema.decodeUnknownOption(SessionHistory.NativeWindow)
 const decodeCodeMode = Schema.decodeUnknownOption(Schema.toCodecJson(CodeModeCatalog.Catalog))
 const FALLBACK_MODEL: Model.Ref = { providerID: Provider.ID.make("unknown"), id: Model.ID.make("unknown") }
+// Mirrors SessionContext's canonical source order so the estimated prompt keeps the same cache-friendly layout.
+const INSTRUCTION_RANK = new Map<string, number>([
+  ["core/codemode", 0],
+  ["core/codemode-agents", 1],
+  ["core/mcp-guidance", 2],
+  ["core/reference-guidance", 3],
+  ["core/skill-guidance", 4],
+  ["core/machines/v2", 5],
+  ["core/instructions", 6],
+  ["core/date", 7],
+  ["core/environment", 8],
+  ["core/temp-dir", 9],
+  ["core/cwd-instructions", 10],
+  ["core/secrets", 11],
+])
+const instructionRank = (key: string) => {
+  if (key.startsWith("api/")) return 12
+  if (key === "core/agent") return 13
+  return INSTRUCTION_RANK.get(key) ?? 11.5
+}
+const compareInstructions = (left: string, right: string) => {
+  const rank = instructionRank(left) - instructionRank(right)
+  if (rank !== 0) return rank
+  return left < right ? -1 : left > right ? 1 : 0
+}
 
 const nonNeg = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0)
 const snip = (s: string, max = 56) => s.replace(/\s+/g, " ").trim().slice(0, max)
@@ -233,7 +258,7 @@ const resolvePrompt = Effect.fnUntraced(function* (
   if (sel) {
     for (const part of Instructions.renderInitial(sel.instructions, values)) pushInstr(part.key, part.text)
   } else {
-    for (const key of Object.keys(values).toSorted()) {
+    for (const key of Object.keys(values).toSorted(compareInstructions)) {
       const val = values[key]
       if (val === undefined) continue
       if (key === "core/codemode") {

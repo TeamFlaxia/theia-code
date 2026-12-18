@@ -10,14 +10,23 @@ import { Database } from "@opencode/core/database/database"
 import { Project } from "@opencode/core/project"
 import { ProjectSchema } from "@opencode/core/project/schema"
 import { ProjectTable } from "@opencode/core/project/sql"
+import { WorktreeTable } from "@opencode/core/worktree/sql"
+import { Worktree } from "@opencode/schema/worktree"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Hash } from "@opencode/util/hash"
 import { initGit } from "./fixture/git"
 import { countingSpawner } from "./fixture/spawn"
 import { tmpdirScoped } from "./fixture/tmpdir"
+import { recordedSql } from "./fixture/recorded-sql"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(AppNodeBuilder.build(LayerNode.group([Project.node, Database.node, Bus.node])))
+const recorded = recordedSql()
+const recordedIt = testEffect(
+  AppNodeBuilder.build(LayerNode.group([Project.node, Database.node, Bus.node]), [
+    Database.node.replace(Database.configuredClient(recorded.layer)),
+  ]),
+)
 
 describe("Project.list", () => {
   it.effect("returns complete projects ordered by recent activity", () =>
@@ -299,6 +308,83 @@ describe("Project archiving", () => {
       yield* project.sweep()
 
       expect((yield* project.list()).map((item) => item.id)).toEqual([Project.ID.global])
+    }),
+  )
+
+  recordedIt.live("does not scan worktrees when there are no idle projects", () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      const project = yield* Project.Service
+      const now = Date.now()
+      yield* db
+        .insert(ProjectTable)
+        .values(
+          Array.from({ length: 500 }, (_, index) => ({
+            id: Project.ID.make(`recent-${index}`),
+            worktree: abs(`/opencode-recent-${index}`),
+            sandboxes: [],
+            time_updated: now,
+            time_active: now,
+          })),
+        )
+        .run()
+      recorded.statements.length = 0
+      yield* project.sweep()
+      expect(recorded.statements.some((statement) => /\bfrom\s+[`"]?worktree[`"]?\b/i.test(statement.query))).toBe(
+        false,
+      )
+    }),
+  )
+
+  recordedIt.live("queries worktrees only for idle projects with a missing canonical directory", () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      const project = yield* Project.Service
+      const tmp = yield* tmpdirScoped()
+      const presentDir = path.join(tmp.path, "present")
+      const missingDir = path.join(tmp.path, "missing")
+      yield* Effect.promise(() => fs.mkdir(presentDir))
+      const presentID = Project.ID.make("present-project")
+      const missingID = Project.ID.make("missing-project")
+      yield* db
+        .insert(ProjectTable)
+        .values([
+          {
+            id: presentID,
+            worktree: abs(presentDir),
+            sandboxes: [],
+            time_updated: 1,
+            time_active: 1,
+          },
+          {
+            id: missingID,
+            worktree: abs(missingDir),
+            sandboxes: [],
+            time_updated: 1,
+            time_active: 1,
+          },
+        ])
+        .run()
+      yield* db
+        .insert(WorktreeTable)
+        .values([
+          { project_id: presentID, directory: abs(presentDir) },
+          {
+            project_id: missingID,
+            directory: abs(path.join(tmp.path, "gone-linked")),
+            strategy: Worktree.StrategyID.make("git"),
+          },
+        ])
+        .run()
+      recorded.statements.length = 0
+      yield* project.sweep()
+      const worktreeQueries = recorded.statements.filter((statement) =>
+        /\bfrom\s+[`"]?worktree[`"]?\b/i.test(statement.query),
+      )
+      expect(worktreeQueries).toHaveLength(1)
+      expect(worktreeQueries[0]?.params).toContain(missingID)
+      expect(worktreeQueries[0]?.params).not.toContain(presentID)
+      expect((yield* project.list()).map((item) => item.id)).toEqual([presentID])
     }),
   )
 })

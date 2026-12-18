@@ -364,10 +364,19 @@ const list = (items: ReadonlyArray<Environment.DirEntry>, page: PageInput, sep =
         : [{ name: item.name + (item.type === "directory" ? sep : ""), directory: item.type === "directory" }],
     )
     .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name))
-  const selected = visible.slice(offset - 1, offset - 1 + limit)
+  const selected: typeof visible = []
+  let bytes = 0
+  for (let index = offset - 1; index < visible.length && selected.length < limit; index++) {
+    const entry = visible[index]!
+    const cost = Buffer.byteLength(entry.name) + (selected.length > 0 ? 1 : 0)
+    if (selected.length > 0 && bytes + cost > MAX_READ_BYTES) break
+    selected.push(entry)
+    bytes += cost
+  }
+  const consumed = offset - 1 + selected.length
   return {
     type: "directory",
     entries: selected.map((entry) => entry.name),
-    ...(offset - 1 + selected.length < visible.length ? { next: offset + selected.length } : {}),
+    ...(consumed < visible.length ? { next: consumed + 1 } : {}),
   }
 }

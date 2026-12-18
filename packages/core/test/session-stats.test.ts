@@ -20,7 +20,9 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { DateTime, Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
+import { sql } from "drizzle-orm"
 import { makeDurableObjectStorage } from "./fixture/durable-object-storage"
+import { recordedSql } from "./fixture/recorded-sql"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(
@@ -34,6 +36,13 @@ const durableIt = testEffect(
     Database.node.replace(
       Database.configuredClient(Layer.suspend(() => sqliteLayer({ storage: makeDurableObjectStorage() }))),
     ),
+  ]),
+)
+const recorded = recordedSql()
+const recordedIt = testEffect(
+  AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node]), [
+    Bus.node.replace(Bus.configured({ persist: true })),
+    Database.node.replace(Database.configuredClient(recorded.layer)),
   ]),
 )
 const projectID = Project.ID.make("stats-project")
@@ -442,6 +451,99 @@ describe("SessionStats", () => {
         cache: { read: 120 * 4, write: 120 },
       })
       expect(stats.cost).toBe(Money.USD.make(120 * 1.5 + 1))
+    }),
+  )
+
+  recordedIt.effect("skips compaction event queries when there are no sessions or no date range", () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      const range = { from: Date.UTC(2026, 0, 1), to: Date.UTC(2026, 1, 1), projectID, tools: "none" as const }
+      const eventQueries = () =>
+        recorded.statements.filter((statement) => /\bfrom\s+[`"]?event[`"]?\b/i.test(statement.query))
+
+      recorded.statements.length = 0
+      yield* SessionStats.get(range)
+      expect(eventQueries()).toEqual([])
+
+      yield* db
+        .insert(ProjectTable)
+        .values({ id: projectID, worktree: AbsolutePath.make("/stats"), name: "stats", sandboxes: [] })
+        .run()
+        .pipe(Effect.orDie)
+      yield* db
+        .insert(SessionTable)
+        .values({ id: sessionID, project_id: projectID, slug: "root", directory: "/stats", version: "test" })
+        .run()
+        .pipe(Effect.orDie)
+
+      // No messages means no discovered range, so event history is skipped.
+      recorded.statements.length = 0
+      const empty = yield* SessionStats.get({ to: Date.UTC(2026, 0, 2), projectID, tools: "none" })
+      expect(empty.sessions).toBe(0)
+      expect(eventQueries()).toEqual([])
+
+      recorded.statements.length = 0
+      yield* SessionStats.get(range)
+      expect(eventQueries()).toHaveLength(1)
+      expect(eventQueries()[0]?.params.length).toBeLessThanOrEqual(DatabaseBatch.MaxBoundParameters)
+    }),
+  )
+
+  recordedIt.effect("batches compaction event lookups under the bound parameter limit", () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      yield* db
+        .insert(ProjectTable)
+        .values({ id: projectID, worktree: AbsolutePath.make("/stats"), name: "stats", sandboxes: [] })
+        .run()
+        .pipe(Effect.orDie)
+      const ids = Array.from({ length: 150 }, (_, i) => Session.ID.make(`ses_stats_batch_${i}`))
+      yield* Effect.forEach(
+        DatabaseBatch.insertBatches(
+          SessionTable,
+          ids.map((id, i) => ({
+            id,
+            project_id: projectID,
+            slug: `session-${i}`,
+            directory: "/stats",
+            version: "test",
+          })),
+        ),
+        (batch) => db.insert(SessionTable).values(batch).run().pipe(Effect.orDie),
+        { discard: true },
+      )
+
+      recorded.statements.length = 0
+      yield* SessionStats.get({
+        from: Date.UTC(2026, 0, 1),
+        to: Date.UTC(2026, 0, 2),
+        projectID,
+        tools: "none",
+      })
+      const eventQueries = recorded.statements.filter((statement) =>
+        /\bfrom\s+[`"]?event[`"]?\b/i.test(statement.query),
+      )
+      expect(eventQueries).toHaveLength(2)
+      expect(eventQueries.every((statement) => statement.params.length <= DatabaseBatch.MaxBoundParameters)).toBe(true)
+    }),
+  )
+
+  it.effect("plans usage event lookups on the aggregate/type/created index", () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      const plan = yield* db
+        .all<{ detail: string }>(
+          sql.raw(`
+            EXPLAIN QUERY PLAN
+            SELECT data FROM event
+            WHERE aggregate_id IN ('ses_a', 'ses_b')
+              AND type = 'session.usage.recorded'
+              AND json_extract(data, '$.source') = 'compaction'
+              AND created >= 1 AND created < 2
+          `),
+        )
+        .pipe(Effect.orDie)
+      expect(plan.map((row) => row.detail).join("\n")).toContain("event_aggregate_type_created_idx")
     }),
   )
 

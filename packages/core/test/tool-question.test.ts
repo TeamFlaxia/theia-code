@@ -77,6 +77,8 @@ describe("QuestionTool", () => {
       const definition = (yield* toolDefinitions(registry)).find((tool) => tool.name === QuestionTool.name)
 
       expect(definition?.description).toContain("at the end of a turn")
+      expect(definition?.description).toContain("use this tool instead of asking in plain text")
+      expect(definition?.description).toContain("Do not ask unnecessary questions")
       expect(definition?.description).not.toContain("during execution")
       expect(definition?.inputSchema).toHaveProperty("properties.questions.type", "array")
       expect(definition?.inputSchema).toHaveProperty("properties.questions.minItems", 1)

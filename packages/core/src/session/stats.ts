@@ -336,32 +336,36 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
     .where(projectID === undefined ? undefined : eq(SessionTable.project_id, projectID))
     .all()
     .pipe(Effect.orDie)
-  const events = (yield* Effect.forEach(
-    DatabaseBatch.batches(
-      ids.map((row) => row.id),
-      1,
-      3,
-    ),
-    (batch) =>
-      db
-        .select({ data: EventTable.data })
-        .from(EventTable)
-        .where(
-          and(
-            inArray(EventTable.aggregate_id, batch),
-            eq(
-              EventTable.type,
-              Event.versionedType(SessionEvent.UsageRecorded.type, SessionEvent.UsageRecorded.durable.version),
-            ),
-            sql`json_extract(${EventTable.data}, '$.source') = 'compaction'`,
-            gte(EventTable.created, from),
-            lt(EventTable.created, to),
+  // Each aggregate_id binds one parameter; 97 IDs plus type/from/to stay within DatabaseBatch.MaxBoundParameters.
+  const events =
+    ids.length === 0 || ranges.length === 0
+      ? []
+      : (yield* Effect.forEach(
+          DatabaseBatch.batches(
+            ids.map((row) => row.id),
+            1,
+            3,
           ),
-        )
-        .all()
-        .pipe(Effect.orDie),
-    { concurrency: 4 },
-  )).flat()
+          (batch) =>
+            db
+              .select({ data: EventTable.data })
+              .from(EventTable)
+              .where(
+                and(
+                  inArray(EventTable.aggregate_id, batch),
+                  eq(
+                    EventTable.type,
+                    Event.versionedType(SessionEvent.UsageRecorded.type, SessionEvent.UsageRecorded.durable.version),
+                  ),
+                  sql`json_extract(${EventTable.data}, '$.source') = 'compaction'`,
+                  gte(EventTable.created, from),
+                  lt(EventTable.created, to),
+                ),
+              )
+              .all()
+              .pipe(Effect.orDie),
+          { concurrency: 4 },
+        )).flat()
   events.forEach((row) => {
     const decoded = decodeUsage(row.data)
     if (Option.isNone(decoded)) return

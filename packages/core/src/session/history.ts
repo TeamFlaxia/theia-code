@@ -21,9 +21,9 @@ type DatabaseService = Database.Interface["db"]
 
 const decode = Schema.decodeUnknownEffect(SessionMessage.Info)
 const decodeSync = Schema.decodeUnknownSync(SessionMessage.Info)
-const decodeStoredUser = Schema.decodeUnknownEffect(SessionStored.User)
 const decodeMedia = Schema.decodeUnknownEffect(SessionMessage.MediaInfo)
 const decodePartSync = Schema.decodeUnknownSync(SessionMessage.AssistantContent)
+const decodeStoredUser = Schema.decodeUnknownEffect(SessionStored.User)
 export const encodePart = Schema.encodeSync(SessionMessage.AssistantContent)
 
 /**
@@ -184,7 +184,7 @@ const decodeError = (row: typeof SessionMessageTable.$inferSelect) => () =>
 export const decodeMessageRow = (row: typeof SessionMessageTable.$inferSelect) =>
   decode(rowInput(row)).pipe(Effect.mapError(decodeError(row)))
 
-/** Decodes a row without its blobs, so user files may stay refs. Only for readers that never use file bytes. */
+/** Decodes a row without its blobs, so user files may stay refs. Keeps ref mime metadata intact. */
 const decodeStoredRow = (
   row: typeof SessionMessageTable.$inferSelect,
 ): Effect.Effect<SessionMessage.Info | SessionStored.User, MessageDecodeError> =>
@@ -262,8 +262,11 @@ const decodeEntries = Effect.fnUntraced(function* (
 const filterEntries = (entries: ReadonlyArray<Entry>, boundary: Boundary, epochStart: number | undefined) => {
   // Re-expansion may cross a native checkpoint whose completion already advanced the instruction
   // epoch: the baseline supersedes the chronological updates before it. Forks seed their baseline
-  // at sequence 0 but retain parent sequences, so the copied checkpoint still retires them.
-  const native = entries.findLast((entry) => isNativeCompaction(entry.message))
+  // at sequence 0 but retain parent sequences, so the copied checkpoint still retires them. Only a
+  // checkpoint that actually replays bounds the transcript; a skipped one keeps its system rows.
+  const native = entries.findLast(
+    (entry) => isNativeCompaction(entry.message) && replayable(entry.message, boundary),
+  )
   // The instruction baseline covers every update before its epoch. A committed revert that removes an
   // update clears the state, so the next baseline is rendered fresh and covers every surviving update.
   const epoch = epochStart ?? Number.POSITIVE_INFINITY
@@ -437,7 +440,9 @@ const cacheFor = (db: DatabaseService): DatabaseCache => {
 }
 
 const boundaryKey = (boundary: Boundary) =>
-  typeof boundary === "string" ? boundary : `${boundary.ref.providerID}\0${boundary.ref.id}`
+  typeof boundary === "string"
+    ? boundary
+    : `${boundary.ref.providerID}\0${boundary.ref.id}\0${boundary.credentialID ?? ""}`
 
 const readCache = (cache: DatabaseCache, key: string) => {
   const found = cache.sessions.get(key)
@@ -661,11 +666,48 @@ const withRecentText = Effect.fnUntraced(function* (
     .orderBy(asc(SessionMessageTable.seq))
     .all()
     .pipe(Effect.orDie)
-  // The recent text names attachments by mime and name only, so their bytes are never read.
+  // Inline attachment text in the kept tail survives replay; blob refs keep their original mime and
+  // stay described by name only, without reading the blob.
   const kept = yield* Effect.forEach(yield* withParts(db, rows), decodeStoredRow, { concurrency: "unbounded" })
-  const recent = kept.map(SessionRecentText.messageToText).filter(Boolean).join("\n\n")
+  const recent = kept.map(recentMessageText).filter(Boolean).join("\n\n")
   return [{ ...first, message: { ...compaction, metadata: { ...compaction.metadata, recent } } }, ...entries.slice(1)]
 })
+
+const recentMessageText = (message: SessionMessage.Info | SessionStored.User) =>
+  [SessionRecentText.messageToText(message), ...attachmentText(message)].filter(Boolean).join("\n")
+
+const attachmentText = (message: SessionMessage.Info | SessionStored.User) => {
+  if (message.type === "user")
+    return (message.files ?? []).flatMap((file) => {
+      if (!("data" in file) || file.source.type !== "inline") return []
+      const content = decodeText(file.mime, file.data)
+      return content ? [`[Attached file content: ${file.name ?? "inline attachment"}]\n${content}`] : []
+    })
+  if (message.type !== "assistant") return []
+  return message.content.flatMap((part) => {
+    if (part.type !== "tool" || (part.state.status !== "completed" && part.state.status !== "error")) return []
+    return (part.state.content ?? []).flatMap((item) => {
+      if (item.type !== "file") return []
+      const content = decodeText(item.mime, dataPayload(item.uri))
+      return content ? [`[Attached file content: ${item.name ?? item.mime}]\n${content}`] : []
+    })
+  })
+}
+
+const decodeText = (mime: string, data: string | undefined) => {
+  if (data === undefined || (mime !== "text/plain" && mime !== "application/x-directory")) return undefined
+  const text = Buffer.from(data, "base64").toString("utf8")
+  return text.length > 0 ? text : undefined
+}
+
+const dataPayload = (uri: string) => {
+  if (!uri.startsWith("data:")) return undefined
+  const comma = uri.indexOf(",")
+  if (comma < 0) return undefined
+  const meta = uri.slice(5, comma).toLowerCase()
+  const payload = uri.slice(comma + 1)
+  return meta.split(";").includes("base64") ? payload : Buffer.from(payload, "utf8").toString("base64")
+}
 
 export const load = Effect.fn("SessionHistory.load")(function* (
   db: DatabaseService,

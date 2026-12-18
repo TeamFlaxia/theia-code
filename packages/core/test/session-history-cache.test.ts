@@ -8,6 +8,7 @@ import { SessionHistory } from "@opencode/core/session/history"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionMessageTable, SessionPartTable, SessionTable } from "@opencode/core/session/sql"
 import { Agent } from "@opencode/schema/agent"
+import { Credential } from "@opencode/schema/credential"
 import { Model } from "@opencode/schema/model"
 import { Project } from "@opencode/schema/project"
 import { Provider } from "@opencode/schema/provider"
@@ -240,6 +241,130 @@ describe("SessionHistory cache", () => {
       yield* appendMessage(db, sessionID, 4, replacement)
       const replaced = yield* SessionHistory.load(db, sessionID, "latest")
       expect(replaced[1]).toMatchObject({ type: "user", text: "replacement" })
+    }),
+  )
+
+  it.effect("does not share decoded history across credentials for the same provider and model", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const db = database.db
+      const sessionID = Session.ID.make("ses_history_cache_credentials")
+      yield* insertSession(db, sessionID)
+      yield* storeMessages(db, sessionID, [user("shared transcript")])
+      const ref = { providerID: Provider.ID.make("test-provider"), id: Model.ID.make("test-model") }
+      const boundary = (credentialID: Credential.ID) => ({ ref, credentialID })
+      const tracked = trackFullSelects(db)
+      yield* SessionHistory.load(tracked.db, sessionID, boundary(Credential.ID.make("cred_a")))
+      tracked.counts.messages = 0
+      tracked.counts.parts = 0
+      yield* SessionHistory.load(tracked.db, sessionID, boundary(Credential.ID.make("cred_a")))
+      expect(tracked.counts).toEqual({ messages: 0, parts: 0 })
+
+      yield* SessionHistory.load(tracked.db, sessionID, boundary(Credential.ID.make("cred_b")))
+      expect(tracked.counts.messages).toBeGreaterThan(0)
+    }),
+  )
+
+  it.effect("keeps system rows before a native checkpoint that cannot replay", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const db = database.db
+      const sessionID = Session.ID.make("ses_history_native_system")
+      yield* insertSession(db, sessionID)
+      const system = SessionMessage.System.make({
+        id: SessionMessage.ID.create(),
+        type: "system",
+        text: "System update before checkpoint",
+        time: { created: DateTime.makeUnsafe(0) },
+      })
+      const ref = { providerID: Provider.ID.make("test-provider"), id: Model.ID.make("test-model") }
+      const checkpoint = SessionMessage.CompactionCompleted.make({
+        id: SessionMessage.ID.create(),
+        type: "compaction",
+        status: "completed",
+        reason: "auto",
+        model: ref,
+        credentialID: Credential.ID.make("cred_a"),
+        native: { messages: [] },
+        summary: "",
+        time: { created: DateTime.makeUnsafe(0) },
+      })
+      yield* storeMessages(db, sessionID, [system, checkpoint, user("after")])
+
+      const sameCredential = yield* SessionHistory.load(db, sessionID, {
+        ref,
+        credentialID: Credential.ID.make("cred_a"),
+      })
+      expect(sameCredential.map((message) => message.type)).toEqual(["compaction", "user"])
+
+      // A different credential cannot replay the checkpoint, so the earlier system row is not retired.
+      const otherCredential = yield* SessionHistory.load(db, sessionID, {
+        ref,
+        credentialID: Credential.ID.make("cred_b"),
+      })
+      expect(otherCredential.map((message) => message.type)).toEqual(["system", "user"])
+    }),
+  )
+
+  it.effect("keeps textual user and tool attachments in the recent text rebuilt from keepID", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const db = database.db
+      const sessionID = Session.ID.make("ses_history_kept_attachments")
+      yield* insertSession(db, sessionID)
+      const userData = Buffer.from("user attachment payload").toString("base64")
+      const toolData = Buffer.from("tool attachment payload").toString("base64")
+      const refModel = { providerID: Provider.ID.make("test-provider"), id: Model.ID.make("test-model") }
+      const keptUser = SessionMessage.User.make({
+        id: SessionMessage.ID.create(),
+        type: "user",
+        text: "Read the attached notes",
+        files: [{ data: userData, mime: "text/plain", source: { type: "inline" }, name: "notes.txt" }],
+        time: { created: DateTime.makeUnsafe(0) },
+      })
+      const keptAssistant = Schema.decodeUnknownSync(SessionMessage.Assistant)({
+        id: SessionMessage.ID.create(),
+        type: "assistant",
+        agent: Agent.ID.make("build"),
+        model: refModel,
+        content: [
+          {
+            type: "tool",
+            id: "call_read",
+            name: "read",
+            state: {
+              status: "completed",
+              input: {},
+              content: [
+                {
+                  type: "file",
+                  uri: `data:text/plain;base64,${toolData}`,
+                  mime: "text/plain",
+                  name: "output.txt",
+                },
+              ],
+            },
+            time: { created: 0 },
+          },
+        ],
+        time: { created: 0, completed: 0 },
+      })
+      const compaction = SessionMessage.CompactionCompleted.make({
+        id: SessionMessage.ID.create(),
+        type: "compaction",
+        status: "completed",
+        reason: "manual",
+        summary: "## Objective\n- summary",
+        metadata: { keepID: keptUser.id },
+        time: { created: DateTime.makeUnsafe(0) },
+      })
+      yield* storeMessages(db, sessionID, [keptUser, keptAssistant, compaction])
+      const history = yield* SessionHistory.load(db, sessionID, "latest")
+      const checkpoint = history[0]
+      expect(checkpoint).toMatchObject({ type: "compaction", status: "completed" })
+      const recent = checkpoint?.type === "compaction" ? String(checkpoint.metadata?.recent ?? "") : ""
+      expect(recent).toContain("user attachment payload")
+      expect(recent).toContain("tool attachment payload")
     }),
   )
 

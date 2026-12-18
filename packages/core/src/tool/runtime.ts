@@ -174,23 +174,84 @@ const validateInput = (
   })
 }
 
+const MAX_ISSUES = 5
+const MAX_ISSUE_BYTES = 512
+const MAX_ARGUMENT_BYTES = 2_048
+const MAX_SIGNATURE_BYTES = 2_048
+
+const utf8Encoder = new TextEncoder()
+const utf8Decoder = new TextDecoder()
+
+const truncateUtf8 = (text: string, maxBytes: number, suffix = "…") => {
+  const encoded = utf8Encoder.encode(text)
+  if (encoded.length <= maxBytes) return text
+  let end = Math.max(0, maxBytes - utf8Encoder.encode(suffix).length)
+  while (end > 0 && (encoded[end]! & 0b1100_0000) === 0b1000_0000) end--
+  return utf8Decoder.decode(encoded.subarray(0, end)) + suffix
+}
+
+const jsonString = (value: unknown, space?: number) =>
+  Result.try(() => JSON.stringify(value, null, space)).pipe(Result.getOrUndefined)
+
+// Keep field names and short previews when echoing huge arguments, without printing the whole payload.
+const summarizeArgument = (value: unknown, depth = 0): unknown => {
+  if (typeof value === "string") {
+    if (value.length <= 240) return value
+    return `${value.slice(0, 160)}…[${value.length.toLocaleString("en-US")} chars total; ${value.length - 220} omitted]…${value.slice(-60)}`
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 4) return `[Array(${value.length})]`
+    const maxItems = 8
+    const shown = value.slice(0, maxItems).map((item) => summarizeArgument(item, depth + 1))
+    if (value.length > maxItems) shown.push(`<${value.length - maxItems} more items>`)
+    return shown
+  }
+  if (isRecord(value)) {
+    if (depth >= 4) return `{${Object.keys(value).length} keys}`
+    const entries = Object.entries(value)
+    const maxKeys = 24
+    const shown: Record<string, unknown> = Object.fromEntries(
+      entries.slice(0, maxKeys).map(([key, item]) => [key, summarizeArgument(item, depth + 1)]),
+    )
+    if (entries.length > maxKeys) shown["…"] = `<${entries.length - maxKeys} more keys>`
+    return shown
+  }
+  return value
+}
+
+const formatArguments = (value: unknown) => {
+  const compact = jsonString(value) ?? String(value)
+  const compactBytes = utf8Encoder.encode(compact).length
+  if (compactBytes <= MAX_ARGUMENT_BYTES) {
+    const pretty = jsonString(value, 2)
+    if (pretty !== undefined && utf8Encoder.encode(pretty).length <= MAX_ARGUMENT_BYTES) return pretty
+    return compact
+  }
+  const summarized = jsonString(summarizeArgument(value), 2) ?? compact
+  const note = `\n... (arguments abbreviated from ${compactBytes.toLocaleString("en-US")} bytes)`
+  return truncateUtf8(summarized, Math.max(64, MAX_ARGUMENT_BYTES - utf8Encoder.encode(note).length)) + note
+}
+
 const formatInputIssues = (
   tool: string,
   issues: ReadonlyArray<StandardSchemaV1.Issue>,
   value: unknown,
   signature?: string,
 ) => {
-  const details = issues.slice(0, 5).map((issue) => {
+  const details = issues.slice(0, MAX_ISSUES).map((issue) => {
     const path =
       issue.path?.reduce<string>((path, segment) => {
         const key = typeof segment === "object" ? segment.key : segment
         if (typeof key === "number") return `${path}[${key}]`
         return path === "" ? String(key) : `${path}.${String(key)}`
       }, "") || "root"
-    return `- ${path}: ${issue.message}`
+    return truncateUtf8(`- ${path}: ${issue.message}`, MAX_ISSUE_BYTES)
   })
-  if (issues.length > 5) details.push(`- ...and ${issues.length - 5} more ${issues.length === 6 ? "issue" : "issues"}`)
-  return `Invalid arguments for tool "${tool}":\n${details.join("\n")}${signature === undefined ? "" : `\n\nExpected input: ${signature}`}\n\nArguments provided:\n${JSON.stringify(value, null, 2)}\n\nUpdate the arguments and call the tool again.`
+  if (issues.length > MAX_ISSUES)
+    details.push(`- ...and ${issues.length - MAX_ISSUES} more ${issues.length === MAX_ISSUES + 1 ? "issue" : "issues"}`)
+  const renderedSignature =
+    signature === undefined ? undefined : truncateUtf8(signature, MAX_SIGNATURE_BYTES, "… (schema abbreviated)")
+  return `Invalid arguments for tool "${tool}":\n${details.join("\n")}${renderedSignature === undefined ? "" : `\n\nExpected input: ${renderedSignature}`}\n\nArguments provided:\n${formatArguments(value)}\n\nUpdate the arguments and call the tool again.`
 }
 
 const jsonSchema = (schema: JsonSchema.JsonSchema) => {

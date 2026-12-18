@@ -175,6 +175,16 @@ const OMITTED = 4
 const TRANSCRIPT_LEVELS = [0, OUTPUTS_CLIPPED, OUTPUTS_REMOVED, USER_ONLY, OMITTED]
 /** Characters kept, from the start and end, of a cut tool input, tool output, or user message. */
 const TRANSCRIPT_CLIP = 2_000
+const SALIENT_LINE_LIMIT = 300
+const SALIENT_PATTERNS = [
+  /\b(?:error|errors|fail|fails|failed|failing|failure|exception|fatal|panic|traceback|assertionerror|assert|denied|refused)\b/i,
+  /^\s*(?:at\s+\S|File ".+", line \d+|stack trace|traceback)/i,
+  /^\s*(?:\$|>)\s+\S/,
+  /^\s*(?:bun|npm|pnpm|yarn|npx|node|git|make|cargo|go|pytest|tsc)\s+/i,
+  /^\s*(?:diff --git|[+-]{3}\s+[ab]\/|@@\s)/,
+  /\b(?:changed|modified|created|deleted|renamed|wrote|updated|edited|patched|added)\b.*(?:\/|\.\w+)/i,
+  /(?:^|[\s"'(])(?:[\w.@~-]+\/)+[\w.@~-]+(?:\.[A-Za-z0-9]+)?/,
+]
 const IMAGE_TOKEN_ESTIMATE = 1_500
 const PDF_TOKEN_ESTIMATE = 2_000
 // Gemini spends about 300 tokens a second on video and 32 on audio. A 1 Mbit/s video is about 167 KB of base64 a
@@ -892,18 +902,24 @@ export const layer = Layer.effect(
             message.content.some((part) => part.type === "compaction"),
         ) + 1
       const summary = previous !== undefined && !SessionHistory.isNativeCompaction(previous) ? previous : undefined
-      // TODO: Read the previous summary from the hooked request once it no longer merges summary and recent into one
-      // message. Until then it is rebuilt from storage, which drops a compaction hook's edits to that message.
-      const lead = summary
-        ? toLLMMessages([{ ...summary, metadata: { ...summary.metadata, recent: "" } }], context.model.ref)
-        : request.messages.slice(0, end)
+      // Keep hook edits to the previous checkpoint message where it is present in the hooked request, stripping only
+      // its serialized recent-context block so the stored recent transcript is not duplicated below.
+      const lead = summary ? checkpointLead(request, end, summary, context) : request.messages.slice(0, end)
       const recent = summary ? SessionRecentText.kept(summary) : ""
 
       // A user message and everything after it, up to the next one, is one exchange. Each is rendered at every level
-      // once, so shortening is running arithmetic over these sizes. The previous summary's recent part is already
-      // shortened text: whole until it is omitted.
+      // once, so shortening is running arithmetic over these sizes. The previous summary's recent part shrinks
+      // progressively before it is omitted.
       const exchanges = [
-        ...(recent ? [TRANSCRIPT_LEVELS.map((level) => (level === OMITTED ? "" : recent))] : []),
+        ...(recent
+          ? [
+              TRANSCRIPT_LEVELS.map((level) => {
+                if (level === OMITTED) return ""
+                if (level === 0) return recent
+                return clip(recent, Math.max(256, Math.floor(TRANSCRIPT_CLIP / 2 ** level)))
+              }),
+            ]
+          : []),
         ...request.messages
           .slice(end)
           .reduce<Message[][]>((groups, message) => {
@@ -1292,14 +1308,72 @@ const flattenMessage = (message: Message, level: number) => {
     .join("\n")
 }
 
-/** `value` cut to `TRANSCRIPT_CLIP` characters from its start and end, never splitting a surrogate pair. */
-const clip = (value: string) => {
-  if (value.length <= TRANSCRIPT_CLIP) return value
+/**
+ * `value` cut to `limit` characters: head and tail are kept and salient middle lines (errors, stack traces, commands,
+ * changed paths) survive instead of being dropped with the bulk of the text. Never splits a surrogate pair.
+ */
+const clip = (value: string, limit = TRANSCRIPT_CLIP) => {
+  if (value.length <= limit) return value
   const chars = Array.from(value)
-  if (chars.length <= TRANSCRIPT_CLIP) return value
-  const half = TRANSCRIPT_CLIP / 2
-  const omitted = chars.length - TRANSCRIPT_CLIP
-  return `${chars.slice(0, half).join("")}\n[… ${omitted} characters omitted …]\n${chars.slice(-half).join("")}`
+  if (chars.length <= limit) return value
+  const initial = Math.floor(limit / 2)
+  const lines: Array<{ readonly text: string; readonly start: number; readonly end: number }> = []
+  let start = 0
+  for (let index = 0; index < chars.length; index++) {
+    if (chars[index] !== "\n") continue
+    lines.push({ text: chars.slice(start, index).join(""), start, end: index })
+    start = index + 1
+  }
+  lines.push({ text: chars.slice(start).join(""), start, end: chars.length })
+  const selected: string[] = []
+  const seen = new Set<string>()
+  let salientChars = 0
+  const salientBudget = Math.floor(limit / 2)
+  for (const line of lines) {
+    if (line.start < initial || line.end > chars.length - initial) continue
+    const trimmed = line.text.trim()
+    if (!trimmed || seen.has(trimmed) || !SALIENT_PATTERNS.some((pattern) => pattern.test(trimmed))) continue
+    const lineChars = Array.from(line.text)
+    const clipped =
+      lineChars.length <= SALIENT_LINE_LIMIT
+        ? line.text
+        : `${lineChars.slice(0, SALIENT_LINE_LIMIT - 80).join("")}…${lineChars.slice(-80).join("")}`
+    const cost = Array.from(clipped).length + 1
+    if (salientChars + cost > salientBudget && selected.length > 0) continue
+    seen.add(trimmed)
+    selected.push(clipped)
+    salientChars += cost
+  }
+  const keptChars = selected.reduce((sum, line) => sum + Array.from(line).length, 0)
+  const remaining = Math.max(0, limit - keptChars)
+  const head = Math.floor(remaining / 2)
+  const tail = remaining - head
+  const omitted = Math.max(0, chars.length - head - tail - keptChars)
+  const middle = selected.length > 0 ? `\n${selected.join("\n")}` : ""
+  return `${chars.slice(0, head).join("")}\n[… ${omitted} characters omitted …]${middle}\n${chars.slice(-tail).join("")}`
+}
+
+/** The previous checkpoint from the hooked request without its recent-context block, falling back to stored summary. */
+const checkpointLead = (
+  request: LLMRequest,
+  end: number,
+  summary: SessionMessage.CompactionCompleted,
+  context: SessionContext.Loaded,
+) => {
+  const stored = () =>
+    toLLMMessages([{ ...summary, metadata: { ...summary.metadata, recent: "" } }], context.model.ref)
+  if (end <= 0) return stored()
+  return request.messages.slice(0, end).map((message) => {
+    let changed = false
+    const content = message.content.map((part) => {
+      if (part.type !== "text") return part
+      const text = part.text.replace(/\n*<recent-context>\n?[\s\S]*?<\/recent-context>/g, "")
+      if (text === part.text) return part
+      changed = true
+      return { ...part, text }
+    })
+    return changed ? Message.make({ ...message, content }) : message
+  })
 }
 
 /** Keep whole user messages and automation tasks within the token budget, excluding other synthetic context. */

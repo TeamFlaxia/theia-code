@@ -9,8 +9,10 @@ import { ToolSearch } from "../search.js"
 import { FileSystem } from "../../filesystem.js"
 import { Location } from "../../location.js"
 import { FileAccess } from "../../file-access.js"
+import { Config } from "../../config.js"
 import { Ripgrep } from "../../ripgrep.js"
 import { RelativePath } from "../../schema.js"
+import { ToolOutput } from "../../tool-output.js"
 import { Permission } from "../../permission.js"
 
 export const name = "glob"
@@ -31,16 +33,30 @@ export const Input = Schema.Struct({
 export const Output = Schema.Array(FileSystem.Entry)
 type EncodedOutput = typeof Output.Encoded
 
-/** Format raw search results into the concise line-oriented output models expect. */
-export const toModelContent = (entries: EncodedOutput, truncated = false) => {
-  const lines = entries.length === 0 ? ["No files found"] : entries.map((item) => item.path)
-  if (truncated)
-    lines.push(
-      "",
-      `(Results are truncated: showing first ${entries.length} results. Consider using a more specific path or pattern.)`,
-    )
-  return lines.join("\n")
+const notice = (shown: number) =>
+  `(Results are truncated: showing first ${shown} results. Consider using a more specific path or pattern.)`
+
+/** Renders relative paths within the tool output byte budget, leaving room for the truncation notice. */
+export const render = (entries: EncodedOutput, truncated = false, maxBytes = ToolOutput.MAX_BYTES) => {
+  if (entries.length === 0) return { content: "No files found", truncated: false }
+  const budget = maxBytes - Buffer.byteLength(`\n\n${notice(entries.length)}`)
+  const lines: string[] = []
+  let bytes = 0
+  for (const entry of entries) {
+    const line = entry.path
+    const cost = Buffer.byteLength(line) + (lines.length > 0 ? 1 : 0)
+    if (lines.length > 0 && bytes + cost > budget) break
+    lines.push(line)
+    bytes += cost
+  }
+  const cut = truncated || lines.length < entries.length
+  if (cut) lines.push("", notice(lines.length))
+  return { content: lines.join("\n"), truncated: cut }
 }
+
+/** Format raw search results into the concise line-oriented output models expect. */
+export const toModelContent = (entries: EncodedOutput, truncated = false, maxBytes = ToolOutput.MAX_BYTES) =>
+  render(entries, truncated, maxBytes).content
 
 /** Glob leaf that defaults its filesystem root to the active Location. */
 export const Plugin = {
@@ -50,6 +66,7 @@ export const Plugin = {
     const location = yield* Location.Service
     const access = yield* FileAccess.Service
     const permission = yield* Permission.Service
+    const config = yield* Config.Service
 
     yield* ctx.tool
       .transform((editor) =>
@@ -98,16 +115,17 @@ export const Plugin = {
                   }),
                 ),
                 truncated: result.truncated,
+                maxBytes: Config.latest(yield* config.entries(), "tool_output")?.max_bytes,
               }
             }).pipe(
-              Effect.map((result) => ({
-                output: result.entries,
-                content: toModelContent(
-                  result.entries.map((entry) => ({ ...entry, path: path.resolve(location.directory, entry.path) })),
-                  result.truncated,
-                ),
-                metadata: { count: result.entries.length, truncated: result.truncated },
-              })),
+              Effect.map((result) => {
+                const rendered = render(result.entries, result.truncated, result.maxBytes)
+                return {
+                  output: result.entries,
+                  content: rendered.content,
+                  metadata: { count: result.entries.length, truncated: rendered.truncated },
+                }
+              }),
               Effect.mapError((error) =>
                 error instanceof Ripgrep.InvalidGlobError
                   ? new ToolFailure({ message: `Invalid glob in pattern ${error.message}` })

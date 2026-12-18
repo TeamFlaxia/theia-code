@@ -2,7 +2,7 @@ export * as Project from "./project.js"
 
 import { Cache, Context, Duration, Effect, Layer, Schedule, Schema, Scope } from "effect"
 import { ChildProcess } from "effect/process"
-import { and, asc, desc, eq, gte, isNotNull, isNull, lt, lte, ne, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, sql } from "drizzle-orm"
 import path, { type PlatformPath } from "path"
 import { AbsolutePath } from "./schema.js"
 import { Bus } from "./bus.js"
@@ -519,13 +519,29 @@ const layer = Layer.effect(
         .where(and(visibleProject, idle, ne(ProjectTable.id, ID.global)))
         .all()
         .pipe(Effect.orDie)
-      const worktrees = yield* db.select().from(WorktreeTable).all().pipe(Effect.orDie)
+      if (projects.length === 0) return
       // Treat unreadable paths as present so transient filesystem errors never archive a Project.
       const exists = (directory: AbsolutePath) => fs.exists(directory).pipe(Effect.orElseSucceed(() => true))
-      yield* Effect.forEach(
+      const missing = yield* Effect.forEach(
         projects,
+        (project) => exists(project.canonical).pipe(Effect.map((present) => (present ? undefined : project))),
+        { concurrency: 8 },
+      ).pipe(Effect.map((items) => items.filter((item) => item !== undefined)))
+      if (missing.length === 0) return
+      const worktrees = yield* db
+        .select()
+        .from(WorktreeTable)
+        .where(
+          inArray(
+            WorktreeTable.project_id,
+            missing.map((project) => project.id),
+          ),
+        )
+        .all()
+        .pipe(Effect.orDie)
+      yield* Effect.forEach(
+        missing,
         Effect.fnUntraced(function* (project) {
-          if (yield* exists(project.canonical)) return
           const known = worktrees.filter(
             (item) => item.project_id === project.id && item.directory !== project.canonical,
           )

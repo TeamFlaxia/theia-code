@@ -78,6 +78,16 @@ const makeEditFixture = () => {
             : Effect.void,
         ),
       ),
+    assertNotDenied: (input) =>
+      input.action === fixture.denyAction
+        ? Effect.fail(
+            new Permission.BlockedError({
+              rules: [],
+              permission: input.action,
+              resources: input.resources,
+            }),
+          )
+        : Effect.void,
   })
 
   const formatter = Layer.mock(Formatter.Service, {
@@ -333,6 +343,47 @@ describe("EditTool anchors", () => {
               expect(settledText(settled)).toContain("current anchor: ")
               expect(settledText(settled)).toContain(anchorOfBlock("alpha\nchanged\ngamma"))
               expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("alpha\nchanged\ngamma\n")
+            }),
+          ),
+        ),
+      )
+    }),
+  )
+
+  it.live("edits a multi-line read output using the line anchors it emitted", () =>
+    withTempDir((tmp) => {
+      const edit = makeEditFixture()
+      const target = path.join(tmp.path, "roundtrip.txt")
+      const original = "alpha\nbeta\ngamma\n"
+      return Effect.promise(() => fs.writeFile(target, original)).pipe(
+        Effect.andThen(
+          withTool(tmp.path, edit, (registry) =>
+            Effect.gen(function* () {
+              const read = String(
+                toModelContent(
+                  "roundtrip.txt",
+                  undefined,
+                  { type: "text", offset: 1, content: original, lineCount: 3 },
+                  true,
+                ),
+              )
+              const anchors = read.split("\n").flatMap((line) => {
+                const match = /^([0-9a-f]{8})\| /.exec(line)
+                return match ? [match[1]!] : []
+              })
+              expect(anchors).toHaveLength(3)
+              const settled = yield* executeTool(
+                registry,
+                call({
+                  path: "roundtrip.txt",
+                  oldString: "alpha\nbeta\ngamma",
+                  newString: "alpha\nbeta\ndelta",
+                  anchor: anchors[1],
+                }),
+              )
+              expect(settled.status).toBe("completed")
+              expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("alpha\nbeta\ndelta\n")
+              expect(edit.assertions.map((input) => input.action)).toEqual(["edit"])
             }),
           ),
         ),

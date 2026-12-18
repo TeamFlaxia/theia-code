@@ -417,8 +417,8 @@ const size = (bytes: number) =>
   bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`
 
 const tooLarge = (line: ReadToolFileSystem.OversizedLine, next: number | undefined) =>
-  `Line ${line.line} is ${size(line.bytes)}, more than the ${size(ReadToolFileSystem.MAX_READ_BYTES)} one read returns, so it isn't shown.` +
-  (next === undefined ? "" : ` Continue reading with offset: ${next}.`)
+  `Line ${line.line} is ${size(line.bytes)} (${line.bytes.toLocaleString("en-US")} bytes; more than ${excerptChars} characters), more than the ${size(ReadToolFileSystem.MAX_READ_BYTES)} one read returns, so it is not shown in full. Read the rest with the shell (for example cut, fold, dd, or sed) or grep -o; offset reads are line-based and cannot continue inside a line.` +
+  (next === undefined ? "" : ` Continue reading with offset: ${next} to read later lines.`)
 
 const unchangedNotice = (path: string, offset: number | undefined, output: ReadToolFileSystem.TextPage) => {
   if (output.oversized) {
@@ -486,7 +486,7 @@ export const toModelContent = (
         (pastEnd
           ? ` (offset ${offset} is past the end; the file has ${oversized.line} ${oversized.line === 1 ? "line" : "lines"})`
           : ""),
-      `${oversized.line}: [line ${oversized.line} is ${size(oversized.bytes)}; only its first ${excerptChars} characters are shown below]`,
+      `${oversized.line}: [line ${oversized.line} is ${size(oversized.bytes)} (${oversized.bytes.toLocaleString("en-US")} bytes; more than ${excerptChars} characters); only its first ${excerptChars} characters are shown below. Read the rest with the shell (for example cut, fold, dd, or sed) or grep -o; offset reads are line-based.]`,
       oversized.excerpt,
     ]
     if (output.next !== undefined) content.push(`[Output truncated. Continue reading with offset: ${output.next}]`)

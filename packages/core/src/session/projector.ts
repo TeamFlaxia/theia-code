@@ -773,7 +773,10 @@ function partRowWrites(db: DatabaseService, event: MessageEvent): Writes {
     const full =
       row.inlineCount > 0
         ? yield* db
-            .select()
+            .select({
+              ...getTableColumns(SessionMessageTable),
+              lastOrdinal: sql<number | null>`(select max(${SessionPartTable.ordinal}) from ${SessionPartTable} where ${SessionPartTable.message_id} = ${SessionMessageTable.id})`,
+            })
             .from(SessionMessageTable)
             .where(eq(SessionMessageTable.id, messageID))
             .get()
@@ -784,13 +787,7 @@ function partRowWrites(db: DatabaseService, event: MessageEvent): Writes {
       if (carry) {
         // An older build that wrote inline content while part rows existed leaves both shapes on one message.
         // Keep the rows and append the inline parts after them, so a downgrade and re-upgrade loses nothing.
-        const last = yield* db
-          .select({ ordinal: sql<number | null>`max(${SessionPartTable.ordinal})` })
-          .from(SessionPartTable)
-          .where(eq(SessionPartTable.message_id, messageID))
-          .get()
-          .pipe(Effect.orDie)
-        const first = (last?.ordinal ?? -1) + 1
+        const first = (full.lastOrdinal ?? -1) + 1
         const partRows = message.content.map((part, index) =>
           partRow(
             event.data.sessionID,

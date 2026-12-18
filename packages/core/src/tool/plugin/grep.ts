@@ -146,14 +146,7 @@ export const Plugin = {
               }
             }).pipe(
               Effect.map((result) => {
-                const rendered = render(
-                  result.matches.map((match) => ({
-                    ...match,
-                    entry: { ...match.entry, path: path.resolve(location.directory, match.entry.path) },
-                  })),
-                  result.truncated,
-                  result.maxBytes,
-                )
+                const rendered = render(result.matches, result.truncated, result.maxBytes)
                 return {
                   output: result.matches,
                   content: rendered.content,

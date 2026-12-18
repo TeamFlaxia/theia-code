@@ -574,7 +574,7 @@ describe("OptimizePlugin", () => {
     }),
   )
 
-  it.effect("gates question guidance on question tool availability across override and append prompts", () =>
+  it.effect("keeps question guidance in the tool description and the system prompt tool-independent across override and append prompts", () =>
     Effect.gen(function* () {
       const catalog = yield* Provider.Service
       const hooks = yield* PluginHooks.Service
@@ -606,13 +606,14 @@ describe("OptimizePlugin", () => {
           Effect.gen(function* () {
             const withQuestion = withTools(id, ["execute", "question"])
             yield* hooks.trigger("session", "context", withQuestion)
-            expect(withQuestion.system[0]?.text).toContain("use the `question` tool instead of asking in plain text")
+            expect(withQuestion.system[0]?.text).not.toContain("use the `question` tool instead of asking in plain text")
             expect(withQuestion.system[0]?.text).not.toContain("${OPENCODE_TOOL_GUIDANCE}")
 
             const withoutQuestion = withTools(id, ["execute"])
             yield* hooks.trigger("session", "context", withoutQuestion)
             expect(withoutQuestion.system[0]?.text).not.toMatch(/`?question`? tool/i)
             expect(withoutQuestion.system[0]?.text).not.toContain("${OPENCODE_TOOL_GUIDANCE}")
+            expect(withQuestion.system[0]?.text).toBe(withoutQuestion.system[0]?.text)
           }),
         { discard: true },
       )

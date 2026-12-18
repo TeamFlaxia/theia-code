@@ -464,7 +464,7 @@ describe("ReadToolFileSystem", () => {
       })
       expect(huge).toEqual([
         "Read file huge-last.txt, line 11 (offset 12 is past the end; the file has 11 lines)",
-        "11: [line 11 is 300 KB; only its first 2,000 characters are shown below]",
+        "11: [line 11 is 300 KB (307,200 bytes; more than 2,000 characters); only its first 2,000 characters are shown below. Read the rest with the shell (for example cut, fold, dd, or sed) or grep -o; offset reads are line-based.]",
         "z".repeat(2_000),
       ])
 
@@ -695,6 +695,35 @@ describe("ReadToolFileSystem", () => {
         ReadToolFileSystem.MAX_READ_BYTES,
       )
       expect(ranges).toEqual([{ offset: 0, length: 256 * 1024 }])
+    }),
+  )
+
+  it.effect("caps directory listings by bytes and returns a continuation offset", () =>
+    Effect.gen(function* () {
+      const { environment, files, directory } = yield* fixture
+      yield* files.makeDirectory(path.join(directory, "many"))
+      const names = Array.from(
+        { length: 400 },
+        (_, index) => `${String(index).padStart(3, "0")}-${"x".repeat(150)}.txt`,
+      )
+      yield* Effect.forEach(
+        names,
+        (name) => files.writeFileString(path.join(directory, "many", name), ""),
+        { discard: true },
+      )
+      const result = yield* ReadToolFileSystem.read(environment, absolute(path.join(directory, "many")), "many")
+      expect(result.type).toBe("directory")
+      if (result.type !== "directory") return
+      expect(result.entries.length).toBeGreaterThan(0)
+      expect(result.entries.length).toBeLessThan(names.length)
+      expect(result.next).toBe(result.entries.length + 1)
+      expect(Buffer.byteLength(result.entries.join("\n"))).toBeLessThanOrEqual(ReadToolFileSystem.MAX_READ_BYTES)
+      const rest = yield* ReadToolFileSystem.read(environment, absolute(path.join(directory, "many")), "many", {
+        offset: result.next,
+      })
+      expect(rest).toMatchObject({ type: "directory" })
+      if (rest.type !== "directory") return
+      expect([...result.entries, ...rest.entries].sort()).toEqual(names.sort())
     }),
   )
 

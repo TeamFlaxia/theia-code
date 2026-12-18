@@ -16,6 +16,8 @@ export const description = `Use this tool when you genuinely need a decision or 
 3. Get decisions on implementation or plan choices
 4. Offer choices to the user about what direction or next step to take.
 
+When a decision or clarification genuinely needs the user's input, including at the end of a turn (such as choosing a direction, picking between plan options, or confirming an action that needs approval), use this tool instead of asking in plain text. Do not ask unnecessary questions that you can resolve from the codebase or context.
+
 Usage notes:
 - Only ask when the answer cannot be resolved from the codebase or context
 - A "Type your own answer" option is added automatically; don't include a separate option for free form answers

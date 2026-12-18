@@ -48,6 +48,7 @@ const makeEditFixture = () => {
     reads: number
     denyAction?: string
     readAllowed: boolean
+    allowEdit: boolean
     afterRead: () => Effect.Effect<void>
     onAssert?: (input: Permission.AssertInput) => void
     formatFile: (target: string) => Effect.Effect<boolean>
@@ -56,12 +57,16 @@ const makeEditFixture = () => {
     writes: [],
     reads: 0,
     readAllowed: true,
+    allowEdit: false,
     afterRead: () => Effect.void,
     formatFile: () => Effect.succeed(false),
   }
 
   const permission = permissionLayer({
-    allows: (input) => Effect.succeed(input.action === "read" && fixture.readAllowed),
+    allows: (input) =>
+      Effect.succeed(
+        input.action === "edit" ? fixture.allowEdit : input.action === "read" && fixture.readAllowed,
+      ),
     assert: (input) =>
       Effect.sync(() => {
         fixture.assertions.push(input)
@@ -79,6 +84,16 @@ const makeEditFixture = () => {
             : Effect.void,
         ),
       ),
+    assertNotDenied: (input) =>
+      input.action === fixture.denyAction
+        ? Effect.fail(
+            new Permission.BlockedError({
+              rules: [],
+              permission: input.action,
+              resources: input.resources,
+            }),
+          )
+        : Effect.void,
   })
 
   const formatter = Layer.mock(Formatter.Service, {
@@ -159,7 +174,9 @@ describe("EditTool", () => {
               expect(settled.content).toEqual([
                 {
                   type: "text",
-                  text: "Edited hello.txt (1 replacement)",
+                  text: expect.stringMatching(
+                    /^Edited hello\.txt \(1 replacement\)\n\n@@ [^\n]+\n-before\n\+after\n rest\n?$/,
+                  ),
                 },
               ])
               expect(settled.output).toBe("Edited hello.txt (1 replacement)")
@@ -217,6 +234,12 @@ describe("EditTool", () => {
               expect(settled.status).toBe("completed")
               if (settled.status !== "completed") return
               expect(settled.metadata?.files?.[0]?.patch).toContain("-before\n+AFTER")
+              expect(settled.content).toEqual([
+                {
+                  type: "text",
+                  text: expect.stringMatching(/^Edited formatted\.txt \(1 replacement\)\n\n@@ [^\n]+\n-before\n\+AFTER/),
+                },
+              ])
               expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("AFTER\n")
             }),
           ),
@@ -376,7 +399,7 @@ describe("EditTool", () => {
                 error: { type: "permission.rejected", message: "Permission denied: edit" },
               })
               expect(missing).toEqual(matching)
-              expect(edit.assertions.map((input) => input.action)).toEqual(["edit", "edit"])
+              expect(edit.assertions.map((input) => input.action)).toEqual(["edit"])
               expect(edit.reads).toBe(2)
               expect(edit.writes).toEqual([])
             }),
@@ -539,7 +562,12 @@ describe("EditTool", () => {
             expect(settled.status).toBe("completed")
             if (settled.status !== "completed") return
             expect(settled.output).toBe("Edited all.txt (3 replacements)")
-            expect(settled.content).toEqual([{ type: "text", text: "Edited all.txt (3 replacements)" }])
+            expect(settled.content).toEqual([
+              {
+                type: "text",
+                text: expect.stringMatching(/^Edited all\.txt \(3 replacements\)\n\n@@/),
+              },
+            ])
             expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("after after after")
             expect(edit.writes).toHaveLength(1)
           }),
@@ -972,3 +1000,69 @@ describe("EditTool", () => {
     }),
   )
 })
+
+it.live("validates stale anchors and ambiguous matches before requesting edit approval", () =>
+  withTempDir((tmp) => {
+    const edit = makeEditFixture()
+    edit.allowEdit = false
+    const target = path.join(tmp.path, "validate.txt")
+    return Effect.promise(() => fs.writeFile(target, "before\nbefore\n")).pipe(
+      Effect.andThen(
+        withTool(tmp.path, edit, (registry) =>
+          Effect.gen(function* () {
+            const ambiguous = yield* executeTool(
+              registry,
+              call({ path: "validate.txt", oldString: "before", newString: "after" }),
+            )
+            expect(ambiguous.status).toBe("error")
+            expect(JSON.stringify(ambiguous)).toContain("Found 2 matches")
+            const stale = yield* executeTool(
+              registry,
+              call({
+                path: "validate.txt",
+                oldString: "before",
+                newString: "after",
+                anchor: "00000000",
+              }),
+            )
+            expect(stale.status).toBe("error")
+            expect(JSON.stringify(stale)).toContain("changed since it was read")
+            expect(edit.assertions).toEqual([])
+            expect(edit.writes).toEqual([])
+            expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("before\nbefore\n")
+          }),
+        ),
+      ),
+    )
+  }),
+)
+
+it.live("bounds validation errors for huge inputs while keeping the schema hint", () =>
+  withTempDir((tmp) => {
+    const edit = makeEditFixture()
+    return withTool(tmp.path, edit, (registry) =>
+      Effect.gen(function* () {
+        const result = yield* executeTool(registry, {
+          sessionID,
+          ...toolIdentity,
+          call: {
+            type: "tool-call",
+            id: "call-edit-invalid-large",
+            name: "edit",
+            input: { path: 123, oldString: "x".repeat(200 * 1024), newString: "y" },
+          },
+        })
+        expect(result.status).toBe("error")
+        if (result.status !== "error") return
+        const message = result.error?.message ?? ""
+        expect(Buffer.byteLength(message)).toBeLessThan(8 * 1024)
+        expect(message).toContain('Invalid arguments for tool "edit"')
+        expect(message).toContain("path")
+        expect(message).toContain("Expected string")
+        expect(message).toContain("arguments abbreviated")
+        expect(edit.writes).toEqual([])
+        expect(edit.assertions).toEqual([])
+      }),
+    )
+  }),
+)

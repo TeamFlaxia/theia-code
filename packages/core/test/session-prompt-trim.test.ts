@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { Message, ToolCallPart, ToolResultPart, type Message as LLMMessage } from "@opencode/ai/effect"
-import { trimKeep, trimToolResults } from "@opencode/core/session/model-request"
+import { Media, Message, ToolCallPart, ToolResultPart, type Message as LLMMessage } from "@opencode/ai/effect"
+import { estimateMessages, trimKeep, trimToolResults } from "@opencode/core/session/model-request"
 
 const REMOVED =
   "[An earlier tool result was removed to reduce the request size and is no longer visible. Re-run the tool if you need it again.]"
@@ -106,13 +106,61 @@ describe("SessionModelRequest.trimToolResults", () => {
     const tools = toolMessages(trimmed)
 
     expect(tools).toHaveLength(24)
-    expect(tools.slice(0, 12).map((message) => message.content[0]!.result)).toEqual(
-      Array.from({ length: 12 }, () => ({ type: "text", value: REMOVED })),
+    // The cut is still rounded down to a chunk, keeping the two older results the chunk cannot justify removing.
+    expect(tools.slice(0, 10).map((message) => message.content[0]!.result)).toEqual(
+      Array.from({ length: 10 }, () => ({ type: "text", value: REMOVED })),
     )
-    for (const [index, message] of tools.slice(12).entries()) expect(message).toBe(originalTools[index + 12])
+    for (const [index, message] of tools.slice(10).entries()) {
+      expect(message).toBe(originalTools[index + 10])
+      if (index < 2) expect(message.content[0]!.result).toEqual({ type: "text", value: `result_${index + 10}` })
+    }
     expect(
       tools.slice(12).filter((message) => JSON.stringify(message.content[0]!.result).includes("removed")),
     ).toHaveLength(0)
+  })
+
+  test("trims provider-executed tool results nested in assistant content in chunks", () => {
+    const hostedResult = (index: number) =>
+      ToolResultPart.make({
+        id: `call_${index}`,
+        name: "read",
+        result: { type: "text", value: `hosted_${index}` },
+        providerExecuted: true,
+      })
+    const hostedExchange = (index: number): LLMMessage[] => [
+      Message.assistant([callPart(index), hostedResult(index)]),
+    ]
+    const messages = Array.from({ length: 26 }, (_, index) => hostedExchange(index)).flat()
+    const trimmed = trimToolResults(messages, 20)
+    const results = trimmed.flatMap((message) =>
+      message.role === "assistant" ? message.content.filter((part) => part.type === "tool-result") : [],
+    )
+    expect(results).toHaveLength(26)
+    expect(results.slice(0, 5).map((part) => part.result)).toEqual(
+      Array.from({ length: 5 }, () => ({ type: "text", value: REMOVED })),
+    )
+    expect(results.slice(0, 5).every((part) => part.providerExecuted === true)).toBe(true)
+    expect(results.slice(5).map((part) => part.result)).toEqual(
+      Array.from({ length: 21 }, (_, index) => ({ type: "text", value: `hosted_${index + 5}` })),
+    )
+    expect(callParts(trimmed)).toHaveLength(26)
+  })
+
+  test("rounds the cut to a chunk when the newest step alone fills the keep count", () => {
+    const messages = [...Array.from({ length: 8 }, (_, index) => exchange(index)).flat(), ...parallel(3, 100)]
+    const trimmed = trimToolResults(messages, 2)
+    const tools = toolMessages(trimmed)
+    expect(tools).toHaveLength(11)
+    expect(tools.slice(0, 5).map((message) => message.content[0]!.result)).toEqual(
+      Array.from({ length: 5 }, () => ({ type: "text", value: REMOVED })),
+    )
+    expect(tools.slice(5, 8).map((message) => message.content[0]!.result)).toEqual(
+      Array.from({ length: 3 }, (_, index) => ({ type: "text", value: `result_${index + 5}` })),
+    )
+    expect(tools.slice(8)).toHaveLength(3)
+    expect(tools.slice(8).every((message) => !JSON.stringify(message.content[0]!.result).includes("removed"))).toBe(
+      true,
+    )
   })
 
   test("advances the trim frontier in chunks, never backward, as new results arrive", () => {
@@ -164,6 +212,53 @@ describe("SessionModelRequest.trimToolResults", () => {
       expect(message).toBe(originalTools[originalTools.length - 10 + index])
     }
     expect(paired(trimmed)).toBe(true)
+  })
+})
+
+describe("SessionModelRequest.estimateMessages", () => {
+  test("counts media parts with the compaction estimator semantics", () => {
+    const image = Message.user({ type: "media", media: Media.base64("aGVsbG8=", "image/png"), filename: "a.png" })
+    const pdf = Message.user({ type: "media", media: Media.base64("JVBERg==", "application/pdf"), filename: "a.pdf" })
+    const video = Message.user({
+      type: "media",
+      media: Media.base64("a".repeat(1_000_000), "video/mp4"),
+      filename: "a.mp4",
+    })
+    const audio = Message.user({
+      type: "media",
+      media: Media.base64("a".repeat(650_000), "audio/mpeg"),
+      filename: "a.mp3",
+    })
+    expect(estimateMessages([image])).toBe(1_500)
+    expect(estimateMessages([pdf])).toBe(2_000)
+    expect(estimateMessages([video])).toBe(2_000)
+    expect(estimateMessages([audio])).toBe(1_000)
+  })
+
+  test("counts file payloads nested in tool-result content", () => {
+    const result = ToolResultPart.make({
+      id: "call_1",
+      name: "read",
+      result: {
+        type: "content",
+        value: [
+          { type: "text", text: "x".repeat(400) },
+          { type: "file", uri: `data:image/png;base64,${"a".repeat(100)}`, mime: "image/png", name: "shot.png" },
+          { type: "file", uri: `data:application/pdf;base64,${"a".repeat(100)}`, mime: "application/pdf", name: "doc.pdf" },
+        ],
+      },
+    })
+    const message = Message.tool(result)
+    const withMedia = estimateMessages([message])
+    expect(withMedia).toBeGreaterThanOrEqual(100 + 1_500 + 2_000)
+    const textOnly = Message.tool(
+      ToolResultPart.make({
+        id: "call_1",
+        name: "read",
+        result: { type: "content", value: [{ type: "text", text: "x".repeat(400) }] },
+      }),
+    )
+    expect(withMedia - estimateMessages([textOnly])).toBe(3_500)
   })
 })
 

@@ -879,6 +879,107 @@ it.effect("summary updates include the retained tail in compaction hooks and the
   }),
 )
 
+it.effect("transcript clipping keeps salient failure, stack, command, and changed-path lines from the middle", () =>
+  Effect.gen(function* () {
+    requests = []
+    const session = yield* insertSession(Session.ID.make("ses_compaction_clip_salient"))
+    const output = [
+      "x".repeat(400_000),
+      "error: expected 1 to equal 2",
+      "    at run (/src/changed.ts:10:5)",
+      "$ bun test packages/core/test/session-compaction.test.ts",
+      "modified src/changed.ts",
+      "y".repeat(400_000),
+    ].join("\n")
+    const assistant = Schema.decodeUnknownSync(SessionMessage.Assistant)({
+      id: SessionMessage.ID.create(),
+      type: "assistant",
+      agent: Agent.defaultID,
+      model: { id: "summary-model", providerID: "test" },
+      content: [
+        {
+          type: "tool",
+          id: "call_shell",
+          name: "bash",
+          state: { status: "completed", input: { command: "bun test" }, content: [{ type: "text", text: output }] },
+          time: { created: 0 },
+        },
+      ],
+      time: { created: 0, completed: 0 },
+    })
+    const messages = [textUser("Run the check"), assistant, textUser("Now summarize")]
+    expect(yield* compactManually(session, messages)).toEqual({ status: "completed" })
+    expect(requests).toHaveLength(1)
+    const text = JSON.stringify(requests[0]?.messages)
+    expect(text).toContain("characters omitted")
+    expect(text).toContain("error: expected 1 to equal 2")
+    expect(text).toContain("at run (/src/changed.ts:10:5)")
+    expect(text).toContain("$ bun test packages/core/test/session-compaction.test.ts")
+    expect(text).toContain("modified src/changed.ts")
+  }),
+)
+
+it.effect("summary flattening preserves hook edits and shrinks previous recent context progressively", () =>
+  Effect.gen(function* () {
+    requests = []
+    const session = yield* insertSession(Session.ID.make("ses_compaction_flat_summary"))
+    const hooks = yield* PluginHooks.Service
+    yield* hooks.register("session", "compaction", (event) =>
+      Effect.sync(() => {
+        const [first, ...rest] = event.messages
+        if (first?.role !== "user") return
+        event.messages = [
+          {
+            ...first,
+            content: first.content.map((part) =>
+              part.type === "text"
+                ? { ...part, text: part.text.replace("- Old objective", "- Hook edited objective") }
+                : part,
+            ),
+          },
+          ...rest,
+        ]
+      }),
+    )
+    const previous = SessionMessage.CompactionCompleted.make({
+      id: SessionMessage.ID.create(),
+      type: "compaction",
+      status: "completed",
+      reason: "auto",
+      summary: "## Objective\n- Old objective",
+      metadata: {
+        recent: ["a".repeat(300_000), "ERROR: recent failure", "modified src/recent.ts", "b".repeat(300_000)].join(
+          "\n",
+        ),
+      },
+      time: { created: DateTime.makeUnsafe(0) },
+    })
+    const assistant = Schema.decodeUnknownSync(SessionMessage.Assistant)({
+      id: SessionMessage.ID.create(),
+      type: "assistant",
+      agent: Agent.defaultID,
+      model: { id: "summary-model", providerID: "test" },
+      content: [{ type: "text", text: "ack" }],
+      time: { created: 0, completed: 0 },
+    })
+    const giant = SessionMessage.User.make({
+      id: SessionMessage.ID.create(),
+      type: "user",
+      text: `giant ${"x".repeat(800_000)}`,
+      time: { created: DateTime.makeUnsafe(0) },
+    })
+    const messages = [previous, giant, assistant, textUser("Question after")]
+    expect(yield* compactManually(session, messages)).toEqual({ status: "completed" })
+    expect(requests).toHaveLength(1)
+    const text = JSON.stringify(requests[0]?.messages)
+    expect(text).toContain("Hook edited objective")
+    expect(text).not.toContain("- Old objective")
+    expect(text).toContain("ERROR: recent failure")
+    expect(text).toContain("modified src/recent.ts")
+    expect(text).toContain("characters omitted")
+  }),
+)
+
 it.effect("summary compaction past the ceiling keeps the conversation unchanged while the window fits", () =>
   Effect.gen(function* () {
     requests = []

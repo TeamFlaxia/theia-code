@@ -448,6 +448,46 @@ describe("SessionContextUsage", () => {
       }),
   )
 
+  itDb.effect("orders estimated prompt instruction sources in canonical order", () =>
+    Effect.gen(function* () {
+      const { db } = yield* Database.Service
+      const sessionID = sid("slim_instruction_order")
+      yield* seedSession(db, sessionID)
+      const entries: Array<[string, Schema.Json]> = [
+        ["core/secrets", "Secrets guidance"],
+        ["core/date", "Today's date: test"],
+        ["core/environment", "Here: environment"],
+        ["core/instructions", [{ path: "/project/AGENTS.md", content: "Local rules" }]],
+      ]
+      const hashes = entries.map(([key, value]) => ({ key, hash: Instructions.hash(value), value }))
+      yield* db
+        .insert(InstructionBlobTable)
+        .values(hashes.map(({ hash, value }) => ({ hash, value })))
+        .run()
+        .pipe(Effect.orDie)
+      const state = Object.fromEntries(hashes.map(({ key, hash }) => [key, hash]))
+      yield* db
+        .insert(InstructionStateTable)
+        .values({
+          session_id: sessionID,
+          epoch_start: 1,
+          through_seq: 1,
+          initial_values: state,
+          current_values: state,
+        })
+        .run()
+        .pipe(Effect.orDie)
+
+      const usage = yield* SessionContextUsage.get({ sessionID }).pipe(Effect.provide(mockGlobal))
+      const ordered = usage.prompt.system
+        .map((part) => part.source)
+        .filter((source) =>
+          ["core/instructions", "core/date", "core/environment", "core/secrets"].includes(source ?? ""),
+        )
+      expect(ordered).toEqual(["core/instructions", "core/date", "core/environment", "core/secrets"])
+    }),
+  )
+
   itDb.effect("fails with Session.NotFoundError for unknown session", () =>
     Effect.gen(function* () {
       const err = yield* SessionContextUsage.get({ sessionID: sid("missing") }).pipe(Effect.flip)

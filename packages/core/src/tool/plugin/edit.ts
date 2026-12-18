@@ -10,13 +10,14 @@ import type { Context } from "@opencode/plugin/effect/plugin"
 import { ToolFailure } from "@opencode/ai/effect"
 import { Effect, Option, Schema } from "effect"
 import { Config } from "../../config.js"
+import { FileAccess } from "../../file-access.js"
 import { Flag } from "../../flag.js"
 import { record } from "../../metrics/lsp.js"
 import { toolFailure } from "../runtime.js"
 import { FileMutation } from "../../file-mutation.js"
 import { FileWrite } from "../../file-write.js"
 import { Permission } from "../../permission.js"
-import { anchorOfBlock } from "../line-anchor.js"
+import { anchorOf, anchorOfBlock } from "../line-anchor.js"
 import { fileDiff } from "./file-diff.js"
 import { LSPTool } from "./lsp.js"
 
@@ -214,6 +215,27 @@ const matchView = (source: string, oldString: string, newString: string) => {
 const hintLines = 12
 const hintLineLength = 200
 
+const MAX_DIFF_LINES = 30
+const MAX_DIFF_BYTES = 2_048
+
+const compactDiff = (diff: ReturnType<typeof fileDiff>) => {
+  const lines = diff.patch.split("\n")
+  const start = lines.findIndex((line) => line.startsWith("@@"))
+  if (start === -1) return ""
+  const candidates = lines.slice(start)
+  let bytes = 0
+  const shown: string[] = []
+  for (const line of candidates) {
+    const cost = Buffer.byteLength(line) + 1
+    if (shown.length >= MAX_DIFF_LINES || bytes + cost > MAX_DIFF_BYTES) break
+    shown.push(line)
+    bytes += cost
+  }
+  const summary = `+${diff.additions} -${diff.deletions}`
+  if (shown.length === 0) return `Diff (${summary}) omitted for size.`
+  return `${shown.join("\n")}${shown.length < candidates.length ? `\n... (diff truncated; ${summary})` : ""}`
+}
+
 /**
  * A short hint for an oldString miss, so the next attempt can succeed without rereading the file: newString is
  * already there (often an edit that already applied), or the lines closest to oldString, numbered like Read output.
@@ -356,43 +378,63 @@ export const Plugin = {
                 replacements > 0 && (replacements === 1 || input.replaceAll === true)
                   ? fileDiff(target.resource, source, replaced)
                   : undefined
-              yield* fileWrite.authorize(target, context, preview ? { ...preview } : undefined)
-              if (replacements === 0) {
-                // The hint shows file contents, so only when reading this file is already allowed.
-                const readable = yield* permission.allows({
-                  action: "read",
-                  resources: [target.resource],
-                  save: ["*"],
-                  ...Permission.invocation(context),
-                })
-                const hint = readable ? missHint(source, input.oldString, input.newString) : undefined
-                return yield* new ToolFailure({
-                  message: `Could not find oldString in ${input.path}. It must match exactly, including whitespace and indentation.${hint ? `\n\n${hint}` : ""}`,
-                })
-              }
-              if (input.anchor !== undefined && matches.length > 0) {
-                // Verify the whole matched block, not just its first line, so a change anywhere in oldString makes
-                // the anchor stale. A missing oldString keeps its own, clearer failure and ignores the anchor.
-                const block = source.slice(matches[0]!.start, matches[0]!.end)
-                const current = anchorOfBlock(block)
-                if (current !== input.anchor.trim()) {
+              const validate = Effect.gen(function* () {
+                if (replacements === 0) {
+                  // The hint shows file contents, so only when reading this file is already allowed.
+                  const readable = yield* permission.allows({
+                    action: "read",
+                    resources: [target.resource],
+                    save: ["*"],
+                    ...Permission.invocation(context),
+                  })
+                  const hint = readable ? missHint(source, input.oldString, input.newString) : undefined
                   return yield* new ToolFailure({
-                    message: `${input.path} changed since it was read, so this edit was not applied. Re-read the file with anchors: true and edit again with the anchor of the whole oldString block. current anchor: ${current}`,
+                    message: `Could not find oldString in ${input.path}. It must match exactly, including whitespace and indentation.${hint ? `\n\n${hint}` : ""}`,
                   })
                 }
-              }
-              if (replacements > 1 && input.replaceAll !== true) {
-                return yield* new ToolFailure({
-                  message: `Found ${replacements} matches for oldString, but expected exactly one. Add more surrounding context to make oldString unique, or set replaceAll to true to replace every occurrence.`,
+                if (input.anchor !== undefined && matches.length > 0) {
+                  // Verify the whole matched block, or accept the first line's anchor emitted by Read, so a read with
+                  // anchors can edit multi-line text while a stale anchor still fails before any write.
+                  const block = source.slice(matches[0]!.start, matches[0]!.end)
+                  const current = anchorOfBlock(block)
+                  const lineAnchors = new Set(block.split("\n").map((line) => anchorOf(line)))
+                  const provided = input.anchor.trim()
+                  if (provided !== current && !lineAnchors.has(provided)) {
+                    return yield* new ToolFailure({
+                      message: `${input.path} changed since it was read, so this edit was not applied. Re-read the file with anchors: true and edit again with the anchor of the whole oldString block or the anchor of one of its lines. current anchor: ${current}`,
+                    })
+                  }
+                }
+                if (replacements > 1 && input.replaceAll !== true) {
+                  return yield* new ToolFailure({
+                    message: `Found ${replacements} matches for oldString, but expected exactly one. Add more surrounding context to make oldString unique, or set replaceAll to true to replace every occurrence.`,
+                  })
+                }
+                if (replaced === source) {
+                  return yield* new ToolFailure({
+                    message: endingsOnly
+                      ? `No changes to apply: ${input.path} already has those line endings.`
+                      : `No changes to apply: the edit leaves ${input.path} unchanged. Line endings follow the file; to change them, write \\r explicitly in oldString or newString.`,
+                  })
+                }
+              })
+              const invalid = yield* validate.pipe(
+                Effect.match({
+                  onFailure: (error) => error,
+                  onSuccess: () => undefined,
+                }),
+              )
+              if (invalid !== undefined) {
+                // An invalid edit must not open an approval prompt. Only an explicit deny policy still takes priority.
+                yield* permission.assertNotDenied({
+                  action: "edit",
+                  resources: [target.resource],
+                  save: [FileAccess.always(target)],
+                  ...Permission.invocation(context),
                 })
+                return yield* Effect.fail(invalid)
               }
-              if (replaced === source) {
-                return yield* new ToolFailure({
-                  message: endingsOnly
-                    ? `No changes to apply: ${input.path} already has those line endings.`
-                    : `No changes to apply: the edit leaves ${input.path} unchanged. Line endings follow the file; to change them, write \\r explicitly in oldString or newString.`,
-                })
-              }
+              yield* fileWrite.authorize(target, context, preview ? { ...preview } : undefined)
               const result = yield* fileWrite.commit(target, replaced)
               const formatted =
                 result.formatted ?? (yield* FileMutation.readText(target.environment.files, target.absolute)).text
@@ -409,10 +451,13 @@ export const Plugin = {
                 preview && result.resource === target.resource && formatted === replaced
                   ? preview
                   : fileDiff(result.resource, source, formatted)
+              const output = diagnostics.length
+                ? `${base}\n\nDiagnostics:\n${LSPTool.format(diagnostics, result.resource)}`
+                : base
+              const patched = compactDiff(diff)
               return {
-                output: diagnostics.length
-                  ? `${base}\n\nDiagnostics:\n${LSPTool.format(diagnostics, result.resource)}`
-                  : base,
+                output,
+                ...(patched === "" ? {} : { content: `${output}\n\n${patched}` }),
                 metadata: {
                   files: [diff],
                   ...(diagnostics.length ? { diagnostics: diagnostics.length } : {}),

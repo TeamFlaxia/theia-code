@@ -124,10 +124,58 @@ const layer = Layer.effect(
       if (totalLines <= limits.maxLines && Buffer.byteLength(text, "utf-8") <= limits.maxBytes)
         return { ...result, metadata: { ...result.metadata, truncated: false } }
 
-      // Cut once, at the line or byte limit, whichever comes first, so a line too long for the space left shows its
-      // start. The preview never ends on a line break.
-      const end = Math.min(afterLines(text, limits.maxLines), byteBoundary(text, limits.maxBytes))
-      const shown = text.slice(0, text.endsWith("\r\n", end) ? end - 2 : text.endsWith("\n", end) ? end - 1 : end)
+      // Keep the start and end of the output within the line and byte budgets, so late error/result lines survive.
+      // The marker is a separate line and is not counted against the preview budget.
+      const lineSplit = totalLines > limits.maxLines
+      const headLineTarget = Math.ceil(limits.maxLines / 2)
+      const tailLineTarget = limits.maxLines - headLineTarget
+      const headEnd = lineSplit ? afterLines(text, headLineTarget) : text.length
+      const tailStart = lineSplit ? afterLines(text, totalLines - tailLineTarget) : text.length
+      const headCandidateBytes = Buffer.byteLength(text.slice(0, headEnd), "utf-8")
+      const tailCandidateBytes = Buffer.byteLength(text.slice(tailStart), "utf-8")
+      const headByteBudget = Math.floor(limits.maxBytes / 2)
+      const tailByteBudget = limits.maxBytes - headByteBudget
+      let headCut: number
+      let tailCut: number
+      if (headCandidateBytes + tailCandidateBytes <= limits.maxBytes) {
+        headCut = headEnd
+        tailCut = tailStart
+      } else if (!lineSplit) {
+        headCut = byteBoundary(text, headByteBudget)
+        tailCut = suffixBoundary(text, tailByteBudget)
+      } else if (tailCandidateBytes === 0) {
+        headCut = byteBoundary(text, limits.maxBytes)
+        tailCut = text.length
+      } else if (headCandidateBytes <= headByteBudget) {
+        headCut = headEnd
+        tailCut = suffixBoundary(text, limits.maxBytes - headCandidateBytes)
+      } else if (tailCandidateBytes <= tailByteBudget) {
+        tailCut = tailStart
+        headCut = byteBoundary(text, limits.maxBytes - tailCandidateBytes)
+      } else {
+        headCut = byteBoundary(text, headByteBudget)
+        tailCut = suffixBoundary(text, tailByteBudget)
+      }
+      const headShown = stripTrailingLineBreak(text.slice(0, headCut))
+      const tailShown = text.slice(tailCut)
+      const headShownLines = headCut === 0 ? 0 : countLines(text.slice(0, headCut))
+      const tailStartLine = tailShown.length === 0 ? undefined : text.slice(0, tailCut).split("\n").length
+      const hasHead = headShownLines > 0
+      const hasTail = tailShown.length > 0
+      const lastLineCut =
+        headShown.length > 0 &&
+        headShown.length < text.length &&
+        !text.startsWith("\n", headShown.length) &&
+        !text.startsWith("\r\n", headShown.length)
+      let range: string
+      if (!hasHead && !hasTail) range = `0 lines of ${totalLines}`
+      else if (!hasTail)
+        range = `lines 1-${Math.max(1, headShownLines)} of ${totalLines}${lastLineCut ? " (last line cut)" : ""}`
+      else if (!hasHead) range = `lines ${tailStartLine}-${totalLines} of ${totalLines}`
+      else if ((tailStartLine ?? totalLines) <= headShownLines)
+        range = `start and end of ${totalLines === 1 ? "line 1" : `lines 1-${totalLines}`} of ${totalLines} (middle omitted)`
+      else range = `lines 1-${headShownLines} and ${tailStartLine}-${totalLines} of ${totalLines} (middle omitted)`
+
       const file = path.join(directory, fileName())
       const failure = yield* fs.ensureDir(directory).pipe(
         Effect.andThen(fs.writeFileString(file, text)),
@@ -137,39 +185,59 @@ const layer = Layer.effect(
           Effect.logWarning("failed to save full tool output", { file, cause: error }).pipe(Effect.as(describe(error))),
         ),
       )
-      // Counted before the final line break is stripped, so a blank last line still counts.
-      const shownLines = countLines(text.slice(0, end))
-      const lastLineCut =
-        shownLines > 0 &&
-        shown.length < text.length &&
-        !text.startsWith("\n", shown.length) &&
-        !text.startsWith("\r\n", shown.length)
-      const range = shownLines === 0 ? "0 lines" : `lines 1-${shownLines}`
-      const marker = `[showing ${range} of ${totalLines}${lastLineCut ? " (last line cut)" : ""}; ${
+      const marker = `[showing ${range}; ${
         failure === undefined ? `full output saved to ${file}` : `full output could not be saved: ${failure}`
       }]`
-      const bounded: Tool.Content[] = []
-      let remaining = shown.length
-      let separator = false
-      let marked = false
-      for (const item of content) {
-        if (item.type === "file") {
-          bounded.push(item)
-          continue
-        }
-        if (separator && remaining > 0) remaining--
-        separator = item.text !== "" && !item.text.endsWith("\n")
-        if (!marked && remaining >= item.text.length) {
-          bounded.push(item)
-          remaining -= item.text.length
-          continue
-        }
-        if (remaining > 0) bounded.push({ ...item, text: item.text.slice(0, remaining) })
-        if (!marked) bounded.push({ type: "text", text: marker })
-        remaining = 0
-        marked = true
+
+      type TextSegment = {
+        readonly kind: "text"
+        readonly item: Extract<Tool.Content, { type: "text" }>
+        readonly start: number
+        readonly end: number
+        readonly value: string
       }
-      if (!marked) bounded.push({ type: "text", text: marker })
+      type FileSegment = {
+        readonly kind: "file"
+        readonly item: Extract<Tool.Content, { type: "file" }>
+        readonly position: number
+      }
+      const segments: Array<TextSegment | FileSegment> = []
+      let joined = ""
+      for (const item of content) {
+        if (item.type !== "text") {
+          segments.push({ kind: "file", item, position: joined.length })
+          continue
+        }
+        const separator = joined === "" || joined.endsWith("\n") ? "" : "\n"
+        const start = joined.length
+        const value = separator + item.text
+        joined += value
+        segments.push({ kind: "text", item, start, end: joined.length, value })
+      }
+      const sliceText = (segment: TextSegment, from: number, to: number) => {
+        const start = Math.max(from, segment.start) - segment.start
+        const end = Math.min(to, segment.end) - segment.start
+        return end > start ? segment.value.slice(start, end) : ""
+      }
+      const headCutAt = headShown.length
+      const bounded: Tool.Content[] = []
+      for (const segment of segments) {
+        if (segment.kind === "file") {
+          if (segment.position <= headCutAt) bounded.push(segment.item)
+          continue
+        }
+        const slice = sliceText(segment, 0, headCutAt)
+        if (slice.length > 0) bounded.push({ ...segment.item, text: slice })
+      }
+      bounded.push({ type: "text", text: marker })
+      for (const segment of segments) {
+        if (segment.kind === "file") {
+          if (segment.position > headCutAt) bounded.push(segment.item)
+          continue
+        }
+        const slice = sliceText(segment, tailCut, text.length)
+        if (slice.length > 0) bounded.push({ ...segment.item, text: slice })
+      }
       return {
         ...result,
         content: bounded,
@@ -276,4 +344,32 @@ function byteBoundary(text: string, budget: number) {
   // start of the line keeps flag pairs and long emoji sequences exact; one code point past the cut gives the context.
   const start = text.lastIndexOf("\n", index - 1) + 1
   return start + (graphemes.segment(text.slice(start, index + 2)).containing(index - start)?.index ?? index - start)
+}
+
+/** The earliest start of a suffix of `text` that fits in `budget` UTF-8 bytes without splitting a grapheme. */
+function suffixBoundary(text: string, budget: number) {
+  if (budget <= 0) return text.length
+  if (Buffer.byteLength(text, "utf-8") <= budget) return 0
+  let low = 0
+  let high = text.length
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    if (Buffer.byteLength(text.slice(middle), "utf-8") <= budget) high = middle
+    else low = middle + 1
+  }
+  const index = low
+  if (index >= text.length) return index
+  const before = text.charCodeAt(index - 1)
+  const after = text.charCodeAt(index)
+  if (before < 0x80 && after < 0x80) return before === 13 && after === 10 ? index + 1 : index
+  const start = text.lastIndexOf("\n", index - 1) + 1
+  const segment = graphemes.segment(text.slice(start, index + 2)).containing(index - start)
+  if (!segment || segment.index === index - start) return index
+  return start + segment.index + segment.segment.length
+}
+
+function stripTrailingLineBreak(text: string) {
+  if (text.endsWith("\r\n")) return text.slice(0, -2)
+  if (text.endsWith("\n")) return text.slice(0, -1)
+  return text
 }

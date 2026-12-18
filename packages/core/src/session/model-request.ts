@@ -143,22 +143,43 @@ export const trimKeep = (limit: Model.Info["limit"], fill: number) => {
   if (fill >= window * TRIM_THRESHOLD_1) return TRIM_KEEP_1
 }
 
+// Media token estimates mirror SessionCompaction's estimator so trimming measures the same payloads.
+const IMAGE_TOKEN_ESTIMATE = 1_500
+const PDF_TOKEN_ESTIMATE = 2_000
+// Gemini spends about 300 tokens a second on video and 32 on audio, about 500 or 650 base64 characters per token.
+const VIDEO_BASE64_PER_TOKEN = 500
+const AUDIO_BASE64_PER_TOKEN = 650
+
+const estimateMedia = (mime: string, base64Length: number) => {
+  const type = mime.toLowerCase()
+  if (type.startsWith("image/")) return IMAGE_TOKEN_ESTIMATE
+  if (type === "application/pdf") return PDF_TOKEN_ESTIMATE
+  if (type.startsWith("video/")) return Math.max(IMAGE_TOKEN_ESTIMATE, Math.ceil(base64Length / VIDEO_BASE64_PER_TOKEN))
+  if (type.startsWith("audio/")) return Math.ceil(base64Length / AUDIO_BASE64_PER_TOKEN)
+  return 0
+}
+
 // Deliberately mirrors SessionCompaction's estimator, minus system and tool schemas, so the trim triggers slightly
 // later rather than earlier.
 const estimatePart = (part: ContentPart) => {
+  // An encrypted native compaction has no locally measurable size.
+  if (part.type === "compaction") return Token.estimate(part.text ?? "")
+  if (part.type === "effort") return 0
   if (part.type === "text" || part.type === "reasoning") return Token.estimate(part.text)
-  if (part.type === "tool-call") return Token.estimate(JSON.stringify(part.input) ?? "")
-  if (part.type !== "tool-result") return 0
+  if (part.type === "media") return estimateMedia(part.media.mediaType, mediaBytes(part.media))
+  if (part.type === "tool-call") return Token.estimate(part.name + (JSON.stringify(part.input) ?? ""))
   if (part.result.type === "content")
     return part.result.value.reduce(
-      (sum, content) => sum + (content.type === "text" ? Token.estimate(content.text) : 0),
+      (sum, content) =>
+        sum +
+        (content.type === "text" ? Token.estimate(content.text) : estimateMedia(content.mime, content.uri.length)),
       0,
     )
   const value = part.result.value
   return Token.estimate(typeof value === "string" ? value : (JSON.stringify(value) ?? ""))
 }
 
-const estimateMessages = (messages: LLMRequest["messages"]) =>
+export const estimateMessages = (messages: LLMRequest["messages"]) =>
   messages.reduce((sum, message) => sum + message.content.reduce((parts, part) => parts + estimatePart(part), 0), 0)
 
 const isRemovedToolResult = (part: ToolResultPart) => {
@@ -184,35 +205,59 @@ const isRemovedToolResult = (part: ToolResultPart) => {
  * so lowering `keep` from the first threshold to the second rewrites only the results it newly removes.
  */
 export const trimToolResults = (messages: LLMRequest["messages"], keep: number): LLMRequest["messages"] => {
-  const indices = messages.flatMap((message, index) => (message.role === "tool" ? [index] : []))
+  const targets: Array<{ readonly index: number; readonly part?: number }> = []
+  messages.forEach((message, index) => {
+    if (message.role === "tool") {
+      targets.push({ index })
+      return
+    }
+    if (message.role !== "assistant") return
+    message.content.forEach((part, partIndex) => {
+      if (part.type === "tool-result") targets.push({ index, part: partIndex })
+    })
+  })
+  if (targets.length === 0) return messages
   // The last assistant message with a tool call opens the step in progress; everything from there on is kept.
   const newestStep = messages.findLastIndex(
     (message) => message.role === "assistant" && message.content.some((part) => part.type === "tool-call"),
   )
-  const eligible = indices.filter((index) => newestStep < 0 || index < newestStep)
-  const newest = indices.length - eligible.length
+  const eligible = targets.filter((target) => newestStep < 0 || target.index < newestStep)
+  const newest = targets.length - eligible.length
   const wanted = Math.max(0, keep)
   // When the newest step alone fills the keep count, every older result can be replaced. Otherwise stop at the
   // newest `wanted` results and round down to a chunk, keeping any results the chunk cannot yet justify removing.
   const maxCut =
-    newest >= wanted ? eligible.length : Math.min(eligible.length, Math.max(0, indices.length - wanted))
-  const cutCount = newest >= wanted ? maxCut : Math.floor(maxCut / TRIM_CHUNK) * TRIM_CHUNK
+    newest >= wanted ? eligible.length : Math.min(eligible.length, Math.max(0, targets.length - wanted))
+  const cutCount = Math.floor(maxCut / TRIM_CHUNK) * TRIM_CHUNK
   if (cutCount === 0) return messages
-  const cut = new Set(eligible.slice(0, cutCount))
+  const cut = new Set(eligible.slice(0, cutCount).map((target) => targetKey(target.index, target.part)))
   let changed = false
   const next = messages.map((message, index) => {
-    if (message.role !== "tool" || !cut.has(index)) return message
-    const content = message.content.map((part) =>
-      isRemovedToolResult(part)
-        ? part
-        : ToolResultPart.make({ ...part, result: TOOL_RESULT_REMOVED, resultType: "text" }),
-    )
+    if (message.role === "tool") {
+      if (!cut.has(targetKey(index))) return message
+      const content = message.content.map((part) =>
+        isRemovedToolResult(part)
+          ? part
+          : ToolResultPart.make({ ...part, result: TOOL_RESULT_REMOVED, resultType: "text" }),
+      )
+      if (content.every((part, position) => part === message.content[position])) return message
+      changed = true
+      return new ToolMessage({ ...message, content })
+    }
+    if (message.role !== "assistant") return message
+    if (!message.content.some((_, partIndex) => cut.has(targetKey(index, partIndex)))) return message
+    const content = message.content.map((part, partIndex) => {
+      if (part.type !== "tool-result" || !cut.has(targetKey(index, partIndex)) || isRemovedToolResult(part)) return part
+      return ToolResultPart.make({ ...part, result: TOOL_RESULT_REMOVED, resultType: "text" })
+    })
     if (content.every((part, position) => part === message.content[position])) return message
     changed = true
-    return new ToolMessage({ ...message, content })
+    return new AssistantMessage({ ...message, content })
   })
   return changed ? next : messages
 }
+
+const targetKey = (index: number, part?: number) => `${index}:${part ?? "message"}`
 
 const compareToolNames = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
