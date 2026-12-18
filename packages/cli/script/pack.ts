@@ -74,20 +74,16 @@ async function packDistribution(input: {
   if (!version) throw new Error(`No binary packages found for ${input.name}`)
   if (version !== Script.version) throw new Error(`Expected ${Script.version}, got ${version} for ${input.name}`)
 
-  await Promise.all(Object.keys(binaries).map((name) => pack(`${input.root}/${name.replace("@opencode/", "")}`)))
-  await Promise.all(
-    Object.keys(binaries)
-      .map((name) => name.slice(input.packagePrefix.length))
-      .filter(input.archive)
-      .map((target) =>
-        archive(
-          path.join(input.root, `${input.packagePrefix.replace("@opencode/", "")}${target}`, "bin"),
-          target,
-          input.binary,
-        ),
-      ),
-  )
-  if (input.writeWrapper === false) return
+  if (input.writeWrapper === false) {
+    await Promise.all(Object.values(binaries).map((binary) => pack(path.join(input.root, binary.dir))))
+    await Promise.all(
+      Object.entries(binaries)
+        .map(([name, binary]) => ({ target: name.slice(input.packagePrefix.length), dir: binary.dir }))
+        .filter((item) => input.archive(item.target))
+        .map((item) => archive(path.join(input.root, item.dir, "bin"), item.target, input.binary)),
+    )
+    return
+  }
 
   await mkdir(path.join(input.root, input.name, "bin"), { recursive: true })
   await Bun.write(path.join(input.root, input.name, "postinstall.mjs"), Bun.file("./script/postinstall.mjs"))
