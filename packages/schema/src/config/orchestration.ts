@@ -1,7 +1,7 @@
 export * as ConfigOrchestration from "./orchestration.js"
 
 import { Schema } from "effect"
-import { optional, PositiveInt } from "../schema.js"
+import { NonNegativeInt, optional, PositiveInt } from "../schema.js"
 import { ConfigModel } from "./model.js"
 
 /** Task scheduler limits and per-task execution profiles for orchestrated goals. */
@@ -91,6 +91,10 @@ export class TaskProfile extends Schema.Class<TaskProfile>("Config.Orchestration
   }),
   tier: ConfigModel.Tier.pipe(optional).annotate({
     description: "Provider-relative model size class used when no concrete model is set.",
+  }),
+  rank: NonNegativeInt.pipe(optional).annotate({
+    description:
+      "User-configured strength rank for this task profile as a non-negative integer. Higher values are stronger; a subagent may not spawn a task with a higher rank than its own.",
   }),
   model: Schema.String.pipe(optional).annotate({
     description: "Model reference in provider/model or provider/model#variant form.",

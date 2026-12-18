@@ -27,6 +27,7 @@ import { SessionSchema } from "../../session/schema.js"
 import { SessionMessageTable } from "../../session/sql.js"
 import { SubagentCompletion } from "../../session/subagent-completion.js"
 import { SubagentDepth } from "../../session/subagent-depth.js"
+import { SubagentRank } from "../../session/subagent-rank.js"
 import { SessionStore } from "../../session/store.js"
 import { SessionStopTree } from "../../session/stop-tree.js"
 import { toSessionError } from "../../session/to-session-error.js"
@@ -394,7 +395,29 @@ export const Plugin = {
         })
         const model =
           input.model === undefined ? (info.model ?? parent.model) : yield* resolveModelRef(models, input.model)
-        return { parent, info, model }
+        const overrideDecision = SubagentRank.evaluateOverride({
+          caller: parent,
+          override: input.model === undefined ? undefined : model,
+          agent: info,
+        })
+        if (!overrideDecision.ok) return yield* fail(overrideDecision.message ?? `Model override rejected for agent ${info.id}`)
+        const callerAgent = parent.agent === undefined ? undefined : yield* agents.resolve(parent.agent)
+        const callerRank = SubagentRank.callerRank(parent, callerAgent)
+        const targetRank = SubagentRank.targetRank({
+          agent: info,
+          targetModel: model,
+          parentModel: parent.model,
+          callerRank,
+        })
+        const rankDecision = SubagentRank.evaluate({
+          caller: parent,
+          callerRank,
+          targetRank,
+          targetModel: model,
+          targetLabel: `agent ${info.id}`,
+        })
+        if (!rankDecision.ok) return yield* fail(rankDecision.message ?? `Agent ${info.id} is not allowed from this session`)
+        return { parent, info, model, rank: rankDecision.rank }
       })
 
     // Creates the child and wakes it, then returns the handle a resumed wait reconnects to.
@@ -402,7 +425,7 @@ export const Plugin = {
       input: CodeModeAgents.AgentInput,
       execution: Execution,
     ): Effect.fn.Return<CodeModeAgents.AgentData, unknown> {
-      const { parent, info, model } = yield* prepareChild(input, execution)
+      const { parent, info, model, rank } = yield* prepareChild(input, execution)
       const output = input.output
       const id = SessionSchema.ID.create()
       // Stored durably on the child so schema validation and restart handling never depend on process memory.
@@ -426,7 +449,7 @@ export const Plugin = {
         title: input.label ?? title(input.prompt),
         agent: info.id,
         model,
-        metadata: { ...(parent.metadata ?? {}), [CodeModeAgents.METADATA_KEY]: marker },
+        metadata: { ...SubagentRank.withMetadata(parent.metadata, rank), [CodeModeAgents.METADATA_KEY]: marker },
         // Deny-by-default subagents such as `explore` strip tools outside their allowlist; let them return their
         // structured answer.
         permissions: [
@@ -619,7 +642,7 @@ export const Plugin = {
       input: CodeModeAgents.StartInput,
       execution: Execution,
     ): Effect.fn.Return<CodeModeAgents.Worker, unknown> {
-      const { parent, info, model } = yield* prepareChild(input, execution)
+      const { parent, info, model, rank } = yield* prepareChild(input, execution)
       const id = SessionSchema.ID.create()
       const markerFor = (output?: CodeModeAgents.Output, closed?: boolean): Record<string, Schema.Json> => ({
         childID: id,
@@ -639,7 +662,10 @@ export const Plugin = {
             agent: info.id,
             model,
             // Stored permanently on the child so schema validation, read-only guards, and restart cleanup never lose it.
-            metadata: { ...(parent.metadata ?? {}), [CodeModeAgents.METADATA_KEY]: markerFor(undefined) },
+            metadata: {
+              ...SubagentRank.withMetadata(parent.metadata, rank),
+              [CodeModeAgents.METADATA_KEY]: markerFor(undefined),
+            },
             // Deny-by-default subagents such as `explore` strip tools outside their allowlist; let workers return
             // structured answers on any ask() turn.
             permissions: [...(parent.permissions ?? []), { action: OUTPUT_TOOL, resource: "*", effect: "allow" }],

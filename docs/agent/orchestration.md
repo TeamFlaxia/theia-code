@@ -9,6 +9,7 @@
 | 役割ごとのエージェント | `agents` で定義し、`model` を固定する | `agent_roster`（既定3役のみ） |
 | 候補モデル選択 | `agents.<id>.models` に候補を並べ、`selection` で `ordered`（先頭の利用可能候補）または `primary`（プライマリエージェントが選択）を指定する。`model` の固定指定が最優先 | なし（プロンプト注入は `agent_roster` / `task_scheduler` 連動） |
 | 実行時のモデル指定 | `subagent` の `model` 引数で1回だけ上書きする | なし |
+| サブエージェントの rank 制約 | `agents.<id>.rank` / `orchestration.tasks.<profile>.rank` でネストした子のモデル強度の上限を設ける（`experimental.subagent_depth` とは独立） | なし |
 | モデル系統別プロンプト | モデルIDから系統を判定し、専用の system prompt を使う | なし（既存） |
 | 委譲方針 | プライマリエージェントに短い判断基準を注入する | `agent_roster` |
 | 検証 | `/verify` でテストと型チェックをまとめて確認する | `verify_command` |
@@ -186,6 +187,36 @@ GLM / Kimi / DeepSeek のプロンプトは、それぞれの弱点に合わせ�
 
 `tier` はセッションのプロバイダで解決します（`Model.tier`）。DeepSeek・GLM・Kimi・Qwen・Mistral・xAI・Muse・Beam などを family で判定し、未知の family はコスト順にフォールバックします。解決できないときは次の順位へ進むため、設定が原因で失敗しません。候補モデルも利用不可・テキスト非対応のものを理由付きでスキップします。
 
+モデル強度の上限（rank ceiling）はこのモデル解決順とは別に `experimental.subagent_depth` と独立して適用されます。depth は任意の設定値で機能し、`0` はサブエージェント全面禁止、`1` は直接の子まで（ネストなし）、`2` は孫まで、それ以上はさらに深いネストを許可します。
+
+## サブエージェントのモデル rank 制約
+
+ネストしたサブエージェントが親より強いモデルへ勝手に切り替えないよう、任意の非負整数 `rank`（値が大きいほど強い）を `agents.<id>.rank` と `orchestration.tasks.<profile>.rank` に設定できます。省略時は既存の `tier` から導出します（`small`=0 / `medium`=1 / `strong`=2）。
+
+```jsonc
+{
+  "agents": {
+    "general":  { "mode": "subagent", "rank": 1 },
+    "explore":  { "mode": "subagent", "tier": "small", "rank": 0 },
+    "reviewer": { "mode": "all",      "model": "anthropic/claude-opus#high", "rank": 2 }
+  },
+  "orchestration": {
+    "tasks": {
+      "research":  { "agent": "explore", "tier": "small",  "rank": 0 },
+      "implement": { "agent": "general", "tier": "medium", "rank": 1 }
+    }
+  }
+}
+```
+
+- 不変条件: ルートセッション（親なし）には ceiling がない。サブエージェントセッション（`parentID` あり）は、自分と等しいか低い実効 rank の子だけを起動・切り替えられる（親から子へ rank は非増加）
+- 実効 rank の解決順: タスクプロファイルの `rank` > 実効 tier（タスク / プロファイル / エージェントの `tier`） > エージェントの `rank` > 子が親と同じモデルを使う場合の呼び出し元 rank の継承 > unknown
+- rank もモデルも判定できない unknown の子は拒否される。`rank` を設定するか、親と同じモデルを継承させる必要がある
+- サブエージェント呼び出し元の明示的なモデル上書きは、対象エージェントの設定済み `model` / 候補 `models` または親モデルの範囲に限られる
+- 適用範囲: `subagent` ツール、Code Mode の `agent()`、スケジューラのタスク起動、automation、cross-session create。実行メタデータにも rank が引き継がれる
+- `experimental.subagent_depth` とは独立。depth 上限はどの値でも rank 制約が働く（`0` はサブエージェント全面禁止、`1` は直接の子のみでネストなし、`2` は孫まで、それ以上はさらに深いネストを許可）
+- 外部の opencode-model-router プラグインは関与しない
+
 ## ヘルスチェック
 
 `/check` は設定上の**すべてのモデル参照**を点検します。
@@ -285,10 +316,10 @@ ultrawork 認証のリファクタをして
       // 任意: "max_cost_per_task": 1.5, "max_tokens_per_task": 200000
     },
     "tasks": {
-      "research":  { "agent": "explore",  "tier": "small" },
-      "implement": { "agent": "general",  "tier": "medium", "verify": "task" },
-      "review":    { "agent": "reviewer", "tier": "strong", "verify": "typecheck" },
-      "docs":      { "agent": "general",  "tier": "small",  "verify": "off" }
+      "research":  { "agent": "explore",  "tier": "small",  "rank": 0 },
+      "implement": { "agent": "general",  "tier": "medium", "rank": 1, "verify": "task" },
+      "review":    { "agent": "reviewer", "tier": "strong", "rank": 2, "verify": "typecheck" },
+      "docs":      { "agent": "general",  "tier": "small",  "rank": 0, "verify": "off" }
     }
   }
 }
@@ -337,7 +368,7 @@ ultrawork 認証のリファクタをして
 | `max_cost_per_task` | 無制限 | 1タスクあたりのコスト上限（USD） |
 | `max_tokens_per_task` | 無制限 | 1タスクあたりの総トークン上限（入力+出力+reasoning+cache） |
 
-`orchestration.tasks.<name>` のプロファイルは `agent`、`tier`、`model`、`verify` を持ちます。タスクの `profile` フィールドから名前で選択します。モデルは `model` が `tier` より優先され、`model` は `provider/model` または `provider/model#variant` 形式です。`tier` はタスク/プロファイルの `agent` または親モデルのプロバイダに対して解決されます。実効エージェントに候補 `models` がある場合、タスク／プロファイルの `model` はその候補内での明示指定として扱われます。
+`orchestration.tasks.<name>` のプロファイルは `agent`、`tier`、`model`、`rank`、`verify` を持ちます。`rank` は任意の非負整数で、ネストしたサブエージェントのモデル強度の上限に使います（省略時は `tier` から導出）。タスクの `profile` フィールドから名前で選択します。モデルは `model` が `tier` より優先され、`model` は `provider/model` または `provider/model#variant` 形式です。`tier` はタスク/プロファイルの `agent` または親モデルのプロバイダに対して解決されます。実効エージェントに候補 `models` がある場合、タスク／プロファイルの `model` はその候補内での明示指定として扱われます。rank の解決順はタスクプロファイルの `rank` > 実効 tier（タスク / プロファイル / エージェントの `tier`） > エージェントの `rank` > 子が親と同じモデルを使う場合の呼び出し元 rank の継承 > unknown で、`experimental.subagent_depth` とは独立です（`0` でサブエージェント無効、`1` で直接の子のみ、`2` で孫まで、それ以上でさらに深いネスト）。
 
 ### タスクワークスペースの隔離と統合
 
@@ -360,6 +391,8 @@ ultrawork 認証のリファクタをして
   > 親セッションのモデル
 ```
 
+rank は別軸で、タスクプロファイルの `rank` > 実効 tier > エージェントの `rank` > 子が親と同じモデルなら呼び出し元 rank の継承 > unknown の順で解決し、ネストしたサブエージェントの上限として `experimental.subagent_depth` とは独立に適用されます。
+
 候補 `models` が設定されたエージェントは `ModelSelection.decide` で解決します。
 
 - エージェントの `model` はハードピンで候補より優先
@@ -375,7 +408,7 @@ ultrawork 認証のリファクタをして
 
 - **状態**: 最新の `task-graph` と、セッションごとに KV（`scheduler:<sessionID>`）へ永続化した状態を統合します。統合時は `attempts`、検証記録、`result`、`lastFailure`、実行中の子セッションや期限、`workspace` メタデータを保持し、モデルが古いグラフを宣言し直しても Core が決めた `done` / `active` / `blocked` を失いません。Core は完了の権威であり、検証が `passed` / `skipped` でないモデル宣言の `done` は信頼しません。壊れた保存状態はグラフから再構築します。遷移は都度保存され、再起動後も残ります
 - **依存解決・優先度・並列度**: 依存先がすべて `done` の `pending` タスクだけを起動します。同じ priority ならグラフ順、`priority` が高いものを先に起動します。`max_concurrent` とプロバイダ別の `max_per_provider` を超えない範囲で起動し、`paths` が競合するタスク（同一またはディレクトリ接頭辞）は同時に起動しません。ただし隔離ワークスペースを使うタスク同士は重なる `paths` でも並列化でき、共有タスクと隔離タスクの競合は直列化されます。`paths` 未宣言は隔離の有無にかかわらず `allow_parallel_without_paths` に従います。存在しない依存・循環・無効な依存先を持つタスクは起動しません
-- **子の起動**: 標準の subagent 経路で解決済みエージェント（既定 `general`）を使い、権限確認と `subagent_depth` 上限を通し、SubagentJob も記録します。すでに `active` なタスクを重複起動しません。共有タスクは親セッションと同じ場所で動きます。隔離タスクはワークスペースを作成（または再試行で再利用）して子セッションを pin・移動し、プロンプトにワークスペースのパス・種別・ブランチ / ブックマーク / チェンジ・基点・前回結果・統合方法を伝えます。`agent_workspaces` が無効なら非共有の隔離タスクは起動せず blocked にします
+- **子の起動**: 標準の subagent 経路で解決済みエージェント（既定 `general`）を使い、権限確認、`subagent_depth` 上限、rank 制約を通し、SubagentJob も記録します。すでに `active` なタスクを重複起動しません。共有タスクは親セッションと同じ場所で動きます。隔離タスクはワークスペースを作成（または再試行で再利用）して子セッションを pin・移動し、プロンプトにワークスペースのパス・種別・ブランチ / ブックマーク / チェンジ・基点・前回結果・統合方法を伝えます。`agent_workspaces` が無効なら非共有の隔離タスクは起動せず blocked にします
 - **完了の観察と再試行**: `session.execution.succeeded` / `failed` / `interrupted`、`session.step.ended`、期限タイマー、SubagentJob の復旧で子の結果を観察します。タイムアウトでは子セッションを中断します。失敗・中断・タイムアウト・検証失敗・`max_cost_per_task` / `max_tokens_per_task` 超過は `max_attempts` まで再試行し、その後は理由付きで `blocked` にします。失敗分類は `transient` / `verification` / `timeout` / `execution` / `spawn` / `unknown` です。タスクが確定すると親 Goal を synthetic メッセージで起こします。起動時には保存状態をスキャンし、アクティブなオーケストレーション Goal を復旧します
 - **検証モード**: `off` は検証なし、`typecheck` は最寄りの typecheck のみ、`task` は影響テストと最寄りの typecheck、`integration` はタスク単位では `skipped` としてゴール単位の統合検証へ延期します。`verify_command` が無効ならどのモードも `skipped` として成功扱いです。検証は `max_parallel_verifications` のセマフォで同時実行数を制限します。結果は `passed` / `failed` / `skipped` と短い詳細（2000文字上限）でタスクに記録されます
 - **統合検証**: `integration` を宣言したタスクが done で、かつ全タスクが確定（done / blocked / cancelled）した後に Goal 単位で実行します。結果は `state.integration` に `status`、詳細、`attempts` として記録されます。失敗しても個別タスクは再試行せず、詳細付きで Goal を起こして再評価を促します。`passed` / `skipped` になるまで次の tick で再実行され得ます。失敗したタスクを再実行すると統合検証の記録はクリアされます

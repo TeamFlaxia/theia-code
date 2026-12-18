@@ -3056,6 +3056,7 @@ export type ConfigEntry =
             disabled?: boolean
             permissions?: PermissionRuleset
             tier?: "small" | "medium" | "strong"
+            rank?: number
             skills?: Array<string>
             mcps?: Array<string>
           }
@@ -3086,6 +3087,7 @@ export type ConfigEntry =
             [x: string]: {
               agent?: string
               tier?: "small" | "medium" | "strong"
+              rank?: number
               model?: string
               verify?: "off" | "typecheck" | "task" | "integration"
             }
@@ -3483,6 +3485,7 @@ export type AgentInfo = {
   skills?: Array<string>
   mcps?: Array<string>
   tier?: "small" | "medium" | "strong"
+  rank?: number
 }
 
 export type SessionsResponse = {
@@ -6169,6 +6172,7 @@ export type ExperimentalConfigUpdateInput = {
             readonly effect: "allow" | "deny" | "ask"
           }>
           readonly tier?: "small" | "medium" | "strong"
+          readonly rank?: number
           readonly skills?: ReadonlyArray<string>
           readonly mcps?: ReadonlyArray<string>
         }
@@ -6231,6 +6235,7 @@ export type ExperimentalConfigUpdateInput = {
           readonly [x: string]: {
             readonly agent?: string
             readonly tier?: "small" | "medium" | "strong"
+            readonly rank?: number
             readonly model?: string
             readonly verify?: "off" | "typecheck" | "task" | "integration"
           }

@@ -391,6 +391,8 @@ pub struct AgentInfo {
     pub mcps: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tier: Option<AgentInfoTier>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rank: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -14333,6 +14335,8 @@ pub struct ConfigEntryDocumentInfoAgentsValue {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tier: Option<AgentInfoTier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rank: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skills: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcps: Option<Vec<String>>,
@@ -14413,6 +14417,8 @@ pub struct ConfigEntryDocumentInfoOrchestrationTasksValue {
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tier: Option<AgentInfoTier>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rank: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -15643,6 +15649,8 @@ pub struct ExperimentalConfigUpdateInputAgentsValue {
     pub permissions: Option<PermissionRuleset>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tier: Option<AgentInfoTier>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rank: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skills: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -13,6 +13,7 @@ import { Config } from "../../config.js"
 import { Location } from "../../location.js"
 import { Session } from "../../session.js"
 import { SubagentJob } from "../../session/subagent-job.js"
+import { SubagentRank } from "../../session/subagent-rank.js"
 import { ShellSelect } from "../../shell/select.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import { ConfigMarkdown } from "../markdown.js"
@@ -75,11 +76,41 @@ export const Plugin = define({
                 if (subagent ?? commandAgent?.mode === "subagent") {
                   const parent = yield* sessions.get(input.sessionID)
                   const selected = yield* agents.select(agent ?? parent.agent)
+                  const modelValue = model ?? selected.info?.model ?? parent.model
+                  const overrideDecision = SubagentRank.evaluateOverride({
+                    caller: parent,
+                    override: command.model === undefined ? undefined : model,
+                    agent: selected.info ?? { id: selected.id },
+                  })
+                  if (!overrideDecision.ok)
+                    return yield* Effect.fail(
+                      new Error(overrideDecision.message ?? `Model override rejected for agent ${selected.id}`),
+                    )
+                  const callerAgent = parent.agent === undefined ? undefined : yield* agents.resolve(parent.agent)
+                  const callerRank = SubagentRank.callerRank(parent, callerAgent)
+                  const targetRank = SubagentRank.targetRank({
+                    agent: selected.info,
+                    targetModel: modelValue,
+                    parentModel: parent.model,
+                    callerRank,
+                  })
+                  const rankDecision = SubagentRank.evaluate({
+                    caller: parent,
+                    callerRank,
+                    targetRank,
+                    targetModel: modelValue,
+                    targetLabel: `agent ${selected.id}`,
+                  })
+                  if (!rankDecision.ok)
+                    return yield* Effect.fail(
+                      new Error(rankDecision.message ?? `Agent ${selected.id} is not allowed from this session`),
+                    )
                   const child = yield* sessions.create({
                     parentID: parent.id,
                     title: command.description ?? name,
                     agent: selected.id,
-                    model: model ?? selected.info?.model ?? parent.model,
+                    model: modelValue,
+                    metadata: SubagentRank.withMetadata(parent.metadata, rankDecision.rank),
                   })
                   yield* sessions.prompt({
                     ...input.prompt,

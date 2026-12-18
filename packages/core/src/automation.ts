@@ -73,6 +73,7 @@ import { SessionSchema } from "./session/schema.js"
 import { requireOpen } from "./session/session.js"
 import { SessionInboxTable, SessionTable } from "./session/sql.js"
 import { SubagentDepth } from "./session/subagent-depth.js"
+import { SubagentRank } from "./session/subagent-rank.js"
 import { ShellResult } from "./shell/result.js"
 
 export { Action, ActionInput, CreateInput, ID, Info, Outcome, Request, Status, Target, Trigger, Update, UpdateInput }
@@ -388,7 +389,35 @@ const layer = Layer.effect(
               ),
             )
         }
-        return { agent, model: resolved }
+        const modelValue = resolved ?? agent.model ?? owner.model
+        const overrideDecision = SubagentRank.evaluateOverride({
+          caller: owner,
+          override: resolved,
+          agent,
+        })
+        if (!overrideDecision.ok)
+          return yield* new InvalidError({
+            reason: overrideDecision.message ?? `Model override rejected for agent ${agent.id}`,
+          })
+        const callerRank = SubagentRank.callerRank(owner, creator)
+        const targetRank = SubagentRank.targetRank({
+          agent,
+          targetModel: modelValue,
+          parentModel: owner.model,
+          callerRank,
+        })
+        const rankDecision = SubagentRank.evaluate({
+          caller: owner,
+          callerRank,
+          targetRank,
+          targetModel: modelValue,
+          targetLabel: `agent ${agent.id}`,
+        })
+        if (!rankDecision.ok)
+          return yield* new InvalidError({
+            reason: rankDecision.message ?? `Agent ${agent.id} is not allowed from this session`,
+          })
+        return { agent, model: resolved, rank: rankDecision.rank }
       }).pipe(instances.provide(owner))
 
     /** Runs `effect` in the Location of `directory`; fails with DirectoryNotFoundError when the folder is gone. */
@@ -569,6 +598,7 @@ const layer = Layer.effect(
           agent: target.agent.id,
           model: target.model ?? target.agent.model ?? owner.model,
           title: record.name,
+          metadata: SubagentRank.withMetadata(owner.metadata, target.rank),
         })
         .pipe(Effect.catchTag("Session.FolderNotFoundError", (error) => new InvalidError({ reason: error.message })))
       // Session.create adopts an existing ID, even if its caller requested a different parent, agent or model.

@@ -14,6 +14,7 @@ import { Location } from "../../location.js"
 import { Model } from "../../model.js"
 import { Session } from "../../session.js"
 import { SubagentDepth } from "../../session/subagent-depth.js"
+import { SubagentRank } from "../../session/subagent-rank.js"
 import { toolFailure } from "../runtime.js"
 
 /** Message metadata key naming the session a prompt was sent from. */
@@ -111,6 +112,34 @@ export const Plugin = {
                   : yield* Model.resolveRef(models, input.model).pipe(
                       Effect.mapError((error) => new ToolFailure({ message: error.reason })),
                     )
+              const overrideDecision = SubagentRank.evaluateOverride({
+                caller: from,
+                override: input.model === undefined ? undefined : model,
+                agent,
+              })
+              if (!overrideDecision.ok)
+                return yield* new ToolFailure({
+                  message: overrideDecision.message ?? `Model override rejected for agent ${agent.id}`,
+                })
+              const callerAgent = from.agent === undefined ? undefined : yield* agents.resolve(from.agent)
+              const callerRank = SubagentRank.callerRank(from, callerAgent)
+              const targetRank = SubagentRank.targetRank({
+                agent,
+                targetModel: model,
+                parentModel: from.model,
+                callerRank,
+              })
+              const rankDecision = SubagentRank.evaluate({
+                caller: from,
+                callerRank,
+                targetRank,
+                targetModel: model,
+                targetLabel: `agent ${agent.id}`,
+              })
+              if (!rankDecision.ok)
+                return yield* new ToolFailure({
+                  message: rankDecision.message ?? `Agent ${agent.id} is not allowed from this session`,
+                })
               const session = yield* sessions.create({
                 location: Location.Ref.make({ directory }),
                 agent: agent.id,

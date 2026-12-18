@@ -54,7 +54,7 @@ environment list wins over `all`, as in `all,-media_blob`.
 | `google_ai_plan`     | local/dev                | Offer Sign in with Google (AI Ultra), which runs Gemini models on the user's Google AI plan instead of an API key.                                                                                             |
 | `browser_stream_tunnel` | local/dev             | Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.                                                       |
 | `task-graph`         | local/dev                | The experimental task graph: `/divide` splits an instruction into a graph the session works through, and the `taskwrite` tool records it. For an orchestrated ultrawork goal, `done` is accepted only when a graph was declared and has no pending or active tasks. |
-| `task_scheduler`     | local/dev                | For an active orchestrated ultrawork goal with a `task-graph`, let Core spawn ready pending tasks as subagent children with configurable concurrency, per-provider limits, timeout, attempts, verification mode, optional cost/token caps, and optional per-task git worktree / jj workspace isolation (`orchestration.scheduler`), using named task profiles (`orchestration.tasks`). Candidate-configured agents resolve through `ModelSelection` (`ordered` default or `primary` fallback; explicit candidates validated, preflight failures blocked, transient retries rotate candidates then the global `fallback` chain). Core verifies completions and retries or blocks failures; model-declared `done` is untrusted without Core verification. Workspace isolation additionally requires the opt-in `agent_workspaces` flag when a task resolves to a non-shared mode; the default isolation `"none"` keeps shared execution. Inactive without `task-graph`, off for ordinary prompts and explicit `/goal`, and unchanged when off. See [task-graph.md](task-graph.md) and [orchestration.md](../agent/orchestration.md). |
+| `task_scheduler`     | local/dev                | For an active orchestrated ultrawork goal with a `task-graph`, let Core spawn ready pending tasks as subagent children with configurable concurrency, per-provider limits, timeout, attempts, verification mode, optional cost/token caps, and optional per-task git worktree / jj workspace isolation (`orchestration.scheduler`), using named task profiles (`orchestration.tasks`, with optional numeric `rank` on profiles/agents for the nested-subagent ceiling). Candidate-configured agents resolve through `ModelSelection` (`ordered` default or `primary` fallback; explicit candidates validated, preflight failures blocked, transient retries rotate candidates then the global `fallback` chain). Core verifies completions and retries or blocks failures; model-declared `done` is untrusted without Core verification. Workspace isolation additionally requires the opt-in `agent_workspaces` flag when a task resolves to a non-shared mode; the default isolation `"none"` keeps shared execution. Inactive without `task-graph`, off for ordinary prompts and explicit `/goal`, and unchanged when off. See [task-graph.md](task-graph.md) and [orchestration.md](../agent/orchestration.md). |
 | `budget_guard`       | local/dev                | Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.                                                                |
 | `test_loop`          | opt-in only              | Run the repository's affected tests with the `runaffectedtests` tool, creating a checkpoint when they fail. Off in every build until enabled explicitly.                                                        |
 | `prompt_spotlight`   | local/dev                | Mark content fetched from the web (`webfetch` and `websearch` results) as untrusted in model messages, wrapped in clear delimiters.                                                                             |
@@ -101,7 +101,20 @@ The scheduler is configured under `orchestration.scheduler` (snake_case, all opt
 `workspace_root` (default `<data>/task-workspace`, must be outside the repository),
 `workspace_setup` (up to 8 commands of 500 characters each, 120s timeout per command),
 `max_cost_per_task`, and `max_tokens_per_task`. `orchestration.tasks` defines named
-profiles with `agent`, `tier`, `model`, and `verify`. Task fields (including
+profiles with `agent`, `tier`, `model`, optional numeric `rank`, and `verify`. Optional
+numeric `rank` on agents/profiles enforces the nested-subagent ceiling: a root session
+is unrestricted, while any subagent session may only spawn or switch to a child with an
+equal or lower effective rank. Values default from `tier` when omitted
+(`small`=0, `medium`=1, `strong`=2); precedence is task profile rank > effective tier
+(task/profile/agent tier) > agent rank > inherited caller rank when the child uses the
+parent model > unknown. Unknown rank/model requires configuring rank or inheriting the
+parent model, and explicit model overrides for subagent callers are limited to the
+target agent's configured model/candidates or the parent model. The ceiling is
+independent of `experimental.subagent_depth` (default 2; 0 disables subagents, 1 allows
+direct subagents without nesting, 2 allows grandchildren, higher allows deeper
+nesting) and applies across subagent, Code Mode `agent()`, scheduler task spawn,
+automation, and cross-session creation; the external opencode-model-router plugin is
+not involved. Task fields (including
 `isolation`, `merge`, and `modelReason`) override the selected profile, which
 overrides agent and scheduler defaults; tiers resolve against the provider of the
 agent or parent model. Agents with candidate `models` resolve through `ModelSelection`:
@@ -308,7 +321,10 @@ flag by setting `all_flags: true` and that flag to `false`.
 - `image_generate` / `video_generate` — enable the matching generate tool (with an
   optional default model) while a connected provider offers that modality.
 - `part_rows` — write each assistant part as its own `session_part` row (default on).
-- `subagent_depth` — maximum subagent nesting depth (default 1).
+- `subagent_depth` — maximum subagent nesting depth (default 2). `0` disables subagents
+  entirely, `1` allows direct subagents without nesting, `2` allows grandchildren, and
+  higher values allow deeper nesting. Adjustable from the TUI at Settings → Features →
+  Subagent nesting depth.
 - `budget` — per-session token and cost budgets, enforced by `budget_guard`.
 - `location_idle_timeout` — how long a location may sit idle before its services
   unload (default `"60 minutes"`, or `false` to never unload).

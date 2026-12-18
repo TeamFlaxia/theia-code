@@ -26,6 +26,7 @@ import { TaskWorkspace } from "../session/task-workspace.js"
 import { SessionWorkspace } from "../session-workspace.js"
 import { SubagentDepth } from "../session/subagent-depth.js"
 import { SubagentJob } from "../session/subagent-job.js"
+import { SubagentRank } from "../session/subagent-rank.js"
 import { SessionSchema } from "../session/schema.js"
 import { run } from "../tool/plugin/test-run-affected.js"
 import { PluginHost } from "./host.js"
@@ -136,7 +137,12 @@ const sameModel = (left: Model.Ref, right: Model.Ref) =>
 
 export interface ResolveExecutionInput {
   readonly task: Task
-  readonly parent: { readonly model?: Model.Ref }
+  readonly parent: {
+    readonly model?: Model.Ref
+    readonly metadata?: SessionSchema.Metadata
+    readonly parentID?: SessionSchema.ID
+    readonly agent?: Agent.ID
+  }
   readonly profiles: Readonly<Record<string, TaskProfile>>
   readonly fallback: ReadonlyArray<ConfigModel.Selection>
   readonly agents: Pick<Agent.Interface, "resolve">
@@ -310,6 +316,35 @@ export const resolveTaskExecutionResult = Effect.fn("SchedulerPlugin.resolveExec
       }
     }
   }
+  const finalModel = execution.model === undefined ? undefined : parseModelRef(execution.model)
+  const callerAgent = input.parent.agent === undefined ? undefined : yield* input.agents.resolve(input.parent.agent)
+  const callerRank = SubagentRank.callerRank(input.parent, callerAgent)
+  const configuredModels = profile?.model === undefined ? [] : [parseModelRef(profile.model)]
+  const override = task.model === undefined ? undefined : parseModelRef(task.model)
+  const overrideDecision = SubagentRank.evaluateOverride({
+    caller: input.parent,
+    override,
+    agent,
+    configured: configuredModels,
+  })
+  if (!overrideDecision.ok) return { ok: false, failure: overrideDecision.message }
+  const rank = SubagentRank.targetRank({
+    ...(profile === undefined ? {} : { profile }),
+    ...(task.tier === undefined ? {} : { taskTier: task.tier }),
+    agent,
+    targetModel: finalModel,
+    parentModel: input.parent.model,
+    callerRank,
+  })
+  const rankDecision = SubagentRank.evaluate({
+    caller: input.parent,
+    callerAgent,
+    callerRank,
+    targetRank: rank,
+    targetModel: finalModel,
+    targetLabel: task.profile === undefined ? `agent ${agent.id}` : `task profile ${task.profile}`,
+  })
+  if (!rankDecision.ok) return { ok: false, failure: rankDecision.message }
   return { ok: true, execution }
 })
 
@@ -2406,11 +2441,56 @@ export const Plugin = define({
           sessionID: parent.id,
           agent: parent.agent ?? agent.id,
         })
+        const profiles = (yield* readOrchestration())?.tasks ?? {}
+        const profile = input.task.profile === undefined ? undefined : profiles[input.task.profile]
+        const callerAgent = parent.agent === undefined ? undefined : yield* agents.resolve(parent.agent)
+        const callerRank = SubagentRank.callerRank(parent, callerAgent)
+        const configured = profile?.model === undefined ? [] : [parseModelRef(profile.model)]
+        const override = input.task.model === undefined ? undefined : parseModelRef(input.task.model)
+        const overrideDecision = SubagentRank.evaluateOverride({
+          caller: parent,
+          override,
+          agent,
+          configured,
+        })
+        if (!overrideDecision.ok) {
+          yield* Effect.logWarning("subagent rank guard rejected a scheduler task model override", {
+            sessionID: parent.id,
+            taskID: input.task.id,
+            reason: overrideDecision.message,
+          })
+          return undefined
+        }
+        const rank = SubagentRank.targetRank({
+          ...(profile === undefined ? {} : { profile }),
+          ...(input.task.tier === undefined ? {} : { taskTier: input.task.tier }),
+          agent,
+          targetModel: selected,
+          parentModel: parent.model,
+          callerRank,
+        })
+        const rankDecision = SubagentRank.evaluate({
+          caller: parent,
+          callerAgent,
+          callerRank,
+          targetRank: rank,
+          targetModel: selected,
+          targetLabel: input.task.profile === undefined ? `agent ${agent.id}` : `task profile ${input.task.profile}`,
+        })
+        if (!rankDecision.ok) {
+          yield* Effect.logWarning("subagent rank guard rejected a scheduler task spawn", {
+            sessionID: parent.id,
+            taskID: input.task.id,
+            reason: rankDecision.message,
+          })
+          return undefined
+        }
         const child = yield* sessions.create({
           parentID: parent.id,
           title: truncate(input.task.title, 60),
           agent: agent.id,
           model: selected,
+          metadata: SubagentRank.withMetadata(parent.metadata, rankDecision.rank),
         })
         childParents.set(child.id, parent.id)
         if (input.workspace !== undefined) {

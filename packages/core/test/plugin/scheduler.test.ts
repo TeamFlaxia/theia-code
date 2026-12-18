@@ -10,6 +10,7 @@ import { GoalPlugin } from "@opencode/core/plugin/goal"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { KV } from "@opencode/core/kv"
 import { SchedulerPlugin } from "@opencode/core/plugin/scheduler"
+import { SubagentRank } from "@opencode/core/session/subagent-rank"
 import { Session } from "@opencode/core/session"
 import { Database } from "@opencode/core/database/database"
 import { SessionContext } from "@opencode/core/session/context"
@@ -882,6 +883,132 @@ describe("Scheduler configuration and execution", () => {
     }),
   )
 
+  it.effect("enforces task rank ceilings, profile rank precedence, and child model override approval", () =>
+    Effect.gen(function* () {
+      const ref = (provider: string, id: string) =>
+        Model.Ref.make({ providerID: Provider.ID.make(provider), id: Model.ID.make(id) })
+      const weak = {
+        ...Agent.Info.default(Agent.ID.make("weak")),
+        name: Agent.Name.make("weak"),
+        mode: "subagent" as const,
+        rank: 1,
+      }
+      const strong = {
+        ...Agent.Info.default(Agent.ID.make("strong")),
+        name: Agent.Name.make("strong"),
+        mode: "subagent" as const,
+        rank: 3,
+      }
+      const unranked = {
+        ...Agent.Info.default(Agent.ID.make("unranked")),
+        name: Agent.Name.make("unranked"),
+        mode: "subagent" as const,
+      }
+      const available = [
+        Model.Info.default(Provider.ID.make("openai"), Model.ID.make("gpt-5")),
+        Model.Info.default(Provider.ID.make("anthropic"), Model.ID.make("claude")),
+      ]
+      const agents = {
+        resolve: (id?: string) => Effect.succeed([weak, strong, unranked].find((agent) => agent.id === id)),
+      }
+      const models = {
+        available: () => Effect.succeed(available),
+        tier: () => Effect.succeed(undefined),
+      }
+      const parentModel = ref("anthropic", "claude")
+      const task = (overrides: Partial<TaskScheduler.Task>): TaskScheduler.Task => ({
+        ...graphTask("a"),
+        attempts: 0,
+        ...overrides,
+      })
+      const root = { model: parentModel }
+      const child = {
+        model: parentModel,
+        parentID: Session.ID.make("ses_root"),
+        metadata: { [SubagentRank.RANK_KEY]: 2 },
+      }
+
+      const low = yield* SchedulerPlugin.resolveTaskExecutionResult({
+        task: task({ agent: "weak" }),
+        parent: child,
+        profiles: {},
+        fallback: [],
+        agents,
+        models,
+      })
+      expect(low).toMatchObject({ ok: true, execution: { agent: "weak", model: "anthropic/claude" } })
+
+      const high = yield* SchedulerPlugin.resolveTaskExecutionResult({
+        task: task({ agent: "strong" }),
+        parent: child,
+        profiles: {},
+        fallback: [],
+        agents,
+        models,
+      })
+      expect(high.ok).toBe(false)
+      if (!high.ok) expect(high.failure).toContain("exceeds the caller's rank 2")
+
+      const profile = yield* SchedulerPlugin.resolveTaskExecutionResult({
+        task: task({ profile: "review", agent: "strong" }),
+        parent: child,
+        profiles: { review: new ConfigOrchestration.TaskProfile({ rank: 1 }) },
+        fallback: [],
+        agents,
+        models,
+      })
+      expect(profile).toMatchObject({ ok: true, execution: { agent: "strong", profile: "review" } })
+
+      const override = yield* SchedulerPlugin.resolveTaskExecutionResult({
+        task: task({ agent: "unranked", model: "openai/gpt-5" }),
+        parent: child,
+        profiles: {},
+        fallback: [],
+        agents,
+        models,
+      })
+      expect(override.ok).toBe(false)
+      if (!override.ok) expect(override.failure).toContain("not approved for this subagent")
+
+      const inherited = yield* SchedulerPlugin.resolveTaskExecutionResult({
+        task: task({ agent: "unranked" }),
+        parent: child,
+        profiles: {},
+        fallback: [],
+        agents,
+        models,
+      })
+      expect(inherited).toMatchObject({ ok: true, execution: { agent: "unranked", model: "anthropic/claude" } })
+
+      const rootHigh = yield* SchedulerPlugin.resolveTaskExecutionResult({
+        task: task({ agent: "strong" }),
+        parent: root,
+        profiles: {},
+        fallback: [],
+        agents,
+        models,
+      })
+      expect(rootHigh).toMatchObject({ ok: true, execution: { agent: "strong" } })
+
+      const fallback = yield* SchedulerPlugin.resolveTaskExecutionResult({
+        task: task({
+          agent: "unranked",
+          model: "anthropic/claude",
+          attempts: 1,
+          lastFailure: { kind: "transient", reason: "429" },
+          execution: { agent: "unranked", model: "anthropic/claude", provider: "anthropic" },
+        }),
+        parent: child,
+        profiles: {},
+        fallback: [{ providerID: Provider.ID.make("openai"), model: Model.ID.make("gpt-5") }],
+        agents,
+        models,
+      })
+      expect(fallback.ok).toBe(false)
+      if (!fallback.ok) expect(fallback.failure).toContain('configure "rank"')
+    }),
+  )
+
   it.effect("resolves candidate-configured agents through ModelSelection and rotates on transient failures", () =>
     Effect.gen(function* () {
       const ref = (provider: string, id: string) =>
@@ -1666,6 +1793,7 @@ describe("Goal scheduler integration", () => {
     const hooks = new Map<string, (event: unknown) => Effect.Effect<void>>()
     const judged: string[] = []
     const synthetic: Array<{ text: string; metadata?: Record<string, unknown> }> = []
+    const messages: Array<Record<string, unknown>> = []
     const kv: KV.Interface = {
       get: (key) => Effect.sync(() => kvStored.get(key)),
       set: (key, value) => Effect.sync(() => void kvStored.set(key, value)),
@@ -1748,17 +1876,39 @@ describe("Goal scheduler integration", () => {
     ).pipe(
       Effect.provide(Flag.testLayer([], { overrides: options.overrides })),
       Effect.provideService(KV.Service, kv),
-      Effect.provideService(Session.Service, { messages: () => Effect.succeed([]) } as never),
+      Effect.provideService(Session.Service, {
+        messages: () => Effect.succeed(messages) as never,
+        inbox: () => Effect.succeed([]) as never,
+      } as never),
       Effect.provideService(SessionContext.Service, { replay: () => Effect.succeed([]) } as never),
-      Effect.provideService(Database.Service, { db: {} } as never),
+      Effect.provideService(Database.Service, {
+        db: {
+          select: () => ({
+            from: () => ({
+              where: () => ({
+                limit: () => ({ get: () => Effect.succeed(undefined) }),
+              }),
+            }),
+          }),
+        },
+      } as never),
     )
     yield* Effect.yieldNow
     const goal = () => Option.getOrUndefined(decodeGoal(goalStored.get(`session:${parentID}`)))
-    yield* hooks.get("prompt")!({
+    const promptEvent = {
       sessionID: parentID,
       messageID: "msg_prompt",
       prompt: { text: "ultrawork Ship the feature" },
       delivery: "steer",
+      metadata: {} as Record<string, unknown>,
+    }
+    yield* hooks.get("prompt")!(promptEvent)
+    messages.push({
+      id: "msg_prompt",
+      sessionID: parentID,
+      type: "user",
+      text: promptEvent.prompt.text,
+      metadata: promptEvent.metadata,
     })
     const setScheduler = (state: TaskScheduler.State) =>
       PluginHost.storage(kv, SchedulerPlugin.PLUGIN_ID).set(Scheduler.key(parentID), Scheduler.encodeState(state))

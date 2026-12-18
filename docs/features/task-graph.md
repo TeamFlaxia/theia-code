@@ -120,7 +120,7 @@ may declare how the scheduler should run and verify it:
 | Field | Meaning |
 | --- | --- |
 | `agent` | Subagent name to run the task. Defaults to the profile's agent, then `general`. |
-| `profile` | Named task profile from `orchestration.tasks` in config. |
+| `profile` | Named task profile from `orchestration.tasks` in config (supports `agent`, `tier`, `model`, `rank`, and `verify`). |
 | `tier` | Provider-relative model size hint: `small`, `medium`, or `strong`. |
 | `model` | Explicit `provider/model` or `provider/model#variant` reference. When the effective agent has configured candidate `models`, it must be one of those candidates. |
 | `modelReason` | Optional short reason for choosing this task's model (up to 500 characters). |
@@ -236,6 +236,10 @@ declaration is demoted, or kept active while its child is still running. Core-ow
   candidate `models` keep the legacy precedence: explicit models must parse and be
   available chat models, provider-relative tiers resolve against the provider of the
   agent or parent model, and otherwise `agent.model` or the parent model is inherited.
+  Optional numeric `rank` on agents and task profiles enforces the nested-subagent
+  ceiling independent of `experimental.subagent_depth` (root unrestricted; subagent
+  children must have equal or lower effective rank; defaults from `tier` as
+  `small`=0 / `medium`=1 / `strong`=2).
   Candidate-configured agents resolve through `ModelSelection`: an agent `model` hard
   pin wins, an explicit task/profile `model` must be in the candidate list, `ordered`
   picks the first usable (text-capable) candidate in configured order, and `primary`

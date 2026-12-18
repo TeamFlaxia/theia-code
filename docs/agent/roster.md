@@ -52,7 +52,7 @@
 
 Markdown の frontmatter は互換のために残ります。JSON と Markdown はどちらも `packages/core/src/config/agent-fields.ts` の同じ判定を使い、エージェントのフィールドを同じ正規化結果に変換します。
 
-- ネイティブ専用フィールド（`permissions` / `request` / `system` / `disabled` / `tier` / `skills` / `mcps`）のどれかがある場合は、ネイティブの `Config.Agent.Info` として解釈します。
+- ネイティブ専用フィールド（`permissions` / `request` / `system` / `disabled` / `tier` / `rank` / `skills` / `mcps`）のどれかがある場合は、ネイティブの `Config.Agent.Info` として解釈します。
 - ネイティブ専用フィールドがなく、既知の旧フィールド（`permission` / `maxSteps` / `prompt` / `tools` / `disable` / `options` / `temperature` / `top_p`）がある場合は、両形式とも V1 スキーマでデコードして `ConfigMigrateV1.migrateAgent` で移行します。
 - 同じ意味のネイティブキーと旧キーが両方ある場合（例: `permissions` と `permission`、`steps` と `maxSteps`、`system` と `prompt`、`disabled` と `disable`、`request` と `temperature` / `top_p` / `options`）は、**ネイティブキーを採用**し、旧キーを警告付きで無視します。
 - どちらの経路でも、未知キーは警告付きで無視されます。警告にはエージェント ID、フィールド名、設定パス（Markdown ではファイルパス）が含まれます。JSON の設定ロードでは `configuration normalization diagnostic` の警告として出力されます。未知の旧キーも同じ扱いです。V1 の `options` フィールドは引き続き `request.body` に移行されます。
@@ -106,6 +106,7 @@ permissions:
 | `models` | 最大16件の候補モデル参照（各256文字まで、`provider/model#variant`）。重複は順序を保って除去 |
 | `selection` | `ordered`（省略時。先頭の利用可能候補）または `primary`（プライマリエージェントが taskwrite で候補から選択）。`models` 用 |
 | `tier` | `small` / `medium` / `strong`。セッションのプロバイダで該当クラスを選ぶ（`model` / 非空の `models` があればそちらが優先） |
+| `rank` | 任意の非負整数。値が大きいほど強いモデルとして扱う。省略時は `tier` から導出（`small`=0 / `medium`=1 / `strong`=2）。ネストしたサブエージェントの rank 上限に使う |
 | `system` | システムプロンプト |
 | `description` | 一覧に表示される説明。委譲先を選ぶ材料になるので具体的に書く |
 | `mode` | `primary` / `subagent` / `all` |
@@ -204,6 +205,35 @@ JSON と Markdown のどちらでも `variant:` を独立して書けますが�
 
 `tier` を解決できないときや候補が利用できないときは次の順位へ進むため、設定が原因でリクエストが失敗することはありません（候補外の明示指定は除きます）。
 
+## ネストしたサブエージェントの rank 制約
+
+`rank` は、ネストしたサブエージェントが親より強いモデルへ勝手に切り替えないための任意の非負整数です。値が大きいほど強く、`agents.<id>.rank` または `orchestration.tasks.<profile>.rank` で設定します。省略時は既存の `tier` から導出します（`small`=0 / `medium`=1 / `strong`=2）。
+
+- ルートセッション（親を持たないセッション）には上限はありません
+- サブエージェントセッション（`parentID` を持つセッション）は、自分と等しいか低い実効 rank の子だけを起動・切り替えできます。つまり親から子へ向かって rank は非増加です
+- 実効 rank の解決順は、タスクプロファイルの `rank` > 実効 tier（タスク / プロファイル / エージェントの `tier`） > エージェントの `rank` > 子が親と同じモデルを使う場合の呼び出し元 rank の継承 > unknown です
+- rank もモデルも判定できない unknown の子は拒否されます。`rank` を設定するか、親と同じモデルを継承させてください
+- サブエージェントからの明示的なモデル上書きは、対象エージェントの設定済み `model` / 候補 `models` または親モデルの範囲に限られます
+- この制約は `subagent` ツール、Code Mode の `agent()`、スケジューラのタスク起動、automation、cross-session create のすべてに適用されます
+- `experimental.subagent_depth` とは独立です。depth 上限のどの値でも rank 制約は働きます（`0` はサブエージェント全面禁止、`1` は直接の子まででネストなし、`2` は孫まで、それ以上はさらに深いネストを許可）
+- 外部の opencode-model-router プラグインは関与しません
+
+```jsonc
+{
+  "agents": {
+    "general":  { "mode": "subagent", "rank": 2 },
+    "explore":  { "mode": "subagent", "tier": "small", "rank": 0 },
+    "reviewer": { "mode": "all",      "model": "anthropic/claude-opus#high", "rank": 2 }
+  },
+  "orchestration": {
+    "tasks": {
+      "research":  { "agent": "explore", "tier": "small",  "rank": 0 },
+      "implement": { "agent": "general", "tier": "medium", "rank": 2 }
+    }
+  }
+}
+```
+
 ## 既定のロスター
 
 > 実装状況: `build` / `plan` / `general` / `explore` / `title` / `summary` / `compaction` は常に登録されます。`librarian` / `architect` / `reviewer` / `designer` / `observer` / `translator` は `agent_roster` フラグが有効なときに追加されます。
@@ -287,6 +317,7 @@ Delegating well:
 | 4 | 未知キーの検出（JSON / Markdown で同じ警告と旧キー移行） | 実装済み（警告して無視。拒否はしない） |
 | 5 | 未知キーを拒否する設定スキーマの厳格化 | 未着手 |
 | 6 | 候補モデル選択（`agents.<id>.models` と `selection: ordered|primary`） | 実装済み（`/roster` 表示、taskwrite / `subagent` 検証、スケジューラ連携を含む） |
+| 7 | ネストしたサブエージェントの rank 制約（`agents.<id>.rank` / `orchestration.tasks.<profile>.rank`） | 実装済み（subagent / Code Mode / スケジューラ / automation / cross-session create に適用） |
 
 フラグは `packages/schema/src/config/flag.ts` にあります。local / dev では既定で有効、リリースでは既定で無効です。`OPENCODE_FLAGS=agent_roster,verify_command` または `experimental.agent_roster: true` で明示できます。
 

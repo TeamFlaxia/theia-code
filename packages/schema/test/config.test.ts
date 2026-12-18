@@ -242,8 +242,19 @@ describe("agent candidate model config", () => {
       { models: "openai/gpt-5" },
       { selection: "random" },
       { selection: 1 },
+      { rank: -1 },
+      { rank: 1.5 },
+      { rank: "2" },
     ]
     for (const agent of cases) expect(() => decode({ agents: { reviewer: agent } })).toThrow()
+  })
+
+  test("round-trips agent ranks and omits them when unset", () => {
+    const decoded = decode({ agents: { strong: { rank: 3 }, weak: { rank: 0 } } })
+    expect(decoded.agents?.strong?.rank).toBe(3)
+    expect(decoded.agents?.weak?.rank).toBe(0)
+    expect(encode(decoded)).toEqual({ agents: { strong: { rank: 3 }, weak: { rank: 0 } } })
+    expect(decode({ agents: { reviewer: {} } }).agents?.reviewer).not.toHaveProperty("rank")
   })
 
   test("ships a JSON schema artifact with candidate model fields", async () => {
@@ -297,6 +308,7 @@ describe("orchestration config", () => {
           review: {
             agent: "reviewer",
             tier: "strong",
+            rank: 3,
             model: "anthropic/claude#high",
             verify: "typecheck",
           },
@@ -350,6 +362,8 @@ describe("orchestration config", () => {
       { scheduler: { workspace_setup: Array.from({ length: 9 }, () => "bun install") } },
       { scheduler: { keep_failed_workspaces: "yes" } },
       { tasks: { review: { tier: "huge" } } },
+      { tasks: { review: { rank: -1 } } },
+      { tasks: { review: { rank: 1.5 } } },
       { tasks: { review: { model: 1 } } },
       { tasks: { review: [] } },
     ])

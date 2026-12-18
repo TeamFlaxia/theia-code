@@ -3556,6 +3556,7 @@ export type ExperimentalConfigUpdateInput = {
           readonly disabled?: boolean | undefined
           readonly permissions?: Permission.Ruleset | undefined
           readonly tier?: "small" | "medium" | "strong" | undefined
+          readonly rank?: number | undefined
           readonly skills?: ReadonlyArray<string> | undefined
           readonly mcps?: ReadonlyArray<string> | undefined
         }
@@ -3621,6 +3622,7 @@ export type ExperimentalConfigUpdateInput = {
               readonly [x: string]: {
                 readonly agent?: string | undefined
                 readonly tier?: "small" | "medium" | "strong" | undefined
+                readonly rank?: number | undefined
                 readonly model?: string | undefined
                 readonly verify?: "off" | "typecheck" | "task" | "integration" | undefined
               }

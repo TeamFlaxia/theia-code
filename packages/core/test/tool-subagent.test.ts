@@ -32,6 +32,7 @@ import { SessionMessage } from "@opencode/core/session/message"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionStore } from "@opencode/core/session/store"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
+import { SubagentRank } from "@opencode/core/session/subagent-rank"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
@@ -416,8 +417,8 @@ describe("SubagentTool", () => {
           const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
           const sessions = yield* Session.Service
           const root = yield* sessions.create({ location })
-          const parent = yield* sessions.create({ parentID: root.id, title: "parent", model: parentModel })
-          const deepest = yield* sessions.create({ parentID: parent.id, title: "deepest", model: parentModel })
+          const parent = yield* sessions.create({ parentID: root.id, title: "parent", model: childModel })
+          const deepest = yield* sessions.create({ parentID: parent.id, title: "deepest", model: childModel })
           yield* withSubagent(parent.location)
           const locations = yield* LocationServiceMap.Service
           const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
@@ -454,6 +455,214 @@ describe("SubagentTool", () => {
             },
           })
           expect((yield* sessions.list({ parentID: deepest.id })).data).toHaveLength(0)
+        }),
+      ),
+    ),
+  )
+
+  it.live("enforces subagent rank ceilings for nested subagents and exempts root sessions", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const root = yield* sessions.create({ location, model: parentModel })
+          yield* withSubagent(root.location)
+          const locations = yield* LocationServiceMap.Service
+          yield* Agent.Service.use((agents) =>
+            agents.transform((editor) => {
+              editor.update(Agent.ID.make("reviewer"), (agent) => {
+                agent.mode = "subagent"
+                agent.model = parentModel
+                agent.rank = 2
+              })
+              editor.update(Agent.ID.make("fallback"), (agent) => {
+                agent.mode = "subagent"
+                agent.rank = 1
+              })
+              editor.update(Agent.ID.make("candidate"), (agent) => {
+                agent.mode = "subagent"
+                agent.rank = 3
+              })
+              editor.update(Agent.ID.make("unranked"), (agent) => {
+                agent.mode = "subagent"
+                agent.model = overrideModel
+              })
+              editor.update(Agent.ID.make("same-model"), (agent) => {
+                agent.mode = "subagent"
+              })
+            }),
+          ).pipe(Effect.provide(locations.get(root.location)))
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(root.location)))
+          const launch = (sessionID: Session.ID, agent: string, suffix: string) =>
+            executeTool(registry, {
+              sessionID,
+              ...toolIdentity,
+              call: {
+                type: "tool-call",
+                id: `call-rank-${suffix}`,
+                name: SubagentTool.name,
+                input: { agent, description: "rank test", prompt: "work" },
+              },
+            })
+
+          // Root is unrestricted but still stores the target rank.
+          const high = yield* launch(root.id, "candidate", "root-high")
+          expect(high).toMatchObject({ status: "completed", metadata: { status: "running" } })
+          const highChild = yield* sessions.get(outputSessionID(high.metadata))
+          expect(highChild.metadata?.[SubagentRank.RANK_KEY]).toBe(3)
+
+          const medium = yield* launch(root.id, "reviewer", "root-medium")
+          expect(medium).toMatchObject({ status: "completed" })
+          const mediumChild = yield* sessions.get(outputSessionID(medium.metadata))
+          expect(mediumChild.metadata?.[SubagentRank.RANK_KEY]).toBe(2)
+
+          const escalated = yield* launch(mediumChild.id, "candidate", "escalate")
+          expect(escalated).toEqual({
+            status: "error",
+            error: { type: "tool.execution", message: expect.stringContaining("exceeds the caller's rank 2") },
+          })
+          expect((yield* sessions.list({ parentID: mediumChild.id })).data).toHaveLength(0)
+
+          const equal = yield* launch(mediumChild.id, "reviewer", "equal")
+          expect(equal).toMatchObject({ status: "completed" })
+          expect((yield* sessions.get(outputSessionID(equal.metadata))).metadata?.[SubagentRank.RANK_KEY]).toBe(2)
+
+          const lower = yield* launch(mediumChild.id, "fallback", "lower")
+          expect(lower).toMatchObject({ status: "completed" })
+          expect((yield* sessions.get(outputSessionID(lower.metadata))).metadata?.[SubagentRank.RANK_KEY]).toBe(1)
+
+          const unknown = yield* launch(mediumChild.id, "unranked", "unknown")
+          expect(unknown).toEqual({
+            status: "error",
+            error: { type: "tool.execution", message: expect.stringContaining('configure "rank"') },
+          })
+
+          const sameModel = yield* launch(mediumChild.id, "same-model", "same-model")
+          expect(sameModel).toMatchObject({ status: "completed" })
+          const sameChild = yield* sessions.get(outputSessionID(sameModel.metadata))
+          expect(sameChild.agent).toBe(Agent.ID.make("same-model"))
+          expect(sameChild.metadata?.[SubagentRank.RANK_KEY]).toBe(2)
+        }),
+      ),
+    ),
+  )
+
+  it.live("rejects follow-up escalation and updates child rank metadata on an allowed switch", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const root = yield* sessions.create({ location, model: parentModel })
+          yield* withSubagent(root.location)
+          const locations = yield* LocationServiceMap.Service
+          yield* Agent.Service.use((agents) =>
+            agents.transform((editor) => {
+              editor.update(Agent.ID.make("reviewer"), (agent) => {
+                agent.mode = "subagent"
+                agent.model = parentModel
+                agent.rank = 2
+              })
+              editor.update(Agent.ID.make("fallback"), (agent) => {
+                agent.mode = "subagent"
+                agent.model = parentModel
+                agent.rank = 1
+              })
+              editor.update(Agent.ID.make("candidate"), (agent) => {
+                agent.mode = "subagent"
+                agent.model = parentModel
+                agent.rank = 3
+              })
+            }),
+          ).pipe(Effect.provide(locations.get(root.location)))
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(root.location)))
+          const launch = (sessionID: Session.ID, agent: string, suffix: string, extra?: Record<string, unknown>) =>
+            executeTool(registry, {
+              sessionID,
+              ...toolIdentity,
+              call: {
+                type: "tool-call",
+                id: `call-switch-rank-${suffix}`,
+                name: SubagentTool.name,
+                input: { agent, description: "rank switch", prompt: "work", ...extra },
+              },
+            })
+
+          const medium = yield* launch(root.id, "reviewer", "setup")
+          const mediumChild = yield* sessions.get(outputSessionID(medium.metadata))
+          const grandchildResult = yield* launch(mediumChild.id, "fallback", "grandchild")
+          const grandchild = yield* sessions.get(outputSessionID(grandchildResult.metadata))
+          expect(grandchild.metadata?.[SubagentRank.RANK_KEY]).toBe(1)
+
+          const rejected = yield* launch(mediumChild.id, "candidate", "switch-high", { sessionID: grandchild.id })
+          expect(rejected).toEqual({
+            status: "error",
+            error: { type: "tool.execution", message: expect.stringContaining("exceeds the caller's rank 2") },
+          })
+          expect((yield* sessions.get(grandchild.id)).agent).toBe(Agent.ID.make("fallback"))
+          expect((yield* sessions.get(grandchild.id)).metadata?.[SubagentRank.RANK_KEY]).toBe(1)
+
+          const switched = yield* launch(mediumChild.id, "reviewer", "switch-equal", { sessionID: grandchild.id })
+          expect(switched).toMatchObject({ status: "completed", metadata: { sessionID: grandchild.id } })
+          const after = yield* sessions.get(grandchild.id)
+          expect(after.agent).toBe(Agent.ID.make("reviewer"))
+          expect(after.metadata?.[SubagentRank.RANK_KEY]).toBe(2)
+        }),
+      ),
+    ),
+  )
+
+  it.live("honors arbitrary subagent_depth values while enforcing rank at depth", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() =>
+            Bun.write(path.join(dir.path, "opencode.json"), JSON.stringify({ experimental: { subagent_depth: 4 } })),
+          )
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const root = yield* sessions.create({ location, model: parentModel })
+          yield* withSubagent(root.location)
+          const locations = yield* LocationServiceMap.Service
+          yield* Agent.Service.use((agents) =>
+            agents.transform((editor) => {
+              editor.update(Agent.ID.make("reviewer"), (agent) => {
+                agent.mode = "subagent"
+                agent.model = parentModel
+                agent.rank = 2
+              })
+              editor.update(Agent.ID.make("candidate"), (agent) => {
+                agent.mode = "subagent"
+                agent.model = parentModel
+                agent.rank = 3
+              })
+            }),
+          ).pipe(Effect.provide(locations.get(root.location)))
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(root.location)))
+          const launch = (sessionID: Session.ID, agent: string, suffix: string) =>
+            executeTool(registry, {
+              sessionID,
+              ...toolIdentity,
+              call: {
+                type: "tool-call",
+                id: `call-depth-rank-${suffix}`,
+                name: SubagentTool.name,
+                input: { agent, description: "deep rank", prompt: "work" },
+              },
+            })
+
+          const first = yield* launch(root.id, "reviewer", "1")
+          const second = yield* launch(outputSessionID(first.metadata), "reviewer", "2")
+          const third = yield* launch(outputSessionID(second.metadata), "reviewer", "3")
+          expect(third).toMatchObject({ status: "completed" })
+          expect((yield* sessions.get(outputSessionID(third.metadata))).metadata?.[SubagentRank.RANK_KEY]).toBe(2)
+
+          const escalated = yield* launch(outputSessionID(third.metadata), "candidate", "escalate")
+          expect(escalated).toEqual({
+            status: "error",
+            error: { type: "tool.execution", message: expect.stringContaining("exceeds the caller's rank 2") },
+          })
         }),
       ),
     ),

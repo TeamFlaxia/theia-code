@@ -2,7 +2,7 @@ export * as ConfigAgent from "./agent.js"
 
 import { Effect, Schema } from "effect"
 import { Permission } from "../permission.js"
-import { optional, PositiveInt } from "../schema.js"
+import { NonNegativeInt, optional, PositiveInt } from "../schema.js"
 import { ConfigModel } from "./model.js"
 import { ConfigProvider } from "./provider.js"
 
@@ -63,6 +63,11 @@ export class Info extends Schema.Class<Info>("Config.Agent")({
   permissions: Permission.Ruleset.pipe(optional),
   /** A provider-relative size class. Resolved per request from the session model's provider. */
   tier: ConfigModel.Tier.pipe(optional),
+  /** User-configured strength rank; higher values may spawn only subagents with an equal or lower rank. */
+  rank: NonNegativeInt.pipe(optional).annotate({
+    description:
+      "User-configured strength rank for this agent as a non-negative integer. Higher values are stronger; a subagent may not spawn an agent with a higher rank than its own.",
+  }),
   /** Skill ids this agent may use. Omit for all skills; an empty array enables none. */
   skills: Schema.Array(Schema.String).pipe(optional),
   /** MCP server names this agent may use. Omit for all servers; a `!name` entry excludes one. */

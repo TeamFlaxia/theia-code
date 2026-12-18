@@ -1054,6 +1054,7 @@ declare module "opencode:plugin" {
     skills?: string[]
     mcps?: string[]
     tier?: "small" | "medium" | "strong"
+    rank?: number
   }
 
   export type AgentUpdated = _Event1<"agent.updated", unknown>
@@ -1365,6 +1366,7 @@ declare module "opencode:plugin" {
     disabled?: boolean
     permissions?: PermissionRuleset
     tier?: "small" | "medium" | "strong"
+    rank?: number
     skills?: string[]
     mcps?: string[]
   }
@@ -1750,6 +1752,7 @@ declare module "opencode:plugin" {
   export type ConfigOrchestrationTaskProfileEncoded = {
     agent?: string
     tier?: "small" | "medium" | "strong"
+    rank?: number
     model?: string
     verify?: "off" | "typecheck" | "task" | "integration"
   }
@@ -5380,6 +5383,7 @@ declare module "opencode:plugin" {
             disabled?: boolean
             permissions?: PermissionRuleset
             tier?: "small" | "medium" | "strong"
+            rank?: number
             skills?: string[]
             mcps?: string[]
           }> | null

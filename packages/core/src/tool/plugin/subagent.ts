@@ -15,6 +15,7 @@ import { Permission } from "../../permission.js"
 import { Session } from "../../session.js"
 import { SessionSchema } from "../../session/schema.js"
 import { SubagentDepth } from "../../session/subagent-depth.js"
+import { SubagentRank } from "../../session/subagent-rank.js"
 import { SubagentJob } from "../../session/subagent-job.js"
 import { WorkspaceSpawn } from "../../session/workspace-spawn.js"
 import { waitOffered } from "../wait-guidance.js"
@@ -207,14 +208,58 @@ export const Plugin = {
                 if (decision.ok) candidateDefault = decision.model
               }
               const agentModel = agent.model ?? candidateDefault
+              // A subagent is an independent conversation; don't implicitly inherit persistent reasoning.
+              const inherited =
+                parent.model?.providerID === "openai" && parent.model.variant === "persistent"
+                  ? Model.Ref.make({ id: parent.model.id, providerID: parent.model.providerID })
+                  : parent.model
               // Continuing with a different agent switches the child, mirroring create semantics
               // where an explicit model wins over the agent's configured model, which wins over the inherited one.
+              const switched = existing !== undefined && existing.agent !== agent.id
+              const switchModel = override ?? (switched ? agentModel : undefined)
+              const model =
+                existing === undefined
+                  ? (override ?? agentModel ?? inherited)
+                  : (switchModel ?? existing.model ?? inherited)
+
+              const overrideDecision = SubagentRank.evaluateOverride({ caller: parent, override, agent })
+              if (!overrideDecision.ok)
+                return yield* new ToolFailure({
+                  message: overrideDecision.message ?? `Model override rejected for agent ${agent.id}`,
+                })
+              const callerAgent = parent.agent === undefined ? undefined : yield* agents.resolve(parent.agent)
+              const callerRank = SubagentRank.callerRank(parent, callerAgent)
+              const targetRank = SubagentRank.targetRank({
+                agent,
+                targetModel: model,
+                parentModel: parent.model,
+                callerRank,
+              })
+              const rankDecision = SubagentRank.evaluate({
+                caller: parent,
+                callerRank,
+                targetRank,
+                targetModel: model,
+                targetLabel: `agent ${agent.id}`,
+              })
+              if (!rankDecision.ok)
+                return yield* new ToolFailure({
+                  message: rankDecision.message ?? `Agent ${agent.id} is not allowed from this session`,
+                })
+
               if (existing !== undefined) {
-                const switched = existing.agent !== agent.id
-                const model = override ?? (switched ? agentModel : undefined)
+                const rankChanged =
+                  SubagentRank.read(existing) !== rankDecision.rank ||
+                  (rankDecision.rank === undefined && SubagentRank.RANK_KEY in (existing.metadata ?? {}))
                 yield* Effect.all([
                   switched ? sessions.switchAgent({ sessionID: existing.id, agent: agent.id }) : Effect.void,
-                  model === undefined ? Effect.void : sessions.switchModel({ sessionID: existing.id, model }),
+                  switchModel === undefined ? Effect.void : sessions.switchModel({ sessionID: existing.id, model: switchModel }),
+                  rankChanged
+                    ? sessions.setMetadata({
+                        sessionID: existing.id,
+                        metadata: SubagentRank.withMetadata(existing.metadata, rankDecision.rank),
+                      })
+                    : Effect.void,
                 ]).pipe(
                   Effect.mapError(
                     (error) => new ToolFailure({ message: `Failed to switch subagent session: ${existing.id}`, error }),
@@ -222,12 +267,6 @@ export const Plugin = {
                 )
               }
 
-              // A subagent is an independent conversation; don't implicitly inherit persistent reasoning.
-              const inherited =
-                parent.model?.providerID === "openai" && parent.model.variant === "persistent"
-                  ? Model.Ref.make({ id: parent.model.id, providerID: parent.model.providerID })
-                  : parent.model
-              const model = override ?? agentModel ?? inherited
               const child =
                 existing ??
                 (yield* sessions
@@ -236,6 +275,7 @@ export const Plugin = {
                     title: input.description,
                     agent: agent.id,
                     model,
+                    metadata: SubagentRank.withMetadata(parent.metadata, rankDecision.rank),
                   })
                   .pipe(
                     Effect.mapError(

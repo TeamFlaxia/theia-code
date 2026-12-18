@@ -6,7 +6,7 @@ import { optional } from "./schema.js"
 import { Model } from "./model.js"
 import { Permission } from "./permission.js"
 import { Provider } from "./provider.js"
-import { PositiveInt, statics } from "./schema.js"
+import { NonNegativeInt, PositiveInt, statics } from "./schema.js"
 
 const Updated = ephemeral({ type: "agent.updated", schema: {} })
 
@@ -55,6 +55,8 @@ export const Info = Schema.Struct({
   mcps: Schema.Array(Schema.String).pipe(optional),
   /** A provider-relative size class, resolved per request from the session model's provider. */
   tier: Model.Tier.pipe(optional),
+  /** User-configured strength rank; higher values are stronger. */
+  rank: NonNegativeInt.pipe(optional),
 })
   .annotate({ identifier: "Agent.Info" })
   .pipe(

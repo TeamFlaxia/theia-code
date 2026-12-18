@@ -14,8 +14,7 @@
     "model": {
       "anyOf": [
         {
-          "type": "string",
-          "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+          "$ref": "#/$defs/Config.ModelShort"
         },
         {
           "type": "object",
@@ -108,6 +107,9 @@
             "enum": [
               "provider.use",
               "tool.use",
+              "experimental.tool.auto",
+              "experimental.permission.save",
+              "experimental.server.pair",
               "integration.connect",
               "integration.use",
               "mcp.use",
@@ -159,8 +161,7 @@
         "synthesizer": {
           "anyOf": [
             {
-              "type": "string",
-              "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+              "$ref": "#/$defs/Config.ModelShort"
             },
             {
               "type": "object",
@@ -662,6 +663,20 @@
         "$ref": "#/$defs/Config.ProviderEncoded"
       }
     },
+    "identities": {
+      "type": "object",
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Config.Identity.OidcEncoded"
+          },
+          {
+            "$ref": "#/$defs/Config.Identity.CommandEncoded"
+          }
+        ]
+      },
+      "description": "Named ways to get a token from a company identity provider, which providers and remote MCP servers name in `identity`."
+    },
     "experimental": {
       "type": "object",
       "properties": {
@@ -672,6 +687,10 @@
         "codemode_vm": {
           "type": "boolean",
           "description": "Deprecated: ignored because Code Mode always runs on the VM."
+        },
+        "session_tools": {
+          "type": "boolean",
+          "description": "Deprecated: opencode.session.create and opencode.session.prompt are now always available in local sessions."
         },
         "all_flags": {
           "type": "boolean",
@@ -685,6 +704,10 @@
           "type": "boolean",
           "description": "Store new session media once in a deduplicated blob table instead of inline in every message row. Defaults to on in local and dev builds and off in releases."
         },
+        "session_asset": {
+          "type": "boolean",
+          "description": "List the images, videos, audio and documents a session shows at GET /api/experimental/session/:sessionID/asset, from a server-side index that session.asset.* events keep current. Defaults to on in local and dev builds and off in releases."
+        },
         "artifacts": {
           "type": "boolean",
           "description": "Enable experimental artifacts backed by pluggable providers. Defaults to on in local and dev builds and off in releases."
@@ -693,13 +716,33 @@
           "type": "boolean",
           "description": "Watch Slack threads, GitHub pull requests, issues, commits and Actions runs, and the workspace's MCP servers' events through OpenCode Console, and wake sessions when they change. Defaults to on in local and dev builds and off in releases."
         },
+        "model_promotions": {
+          "type": "boolean",
+          "description": "Send a model's promotion from models.dev with it (free, or a share off its price until a day), for the model picker to show what's on offer. Defaults to on in local and dev builds and off in releases."
+        },
         "model_speeds": {
           "type": "boolean",
-          "description": "Offer a model's faster and slower service tiers (fast, flex…) as speeds of that model: one entry in the model picker with a speed selector, instead of a separate entry per tier such as gpt-5.5-fast. Defaults to on in local and dev builds and off in releases."
+          "description": "Offer a model's faster and slower service tiers (fast, flex…) as speeds of that model: one entry in the model picker with a speed selector, instead of a separate entry per tier such as gpt-5.5-fast."
         },
         "full_codemode": {
           "type": "boolean",
           "description": "Enable the full Code Mode work in progress. Defaults to on in local and dev builds and off in releases."
+        },
+        "codemode_wait": {
+          "type": "boolean",
+          "description": "Offer the wait tool for background jobs. Requires full Code Mode and explicit opt-in on every channel."
+        },
+        "subagent_join": {
+          "type": "boolean",
+          "description": "Let subagent work join before it reports: mark a shell persistent to keep it running after its session reports, and stop offering the wait tool. Defaults to on in local and dev builds and off in releases."
+        },
+        "codemode_repl": {
+          "type": "boolean",
+          "description": "Keep Code Mode top-level declarations alive across execute calls within a session, persisted to SQLite with lazy unloading of cold bindings. Requires full_codemode. Defaults to on in local and dev builds and off in releases."
+        },
+        "codemode_shell_timeout": {
+          "type": "boolean",
+          "description": "Give the shell tool in Code Mode a `timeout` (default 10 minutes, max 2 hours) that stops the command and returns its output so far with `timedOut: true`, instead of letting it run until it exits. Defaults to on in local and dev builds and off in releases."
         },
         "codemode_agents": {
           "type": "boolean",
@@ -721,13 +764,9 @@
           "type": "boolean",
           "description": "Let Code Mode scripts call the OpenCode HTTP API with fetch(\"opencode:///api/...\"), in-process and already signed in, with calls checked as the equivalent opencode api shell command. On by default in local and dev builds and unavailable in releases."
         },
-        "mcp_resilience": {
+        "idle_compaction": {
           "type": "boolean",
-          "description": "Keep MCP tools available through dropped connections and reconnect on demand, using saved tool listings during startup. Defaults to on in local and dev builds and off in releases."
-        },
-        "mcp_skills": {
-          "type": "boolean",
-          "description": "Load skills from MCP servers that offer them (the io.modelcontextprotocol/skills extension), named <server>:<skill>. A server that offers skills no longer has its instructions included. Defaults to on in local and dev builds and off in releases."
+          "description": "Prepare a summary for idle sessions with at least 200k input tokens before the prompt cache expires and use it on a cold resume. Off by default in every build."
         },
         "compaction_jobs": {
           "type": "boolean",
@@ -737,9 +776,17 @@
           "type": "boolean",
           "description": "Build an SQLite full-text index of session titles and message text in the background, and enable the opencode.session.search and opencode.session.read tools. The index covers every session in the database and starts while any loaded location enables it; SQLite keeps it current from then on, also after this is turned off. Defaults to on in local and dev builds and off in releases."
         },
-        "google_ai_plan": {
+        "portkey": {
           "type": "boolean",
-          "description": "Offer Sign in with Google (AI Ultra), which runs Gemini models on the user's Google AI plan instead of an API key. Defaults to on in local and dev builds and off in releases."
+          "description": "Offer Portkey in /connect and load the models a Portkey API key can use from its Model Catalog, with limits, capabilities and prices from models.dev. Defaults to on in local and dev builds and off in releases."
+        },
+        "bifrost": {
+          "type": "boolean",
+          "description": "Offer Bifrost in /connect and load the models a Bifrost virtual key can use from the gateway, with its limits and prices and capabilities from models.dev. Defaults to on in local and dev builds and off in releases."
+        },
+        "identity_status": {
+          "type": "boolean",
+          "description": "Report a provider that signs in through an OpenID Connect identity as needing a sign-in while nobody is signed in to that identity, before the first sign-in and after signing out, so /connect and the desktop app ask for one. Defaults to on in local and dev builds and off in releases."
         },
         "browser_stream_tunnel": {
           "type": "boolean",
@@ -768,6 +815,10 @@
         "prompt_trim": {
           "type": "boolean",
           "description": "Replace old tool results in model requests with a short notice once the prompt fills half the model window, keeping the newest 20, and keep only the newest 10 past four fifths, so less is sent without the request being summarized. Defaults to on in local and dev builds and off in releases."
+        },
+        "native_tool_updates": {
+          "type": "boolean",
+          "description": "Keep a session's initial top-level tool declarations fixed and send late tool additions, removals and redefinitions as native Message.tools update markers where the route supports them, instead of rewriting the leading tool list. Defaults to on in local and dev builds and off in releases."
         },
         "shell_readonly": {
           "type": "boolean",
@@ -841,6 +892,30 @@
           "type": "boolean",
           "description": "Make read emit per-line anchors by default and let edit, write, and patch verify them. Defaults to on in local and dev builds and off in releases."
         },
+        "read_dedup": {
+          "type": "boolean",
+          "description": "Return a short unchanged notice when a session reads the same unchanged file range again instead of repeating its content. Defaults to on in local and dev builds and off in releases."
+        },
+        "rich_media": {
+          "type": "boolean",
+          "description": "In the TUI, show videos inline, in a fullscreen viewer and in picture-in-picture, and attach videos to prompts. Defaults to on in local and dev builds and off in releases."
+        },
+        "mcp_apps": {
+          "type": "boolean",
+          "description": "Show MCP Apps (the io.modelcontextprotocol/ui extension) in the desktop app: the interactive view an MCP server attaches to a tool draws in a sandboxed frame under the call, and can call that server's tools with the session's permissions. Tools the server shows only to its app are hidden from the model. Defaults to on in local and dev builds and off in releases."
+        },
+        "no_project": {
+          "type": "boolean",
+          "description": "Start desktop sessions without choosing a project, each in its own persistent working directory. Defaults to on in local and dev builds and off in releases."
+        },
+        "sidebar_multi_select": {
+          "type": "boolean",
+          "description": "In the desktop and web app sidebar, select several sessions or tabs with shift-click and cmd/ctrl-click and act on them together: archive, delete, pin, mute, mark read, regenerate titles and close tabs. Defaults to on in local and dev builds and off in releases."
+        },
+        "env_secrets": {
+          "type": "boolean",
+          "description": "Store write-only environment secrets, inject them into shell commands and scrub them from tool output. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=env_secrets or experimental.env_secrets: true."
+        },
         "video_generate": {
           "anyOf": [
             {
@@ -852,8 +927,7 @@
                 "model": {
                   "anyOf": [
                     {
-                      "type": "string",
-                      "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+                      "$ref": "#/$defs/Config.ModelShort"
                     },
                     {
                       "type": "object",
@@ -878,6 +952,11 @@
                       "additionalProperties": false
                     }
                   ]
+                },
+                "duration": {
+                  "type": "integer",
+                  "maximum": 9007199254740991,
+                  "exclusiveMinimum": 0
                 }
               },
               "additionalProperties": false
@@ -900,8 +979,7 @@
                 "model": {
                   "anyOf": [
                     {
-                      "type": "string",
-                      "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+                      "$ref": "#/$defs/Config.ModelShort"
                     },
                     {
                       "type": "object",
@@ -937,7 +1015,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991,
-          "description": "Maximum subagent nesting depth. Defaults to 1."
+          "description": "Maximum subagent nesting depth. Defaults to 2."
         },
         "budget": {
           "type": "object",
@@ -1004,6 +1082,23 @@
           ],
           "description": "How long a location can go without session activity before its services are unloaded. Running sessions and background jobs keep a location loaded. Set to false to never unload (default: \"60 minutes\")"
         },
+        "machine_relays": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "boolean",
+              "enum": [
+                false
+              ]
+            }
+          ],
+          "description": "Iroh relay server URLs (`http://` or `https://`) for machine connections. Omit to use n0's public relays, set to `false` or `[]` to disable relays (direct UDP only), or provide one or more custom relay URLs. Changes take effect on server restart."
+        },
         "policies": {
           "type": "array",
           "items": {
@@ -1014,6 +1109,9 @@
                 "enum": [
                   "provider.use",
                   "tool.use",
+                  "experimental.tool.auto",
+                  "experimental.permission.save",
+                  "experimental.server.pair",
                   "integration.connect",
                   "integration.use",
                   "mcp.use",
@@ -2079,11 +2177,14 @@
       ],
       "additionalProperties": false
     },
+    "Config.ModelShort": {
+      "type": "string",
+      "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+    },
     "Config.ModelSelectionEncoded": {
       "anyOf": [
         {
-          "type": "string",
-          "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+          "$ref": "#/$defs/Config.ModelShort"
         },
         {
           "type": "object",
@@ -2149,8 +2250,7 @@
         "model": {
           "anyOf": [
             {
-              "type": "string",
-              "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+              "$ref": "#/$defs/Config.ModelShort"
             },
             {
               "type": "object",
@@ -2247,6 +2347,12 @@
             "strong"
           ]
         },
+        "rank": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "User-configured strength rank for this agent as a non-negative integer. Higher values are stronger; a subagent may not spawn an agent with a higher rank than its own."
+        },
         "skills": {
           "type": "array",
           "items": {
@@ -2268,8 +2374,7 @@
         "model": {
           "anyOf": [
             {
-              "type": "string",
-              "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+              "$ref": "#/$defs/Config.ModelShort"
             },
             {
               "type": "object",
@@ -2330,6 +2435,12 @@
             "strong"
           ],
           "description": "Provider-relative model size class used when no concrete model is set."
+        },
+        "rank": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "User-configured strength rank for this task profile as a non-negative integer. Higher values are stronger; a subagent may not spawn a task with a higher rank than its own."
         },
         "model": {
           "type": "string",
@@ -2556,6 +2667,10 @@
             }
           ]
         },
+        "identity": {
+          "type": "string",
+          "description": "ID of an entry in `identities` whose token is sent as `Authorization: Bearer <token>`, instead of the server's own OAuth."
+        },
         "disabled": {
           "type": "boolean"
         },
@@ -2593,7 +2708,7 @@
         },
         "pool": {
           "type": "boolean",
-          "description": "Share one connection to this server across every directory that configures it identically, instead of one per directory. Only connections that negotiate the 2026-07-28 revision are shared; an unset \"protocol\" becomes \"auto\", and \"legacy\" never shares. Defaults to false."
+          "description": "Share one connection to this server across every directory that configures it identically, instead of one per directory. Only connections that negotiate the 2026-07-28 revision are shared; an unset \"protocol\" becomes \"auto\", and \"legacy\" never shares. Defaults to true."
         }
       },
       "required": [
@@ -2621,8 +2736,7 @@
         "model": {
           "anyOf": [
             {
-              "type": "string",
-              "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+              "$ref": "#/$defs/Config.ModelShort"
             },
             {
               "type": "object",
@@ -2850,6 +2964,9 @@
         "cacheFormat": {
           "$ref": "#/$defs/Model.CacheFormat"
         },
+        "requireSignature": {
+          "type": "boolean"
+        },
         "mediaInput": {
           "$ref": "#/$defs/Model.MediaInput"
         }
@@ -3044,6 +3161,15 @@
         }
       ]
     },
+    "Config.Provider.DiscoveryFormat": {
+      "type": "string",
+      "enum": [
+        "openai",
+        "openrouter",
+        "litellm"
+      ],
+      "description": "How to read the gateway's model list: `openai` reads model IDs, `openrouter` also limits, modalities, tool and reasoning support and prices, `litellm` reads LiteLLM's `/v1/model/info`."
+    },
     "Model.Type": {
       "anyOf": [
         {
@@ -3055,7 +3181,8 @@
             "video",
             "realtime",
             "embedding",
-            "transcription"
+            "transcription",
+            "speech"
           ]
         },
         {
@@ -3090,6 +3217,9 @@
         "cacheFormat": {
           "$ref": "#/$defs/Model.CacheFormat"
         },
+        "requireSignature": {
+          "type": "boolean"
+        },
         "supportsThinkingBlockBinding": {
           "type": "boolean"
         },
@@ -3103,6 +3233,39 @@
           "$ref": "#/$defs/Model.MediaInput"
         }
       },
+      "additionalProperties": false
+    },
+    "Model.RealtimeAuth": {
+      "type": "string",
+      "enum": [
+        "ephemeral",
+        "none",
+        "direct"
+      ]
+    },
+    "Model.Realtime": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string"
+        },
+        "transports": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "webrtc",
+              "websocket"
+            ]
+          }
+        },
+        "auth": {
+          "$ref": "#/$defs/Model.RealtimeAuth"
+        }
+      },
+      "required": [
+        "protocol"
+      ],
       "additionalProperties": false
     },
     "Config.Model.Settings": {
@@ -3334,6 +3497,9 @@
         "package": {
           "type": "string"
         },
+        "realtime": {
+          "$ref": "#/$defs/Model.Realtime"
+        },
         "settings": {
           "$ref": "#/$defs/Config.Model.Settings"
         },
@@ -3449,6 +3615,29 @@
         "body": {
           "type": "object"
         },
+        "identity": {
+          "type": "string",
+          "description": "ID of an entry in `identities` whose token is sent as `Authorization: Bearer <token>`."
+        },
+        "discovery": {
+          "type": "object",
+          "properties": {
+            "format": {
+              "$ref": "#/$defs/Config.Provider.DiscoveryFormat",
+              "description": "How to read the gateway's model list: `openai` reads model IDs, `openrouter` also limits, modalities, tool and reasoning support and prices, `litellm` reads LiteLLM's `/v1/model/info`."
+            },
+            "path": {
+              "type": "string",
+              "pattern": "^\\/(?![/\\\\])[^\\\\\\s]*$",
+              "description": "The model list's URL path on the host of `settings.baseURL`, such as `/v1/models`. It isn't appended to the base URL's path. Defaults to the base URL's path plus `/models`, or for `litellm` that path without a trailing `/v1` plus `/v1/model/info`."
+            }
+          },
+          "required": [
+            "format"
+          ],
+          "additionalProperties": false,
+          "description": "Discover the provider's models from its gateway's model list."
+        },
         "models": {
           "type": "object",
           "additionalProperties": {
@@ -3456,6 +3645,94 @@
           }
         }
       },
+      "additionalProperties": false
+    },
+    "Config.Identity.Token": {
+      "type": "string",
+      "enum": [
+        "access",
+        "id"
+      ],
+      "description": "Which token to send: \"access\" (default), the access token, or \"id\", the OpenID Connect ID token, for gateways that validate ID tokens."
+    },
+    "Config.Identity.OidcEncoded": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "oidc"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Name of the sign-in, such as Acme SSO. Providers offer it as \"Sign in with <name>\" in /connect."
+        },
+        "issuer": {
+          "type": "string",
+          "description": "OpenID Connect issuer URL. Its endpoints are discovered from /.well-known/openid-configuration."
+        },
+        "client_id": {
+          "type": "string",
+          "description": "Client ID registered with the identity provider."
+        },
+        "client_secret": {
+          "type": "string",
+          "description": "Client secret, for identity providers that require one. A public client with PKCE is preferred."
+        },
+        "scope": {
+          "type": "string",
+          "description": "Scope to request. Defaults to \"openid\". Include offline_access (or the provider's equivalent) to renew tokens without signing in again."
+        },
+        "token": {
+          "$ref": "#/$defs/Config.Identity.Token",
+          "description": "Which token to send: \"access\" (default), the access token, or \"id\", the OpenID Connect ID token, for gateways that validate ID tokens."
+        },
+        "callback_port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "Port for the sign-in callback on 127.0.0.1, for identity providers that register a fixed redirect."
+        },
+        "redirect_uri": {
+          "type": "string",
+          "description": "Redirect URI registered with the identity provider. Defaults to http://127.0.0.1:<port>/callback."
+        }
+      },
+      "required": [
+        "type",
+        "name",
+        "issuer",
+        "client_id"
+      ],
+      "additionalProperties": false
+    },
+    "Config.Identity.CommandEncoded": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "command"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Name shown in messages, such as Acme SSO."
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Program and arguments that print a token: either the bare token, or JSON with \"token\" and an optional \"expires_at\" (ISO 8601 or Unix seconds). Runs on the machine running the opencode server."
+        }
+      },
+      "required": [
+        "type",
+        "name",
+        "command"
+      ],
       "additionalProperties": false
     }
   },

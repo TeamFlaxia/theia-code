@@ -421,6 +421,18 @@ export const settings: Setting[] = [
     keywords: ["debug bar", "developer tools"],
   },
   {
+    title: "Subagent nesting depth",
+    category: "Features",
+    path: ["experimental", "subagent_depth"],
+    description: "Maximum subagent nesting depth; 0 disables subagents, 1 allows direct subagents without nesting, default 2",
+    default: 2,
+    step: 1,
+    min: 0,
+    max: 32,
+    format: (value) => `${value}`,
+    keywords: ["subagent", "nesting", "depth", "agents", "experimental"],
+  },
+  {
     title: "Experimental flags",
     category: "Features",
     path: ["experimental", "flags"],
