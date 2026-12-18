@@ -61,8 +61,9 @@ fetch・ブランチ作成・マージ・push は一切行いません。
 
 ## 自動同期PR
 
-`.github/workflows/upstream-sync-pr.yml` が毎日 03:17 UTC に上流を確認し、手動実行
-（`workflow_dispatch`）では任意の安定タグを指定できます。
+`.github/workflows/upstream-sync-pr.yml` が毎時 17 分 UTC に上流を確認し、手動実行
+（`workflow_dispatch`）では任意の安定タグを指定できます。GitHub は他リポジトリの
+release イベントを直接購読できないため、ポーリングで確認します。
 
 1. 上流を fetch し、ルート `package.json` のバージョン（最後に同期した上流ベース）より
    新しい安定タグ（`vX.Y.Z`）を選ぶ。上流の maintenance ブランチにあるタグは `main` の
@@ -70,13 +71,16 @@ fetch・ブランチ作成・マージ・push は一切行いません。
 2. `main` から `upstream-sync-<version>` ブランチを作り、`--no-ff` でマージする。
    コンフリクトは `main` 側を優先して自動解決し、フォークが削除したパスは削除を維持する。
 3. 生成クライアント / OpenAPI を再生成し、`bun run check`、`bun run typecheck:tsc`、生成物の差分確認を実行する。
-4. ブランチを push し、`main` 宛の PR を作成する。内容競合または検証失敗がある場合は
-   draft で作成し、PR 本文に自動解決したファイルを列挙する。
+   再生成と検証は `continue-on-error` なので、失敗しても後続の push と PR 作成は止まりません。
+4. ブランチを push し、`main` 宛の PR を作成する。push は husky の pre-push フック
+   （`bun run check`）を `HUSKY=0` と `git push --no-verify` でバイパスする。
+   内容競合があった場合や再生成・検証が成功しなかった場合も PR は必ず作成され、
+   draft になり、PR 本文に自動解決したファイルを列挙する。
 
 - 自動解決できない生成物（データベースマイグレーションなど）は PR 本文に残るため、
   マージ前に確認してください。
-- 同じリリースの PR が既にある場合は、手動コミットを上書きしないよう再実行しません。
-  再開するには PR を reopen してください。
+- 同じリリースの PR が既にある場合は、手動コミットを上書きしないよう再利用せず、
+  既存 PR をそのまま残します。再開するには PR を reopen してください。
 - この workflow は `main` への push、PR のマージ、タグの作成、GitHub Release の公開を行いません。
   PR をマージした後に、`v<base>-theia.1` を push してリリースします。
 - ミラー（`origin/upstream`）は更新しません。必要なら手動で `--push-mirror` を使ってください。

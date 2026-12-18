@@ -1,8 +1,8 @@
 name: check-ai-rs
 
 # Checks packages/ai-rs, the Rust port of @opencode/ai. Pull requests run it when they change packages/ai-rs,
-# the TS bundled catalogs, or the catalog generator; dev pushes also run it when TS cassettes or http-recorder
-# change so cross-language drift surfaces on dev without blocking unrelated TS pull requests.
+# the TS bundled catalogs, or the catalog generator; main pushes also run it when TS cassettes or http-recorder
+# change so cross-language drift surfaces on main without blocking unrelated TS pull requests.
 on:
   pull_request:
     paths:
@@ -11,7 +11,7 @@ on:
       - packages/ai/script/catalog.ts
       - .github/workflows/check-ai-rs.yml
   push:
-    branches: [dev]
+    branches: [main]
     paths:
       - packages/ai-rs/**
       - packages/ai/test/fixtures/recordings/**
@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   check:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
       run:
@@ -63,7 +63,7 @@ jobs:
         run: git diff --exit-code -- ../ai/test/fixtures/recordings
 
   feature-matrix:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
       run:
