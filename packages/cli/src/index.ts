@@ -126,53 +126,57 @@ const Handlers = Runtime.handlers(Commands, {
   serve: () => import("./commands/handlers/serve"),
 })
 
-const configLayer = Layer.unwrap(
-  Effect.promise(() => import("./config")).pipe(Effect.map((module) => module.Config.layer)),
-)
-const updaterLayer = Layer.unwrap(
-  Effect.promise(() => import("./services/updater")).pipe(Effect.map((module) => module.Updater.layer)),
-)
-const baseLayer = Layer.unwrap(
-  Effect.promise(async () => {
-    const [layerNode, global, processModule, npm, flock] = await Promise.all([
-      import("@opencode/util/effect/layer-node"),
-      import("@opencode/util/global"),
-      import("@opencode/util/process"),
-      import("@opencode/util/npm"),
-      import("@opencode/util/effect-flock"),
-    ])
-    return layerNode.LayerNode.compile(
-      layerNode.LayerNode.group([
-        global.Global.node,
-        processModule.AppProcess.node,
-        npm.Npm.node,
-        flock.EffectFlock.node,
-      ]),
-      {
-        replacements: [
-          global.Global.node.replace(
-            global.Global.layerWith(process.env.OPENCODE_CONFIG_DIR ? { config: process.env.OPENCODE_CONFIG_DIR } : {}),
-          ),
-        ],
-      },
-    )
-  }),
-)
-const observabilityLayer = Layer.unwrap(
-  Effect.promise(() => import("@opencode/util/observability")).pipe(
-    Effect.map((module) =>
-      module.Observability.layer({
-        endpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
-        headers: process.env.OTEL_EXPORTER_OTLP_HEADERS,
-        client: process.env.OPENCODE_CLIENT ?? OPENCODE_ARTIFACT,
-        version: OPENCODE_VERSION,
-        channel: OPENCODE_CHANNEL,
-      }),
+const configLayer = () =>
+  Layer.unwrap(
+    Effect.promise(() => import("./config")).pipe(Effect.map((module) => module.Config.layer)),
+  )
+const updaterLayer = () =>
+  Layer.unwrap(
+    Effect.promise(() => import("./services/updater")).pipe(Effect.map((module) => module.Updater.layer)),
+  )
+const baseLayer = () =>
+  Layer.unwrap(
+    Effect.promise(async () => {
+      const [layerNode, global, processModule, npm, flock] = await Promise.all([
+        import("@opencode/util/effect/layer-node"),
+        import("@opencode/util/global"),
+        import("@opencode/util/process"),
+        import("@opencode/util/npm"),
+        import("@opencode/util/effect-flock"),
+      ])
+      return layerNode.LayerNode.compile(
+        layerNode.LayerNode.group([
+          global.Global.node,
+          processModule.AppProcess.node,
+          npm.Npm.node,
+          flock.EffectFlock.node,
+        ]),
+        {
+          replacements: [
+            global.Global.node.replace(
+              global.Global.layerWith(process.env.OPENCODE_CONFIG_DIR ? { config: process.env.OPENCODE_CONFIG_DIR } : {}),
+            ),
+          ],
+        },
+      )
+    }),
+  )
+const observabilityLayer = () =>
+  Layer.unwrap(
+    Effect.promise(() => import("@opencode/util/observability")).pipe(
+      Effect.map((module) =>
+        module.Observability.layer({
+          endpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
+          headers: process.env.OTEL_EXPORTER_OTLP_HEADERS,
+          client: process.env.OPENCODE_CLIENT ?? OPENCODE_ARTIFACT,
+          version: OPENCODE_VERSION,
+          channel: OPENCODE_CHANNEL,
+        }),
+      ),
     ),
-  ),
-)
+  )
 
-const full = Effect.gen(function* () {
+const installProcess = Effect.gen(function* () {
   const [heap, cpuProfile, shutdownDeadline] = yield* Effect.all([
     Effect.promise(() => import("./heap")),
     Effect.promise(() => import("./cpu-profile")),
@@ -181,6 +185,31 @@ const full = Effect.gen(function* () {
   yield* heap.Heap.listen
   yield* cpuProfile.CpuProfile.listen
   yield* shutdownDeadline.ShutdownDeadline.install()
+})
+
+// Short-lived queries do not need profiling signals, a shutdown deadline, or the file/OTLP logger stack.
+// Keep this list conservative: handlers here must not depend on logging or process lifecycle hooks.
+const simpleCommands: ReadonlyMap<string, true | ReadonlySet<string>> = new Map([
+  ["debug", new Set(["paths"])],
+  ["service", new Set(["status", "get"])],
+])
+function isSimpleInvocation(args: ReadonlyArray<string>) {
+  const words: string[] = []
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!
+    if (arg === "--") break
+    if (arg.startsWith("-")) {
+      if (arg === "--server" || arg === "--config") index++
+      continue
+    }
+    words.push(arg)
+    if (words.length === 2) break
+  }
+  const match = words[0] === undefined ? undefined : simpleCommands.get(words[0])
+  return match === true || (match !== undefined && words[1] !== undefined && match.has(words[1]))
+}
+
+const full = Effect.gen(function* () {
   // runMain reports every signal interruption as 130; remember a SIGTERM so the exit code is 143.
   process.once("SIGTERM", () => {
     terminated = true
@@ -200,25 +229,61 @@ const full = Effect.gen(function* () {
       process.off("unhandledRejection", unhandledRejection)
     }),
   )
-  yield* Effect.logInfo("cli starting", {
-    version: OPENCODE_VERSION,
-    channel: OPENCODE_CHANNEL,
-    local: OPENCODE_LOCAL,
-    args: loggedArgs,
+  const observability = observabilityLayer()
+  let installed = false
+  const setup = () =>
+    Effect.suspend(() => {
+      if (installed) return Effect.void
+      installed = true
+      return installProcess
+    })
+  const handlers = Handlers.map((handler) => ({
+    spec: handler.spec,
+    load: async () => {
+      const module = await handler.load()
+      return {
+        default: (input: unknown) =>
+          Effect.logInfo("cli starting", {
+            version: OPENCODE_VERSION,
+            channel: OPENCODE_CHANNEL,
+            local: OPENCODE_LOCAL,
+            args: loggedArgs,
+          }).pipe(Effect.andThen(setup()), Effect.andThen(module.default(input)), Effect.provide(observability)),
+      }
+    },
+  }))
+  return yield* Runtime.run(Commands, handlers, { version: OPENCODE_VERSION }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logError("cli process failed", {
+        cause,
+        args: loggedArgs,
+      }).pipe(Effect.provide(observability), Effect.andThen(Effect.failCause(cause))),
+    ),
+  )
+}).pipe(
+  Effect.annotateLogs({ role: "cli" }),
+  Effect.provide(configLayer()),
+  Effect.provide(updaterLayer()),
+  Effect.provide(baseLayer()),
+  Effect.provide(NodeServices.layer),
+  Effect.scoped,
+)
+
+const simpleRun = Effect.gen(function* () {
+  process.once("SIGTERM", () => {
+    terminated = true
   })
   return yield* Runtime.run(Commands, Handlers, { version: OPENCODE_VERSION })
 }).pipe(
   Effect.catchCause((cause) =>
-    Effect.logError("cli process failed", {
-      cause,
-      args: loggedArgs,
+    Effect.sync(() => {
+      process.stderr.write(Cause.pretty(cause) + "\n")
     }).pipe(Effect.andThen(Effect.failCause(cause))),
   ),
   Effect.annotateLogs({ role: "cli" }),
-  Effect.provide(configLayer),
-  Effect.provide(updaterLayer),
-  Effect.provide(baseLayer),
-  Effect.provide(observabilityLayer),
+  Effect.provide(configLayer()),
+  Effect.provide(updaterLayer()),
+  Effect.provide(baseLayer()),
   Effect.provide(NodeServices.layer),
   Effect.scoped,
 )
@@ -236,7 +301,7 @@ const shortRun = Effect.gen(function* () {
   Effect.scoped,
 )
 
-const program = short ? shortRun : full
+const program = short ? shortRun : isSimpleInvocation(args) ? simpleRun : full
 
 program.pipe(
   // runMain's default reporter logs the fatal cause to stdout. Write it to stderr instead: the

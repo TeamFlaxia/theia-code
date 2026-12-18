@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { isShortInvocation, isVersionInvocation } from "../src/startup"
@@ -64,6 +64,35 @@ test("eager short-invocation modules do not pull the updater or config graphs", 
     } finally {
       rmSync(outdir, { recursive: true, force: true })
     }
+  }
+})
+
+test("simple debug paths skips the observability logger and process lifecycle setup", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "opencode-simple-startup-"))
+  try {
+    const proc = Bun.spawn([process.execPath, "run", cli, "debug", "paths"], {
+      cwd: path.join(import.meta.dir, ".."),
+      env: {
+        ...process.env,
+        XDG_CONFIG_HOME: path.join(root, "config"),
+        XDG_DATA_HOME: path.join(root, "data"),
+        XDG_CACHE_HOME: path.join(root, "cache"),
+        XDG_STATE_HOME: path.join(root, "state"),
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const [code, stdout, stderr] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ])
+    expect({ code, stderr }).toEqual({ code: 0, stderr: "" })
+    expect(stdout).toContain(path.join(root, "data", "opencode", "log"))
+    const logDir = path.join(root, "data", "opencode", "log")
+    expect(existsSync(logDir) ? await readdir(logDir) : []).toEqual([])
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })
 
