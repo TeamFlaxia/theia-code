@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
-import { existsSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import path from "node:path"
 import { isShortInvocation } from "../src/startup"
 
@@ -14,6 +15,28 @@ test("detects help and version invocations without matching arguments after --",
   expect(isShortInvocation(["--completions", "zsh"])).toBe(true)
   expect(isShortInvocation(["run", "--", "--help"])).toBe(false)
   expect(isShortInvocation(["debug", "paths"])).toBe(false)
+})
+
+test("eager short-invocation modules do not pull the updater or config graphs", async () => {
+  for (const entry of ["../src/commands/commands.ts", "../src/framework/runtime.ts"]) {
+    const outdir = mkdtempSync(path.join(tmpdir(), "opencode-startup-graph-"))
+    try {
+      const result = await Bun.build({
+        entrypoints: [path.join(import.meta.dir, entry)],
+        outdir,
+        target: "bun",
+        format: "esm",
+        packages: "external",
+        metafile: true,
+      })
+      const inputs = Object.keys(result.metafile!.inputs).map((input) => input.replaceAll("\\", "/"))
+      expect(inputs.some((input) => input.endsWith("/services/updater.ts"))).toBe(false)
+      expect(inputs.some((input) => input.endsWith("/services/updater-release.ts"))).toBe(false)
+      expect(inputs.some((input) => input.includes("/src/config/"))).toBe(false)
+    } finally {
+      rmSync(outdir, { recursive: true, force: true })
+    }
+  }
 })
 
 for (const args of [["--version"], ["--help"]]) {

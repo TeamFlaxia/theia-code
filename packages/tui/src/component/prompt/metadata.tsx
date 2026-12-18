@@ -1,5 +1,5 @@
 import { RGBA, TextAttributes, type BoxRenderable } from "@opentui/core"
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalDimensions } from "../../util/terminal-dimensions"
 import { createMemo, createSignal, Show } from "solid-js"
 import { useTheme } from "../../context/theme"
 import { Locale } from "../../util/locale"
@@ -171,7 +171,6 @@ function promptMetadataLayout(input: {
   const candidates: Layout[] = [
     { agent, auto: input.auto, model: input.model, provider, ...selection },
     { agent, model: input.model, provider, ...selection },
-    { agent, model: input.model, provider: provider.split(" / ").at(-1) ?? provider, ...selection },
     { agent, model: input.model, ...selection },
   ]
   const fit = candidates.find((candidate) => stringWidth(text(candidate)) <= input.width)
@@ -196,7 +195,6 @@ function text(input: Layout) {
     ...(input.model ? [...(input.agent ? ["·"] : []), input.model] : []),
     ...(input.provider ? [input.provider] : []),
     ...(input.variant ? ["·", input.variant] : []),
-    ...(input.speed ? ["·", input.speed] : []),
     ...(input.limit ? [` ${input.limit}`] : []),
   ].join(" ")
 }

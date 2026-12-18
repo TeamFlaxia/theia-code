@@ -1743,7 +1743,11 @@ describe("Goal scheduler integration", () => {
           reload: () => Effect.die("unused command.reload"),
         },
       }),
-    ).pipe(Effect.provide(Flag.testLayer([], { overrides: options.overrides })), Effect.provideService(KV.Service, kv))
+    ).pipe(
+      Effect.provide(Flag.testLayer([], { overrides: options.overrides })),
+      Effect.provideService(KV.Service, kv),
+      Effect.provideService(Session.Service, { messages: () => Effect.succeed([]) } as never),
+    )
     yield* Effect.yieldNow
     const goal = () => Option.getOrUndefined(decodeGoal(goalStored.get(`session:${parentID}`)))
     yield* hooks.get("prompt")!({

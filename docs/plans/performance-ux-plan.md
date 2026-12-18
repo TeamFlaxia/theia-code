@@ -220,3 +220,32 @@
 - ツールレジストリ / `context.select` のツール順序がステップ間で安定か（フェーズ 2 の前提）。
 - `tool/plugin/read.ts` 周辺の AGENTS.md 注入実装の詳細（プロンプトコスト評価のため）。
 - TUI の未読箇所: `component/prompt/index.tsx` の 700 行以降（キュー/ステア表示・補完ポップアップ）、`dialog-model.tsx`、`vcs-view.tsx`、`dialog-error-details.tsx`、`theme-error-toast.tsx`、`ui/dialog-select.tsx`、`routes/session/index.tsx` の 846〜1810 行（メッセージ操作・エラー/リトライ・フォーカス）。
+
+## 13. upstream opencode v2.6.1 統合とマージ後最適化（2026-12-18）
+
+### マージ・統合（T28〜T32）
+
+- upstream `v2.6.1`（`a16cfc2336b4`）を experimental の `0db8ca5f0ead` にマージ。フォークが意図的に削除した 33 パス（desktop/web/nix/旧 CI など）は削除を維持。
+- 残る 128 ファイルの衝突を core/ai/server、schema/protocol/client/cli/cli-rs/root、TUI/plugin/docs の 3 グループに分けて解消。ルート設定（`package.json` は version 2.6.1・テーマ名維持、`.oxlintrc.json`、`script/lint-changed.ts`、`turbo.json`、`.github/*`、`bun.lock`）も統合。
+- 生成物は `bun install` → `packages/protocol bun run generate` → `packages/client bun run generate` で再生成。
+- マージで失われたフォーク機能・最適化を復旧: `provider.ts` の LRU キャッシュ、`generate.ts` の `toolCall` API、`history.ts` の記録処理、`metadata.tsx` の speed 表示、TUI storybook 登録、`read_dedup` / `native_tool_updates` フラグ。`publish-llm-event.ts` は upstream の `publish-stream-event.ts` に移植。
+- 検証: `bun run check` 35/35 パッケージ成功、衝突マーカー残存なし。
+
+### マージ後最適化（T33〜T34）
+
+- core/ai/server（T33）:
+  - `session/model-request.ts`: 登録フックがない場合の fast path（コピーオンライト Proxy・ツールマップ・フック呼び出しを省略）、`trim: true` 時のみ `estimateMessages`、メタデータ除去の配列同一性保持、`execute` ツール無し時の `full_codemode` 参照回避。
+  - `session/tool-declarations.ts`: ツールエントリの浅い参照比較 fast path と Map/Set による O(n²) 走査解消（未変更ツール計画の Proxy trap 0 回をテスト）。
+  - `bus.ts`: 通常イベントのルーティング lookup 省略 fast path。
+  - `provider.ts`: 正規化済み specifier の直接参照で重複正規化を回避。
+- CLI/TUI/plugin（T34）:
+  - `packages/cli/src/services/updater-methods.ts` を分離し、ショート起動時に updater/config/NPM のモジュールグラフを読み込まない。`framework/runtime.ts` の型専用 import 化。
+  - TUI storybook を `OPENCODE_STORY` 設定時のみ動的 import に変更し通常起動グラフから除外。マージで欠落した 4 ストーリー登録を復旧。
+  - `packages/plugin/src/host.ts`: 名前付きパッケージ解決時の不要な `package.json` 読込を回避。
+  - 計測: `bench-startup.ts` の warm median 603ms / cold 812ms / peak RSS 101.5MB（初期計測 warm 1657ms / cold 1582ms / RSS 106.7MB、同一マシン・ノイズ含む）。
+
+### 最終検証（T35）
+
+- `bun run check`: lint + typecheck 全 35 パッケージ成功。
+- マージ後に更新したテスト: AI `cache-policy` の system ブレークポイント期待を単一マーカー（1）へ、server flag の override 期待値、コア compaction の推定値（+23）、optimize の Kimi `moonshot` 判定、TUI の新規 5 i18n キーを修正。
+- 回帰テスト: core 主要 19 ファイル 81 パス、ai loop/cache/tool-update 系 51 パス、server config/flag/generate 5 パス、TUI i18n/keybind/storybook/dialog 系 8 パス（各グループの対象テストは個別に実行、全件パス）。

@@ -716,6 +716,11 @@ export const ja: Record<string, string> = {
   "You've used today's free messages.": "今日の無料メッセージを使い切りました。",
   "OpenCode Go gives you reliable access to the best open-source models for $10/month.":
     "OpenCode Go では、月額 $10 で最高のオープンソースモデルに安定してアクセスできます。",
+  "OpenCode Go": "OpenCode Go",
+  "Console limits": "コンソールの上限",
+  "Console limits reset {{time}}": "コンソールの上限は {{time}} にリセットされます",
+  "resets {{time}}": "{{time}} にリセット",
+  "{{cost}} subagents": "{{cost}} サブエージェント",
   "Copied URL to clipboard": "URL をクリップボードにコピーしました",
   "Clear answer edit": "回答の編集をクリア",
   "Next field": "次のフィールド",

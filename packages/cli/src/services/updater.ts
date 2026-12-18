@@ -13,9 +13,9 @@ import { action, parseReleaseVersion, type Policy } from "./updater-action"
 import { releaseAsset, releaseChecksum, releaseTarget, releaseURL, sha256 } from "./updater-release"
 import { errorMessage } from "../util/error"
 
-export const methods = ["curl", "npm", "pnpm", "bun", "yarn", "vp", "brew", "winget"] as const
+import { methods, type Method } from "./updater-methods"
 
-export type Method = (typeof methods)[number]
+export { methods, type Method }
 export type RunResult = { readonly type: "available" | "installed"; readonly version: string }
 export type CheckResult = RunResult | { readonly type: "unavailable"; readonly message: string }
 

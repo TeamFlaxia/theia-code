@@ -1,5 +1,5 @@
 import type { Plugin } from "@opencode/plugin/tui"
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalDimensions } from "../../../util/terminal-dimensions"
 import { createSignal, For } from "solid-js"
 import { RunPermissionBody } from "../../../mini/footer.permission"
 import type { MiniPermissionRequest, PermissionReply } from "../../../mini/types"

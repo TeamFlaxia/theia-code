@@ -62,13 +62,14 @@ export function discoverPluginRuntimeSpecifiers(
     entries.set(context.pkgName, toLoadPath(context, context.rootEntry))
     for (const file of new Bun.Glob(`**/*${context.ext}`).scanSync({ cwd: context.scanDir })) {
       const normalized = file.replaceAll("\\", "/")
-      // The GUI SDK and its Vite preset (`gui/`) run in the desktop app and at build time, never in the server or the TUI.
+      // Psychoscript GUI authoring files (`gui-experimental/`) and legacy `gui/` subpaths never load in the server or TUI runtime.
       if (
         normalized.startsWith("internal/") ||
         normalized.includes("/internal/") ||
         normalized.startsWith("source.") ||
         normalized.startsWith("runtime") ||
-        normalized.startsWith("gui/")
+        normalized.startsWith("gui/") ||
+        normalized.startsWith("gui-experimental/")
       ) {
         continue
       }

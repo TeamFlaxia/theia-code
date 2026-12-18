@@ -12,6 +12,7 @@ import { ConfigCommand } from "./config/command.js"
 import { ConfigCouncil } from "./config/council.js"
 import { ConfigExperimental } from "./config/experimental.js"
 import { ConfigFormatter } from "./config/formatter.js"
+import { ConfigIdentity } from "./config/identity.js"
 import { ConfigLSP } from "./config/lsp.js"
 import { ConfigMCP } from "./config/mcp.js"
 import { ConfigModel } from "./config/model.js"
@@ -134,11 +135,15 @@ export class Info extends Schema.Class<Info>("Config.Info")({
     description: "Keep recently active sessions warm with transient model requests (default: false)",
   }),
   providers: Schema.Record(Schema.String, ConfigProvider.Info).pipe(optional),
+  identities: Schema.Record(Schema.String, ConfigIdentity.Info).pipe(optional).annotate({
+    description:
+      "Named ways to get a token from a company identity provider, which providers and remote MCP servers name in `identity`.",
+  }),
   experimental: ConfigExperimental.Info.pipe(optional),
 }) {}
 
 const PatchSelection = Schema.Union([
-  Schema.String,
+  ConfigModel.Short,
   Schema.Struct({
     providerID: Schema.String,
     model: Schema.String,
@@ -149,12 +154,14 @@ const PatchChoice = Schema.Struct({
   model: Schema.optional(PatchSelection),
   tier: Schema.optional(ConfigModel.Tier),
 })
-const PatchAgent = Schema.Struct({ ...ConfigAgent.Info.fields, model: Schema.optional(PatchSelection) })
+const PatchAgent = Schema.Struct({
+  ...ConfigAgent.Info.fields,
+  model: Schema.optional(Schema.NullOr(PatchSelection)),
+})
 const PatchCouncil = Schema.Struct({
   models: Schema.optional(Schema.Array(PatchSelection)),
   synthesizer: Schema.optional(PatchSelection),
 })
-
 export const Patch = Schema.Struct({
   shell: Schema.optional(Schema.NullOr(Schema.String)),
   experimental: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(Schema.Boolean))),
@@ -162,7 +169,7 @@ export const Patch = Schema.Struct({
     description:
       "Replace the experimental budget block. Null removes it; omitted fields leave that part of the budget unset.",
   }),
-  agents: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, PatchAgent))).annotate({
+  agents: Schema.optional(Schema.NullOr(Schema.Record(Schema.NonEmptyString, PatchAgent))).annotate({
     description: "Merge named agent definitions into the document. Null removes the whole agents block.",
   }),
   presets: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Record(Schema.String, PatchChoice)))).annotate({

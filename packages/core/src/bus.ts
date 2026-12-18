@@ -6,6 +6,7 @@ import type { EventLog } from "@opencode/schema/event-log"
 import { and, asc, eq, gt, lte, sql } from "drizzle-orm"
 import { Database } from "./database/database.js"
 import { EventSequenceTable, EventTable } from "./event/sql.js"
+import { SessionInboxTable, SessionMessageTable } from "./session/sql.js"
 import type { Location } from "@opencode/schema/location"
 import { KeyedMutex } from "./effect/keyed-mutex.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
@@ -14,7 +15,7 @@ import { isSqlError } from "effect/sql/SqlError"
 import { Durable } from "@opencode/schema/durable-event-manifest"
 import { SessionEvent } from "@opencode/schema/session-event"
 import { SessionLegacy } from "@opencode/schema/session-legacy"
-import type { SessionID } from "@opencode/schema/session-id"
+import { SessionID } from "@opencode/schema/session-id"
 import { AbsolutePath } from "@opencode/schema/schema"
 
 export type Subscriber<D extends Event.Definition = Event.Definition> = (event: Event.Payload<D>) => Effect.Effect<void>
@@ -25,15 +26,32 @@ export class ProjectionMemo extends Context.Service<ProjectionMemo, Map<unknown,
   "@opencode/Bus/ProjectionMemo",
 ) {}
 
-export const latestSequence = Effect.fn("Bus.latestSequence")(function* (
-  db: Database.Interface["db"],
-  aggregateID: string,
-) {
-  const row = yield* db
-    .select({ seq: EventSequenceTable.seq })
+const isSession = Schema.is(SessionID)
+
+const cursor = (db: Database.Interface["db"], aggregateID: string) =>
+  db
+    .select({ seq: EventSequenceTable.seq, ownerID: EventSequenceTable.owner_id })
     .from(EventSequenceTable)
     .where(eq(EventSequenceTable.aggregate_id, aggregateID))
     .get()
+    .pipe(Effect.orDie)
+
+export const latestSequence = Effect.fnUntraced(function* (db: Database.Interface["db"], aggregateID: string) {
+  if (!isSession(aggregateID)) return (yield* cursor(db, aggregateID))?.seq ?? -1
+
+  // A missing or rewound cursor must not reuse a sequence still occupied by a projection.
+  // Event retention is optional, so check each indexed tail in the same statement.
+  const row = yield* db
+    .get<{ seq: number }>(
+      sql`
+        SELECT max(
+          coalesce((SELECT seq FROM ${EventSequenceTable} WHERE aggregate_id = ${aggregateID}), -1),
+          coalesce((SELECT max(seq) FROM ${EventTable} WHERE aggregate_id = ${aggregateID}), -1),
+          coalesce((SELECT max(seq) FROM ${SessionMessageTable} WHERE session_id = ${aggregateID}), -1),
+          coalesce((SELECT max(enqueued_seq) FROM ${SessionInboxTable} WHERE session_id = ${aggregateID}), -1)
+        ) AS seq
+      `,
+    )
     .pipe(Effect.orDie)
   return row?.seq ?? -1
 })
@@ -190,7 +208,8 @@ export interface Interface {
   }) => Stream.Stream<LogItem>
   /** @deprecated Use `subscribe()` and consume the returned stream. */
   readonly listen: (listener: Subscriber) => Effect.Effect<Unsubscribe>
-  readonly project: <D extends Event.Definition>(definition: D, projector: Subscriber<D>) => Effect.Effect<void>
+  /** Registers a projector run inside each event's commit; the returned effect unregisters it. */
+  readonly project: <D extends Event.Definition>(definition: D, projector: Subscriber<D>) => Effect.Effect<Unsubscribe>
   readonly replay: (
     event: SerializedEvent,
     options?: { readonly publish?: boolean; readonly ownerID?: string; readonly strictOwner?: boolean },
@@ -251,6 +270,16 @@ export function configured(options?: Options) {
 
         const isSessionEvent = (event: Event.Payload): event is SessionEvent.Event =>
           Object.hasOwn(SessionEvent.All.cases, event.type)
+
+        // Most events either are not session events or already carry their envelope location, so
+        // `prepareRoutes` has nothing to record for them. Only location transitions and unlocated
+        // session events need the route bookkeeping (and possible owner lookup).
+        const needsRouteLookup = (event: Event.Payload) =>
+          event.type === "session.created" ||
+          event.type === "session.deleted" ||
+          event.type === "session.moved" ||
+          event.type === "session.forked" ||
+          (event.location === undefined && isSessionEvent(event))
 
         const prepareRoutes = Effect.fnUntraced(function* (events: readonly Event.Payload[]) {
           // Most events need no route bookkeeping (non-session events, and session events
@@ -366,13 +395,9 @@ export function configured(options?: Options) {
                   .transaction(
                     () =>
                       Effect.gen(function* () {
-                        const row = yield* db
-                          .select({ seq: EventSequenceTable.seq, ownerID: EventSequenceTable.owner_id })
-                          .from(EventSequenceTable)
-                          .where(eq(EventSequenceTable.aggregate_id, aggregateID))
-                          .get()
-                          .pipe(Effect.orDie)
-                        const latest = row?.seq ?? -1
+                        // Replay validates the supplied sequence against the owner's actual cursor.
+                        const row = input ? yield* cursor(db, aggregateID) : undefined
+                        const latest = input ? (row?.seq ?? -1) : yield* latestSequence(db, aggregateID)
                         const encode = () =>
                           Schema.encodeUnknownSync(definition.data)(event.data) as Record<string, unknown>
                         if (input?.strictOwner && row?.ownerID && row.ownerID !== input.ownerID) {
@@ -446,7 +471,7 @@ export function configured(options?: Options) {
                           ...event,
                           durable: { aggregateID, seq, version: durable.version },
                         } as Event.Payload
-                        const route = yield* prepareRoutes([committed])
+                        const route = needsRouteLookup(committed) ? yield* prepareRoutes([committed]) : undefined
                         for (const projector of list) {
                           yield* projector(committed)
                         }
@@ -522,7 +547,9 @@ export function configured(options?: Options) {
                 }),
               )
             }
-            const route = yield* prepareRoutes([event as Event.Payload])
+            const route = needsRouteLookup(event as Event.Payload)
+              ? yield* prepareRoutes([event as Event.Payload])
+              : undefined
             route?.()
             yield* notify(event as Event.Payload, false)
             return event
@@ -617,13 +644,7 @@ export function configured(options?: Options) {
                     .transaction(
                       () =>
                         Effect.gen(function* () {
-                          const row = yield* db
-                            .select({ seq: EventSequenceTable.seq })
-                            .from(EventSequenceTable)
-                            .where(eq(EventSequenceTable.aggregate_id, aggregateID))
-                            .get()
-                            .pipe(Effect.orDie)
-                          const firstSeq = (row?.seq ?? -1) + 1
+                          const firstSeq = (yield* latestSequence(db, aggregateID)) + 1
                           const finalSeq = firstSeq + payloads.length - 1
                           const queued = payloads.map((item, index) => ({
                             ...item.event,
@@ -936,14 +957,23 @@ export function configured(options?: Options) {
             })
           })
 
-        const project = <D extends Event.Definition>(definition: D, projector: Subscriber<D>): Effect.Effect<void> =>
+        const project = <D extends Event.Definition>(
+          definition: D,
+          projector: Subscriber<D>,
+        ): Effect.Effect<Unsubscribe> =>
           Effect.sync(() => {
             const key = definition.durable
               ? versionedType(definition.type, definition.durable.version)
               : definition.type
             const list = projectors.get(key) ?? []
-            list.push((event) => projector(event as Event.Payload<D>))
+            const registered: Subscriber = (event) => projector(event as Event.Payload<D>)
+            list.push(registered)
             projectors.set(key, list)
+            return Effect.sync(() => {
+              const current = projectors.get(key)
+              const index = current?.indexOf(registered) ?? -1
+              if (index >= 0) current?.splice(index, 1)
+            })
           })
 
         return Service.of({

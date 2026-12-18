@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin/tui"
 import type { ModelInfo, SessionInboxInfo, SessionInfo, SessionMessageAssistant } from "@opencode/client"
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalDimensions } from "../../../util/terminal-dimensions"
 import { createMemo, createSignal } from "solid-js"
 import { PromptMetadataRow } from "../../../component/prompt/metadata"
 import { PromptFooter } from "../../prompt/footer"

@@ -1,9 +1,15 @@
-/** Metadata for theia-code features that can be enabled or disabled from Settings and the Experiments dialog. */
+import type { ConfigFlag } from "@opencode/schema/config/flag"
+
+/** Metadata for features that can be enabled or disabled from Settings and the Experiments dialog. */
 export type Feature = {
   id: string
   title: string
   description: string
-  keywords: readonly string[]
+  keywords?: readonly string[]
+  /** Whether the feature is on when the config does not set it. */
+  default?: boolean
+  /** The feature flag the entry switches, whose id is its key in the TUI config. */
+  flag?: ConfigFlag.Key
 }
 
 export const features: Feature[] = [

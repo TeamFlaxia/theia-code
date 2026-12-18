@@ -21,7 +21,9 @@ const generate = makeLocationNode({
       text: () => Effect.die("unused"),
       image: () => Effect.die("unused"),
       decisions: () => Effect.die("unused"),
+      transcription: () => Effect.die("unused"),
       toolCall: () => Effect.die("unused"),
+      speech: () => Effect.die("unused"),
       video: {
         start: () => Effect.succeed({ id: "provider_1" }),
         status: () => Effect.succeed({ status: "completed" }),

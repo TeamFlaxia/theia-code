@@ -77,7 +77,8 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           ? Service.incumbent({ file: registrationFile, url: serviceURL(hostname, port) })
           : undefined
       if (findIncumbent !== undefined && (yield* findIncumbent) !== undefined) return
-      // Desktop can launch the service directly without injecting its saved environment.
+      // Older Desktop builds launch the service without its saved environment. This covers variables read at runtime;
+      // startup-only ones such as NODE_EXTRA_CA_CERTS must already be in the spawn environment.
       Object.assign(process.env, ServiceConfig.processEnv(config.env))
       // Keep a package-manager or curl install replaceable while the service runs; Desktop updates its own copy.
       if (options.mode === "service" && process.platform === "win32" && RetainedImage.installed(global.home))
@@ -155,6 +156,9 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
               onListen: (address, shutdown) =>
                 Effect.gen(function* () {
                   if (!config.password) yield* ServiceConfig.password(password)
+                  const registrationInterval = process.env.OPENCODE_TEST_HOME
+                    ? Number(process.env.OPENCODE_SERVICE_REGISTRATION_INTERVAL_MS)
+                    : Number.NaN
                   return yield* ServiceRegistration.register({
                     address,
                     password,
@@ -162,6 +166,10 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                     file: registrationFile,
                     shutdown,
                     intervalMs: serviceRegistrationIntervalMs,
+                    checkInterval:
+                      Number.isFinite(registrationInterval) && registrationInterval > 0
+                        ? registrationInterval
+                        : undefined,
                   })
                 }),
             },
@@ -172,7 +180,16 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         Effect.catch((error) => {
           if (findIncumbent === undefined || !addressInUse(error)) return Effect.fail(error)
           return Effect.gen(function* () {
-            const deadline = Date.now() + serviceBindRetryMs
+            const bindTimeout = process.env.OPENCODE_TEST_HOME
+              ? Number(process.env.OPENCODE_SERVICE_BIND_TIMEOUT_MS)
+              : Number.NaN
+            const deadline =
+              Date.now() +
+              (process.env.OPENCODE_SERVICE_BIND_RETRY_MS !== undefined
+                ? serviceBindRetryMs
+                : Number.isFinite(bindTimeout) && bindTimeout > 0
+                  ? bindTimeout
+                  : serviceBindRetryMs)
             while (Date.now() < deadline) {
               const found = yield* findIncumbent.pipe(Effect.timeoutOption(deadline - Date.now()))
               if (Option.isSome(found) && found.value !== undefined) return
@@ -201,15 +218,18 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           bound === "0.0.0.0" || bound === "::"
             ? `127.0.0.1:${server.address.port}`
             : NetAddress.formatInet(server.address)
-        yield* Effect.forkScoped(
-          RemoteTunnel.run({
-            route: config.remote.route,
-            target,
-            onURL: (url) => {
-              remote.urls = url === undefined ? [] : [url]
-            },
-          }),
-        )
+        const denied = yield* server.remoteAccessDenied
+        yield* denied !== undefined
+          ? Effect.logError(`${denied}; not starting the remote access tunnel`)
+          : Effect.forkScoped(
+              RemoteTunnel.run({
+                route: config.remote.route,
+                target,
+                onURL: (url) => {
+                  remote.urls = url === undefined ? [] : [url]
+                },
+              }),
+            )
       }
       const url = HttpServer.formatAddress(server.address)
       console.log(options.mode === "stdio" ? JSON.stringify({ url }) : `server listening on ${url}`)

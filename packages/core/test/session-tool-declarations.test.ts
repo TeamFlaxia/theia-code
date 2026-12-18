@@ -69,6 +69,47 @@ describe("SessionToolDeclarations", () => {
     expect(fourth.messages[6]?.role).toBe("system")
   })
 
+  test("reuses unchanged tool definitions without deep-comparing their schemas", () => {
+    const declarations = SessionToolDeclarations.make()
+    let touches = 0
+    const inputSchema = new Proxy(
+      { type: "object", properties: { path: { type: "string" } } },
+      {
+        ownKeys(target) {
+          touches++
+          return [...Object.getOwnPropertyNames(target), ...Object.getOwnPropertySymbols(target)]
+        },
+        get(target, key) {
+          touches++
+          return (target as Record<PropertyKey, unknown>)[key]
+        },
+        getOwnPropertyDescriptor(target, key) {
+          touches++
+          return Object.getOwnPropertyDescriptor(target, key)
+        },
+      },
+    )
+    const entry = () => ToolEntry.make({ name: "read", description: "read", inputSchema })
+    const turns = [Message.user("One."), Message.assistant("Reply."), Message.user("Two.")]
+    declarations.plan("ses_shared", [entry()], [Message.user("One.")])
+
+    touches = 0
+    const secondTool = entry()
+    touches = 0
+    const unchanged = declarations.plan("ses_shared", [secondTool], turns)
+    expect(touches).toBe(0)
+    expect(markers(unchanged.messages)).toEqual([])
+    expect(unchanged.messages).toEqual(turns)
+
+    const changedSchema = { type: "object", properties: { path: { type: "string" }, offset: { type: "number" } } }
+    const changed = declarations.plan(
+      "ses_shared",
+      [ToolEntry.make({ name: "read", description: "read", inputSchema: changedSchema })],
+      turns,
+    )
+    expect(markers(changed.messages)).toEqual([{ add: ["read"], remove: [] }])
+  })
+
   test("sends changed definitions as additions and dropped names as removals", () => {
     const declarations = SessionToolDeclarations.make()
     const read = tool("read")

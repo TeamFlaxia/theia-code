@@ -67,13 +67,13 @@ export const make = () => {
       state.effective = state.declared
     }
     if (!sameTools(state.effective, current)) {
+      const previousByName = new Map(state.effective.map((tool) => [tool.name, tool]))
+      const currentNames = new Set(current.map((tool) => tool.name))
       const add = current.filter((tool) => {
-        const previous = state.effective.find((entry) => entry.name === tool.name)
-        return previous === undefined || !isDeepStrictEqual(previous, tool)
+        const previous = previousByName.get(tool.name)
+        return previous === undefined || !sameTool(previous, tool)
       })
-      const remove = state.effective
-        .filter((tool) => !current.some((entry) => entry.name === tool.name))
-        .map((tool) => tool.name)
+      const remove = state.effective.filter((tool) => !currentNames.has(tool.name)).map((tool) => tool.name)
       if (add.length > 0 || remove.length > 0) {
         state.markers.push({
           index: messages.length,
@@ -103,12 +103,33 @@ const remember = (sessions: Map<string, State>, sessionID: string, state: State)
   }
 }
 
-const sameTools = (left: ReadonlyArray<ToolEntry>, right: ReadonlyArray<ToolEntry>) =>
-  left.length === right.length &&
-  right.every((tool) => {
-    const previous = left.find((entry) => entry.name === tool.name)
-    return previous !== undefined && isDeepStrictEqual(previous, tool)
+// Tool definitions are rebuilt as fresh wrapper objects each step while their descriptions,
+// schemas, and native payloads stay shared references unless the snapshot actually changed.
+// Shallow identity catches the common unchanged case without deep-comparing every JSON schema.
+const sameTool = (left: ToolEntry, right: ToolEntry) => {
+  if (left === right) return true
+  if (Object.getPrototypeOf(left) !== Object.getPrototypeOf(right)) return false
+  const leftKeys = Object.keys(left)
+  const rightKeys = Object.keys(right)
+  if (leftKeys.length !== rightKeys.length || leftKeys.length === 0) return isDeepStrictEqual(left, right)
+  const leftRecord = left as Record<string, unknown>
+  const rightRecord = right as Record<string, unknown>
+  for (const key of leftKeys) {
+    if (!Object.hasOwn(rightRecord, key) || !Object.is(leftRecord[key], rightRecord[key])) {
+      return isDeepStrictEqual(left, right)
+    }
+  }
+  return true
+}
+
+const sameTools = (left: ReadonlyArray<ToolEntry>, right: ReadonlyArray<ToolEntry>) => {
+  if (left.length !== right.length) return false
+  const previousByName = new Map(left.map((tool) => [tool.name, tool]))
+  return right.every((tool) => {
+    const previous = previousByName.get(tool.name)
+    return previous !== undefined && sameTool(previous, tool)
   })
+}
 
 const anchorsMatch = (messages: LLMRequest["messages"], markers: ReadonlyArray<Marker>) =>
   markers.every((marker) => {

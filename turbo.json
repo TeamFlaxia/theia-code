@@ -53,6 +53,11 @@
       "dependsOn": ["transit"],
       "outputs": []
     },
+    // Model-based tests (tear), on a fixed seed budget. See packages/core/test/instructions/cache/README.md.
+    "test:tear": {
+      "dependsOn": ["transit"],
+      "outputs": []
+    },
     "@opencode/sdk#verify:package": {
       "outputs": []
     }

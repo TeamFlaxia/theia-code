@@ -1,5 +1,7 @@
 import { createMemo, createSignal } from "solid-js"
 import { useConfig, useNewDesigns } from "../config"
+import { flagEnabled, flagState } from "../config/flag"
+import { useTuiApp } from "../context/runtime"
 import { DIALOG_LIST_INSET } from "../ui/dialog"
 import { DialogSelect } from "../ui/dialog-select"
 import { useTheme } from "../context/theme"
@@ -18,10 +20,27 @@ export const experiments: Feature[] = [
     description: "Search the open session's messages with /find or <leader>f",
     keywords: ["find", "search", "session"],
   },
+  {
+    id: "compaction_fold",
+    title: "Fold compactions",
+    description: "Show a finished compaction as one line that opens its summary",
+  },
+  {
+    id: "terminal-results",
+    title: "Terminal result badges",
+    description: "Report unread completions and errors to terminals that support OSC 7501",
+  },
+  {
+    id: "rich_media",
+    title: "Rich media",
+    description: "Inline video, a fullscreen media viewer and picture-in-picture",
+    flag: "rich_media",
+  },
 ]
 
 export function DialogExperiments() {
   const config = useConfig()
+  const app = useTuiApp()
   const { t } = useI18n()
   const newDesigns = useNewDesigns()
   const theme = useTheme()
@@ -29,13 +48,16 @@ export function DialogExperiments() {
   const [selected, setSelected] = createSignal<Feature>()
   const [saving, setSaving] = createSignal(false)
 
-  const enabled = (experiment: Feature) => config.data.experimental?.[experiment.id] === true
+  const enabled = (experiment: Feature) =>
+    experiment.flag
+      ? flagEnabled(experiment.flag, config.data.experimental, app.channel)
+      : (config.data.experimental?.[experiment.id] ?? experiment.default ?? false) === true
 
   const options = createMemo(() =>
     experiments.map((experiment) => ({
       title: t(experiment.title),
       detail: t(experiment.description),
-      searchText: [t(experiment.description), ...experiment.keywords].join(" "),
+      searchText: [t(experiment.description), ...(experiment.keywords ?? [])].join(" "),
       footer: t(enabled(experiment) ? "on" : "off"),
       value: experiment,
     })),
@@ -45,6 +67,11 @@ export function DialogExperiments() {
   async function change(experiment = selected()) {
     if (saving()) return
     if (!experiment) return
+    if (experiment.flag && flagState(experiment.flag, config.data.experimental, app.channel).source === "env")
+      return toast.show({
+        message: `OPENCODE_FLAGS sets ${experiment.title}, so this setting cannot change it`,
+        variant: "warning",
+      })
     const next = !enabled(experiment)
     setSaving(true)
     await config

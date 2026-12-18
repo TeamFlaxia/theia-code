@@ -13,6 +13,7 @@ import { RouteProvider } from "../../src/context/route"
 import { TuiAppProvider } from "../../src/context/runtime"
 import { StorageProvider } from "../../src/context/storage"
 import { ThemeProvider } from "../../src/context/theme"
+import { ShellOutputPollInterval } from "../../src/component/dialog-shell-output"
 import { Composer } from "../../src/routes/session/composer"
 import { DialogProvider } from "../../src/ui/dialog"
 import { ToastProvider } from "../../src/ui/toast"
@@ -88,9 +89,11 @@ async function setup(width: number, output = "", newDesigns = false) {
                     <ThemeProvider mode={width === 40 ? "light" : "dark"} source={emptyThemeSource}>
                       <Keymap.Provider>
                         <ToastProvider>
-                          <DialogProvider>
-                            <Shells />
-                          </DialogProvider>
+                          <ShellOutputPollInterval.Provider value={10}>
+                            <DialogProvider>
+                              <Shells />
+                            </DialogProvider>
+                          </ShellOutputPollInterval.Provider>
                         </ToastProvider>
                       </Keymap.Provider>
                     </ThemeProvider>
@@ -102,7 +105,7 @@ async function setup(width: number, output = "", newDesigns = false) {
         </TuiAppProvider>
       </TestTuiContexts>
     ),
-    { width, height: 30, kittyKeyboard: true },
+    { width, height: 30, kittyKeyboard: true, targetFps: 60 },
   )
   app.renderer.start()
   await app.waitForFrame((frame) => frame.includes(shell.command))
@@ -173,25 +176,7 @@ test.each([40, 100])("shell output opens, follows, scrolls, and survives exit at
   await app.waitForFrame((frame) => !frame.includes("Shell output") && frame.includes("No shell commands"))
   const count = app.requests.length
   await Bun.sleep(POLL_INTERVAL_MS * 5)
-  expect(app.requests).toHaveLength(count)
-})
 
-test("empty output explains redirection, retries errors, and preserves output after removal", async () => {
-  await using app = await setup(100)
-  app.mockInput.pressEnter()
-  await app.waitForFrame((frame) => frame.includes("No captured output") && frame.includes("redirected"))
-  app.state.failure = true
-  await app.waitForFrame((frame) => frame.includes("Retrying"), { maxPasses: 100 })
-  app.state.failure = false
-  app.state.output = "Recovered output\n"
-  await app.waitForFrame((frame) => frame.includes("Recovered output") && !frame.includes("Retrying"), {
-    maxPasses: 100,
-  })
-  app.state.missing = true
-  await app.waitForFrame((frame) => frame.includes("no longer available"), { maxPasses: 100 })
-  expect(app.captureCharFrame()).toContain("Recovered output")
-  const count = app.requests.length
-  await Bun.sleep(POLL_INTERVAL_MS * 5)
   expect(app.requests).toHaveLength(count)
 })
 

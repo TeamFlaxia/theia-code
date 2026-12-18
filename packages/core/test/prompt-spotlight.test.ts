@@ -37,7 +37,7 @@ const text = (name: string, value: string) => assistant(name, [{ type: "text", t
 
 // The runner passes `yield* flags.enabled("prompt_spotlight")` as `spotlight`.
 const contentsFor = (message: SessionMessage.Assistant, spotlight: boolean) =>
-  toLLMMessages([message], model, model.providerID, spotlight).map((item) => item.content)
+  toLLMMessages([message], model, model.providerID, new Map(), undefined, spotlight).map((item) => item.content)
 
 const hasResult = (result: unknown) =>
   expect.arrayContaining([expect.arrayContaining([expect.objectContaining({ type: "tool-result", result })])])
