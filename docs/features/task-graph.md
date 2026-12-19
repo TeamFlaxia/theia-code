@@ -71,6 +71,12 @@ experiment is enabled the dock is resident: it stays visible in sessions that ha
 declared any tasks yet and shows `No tasks yet` until the graph arrives. The dock shows
 a progress summary and the current task; click it to open the full-pane view.
 
+The Rune desktop client provides a read-only task graph through
+`packages/desktop/plugins/task-graph`: `/task-graph` (hidden alias `/tasks`) and
+Settings › Task graph show the latest declared tasks, dependency layers, scheduler
+execution/workspace state, goal progress, and task links for the selected session. See
+[docs/features/desktop.md](desktop.md).
+
 The full-pane view keeps long detail values inside the Details pane by wrapping them at
 the character level. Drag the divider between the task chart and Details to resize the
 panes; double-click the divider to restore the default widths.

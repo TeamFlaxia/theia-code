@@ -1,11 +1,12 @@
-# Builds OpenCode (Rune)'s Windows artifacts into -Out:
+# Builds Theia Code Desktop (Rune)'s Windows artifacts into -Out:
 #
-#   OpenCode-Rune-<version>-windows-<arch>.tar.zst    the install folder (opencode-desktop.exe, opencode-desktop.dll,
-#                                                     i18n/ non-English locales, the toasts' icon, the licences), the updater's windows-<arch>-zst target
-#   OpenCode-Rune-<version>-windows-<arch>.zip        legacy DEFLATE zip of the same folder (windows-<arch> target)
-#   OpenCode-Rune-<version>-windows-<arch>-setup.exe  the setup, with the .tar.zst payload embedded
+#   Theia-Code-<version>-windows-<arch>.tar.zst    the install folder (opencode-desktop.exe, opencode-desktop.dll,
+#                                                  opencode-cli.exe, i18n/ non-English locales, the toasts' icon, the
+#                                                  licences), the updater's windows-<arch>-zst target
+#   Theia-Code-<version>-windows-<arch>.zip        legacy DEFLATE zip of the same folder (windows-<arch> target)
+#   Theia-Code-<version>-windows-<arch>-setup.exe  the setup, with the .tar.zst payload embedded
 #
-#   pwsh apps/installer/scripts/package.ps1 -Out <folder> [-Profile release|dev] [-Arch x64|arm64]
+#   pwsh apps/installer/scripts/package.ps1 -Out <folder> [-Profile release|release-quick|release-thin|dev] [-Arch x64|arm64]
 #        [-Cargo <command>] [-Payload <archive>] [-NoPgo] [-StaleProfileOk]
 #        [-PgoTrain dll|one-file] [-PgoProfile <path>] [-PgoStamp <path>] [-PgoRawDir <dir>]
 #        [-StageOnly]
@@ -33,20 +34,21 @@
 #
 # Environment, as the macOS build reads it (every artifact of a build gets the same):
 #   OPENCODE_RUNE_VERSION, OPENCODE_RUNE_BUILD_CHANNEL   required; `opencode-desktop --version` must report them
-#   OPENCODE_RUNE_WINDOW_TITLE                           default "OpenCode" on stable, "OpenCode Dev" on dev/other
-#   OPENCODE_RUNE_BUNDLE_ID                              default "ai.opencode.desktop" on stable, "ai.opencode.desktop.dev" on dev, "ai.opencode.desktop.local" on other
-#   OPENCODE_RUNE_URL_SCHEME                             default "opencode" on stable/dev, "opencode-local" on other
+#   OPENCODE_RUNE_WINDOW_TITLE                           default "Theia Code" on stable, "Theia Code (Rune) Beta" on beta, "Theia Code Dev" on dev/other
+#   OPENCODE_RUNE_BUNDLE_ID                              default "ai.opencode.desktop" on stable, "anomaly.opencode-rune.beta" on beta, "ai.opencode.desktop.dev" on dev, "ai.opencode.desktop.local" on other
+#   OPENCODE_RUNE_URL_SCHEME                             default "theiacode" on stable/dev, "theiacode-beta" on beta, "theiacode-local" on other
+#   OPENCODE_RUNE_BUNDLE_CLI                             set 0 to skip npm CLI download (release-tag.yml injects a same-run CLI)
+#   OPENCODE_RUNE_CLI_BIN                                local opencode-cli.exe path to stage as opencode-cli.exe + opencode-cli.version
+#   THEIACODE_WINDOWS_PFX / THEIACODE_WINDOWS_PFX_PASSWORD  optional base64 PFX and password; signs the staged PEs and setup
 #
 # -Cargo runs cargo another way, such as a build throttle ("pwsh tools/cargo.ps1 +1.99.1").
 #
-# .github/workflows/release.yml runs this script in build-windows (x64 and arm64;
-# the unsigned setups go to the rolling GitHub pre-release), signs the install folder through
-# Azure Artifact Signing, runs it again with -Payload around the signed .tar.zst, signs that setup,
-# and publishes the .tar.zst as windows-<arch>-zst, legacy .zip as windows-<arch>, and setup as
-# windows-<arch>-setup.
+# .github/workflows/release-tag.yml runs this script for Windows x64 and arm64 with a same-run CLI.
+# When THEIACODE_WINDOWS_PFX is present, .github/release/desktop-sign-windows.ps1 signs every staged
+# .exe/.dll (including opencode-cli.exe) before packing and signs the setup after it is built.
 param(
     [Parameter(Mandatory)] [string] $Out,
-    [ValidateSet('release', 'release-thin', 'dev')] [string] $Profile = 'release',
+    [ValidateSet('release', 'release-quick', 'release-thin', 'dev')] [string] $Profile = 'release',
     [ValidateSet('', 'x64', 'arm64')] [string] $Arch = '',
     [string] $Cargo = 'cargo',
     [string] $Payload = '',
@@ -71,14 +73,16 @@ if (-not $Arch) { $Arch = $hostArch }
 $cross = $Arch -ne $hostArch
 $triple = @{ x64 = 'x86_64-pc-windows-msvc'; arm64 = 'aarch64-pc-windows-msvc' }[$Arch]
 if ($cross) { $target = Join-Path $target $triple }
-$isRelease = $Profile -in @('release', 'release-thin')
-$profileDir = switch ($Profile) { 'release' { 'release' } 'release-thin' { 'release-thin' } default { 'debug' } }
-[string[]]$profileFlags = @(switch ($Profile) { 'release' { '--release' } 'release-thin' { '--profile', 'release-thin' } default { } })
+$isRelease = $Profile -in @('release', 'release-quick', 'release-thin')
+$profileDir = switch ($Profile) { 'release' { 'release' } 'release-quick' { 'release-quick' } 'release-thin' { 'release-thin' } default { 'debug' } }
+[string[]]$profileFlags = @(switch ($Profile) { 'release' { '--release' } 'release-quick' { '--profile', 'release-quick' } 'release-thin' { '--profile', 'release-thin' } default { } })
 $bin = Join-Path $target $profileDir
 [string[]]$flags = $profileFlags + @(if ($cross) { '--target', $triple })
-$stem = "OpenCode-Rune-$version-windows-$Arch"
+$stem = "Theia-Code-$version-windows-$Arch"
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../../../..')).Path
+$signer = Join-Path $repoRoot '.github/release/desktop-sign-windows.ps1'
 
 function Invoke-Cargo([string[]] $Arguments) {
     $parts = $Cargo -split ' '
@@ -237,13 +241,25 @@ if ($Payload) {
         }
         if ($reported -ne "opencode-rune $version ($channel)") { throw "opencode-desktop --version reported '$reported', expected 'opencode-rune $version ($channel)'" }
     }
-    if ($env:OPENCODE_RUNE_BUNDLE_CLI -ne '0') {
+    if ($env:OPENCODE_RUNE_CLI_BIN) {
+        $cliBin = $env:OPENCODE_RUNE_CLI_BIN
+        if (-not (Test-Path -LiteralPath $cliBin -PathType Leaf)) { throw "OPENCODE_RUNE_CLI_BIN does not exist: $cliBin" }
+        if ((Get-Item -LiteralPath $cliBin).Length -eq 0) { throw "OPENCODE_RUNE_CLI_BIN is empty: $cliBin" }
+        Copy-Item -LiteralPath $cliBin -Destination (Join-Path $stage 'opencode-cli.exe') -Force
+        [IO.File]::WriteAllText((Join-Path $stage 'opencode-cli.version'), "$version`n", [Text.UTF8Encoding]::new($false))
+    } elseif ($env:OPENCODE_RUNE_BUNDLE_CLI -ne '0') {
         $js = if (Get-Command bun -ErrorAction SilentlyContinue) { 'bun' } elseif (Get-Command node -ErrorAction SilentlyContinue) { 'node' } else { throw 'Need bun or node on PATH to fetch bundled opencode-cli.' }
         & $js (Join-Path $root 'scripts/fetch-cli.mjs') --target "windows-$Arch" --dest $stage --channel $channel
         if ($LASTEXITCODE -ne 0) { throw 'fetching bundled opencode-cli failed' }
     }
     $toastIcon = if ($channel -eq 'stable') { 'apps/desktop/assets/icon-prod/art-512.png' } else { 'apps/desktop/assets/icon-dev/art-512.png' }
     Copy-Item (Join-Path $root $toastIcon) (Join-Path $stage 'notification-icon.png')
+    if ($env:THEIACODE_WINDOWS_PFX) {
+        if (-not (Test-Path -LiteralPath $signer -PathType Leaf)) { throw "Missing Windows signing helper: $signer" }
+        & $signer -StageDir $stage
+    } elseif ($env:GITHUB_ACTIONS -eq 'true') {
+        Write-Host '::warning::THEIACODE_WINDOWS_PFX is not configured; skipping Windows Authenticode signing and shipping unsigned artifacts.'
+    }
     Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'LICENSE')
     Copy-Item (Join-Path $root 'THIRD_PARTY_NOTICES.md') (Join-Path $stage 'THIRD_PARTY_NOTICES.md')
 
@@ -283,6 +299,10 @@ try {
 }
 $setup = Join-Path $Out "$stem-setup.exe"
 Copy-Item (Join-Path $bin 'opencode-rune-setup.exe') $setup -Force
+if ($env:THEIACODE_WINDOWS_PFX) {
+    if (-not (Test-Path -LiteralPath $signer -PathType Leaf)) { throw "Missing Windows signing helper: $signer" }
+    & $signer -FilePath $setup
+}
 
 foreach ($file in @(if (-not $Payload) { $zip, $tarZst }) + $setup) {
     $hash = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLowerInvariant()

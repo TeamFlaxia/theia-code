@@ -29,7 +29,7 @@ bun run dev:desktop      # 実験的 Rune デスクトップアプリ（packages
 
 `dev:live` は `theiacode service status` でサーバーを探し、`theiacode service get password` の資格情報を注入する。`opencode` コマンドは互換エイリアスとして引き続き使える。TUI のストレージチャネルは `dev` を使うため、インストール済みクライアントとタブ状態が揃う。
 
-デスクトップアプリは experimental として `packages/desktop` に復活している。`bun run dev:desktop` で `cargo run -p opencode-desktop` を起動するか、`packages/desktop` で `cargo run -p opencode-desktop -- --live` を実行する。詳細と検証方法は [docs/features/desktop.md](../features/desktop.md) と [packages/desktop/README.md](../../packages/desktop/README.md) を参照。
+デスクトップアプリは experimental として `packages/desktop` に復活している。`bun run dev:desktop` で `cargo run -p opencode-desktop` を起動するか、`packages/desktop` で `cargo run -p opencode-desktop -- --live` を実行する。プラグインで `/orchestration` 編集、Theia Code Flags、Project Dashboard、Task graph、VCS ビューを提供し、Rune の日本語カタログは全 787 キーを翻訳済み。詳細と検証方法は [docs/features/desktop.md](../features/desktop.md) と [packages/desktop/README.md](../../packages/desktop/README.md) を参照。
 
 明示的に `--server` を渡した場合は、クライアントバージョン差でサービスが置き換えられない。暗黙接続では置き換わることがあるため、ライブセッションを守りたいときは `dev:live` を使う。
 
@@ -123,7 +123,7 @@ bun run script/test.ts test/session-runner.test.ts   # 1ファイルだけ
 - PR の `check` / `test` / `build` は変更されたパッケージとその依存先だけを対象にする。未変更パッケージは `main` で検証済みという前提。
 - `upstream-sync-pr.yml` は毎時 17 分 UTC に上流の安定タグを確認し、未同期なら `main` 向けの同期 PR を自動作成する（詳細: [upstream-sync.md](upstream-sync.md)）。
 - 上流由来のデプロイ・トリアージ workflow は削除済み。現在の workflow は `pr-check.yml`、`release-tag.yml`、`dist-tag.yml`、`check-desktop.yml`、`upstream-sync-pr.yml`、`check-process-daemon.yml`、`check-ai-rs.yml`。
-- `check-desktop.yml` は `packages/desktop` を触る PR と手動実行で Rune の軽量ガードレール（`packages/desktop/scripts/guardrails.sh`）を実行する。デスクトップは experimental のため、現行の `release-tag.yml` にはデスクトップのビルド・署名を含めていない。
+- `check-desktop.yml` は `packages/desktop` を触る PR と手動実行で Rune の軽量ガードレール（`packages/desktop/scripts/guardrails.sh`）を実行する。`release-tag.yml` は CLI に加えて Linux / macOS / Windows（x64 / arm64）のデスクトップ成果物をビルドし、任意の macOS / Windows 署名と更新マニフェスト生成を実行する。
 
 ブランチ保護で `check` / `test` / `build` を必須チェックにすると、PR のマージ前に検証を強制できる。
 
@@ -162,7 +162,10 @@ bun run release:experimental --dry-run  # 付くタグだけ確認
 
 - `verify` … lint、`typecheck:tsc`、生成物の差分確認、全ユニットテスト
 - `build` … 12ターゲット分の CLI バイナリをビルドし、Linux は `tar.gz`、macOS / Windows は `zip` にまとめる。Windows の x64 / arm64 はさらに NSIS 製の `opencode-<version>-windows-<target>-setup.exe` インストーラーを生成する
-- `publish` … `SHA256SUMS.txt` と一緒に GitHub Release を作成する。既存 Release にはアセットを上書きアップロードする
+- `build-desktop-*` … Linux（x64 / arm64）、macOS（x64 / arm64）、Windows（x64 / arm64）のデスクトップをビルドし、同一 run の CLI バイナリを注入する。成果物は `theia-desktop-*` 名の `.tar.zst` / `.AppImage` / `.deb` / `.rpm`（Linux）、`.tar.zst` / `.zip` / `.dmg`（macOS）、`.tar.zst` / `.zip` / `-setup.exe`（Windows）。macOS と Windows は署名用 secrets/variables が設定されている場合のみ Developer ID 署名・notarization または Authenticode 署名を実行し、未設定時は警告付きで未署名（macOS は ad-hoc）のままビルドする
+- `package` … CLI とデスクトップの全成果物をまとめ、`.github/release/desktop-update-manifest.mjs` で `rune-update` schema 1 の更新マニフェストを生成し、`SHA256SUMS.txt` を付ける
+- `publish` … `SHA256SUMS.txt` と一緒に GitHub Release を作成する。既存 Release にはアセットを上書きアップロードする。あわせてローリング prerelease `desktop-update` を作成／更新し、更新マニフェストをチャンネル別（`stable.json` / `beta.json` / `dev.json`）にアップロードする
+- デスクトップチャンネルは `latest` → `stable`、`-` を含む prerelease タグ → `beta`、experimental タグ → `dev`。デスクトップの自動更新クライアントは既定で `https://github.com/TeamFlaxia/theia-code/releases/download/desktop-update/<channel>.json` を参照し、HTTPS と SHA-256 でペイロードを検証する。署名付きビルドではビルド時環境変数 `THEIACODE_MAC_TEAM_ID` / `THEIACODE_WINDOWS_PUBLISHER` によりコード署名検証も有効になる
 - 手動で再実行する場合は `workflow_dispatch` に既存タグを指定する
 - `curl` インストール版（`~/.opencode/bin/opencode`）の更新確認とインストールは `TeamFlaxia/theia-code` の GitHub Releases を参照する。`latest` / `prod` チャネルは stable、それ以外は prerelease も対象にする
 - `curl` インストール版の更新は `opencode-<version>-<target>.tar.gz` / `.zip` を取得し、`SHA256SUMS.txt` で検証してから現在のバイナリを置き換える
@@ -172,7 +175,7 @@ bun run release:experimental --dry-run  # 付くタグだけ確認
 - npm / pnpm / bun / yarn / vp 経由の更新は `@theiacode/cli` の dist-tags を参照する。brew / winget は上流の更新サービスを参照する
 - prerelease を `latest` に昇格する場合は `dist-tag.yml` を workflow_dispatch で実行する(例: `gh workflow run dist-tag.yml -f version=2.6.3-theia.1 -f tag=latest`)
 
-現時点のリリース対象は CLI と、CLI が使うワークスペースライブラリ。`release-tag.yml` はアーカイブとインストーラーをビルドするほか、npm ターボール（`@theiacode/cli`、プラットフォーム別パッケージ、および `@theiacode/core` とその依存クロージャのライブラリパッケージ）も publish する。
+現時点のリリース対象は CLI、CLI が使うワークスペースライブラリ、および Linux / macOS / Windows のデスクトップ成果物。`release-tag.yml` は CLI のアーカイブとインストーラーに加えてデスクトップ成果物と更新マニフェストを生成し、npm ターボール（`@theiacode/cli`、プラットフォーム別パッケージ、および `@theiacode/core` とその依存クロージャのライブラリパッケージ）も publish する。デスクトップの署名用 secrets / variables と更新フィードの詳細は [docs/features/desktop.md](../features/desktop.md) を参照。
 
 ## JSON 設定スキーマ
 
@@ -223,7 +226,7 @@ Task graph の TUI 表示は `task_scheduler` 有効時に `opencode.scheduler` 
 
 ## 日本語化
 
-TUI の日本語訳は `packages/tui/src/i18n/index.tsx` の `ja` 辞書にある。
+TUI の日本語訳は `packages/tui/src/i18n/index.tsx` の `ja` 辞書にある。デスクトップ（Rune）の日本語訳は `packages/desktop/crates/opencode-i18n/locales/` にあり、`rune/ja.json` は `rune/en.json` の全 787 キーを翻訳済み（`tables-check` がキーとプレースホルダーを検証する）。
 
 - キーは英語の原文そのもの。`t("Settings")` のように呼び出す。
 - 未訳の文字列は英語のまま表示されるため、翻訳を少しずつ追加できる。

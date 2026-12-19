@@ -1,11 +1,14 @@
-// The orchestration view: the same compact state overview and tier editor for the
-// `/orchestration` dialog and the Settings page. All state comes from the normalized snapshot;
-// every missing field is skipped or shown as none/unresolved.
+// The orchestration view: the same compact state overview and editors for the `/orchestration`
+// dialog and the Settings page. All state comes from the normalized snapshot; every missing field
+// is skipped or shown as none/unresolved.
 
 const ui = require("@opencode/ui");
 const state = require("./state");
 
 const view = {};
+
+const NEW_PRESET = "__new__";
+const NEW_TASK = "__new__";
 
 const TITLE = Object.freeze({
     size: 13,
@@ -90,6 +93,13 @@ function card(key, title, description, children) {
     );
 }
 
+function formGroup(key, label, control) {
+    return ui.col({ key: `${key}-group`, w: "full", gap: 4 }, [
+        ui.text(label, SMALL, { key: `${key}-label` }),
+        control,
+    ]);
+}
+
 function messagePanel(I18n, key, title, description, actionLabel, onAction) {
     const children = [
         ui.col({ key: `${key}-copy`, w: "full", gap: 4 }, [
@@ -137,6 +147,30 @@ function loadingPanel(I18n, key) {
     ]);
 }
 
+function selectionOptions(I18n) {
+    return [
+        { value: "", label: I18n.T("selection.default") },
+        { value: "ordered", label: I18n.T("selection.ordered") },
+        { value: "primary", label: I18n.T("selection.primary") },
+    ];
+}
+
+function tierOptions(I18n) {
+    const options = [{ value: "", label: I18n.T("none") }];
+    for (const tier of state.TIERS) {
+        options.push({ value: tier, label: I18n.T(`tier.${tier}`) });
+    }
+    return options;
+}
+
+function verifyOptions(I18n) {
+    const options = [{ value: "", label: I18n.T("none") }];
+    for (const verify of state.VERIFICATIONS) {
+        options.push({ value: verify, label: I18n.T(`verify.${verify}`) });
+    }
+    return options;
+}
+
 function overviewCard(I18n, snapshot) {
     const session = snapshot.sessionModel;
     const model = session.model || I18n.T("unresolved");
@@ -161,21 +195,14 @@ function tierSummary(I18n, snapshot, tier) {
     return `${I18n.T(`tier.${tier}`)} — ${I18n.T("configured")}: ${configured} · ${I18n.T("resolved")}: ${resolved} · ${I18n.T("source")}: ${source}`;
 }
 
-function applyStatusNode(I18n, applyState) {
-    if (!applyState) {
+function applyStatusNode(I18n, data, target, key) {
+    const status = data.status;
+    if (!status || status.target !== target) {
         return null;
     }
-    const success = applyState === "success";
-    const key =
-        applyState === "success"
-            ? "apply.success"
-            : applyState === "invalid"
-              ? "apply.invalid"
-              : applyState === "offline"
-                ? "apply.offline"
-                : "apply.failed";
-    return ui.text(I18n.T(key), {
-        key: "orchestration-apply-status",
+    const success = status.state === "success";
+    return ui.text(I18n.T(status.key), {
+        key,
         size: 12,
         weight: "medium",
         lineHeight: 18,
@@ -216,17 +243,18 @@ function tiersCard(I18n, data, callbacks) {
                 key: "tier-apply",
                 text: I18n.T("apply"),
                 variant: "primary",
-                loading: data.applying,
+                loading: data.applyingTarget === "tiers",
                 disabled: data.applying || !data.canWrite,
                 onPress: callbacks.onApply,
             }),
-            applyStatusNode(I18n, data.applyState),
+            applyStatusNode(I18n, data, "tiers", "orchestration-apply-status"),
         ])
     );
     return card("orchestration-tiers", I18n.T("tiers.title"), I18n.T("tiers.description"), children);
 }
 
-function agentsCard(I18n, snapshot) {
+function agentsCard(I18n, data, callbacks) {
+    const snapshot = data.snapshot;
     const agents = snapshot.agents.slice().sort((left, right) => left.id.localeCompare(right.id));
     const children = [];
     if (agents.length === 0) {
@@ -238,9 +266,7 @@ function agentsCard(I18n, snapshot) {
             children.push(ui.divider({ key: `agent-divider-${agent.id}-${index}` }));
         }
         const item = [];
-        const header = [
-            ui.text(agent.name, STRONG, { key: `agent-${agent.id}-name`, grow: 1 }),
-        ];
+        const header = [ui.text(agent.name, STRONG, { key: `agent-${agent.id}-name`, grow: 1 })];
         if (agent.mode) {
             header.push(
                 ui.text(`${I18n.T("mode")}: ${agent.mode}`, SMALL, { key: `agent-${agent.id}-mode` })
@@ -277,15 +303,100 @@ function agentsCard(I18n, snapshot) {
         }
         children.push(ui.col({ key: `agent-${agent.id}`, w: "full", gap: 4 }, item));
     }
+
+    children.push(ui.divider({ key: "agents-editor-divider" }));
+    children.push(ui.text(I18n.T("agents.edit.title"), STRONG, { key: "agents-edit-title" }));
+    if (agents.length === 0) {
+        children.push(mutedText(I18n.T("agents.empty"), "agents-edit-empty"));
+        return card("orchestration-agents", I18n.T("agents.title"), I18n.T("agents.description"), children);
+    }
+
+    const fieldsDisabled = data.applying || !data.canWrite;
+    const agentOptions = agents.map((agent) => ({
+        value: agent.id,
+        label: agent.name && agent.name !== agent.id ? `${agent.id} (${agent.name})` : agent.id,
+    }));
+    children.push(
+        formGroup(
+            "agents-select",
+            I18n.T("agents.select"),
+            ui.select({
+                key: "agents-agent-select",
+                label: I18n.T("agents.select"),
+                w: "full",
+                value: data.selectedAgent,
+                options: agentOptions,
+                disabled: fieldsDisabled,
+                onChange: (event) => {
+                    if (event && typeof event.value === "string") {
+                        callbacks.onSelectAgent(event.value);
+                    }
+                },
+            })
+        )
+    );
+    children.push(ui.text(I18n.T("agents.edit.hint"), MUTED, { key: "agents-edit-hint" }));
+    children.push(
+        formGroup(
+            "agents-models",
+            I18n.T("agents.models"),
+            ui.field({
+                key: "agents-models-field",
+                editor: data.editors.agentModels,
+                label: I18n.T("agents.models"),
+                placeholder: I18n.T("refs.placeholder"),
+                w: "full",
+                dir: "ltr",
+                mono: true,
+                multiline: true,
+                disabled: fieldsDisabled,
+            })
+        )
+    );
+    children.push(
+        formGroup(
+            "agents-selection",
+            I18n.T("selection"),
+            ui.select({
+                key: "agents-selection-select",
+                label: I18n.T("selection"),
+                w: "full",
+                value: data.agentSelection,
+                options: selectionOptions(I18n),
+                disabled: fieldsDisabled,
+                onChange: (event) => {
+                    if (event && typeof event.value === "string") {
+                        callbacks.onSelectAgentSelection(event.value);
+                    }
+                },
+            })
+        )
+    );
+    children.push(
+        ui.row({ key: "agents-actions", w: "full", gap: 8, align: "center", wrap: true }, [
+            ui.button({
+                key: "agents-apply",
+                text: I18n.T("agents.apply"),
+                variant: "primary",
+                loading: data.applyingTarget === "agents",
+                disabled: fieldsDisabled,
+                onPress: callbacks.onApplyAgent,
+            }),
+            applyStatusNode(I18n, data, "agents", "orchestration-agents-status"),
+        ])
+    );
     return card("orchestration-agents", I18n.T("agents.title"), I18n.T("agents.description"), children);
 }
 
-function presetsCard(I18n, snapshot) {
+function presetsCard(I18n, data, callbacks) {
+    const snapshot = data.snapshot;
+    const fieldsDisabled = data.applying || !data.canWrite;
     const children = [
         bodyText(
             `${I18n.T("activePreset")}: ${snapshot.activePreset || I18n.T("none")}`,
             "presets-active"
         ),
+        applyStatusNode(I18n, data, "presets", "orchestration-presets-status"),
     ];
     if (snapshot.presets.length === 0) {
         children.push(mutedText(I18n.T("presets.empty"), "presets-empty"));
@@ -314,24 +425,191 @@ function presetsCard(I18n, snapshot) {
             })
         );
         children.push(ui.row({ key: `preset-${preset.name}-head`, w: "full", gap: 8, align: "center", wrap: true }, header));
+        children.push(
+            ui.row({ key: `preset-${preset.name}-actions`, w: "full", gap: 8, align: "center", wrap: true }, [
+                ui.button({
+                    key: `preset-${preset.name}-activate`,
+                    text: I18n.T("presets.activate"),
+                    variant: "neutral",
+                    size: "small",
+                    disabled: fieldsDisabled || snapshot.activePreset === preset.name,
+                    onPress: () => {
+                        callbacks.onActivatePreset(preset.name);
+                    },
+                }),
+                ui.button({
+                    key: `preset-${preset.name}-remove`,
+                    text: I18n.T("presets.remove"),
+                    variant: "danger",
+                    size: "small",
+                    disabled: fieldsDisabled,
+                    onPress: () => {
+                        callbacks.onRemovePreset(preset.name);
+                    },
+                }),
+            ])
+        );
         if (preset.choices.length > 0) {
-            const choices = preset.choices.map((choice) => {
+            for (const choice of preset.choices) {
                 const target = choice.model || (choice.tier ? `@${choice.tier}` : I18n.T("inherit"));
-                return `${choice.agent}: ${target}`;
-            });
-            children.push(mutedText(choices.join(" · "), `preset-${preset.name}-choices`));
+                children.push(
+                    ui.row(
+                        { key: `preset-${preset.name}-choice-${choice.agent}`, w: "full", gap: 8, align: "center", wrap: true },
+                        [
+                            ui.text(`${choice.agent}: ${target}`, MUTED, {
+                                key: `preset-${preset.name}-choice-${choice.agent}-text`,
+                                grow: 1,
+                            }),
+                            ui.button({
+                                key: `preset-${preset.name}-choice-${choice.agent}-edit`,
+                                text: I18n.T("presets.editChoice"),
+                                variant: "ghost",
+                                size: "small",
+                                disabled: fieldsDisabled,
+                                onPress: () => {
+                                    callbacks.onEditChoice(preset.name, choice.agent);
+                                },
+                            }),
+                            ui.button({
+                                key: `preset-${preset.name}-choice-${choice.agent}-remove`,
+                                text: I18n.T("presets.removeChoice"),
+                                variant: "danger",
+                                size: "small",
+                                disabled: fieldsDisabled,
+                                onPress: () => {
+                                    callbacks.onRemoveChoice(preset.name, choice.agent);
+                                },
+                            }),
+                        ]
+                    )
+                );
+            }
         }
     }
+    children.push(
+        ui.row({ key: "presets-active-actions", w: "full", gap: 8, align: "center", wrap: true }, [
+            ui.button({
+                key: "presets-clear-active",
+                text: I18n.T("presets.clearActive"),
+                variant: "ghost",
+                size: "small",
+                disabled: fieldsDisabled || !snapshot.activePreset,
+                onPress: callbacks.onClearActivePreset,
+            }),
+        ])
+    );
+    children.push(ui.divider({ key: "presets-editor-divider" }));
+    children.push(ui.text(I18n.T("presets.edit.title"), STRONG, { key: "presets-edit-title" }));
+    children.push(ui.text(I18n.T("presets.edit.hint"), MUTED, { key: "presets-edit-hint" }));
+
+    const targetOptions = snapshot.presets.map((preset) => ({ value: preset.name, label: preset.name }));
+    targetOptions.push({ value: NEW_PRESET, label: I18n.T("presets.newOption") });
+    children.push(
+        formGroup(
+            "presets-target",
+            I18n.T("preset"),
+            ui.select({
+                key: "presets-target-select",
+                label: I18n.T("preset"),
+                w: "full",
+                value: data.presetTarget,
+                options: targetOptions,
+                disabled: fieldsDisabled,
+                onChange: (event) => {
+                    if (event && typeof event.value === "string") {
+                        callbacks.onSelectPresetTarget(event.value);
+                    }
+                },
+            })
+        )
+    );
+    if (data.presetTarget === NEW_PRESET) {
+        children.push(
+            formGroup(
+                "presets-name",
+                I18n.T("presets.name"),
+                ui.field({
+                    key: "presets-name-field",
+                    editor: data.editors.presetName,
+                    label: I18n.T("presets.name"),
+                    placeholder: I18n.T("presets.name"),
+                    w: "full",
+                    disabled: fieldsDisabled,
+                })
+            )
+        );
+    }
+    children.push(
+        formGroup(
+            "presets-choice-agent",
+            I18n.T("presets.choice.agent"),
+            ui.field({
+                key: "presets-choice-agent-field",
+                editor: data.editors.choiceAgent,
+                label: I18n.T("presets.choice.agent"),
+                w: "full",
+                disabled: fieldsDisabled,
+            })
+        )
+    );
+    children.push(
+        formGroup(
+            "presets-choice-model",
+            I18n.T("presets.choice.model"),
+            ui.field({
+                key: "presets-choice-model-field",
+                editor: data.editors.choiceModel,
+                label: I18n.T("presets.choice.model"),
+                placeholder: I18n.T("tier.placeholder"),
+                w: "full",
+                dir: "ltr",
+                mono: true,
+                disabled: fieldsDisabled,
+            })
+        )
+    );
+    children.push(
+        formGroup(
+            "presets-choice-tier",
+            I18n.T("presets.choice.tier"),
+            ui.select({
+                key: "presets-choice-tier-select",
+                label: I18n.T("presets.choice.tier"),
+                w: "full",
+                value: data.choiceTier,
+                options: tierOptions(I18n),
+                disabled: fieldsDisabled,
+                onChange: (event) => {
+                    if (event && typeof event.value === "string") {
+                        callbacks.onSelectChoiceTier(event.value);
+                    }
+                },
+            })
+        )
+    );
+    const applyLabel = data.presetTarget === NEW_PRESET ? I18n.T("presets.addPreset") : I18n.T("presets.applyChoice");
+    children.push(
+        ui.row({ key: "presets-actions", w: "full", gap: 8, align: "center", wrap: true }, [
+            ui.button({
+                key: "presets-apply",
+                text: applyLabel,
+                variant: "primary",
+                loading: data.applyingTarget === "presets",
+                disabled: fieldsDisabled,
+                onPress: callbacks.onApplyChoice,
+            }),
+        ])
+    );
     return card("orchestration-presets", I18n.T("presets.title"), I18n.T("presets.description"), children);
 }
 
-function councilCard(I18n, snapshot) {
+function councilCard(I18n, data, callbacks) {
+    const snapshot = data.snapshot;
+    const fieldsDisabled = data.applying || !data.canWrite;
     const children = [];
     if (snapshot.council) {
         const models =
-            snapshot.council.models.length > 0
-                ? snapshot.council.models.join(", ")
-                : I18n.T("none");
+            snapshot.council.models.length > 0 ? snapshot.council.models.join(", ") : I18n.T("none");
         children.push(bodyText(`${I18n.T("council.models")}: ${models}`, "council-models"));
         children.push(
             bodyText(
@@ -342,7 +620,6 @@ function councilCard(I18n, snapshot) {
     } else {
         children.push(mutedText(`${I18n.T("council.title")}: ${I18n.T("notConfigured")}`, "council-none"));
     }
-    children.push(ui.divider({ key: "council-divider" }));
     children.push(
         bodyText(
             `${I18n.T("fallback.title")}: ${
@@ -351,10 +628,101 @@ function councilCard(I18n, snapshot) {
             "fallback-chain"
         )
     );
+    children.push(ui.divider({ key: "council-divider" }));
+    children.push(ui.text(I18n.T("council.edit.title"), STRONG, { key: "council-edit-title" }));
+    children.push(ui.text(I18n.T("council.edit.hint"), MUTED, { key: "council-edit-hint" }));
+    children.push(
+        formGroup(
+            "council-models-input",
+            I18n.T("council.models"),
+            ui.field({
+                key: "council-models-field",
+                editor: data.editors.councilModels,
+                label: I18n.T("council.models"),
+                placeholder: I18n.T("refs.placeholder"),
+                w: "full",
+                dir: "ltr",
+                mono: true,
+                multiline: true,
+                disabled: fieldsDisabled,
+            })
+        )
+    );
+    children.push(
+        formGroup(
+            "council-synthesizer-input",
+            I18n.T("council.synthesizer"),
+            ui.field({
+                key: "council-synthesizer-field",
+                editor: data.editors.councilSynthesizer,
+                label: I18n.T("council.synthesizer"),
+                placeholder: I18n.T("tier.placeholder"),
+                w: "full",
+                dir: "ltr",
+                mono: true,
+                disabled: fieldsDisabled,
+            })
+        )
+    );
+    children.push(
+        ui.row({ key: "council-actions", w: "full", gap: 8, align: "center", wrap: true }, [
+            ui.button({
+                key: "council-apply",
+                text: I18n.T("council.apply"),
+                variant: "primary",
+                loading: data.applyingTarget === "council",
+                disabled: fieldsDisabled,
+                onPress: callbacks.onApplyCouncil,
+            }),
+            ui.button({
+                key: "council-clear",
+                text: I18n.T("council.clear"),
+                variant: "danger",
+                size: "normal",
+                disabled: fieldsDisabled || snapshot.council === null,
+                onPress: callbacks.onClearCouncil,
+            }),
+            applyStatusNode(I18n, data, "council", "orchestration-council-status"),
+        ])
+    );
+    children.push(ui.divider({ key: "fallback-divider" }));
+    children.push(ui.text(I18n.T("fallback.title"), STRONG, { key: "fallback-edit-title" }));
+    children.push(ui.text(I18n.T("fallback.editHint"), MUTED, { key: "fallback-edit-hint" }));
+    children.push(
+        formGroup(
+            "fallback-input",
+            I18n.T("fallback.refs"),
+            ui.field({
+                key: "fallback-refs-field",
+                editor: data.editors.fallbackRefs,
+                label: I18n.T("fallback.refs"),
+                placeholder: I18n.T("refs.placeholder"),
+                w: "full",
+                dir: "ltr",
+                mono: true,
+                multiline: true,
+                disabled: fieldsDisabled,
+            })
+        )
+    );
+    children.push(
+        ui.row({ key: "fallback-actions", w: "full", gap: 8, align: "center", wrap: true }, [
+            ui.button({
+                key: "fallback-apply",
+                text: I18n.T("fallback.apply"),
+                variant: "primary",
+                loading: data.applyingTarget === "fallback",
+                disabled: fieldsDisabled,
+                onPress: callbacks.onApplyFallback,
+            }),
+            applyStatusNode(I18n, data, "fallback", "orchestration-fallback-status"),
+        ])
+    );
     return card("orchestration-council", I18n.T("council.title"), null, children);
 }
 
-function tasksCard(I18n, snapshot) {
+function tasksCard(I18n, data, callbacks) {
+    const snapshot = data.snapshot;
     const children = [];
     if (snapshot.tasks.length === 0) {
         children.push(mutedText(I18n.T("tasks.empty"), "tasks-empty"));
@@ -387,6 +755,153 @@ function tasksCard(I18n, snapshot) {
             ])
         );
     }
+
+    children.push(ui.divider({ key: "tasks-editor-divider" }));
+    children.push(ui.text(I18n.T("tasks.edit.title"), STRONG, { key: "tasks-edit-title" }));
+    children.push(ui.text(I18n.T("tasks.edit.hint"), MUTED, { key: "tasks-edit-hint" }));
+    const fieldsDisabled = data.applying || !data.canWrite;
+    const taskOptions = snapshot.tasks.map((task) => ({ value: task.name, label: task.name }));
+    taskOptions.push({ value: NEW_TASK, label: I18n.T("tasks.newOption") });
+    children.push(
+        formGroup(
+            "tasks-target",
+            I18n.T("tasks.select"),
+            ui.select({
+                key: "tasks-target-select",
+                label: I18n.T("tasks.select"),
+                w: "full",
+                value: data.taskTarget,
+                options: taskOptions,
+                disabled: fieldsDisabled,
+                onChange: (event) => {
+                    if (event && typeof event.value === "string") {
+                        callbacks.onSelectTaskTarget(event.value);
+                    }
+                },
+            })
+        )
+    );
+    if (data.taskTarget === NEW_TASK) {
+        children.push(
+            formGroup(
+                "tasks-name",
+                I18n.T("tasks.name"),
+                ui.field({
+                    key: "tasks-name-field",
+                    editor: data.editors.taskName,
+                    label: I18n.T("tasks.name"),
+                    placeholder: I18n.T("tasks.name"),
+                    w: "full",
+                    disabled: fieldsDisabled,
+                })
+            )
+        );
+    }
+    children.push(
+        formGroup(
+            "tasks-agent",
+            I18n.T("task.agent"),
+            ui.field({
+                key: "tasks-agent-field",
+                editor: data.editors.taskAgent,
+                label: I18n.T("task.agent"),
+                w: "full",
+                disabled: fieldsDisabled,
+            })
+        )
+    );
+    children.push(
+        formGroup(
+            "tasks-tier",
+            I18n.T("task.tier"),
+            ui.select({
+                key: "tasks-tier-select",
+                label: I18n.T("task.tier"),
+                w: "full",
+                value: data.taskTier,
+                options: tierOptions(I18n),
+                disabled: fieldsDisabled,
+                onChange: (event) => {
+                    if (event && typeof event.value === "string") {
+                        callbacks.onSelectTaskTier(event.value);
+                    }
+                },
+            })
+        )
+    );
+    children.push(
+        formGroup(
+            "tasks-rank",
+            I18n.T("task.rank"),
+            ui.field({
+                key: "tasks-rank-field",
+                editor: data.editors.taskRank,
+                label: I18n.T("task.rank"),
+                w: "full",
+                dir: "ltr",
+                mono: true,
+                disabled: fieldsDisabled,
+            })
+        )
+    );
+    children.push(
+        formGroup(
+            "tasks-model",
+            I18n.T("task.model"),
+            ui.field({
+                key: "tasks-model-field",
+                editor: data.editors.taskModel,
+                label: I18n.T("task.model"),
+                placeholder: I18n.T("tier.placeholder"),
+                w: "full",
+                dir: "ltr",
+                mono: true,
+                disabled: fieldsDisabled,
+            })
+        )
+    );
+    children.push(
+        formGroup(
+            "tasks-verify",
+            I18n.T("task.verify"),
+            ui.select({
+                key: "tasks-verify-select",
+                label: I18n.T("task.verify"),
+                w: "full",
+                value: data.taskVerify,
+                options: verifyOptions(I18n),
+                disabled: fieldsDisabled,
+                onChange: (event) => {
+                    if (event && typeof event.value === "string") {
+                        callbacks.onSelectTaskVerify(event.value);
+                    }
+                },
+            })
+        )
+    );
+    const selectedTask = snapshot.tasks.find((task) => task.name === data.taskTarget) || null;
+    const canRemove = data.taskTarget !== NEW_TASK && selectedTask !== null && selectedTask.source !== "builtin";
+    children.push(
+        ui.row({ key: "tasks-actions", w: "full", gap: 8, align: "center", wrap: true }, [
+            ui.button({
+                key: "tasks-apply",
+                text: I18n.T("tasks.apply"),
+                variant: "primary",
+                loading: data.applyingTarget === "tasks",
+                disabled: fieldsDisabled,
+                onPress: callbacks.onApplyTask,
+            }),
+            ui.button({
+                key: "tasks-remove",
+                text: I18n.T("tasks.remove"),
+                variant: "danger",
+                size: "normal",
+                disabled: fieldsDisabled || !canRemove,
+                onPress: callbacks.onRemoveTask,
+            }),
+            applyStatusNode(I18n, data, "tasks", "orchestration-tasks-status"),
+        ])
+    );
 
     children.push(ui.divider({ key: "scheduler-divider" }));
     const scheduler = snapshot.scheduler;
@@ -538,10 +1053,10 @@ view.body = function (I18n, data, callbacks) {
     );
     children.push(overviewCard(I18n, snapshot));
     children.push(tiersCard(I18n, data, callbacks));
-    children.push(agentsCard(I18n, snapshot));
-    children.push(presetsCard(I18n, snapshot));
-    children.push(councilCard(I18n, snapshot));
-    children.push(tasksCard(I18n, snapshot));
+    children.push(agentsCard(I18n, data, callbacks));
+    children.push(presetsCard(I18n, data, callbacks));
+    children.push(councilCard(I18n, data, callbacks));
+    children.push(tasksCard(I18n, data, callbacks));
     children.push(flagsCard(I18n, snapshot));
     children.push(configCard(I18n, snapshot));
     return ui.col({ key: "orchestration-content", w: "full", gap: 14 }, children);

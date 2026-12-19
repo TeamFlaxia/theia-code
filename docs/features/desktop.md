@@ -5,19 +5,44 @@ Theia Code のデスクトップクライアントは `packages/desktop` にあ�
 ## 状態
 
 - **experimental**: ソース、開発コマンド、Rust ガードレール、ドキュメントをこのリポジトリで維持する。
-- `release-tag.yml` の配布物は現時点では CLI のみ。デスクトップのリリースパッケージ・署名・自動更新は未接続で、上流のデスクトップ配布構成を参照して別途整備する。
+- `release-tag.yml` が CLI に加えて Linux（x64 / arm64）、macOS（x64 / arm64）、Windows（x64 / arm64）のデスクトップ成果物をビルドして GitHub Release に添付する。macOS / Windows の署名・公証は credentials を設定した場合のみ実行し、未設定時は警告付きで未署名（macOS は ad-hoc）成果物を配布する。
+- 自動更新は GitHub Releases のローリング prerelease `desktop-update` に置く `stable.json` / `beta.json` / `dev.json` を参照する。HTTPS の更新マニフェストと SHA-256 チェックサムでペイロードを検証し、`THEIACODE_MAC_TEAM_ID` / `THEIACODE_WINDOWS_PUBLISHER` を指定してビルドした場合はコード署名検証も必須にする。
 - デスクトップ側の UI や機能は上流 Rune アプリの構成に従う。TUI は引き続き主要クライアント。
 - パッケージ内の詳細は [packages/desktop/README.md](../../packages/desktop/README.md)、[ARCHITECTURE.md](../../packages/desktop/ARCHITECTURE.md)、[packages/desktop/AGENTS.md](../../packages/desktop/AGENTS.md) を参照。
 
 ## Theia Code 向けの統合
 
-- **Identity**: ウィンドウタイトル・製品名・発行元・ホームページ・URL スキームを Theia Code（`theiacode:`）に揃えた。内部の設定・データ・キャッシュ・状態ルートは TUI / CLI と共有するため `opencode` 名のまま。
+- **Identity**: ウィンドウタイトル・製品名・発行元・ホームページ・URL スキームを Theia Code（`theiacode:`、beta は `theiacode-beta:`、local は `theiacode-local:`）に揃えた。内部の設定・データ・キャッシュ・状態ルートは TUI / CLI と共有するため `opencode` 名のまま。バンドル ID も既存の `ai.opencode.desktop` / `ai.opencode.desktop.dev` / `anomaly.opencode-rune.beta` / `ai.opencode.desktop.local` を維持する。
 - **サービス検出**: 標準の `service.json` / `service-local.json` に加えて、チャンネル別の `theiacode` サービス登録（`service-<channel>.json`、例: `service-v2.4.3-theia.4.json`）を状態ディレクトリから新しい順に探索する。カスタムチャンネルのインストール済み `theiacode` サービスへ追加設定なしで接続できる。
-- **表示言語**: 保存設定も `--language` も無いときの既定を日本語にした（ヘッドレスキャプチャは英語のまま）。Settings → Language で任意ロケールへ切り替え可能。未翻訳キーは英語へフォールバックする。
-- **Settings › Orchestration と `/orchestration`**: `plugins/orchestration` がサーバーの `GET /api/experimental/orchestration` からセッションモデル、small / medium / strong ティア、エージェントの解決モデル・候補・selection・variant、プリセット、Council、fallback、タスクとスケジューラ、関連フラグ、設定パスを表示する。ティアの small / medium / strong はダイアログまたは Settings ページから編集でき、`PATCH /api/experimental/config` で検証済みの設定パッチを適用・再取得する。スラッシュコマンドは `/orchestration`（エイリアス `/roster`、`/router`、`/model-router`）。
+- **表示言語**: 保存設定も `--language` も無いときの既定を日本語にした（ヘッドレスキャプチャは英語のまま）。Settings → Language で任意ロケールへ切り替え可能。Rune の日本語カタログ（`crates/opencode-i18n/locales/rune/ja.json`）は全 787 キーを翻訳済みで、未翻訳キーは英語へフォールバックする。
+- **Settings › Orchestration と `/orchestration`**: `plugins/orchestration` がサーバーの `GET /api/experimental/orchestration` からセッションモデル、small / medium / strong ティア、エージェントの解決モデル・候補・selection・variant、プリセット、Council、fallback、タスクとスケジューラ、関連フラグ、設定パスを表示する。ダイアログまたは Settings ページから以下を編集でき、`PATCH /api/experimental/config` で検証済みの設定パッチを適用・再取得する。
+  - small / medium / strong ティアのモデル選択
+  - エージェントの候補モデル一覧（最大 16 件）と selection（`ordered` / `primary`）
+  - プリセットの追加・削除・active preset の設定／解除と、プリセット内のエージェント別モデル／ティア選択
+  - Council のモデル一覧・synthesizer・クリア
+  - fallback チェーン・クリア
+  - タスクプロファイル（組み込みプロファイルの上書き、カスタムプロファイルの追加・削除、agent / tier / rank / model / verify）
+  - スケジューラと関連フラグは読み取り専用表示
+  - スラッシュコマンドは `/orchestration`（エイリアス `/roster`、`/router`、`/model-router`）
 - **Settings › Theia Code Flags**: `plugins/theia-flags` が `GET /api/experimental/flag/list` の解決済みフラグを Theia Code 関連（エージェント、検証、プロンプト、ツール、タスクなど）中心にグループ表示し、チャンネル・ソース（env / config / default）を表示する。config 由来のフラグは `ui.switch` から `PATCH /api/experimental/config` で切り替えられ、env 由来は読み取り専用として無効表示する。
+- **Project dashboard**: `plugins/dashboard` が `/dashboard` コマンド（非表示エイリアス `/insights`）と Settings › Project Dashboard を追加する。`GET /api/project`、`GET /api/session`、`GET /api/experimental/session/stats`、`GET /api/config` から期間（7d / 30d / 90d / all）とプロジェクト別の使用量、モデル別・エージェント別内訳、予算、最近のセッションを読み取り専用で表示する。
+- **Task graph**: `plugins/task-graph` が `/task-graph` コマンド（非表示エイリアス `/tasks`）と Settings › Task graph を追加する。選択中セッションの最新の完了済み `taskwrite`（旧セッションは `todowrite`）から宣言タスクを取得し、`opencode.goal` / `opencode.scheduler` / `opencode.tasklinks` RPC と統合して、依存レイヤー、状態集計、ゴール、実行・ワークスペース・検証・結果、タスクリンクを読み取り専用で表示する。
+- **Version control**: `plugins/vcs` が `/vcs` コマンドと Settings › Version control を追加する。`GET /api/vcs`、`/api/vcs/status`、`/api/vcs/branch`、`/api/vcs/base`、`/api/vcs/diff` からブランチ、review base、変更ファイル、ローカル／リモートブランチ、working / branch / committed の差分プレビューを読み取り専用で表示する。
 - いずれもデスクトッププラグインホスト内のクライアント側 UI で、新しい Web 専用画面・サーバー API・プロトコルは追加していない。
-- デスクトップ側のオーケストレーション編集は現時点でティア選択まで。エージェント候補・プリセット・Council・fallback・タスクの編集は今後の拡張で、表示は現状読み取り専用。
+
+## リリースと自動更新
+
+- `.github/workflows/release-tag.yml` が既存の CLI ビルドに加えて次のデスクトップ成果物を生成する。
+  - Linux x64 / arm64: `theia-desktop-linux-<arch>.tar.zst`、`.AppImage`、`.deb`、`.rpm`
+  - macOS x64 / arm64: `theia-desktop-macos-<arch>.tar.zst`、`.zip`、`.dmg`
+  - Windows x64 / arm64: `theia-desktop-windows-<arch>.tar.zst`、`.zip`、`-setup.exe`
+- デスクトップには同一 workflow でビルドした CLI バイナリを注入し、上流 npm の CLI はダウンロードしない。最終成果物と `SHA256SUMS.txt` はリリースタグの GitHub Release にアップロードされる。
+- リリースチャンネルは `latest` → `stable`、`-` を含む prerelease タグ → `beta`、experimental タグ → `dev` に対応する。`.github/release/desktop-update-manifest.mjs` が成果物のサイズと SHA-256 を計算して `rune-update` schema 1 の更新マニフェストを作り、ローリング prerelease `desktop-update` に `stable.json` / `beta.json` / `dev.json` としてアップロードする。
+- デスクトップの自動更新クライアントは既定で `https://github.com/TeamFlaxia/theia-code/releases/download/desktop-update/<channel>.json` を参照する。`OPENCODE_RUNE_UPDATE_FEED` / `OPENCODE_RUNE_RELEASE_URL` を設定したデバッグ時は従来のローカルフィードで上書きできる。
+- **任意の署名設定**（リポジトリの secrets / vars）:
+  - macOS: secrets `THEIACODE_MACOS_CERTIFICATE`（base64 `.p12`）、`THEIACODE_MACOS_CERTIFICATE_PASSWORD`、任意で `THEIACODE_MACOS_KEYCHAIN_PASSWORD`、notary 用の `THEIACODE_MACOS_NOTARY_APPLE_ID` / `THEIACODE_MACOS_NOTARY_PASSWORD`。vars `THEIACODE_MACOS_SIGNING_IDENTITY`（任意）、`THEIACODE_MAC_TEAM_ID`。設定時は Developer ID 署名、hardened runtime、notarization、staple を実行する。
+  - Windows: secrets `THEIACODE_WINDOWS_PFX`（base64 `.pfx`）、`THEIACODE_WINDOWS_PFX_PASSWORD`。var `THEIACODE_WINDOWS_PUBLISHER`。設定時は Authenticode 署名とタイムスタンプ検証を実行する。
+  - 未設定時は `::warning` を出して未署名（macOS は ad-hoc 署名）のまま配布する。Linux パッケージは未署名。署名用のビルド時環境変数が無い場合、自動更新のコード署名検証は無効になり、HTTPS マニフェストと SHA-256 チェックサムのみで検証される。
 
 ## 起動
 
@@ -48,7 +73,7 @@ pwsh scripts/guardrails.ps1     # Windows PowerShell
 bash scripts/clippy.sh          # 重めの workspace clippy
 ```
 
-`.github/workflows/check-desktop.yml` が `packages/desktop` を触る PR で軽量ガードレールを実行します。リリースタグの検証（`release-tag.yml`）にはまだデスクトップのビルド / 署名を含めていません。
+`.github/workflows/check-desktop.yml` が `packages/desktop` を触る PR で軽量ガードレールを実行します。`release-tag.yml` はタグリリース時にデスクトップのビルドと任意署名を実行します。ローカルで Rust の変更を確認する場合は `packages/desktop` で `cargo check -p opencode-desktop` など個別パッケージを対象にします。
 
 ## 構成
 
@@ -64,5 +89,5 @@ bash scripts/clippy.sh          # 重めの workspace clippy
 - [docs/README.md](../README.md) — Theia Code の全体像
 - [packages/desktop/README.md](../../packages/desktop/README.md)
 - [packages/desktop/ARCHITECTURE.md](../../packages/desktop/ARCHITECTURE.md)
-- [packages/desktop/docs/releasing.md](../../packages/desktop/docs/releasing.md) — 上流のデスクトップリリース手順（フォークへ接続する際の参考）
+- [packages/desktop/docs/releasing.md](../../packages/desktop/docs/releasing.md) — フォークのデスクトップリリース手順（`release-tag.yml`、署名、更新フィード）
 - [docs/development/development.md](../development/development.md) — 開発コマンドと検証

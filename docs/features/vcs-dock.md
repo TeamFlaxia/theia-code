@@ -12,6 +12,12 @@ Operations run inside OpenCode: the dock does not require `lazygit`, `lazyjj`, o
 - `right`: a two-row status segment at the right edge of the horizontal tab bar.
 - `below`: a one-row status bar below the horizontal tab bar.
 
+The Rune desktop client provides a read-only version control view through
+`packages/desktop/plugins/vcs`: `/vcs` and Settings › Version control show the current
+and default branch, review base, changed files, local/remote branches, and bounded diff
+previews for working/branch/committed modes. See
+[docs/features/desktop.md](desktop.md).
+
 Vertical tabs always render the dock at the bottom of the rail, so the tab layout
 keeps its width. The expanded dock is labelled `VCS`; the compact rail collapses it
 to a `V` icon with the status count.

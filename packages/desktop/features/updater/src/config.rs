@@ -1,5 +1,7 @@
-//! OpenCode-specific `rune_update` configuration: dual-protocol `AnomalyFeed`
-//! (`anoma.ly/release` and `opencode.ai/update`), trust policies, and host hooks.
+//! Theia Code-specific `rune_update` configuration: GitHub Releases `StaticJsonFeed`
+//! (`TeamFlaxia/theia-code` rolling `desktop-update` manifests), the debug-only dual-protocol
+//! `AnomalyFeed` override (`anoma.ly/release` and `opencode.ai/update`), trust policies, and host
+//! hooks.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,11 +10,19 @@ use rune_update::config::{
     DEFAULT_CHECK_INTERVAL, DEFAULT_INITIAL_DELAY, DEFAULT_MANIFEST_TIMEOUT,
     UpdaterConfig as RuneUpdaterConfig,
 };
-const DEFAULT_SERVICE_URL: &str = "https://opencode.ai/update";
-use rune_update::feed::{AnomalyFeed, AnomalyProtocol, Feed, allowed_update_url, is_loopback_http};
+use rune_update::feed::{
+    AnomalyFeed, AnomalyProtocol, Feed, StaticJsonFeed, VersionPolicy, allowed_update_url,
+    is_loopback_http,
+};
 use rune_update::hooks::{ExternalOpen, ProfileLease, UpdateHooks};
 use rune_update::model::BuildChannel;
 use rune_update::trust::{MacTeamPolicy, SignatureMode, TrustPolicy, WindowsPublisherPolicy};
+
+/// Rolling GitHub pre-release that hosts the per-channel `stable.json`, `beta.json`, and
+/// `dev.json` desktop manifests. Release tags publish the artifact files separately; each manifest
+/// points payload URLs at its release tag under `releases/download/<tag>/<file>`.
+const FORK_UPDATE_BASE_URL: &str =
+    "https://github.com/TeamFlaxia/theia-code/releases/download/desktop-update";
 
 #[cfg(target_os = "linux")]
 use crate::config_os::{linux_package_name, linux_wm_class};
@@ -24,11 +34,18 @@ pub const TEAM_BUNDLE_ID: &str = match option_env!("OPENCODE_RUNE_BUILD_CHANNEL"
     _ => "ai.opencode.desktop.dev",
 };
 
-const MAC_SIGNING_TEAM: &str = "5NZ4Q7NXJ4";
+/// Internal staging/receipt slug kept from upstream Rune builds so same-volume staging roots,
+/// update receipts, and Windows `--version` banner verification stay compatible across versions.
+const APP_SLUG: &str = "opencode-rune";
+/// Legacy/mixed-version updater handoff env and Windows helper-binary prefix kept stable so
+/// existing OpenCode/early Theia Code installs clean up and hand off updates cleanly.
 pub(crate) const LEGACY_ENV_PREFIX: &str = "OPENCODE_UPDATE";
 const HELPER_PREFIX: &str = "opencode-update-helper-";
 
 pub(crate) const GUI_EXE_NAMES: &[&str] = &[
+    "Theia Code",
+    "Theia Code Dev",
+    "Theia Code (Rune) Beta",
     "OpenCode",
     "OpenCode Dev",
     "opencode-desktop",
@@ -163,8 +180,15 @@ pub(crate) fn is_nix_install() -> bool {
     }
 }
 
+fn is_fork_static_feed(service_base: &str) -> bool {
+    service_base
+        .trim()
+        .trim_end_matches('/')
+        .eq_ignore_ascii_case(FORK_UPDATE_BASE_URL)
+}
+
 pub(crate) fn active_service_url() -> String {
-    debug_feed().unwrap_or_else(|| DEFAULT_SERVICE_URL.to_owned())
+    debug_feed().unwrap_or_else(|| FORK_UPDATE_BASE_URL.to_owned())
 }
 
 fn is_unified_service(service_base: &str) -> bool {
@@ -199,10 +223,10 @@ fn effective_build_channel() -> &'static str {
     }
 }
 
-pub(crate) fn feed_channel_for(service_base: &str, build_channel: &str) -> String {
-    match (is_unified_service(service_base), build_channel) {
-        (_, "stable") => "stable".to_owned(),
-        (true, "beta") => "beta".to_owned(),
+pub(crate) fn feed_channel_for(_service_base: &str, build_channel: &str) -> String {
+    match build_channel {
+        "stable" => "stable".to_owned(),
+        "beta" => "beta".to_owned(),
         _ => "dev".to_owned(),
     }
 }
@@ -253,14 +277,34 @@ fn bundle_id_for_os() -> String {
     }
 }
 
-/// Builds OpenCode's `rune_update::config::UpdaterConfig`.
+fn mac_team_policy() -> MacTeamPolicy {
+    match option_env!("THEIACODE_MAC_TEAM_ID")
+        .map(|id| id.trim())
+        .filter(|id| !id.is_empty())
+    {
+        Some(id) => MacTeamPolicy::TeamId(id.to_owned()),
+        None => MacTeamPolicy::Disabled,
+    }
+}
+
+fn windows_publisher_policy() -> WindowsPublisherPolicy {
+    match option_env!("THEIACODE_WINDOWS_PUBLISHER")
+        .map(|publisher| publisher.trim())
+        .filter(|publisher| !publisher.is_empty())
+    {
+        Some(publisher) => WindowsPublisherPolicy::AnyOf(vec![publisher.to_owned()]),
+        None => WindowsPublisherPolicy::Disabled,
+    }
+}
+
+/// Builds Theia Code Desktop's `rune_update::config::UpdaterConfig`.
 pub(crate) fn build_updater_config() -> RuneUpdaterConfig {
     let service = active_service_url();
     let build_ch = BuildChannel::parse(crate::build_channel());
     let feed_ch = feed_channel_for(&service, effective_build_channel());
     let version = crate::build_version();
     let user_agent = format!(
-        "opencode/{}/{version}/desktop",
+        "theia-code/{}/{version}/desktop",
         wire_channel_for(&service, &feed_ch)
     );
     let loopback_debug = cfg!(debug_assertions) && is_loopback_http(&service);
@@ -272,7 +316,7 @@ pub(crate) fn build_updater_config() -> RuneUpdaterConfig {
         .with_user_agent(user_agent)
         .with_manifest_timeout(manifest_timeout());
 
-    cfg.app_slug = "opencode-rune".to_owned();
+    cfg.app_slug = APP_SLUG.to_owned();
     cfg.bundle_id = bundle_id_for_os();
     cfg.initial_delay = initial_delay();
     cfg.check_interval = DEFAULT_CHECK_INTERVAL;
@@ -305,13 +349,13 @@ pub(crate) fn build_updater_config() -> RuneUpdaterConfig {
             if loopback_debug && debug_skip_gatekeeper() {
                 MacTeamPolicy::Disabled
             } else {
-                MacTeamPolicy::TeamId(MAC_SIGNING_TEAM.to_owned())
+                mac_team_policy()
             }
         }
         #[cfg(not(target_os = "macos"))]
         {
             let _ = loopback_debug;
-            MacTeamPolicy::TeamId(MAC_SIGNING_TEAM.to_owned())
+            mac_team_policy()
         }
     };
 
@@ -321,22 +365,18 @@ pub(crate) fn build_updater_config() -> RuneUpdaterConfig {
             if loopback_debug {
                 WindowsPublisherPolicy::Disabled
             } else {
-                WindowsPublisherPolicy::AnyOf(
-                    crate::windows::ACCEPTED_PUBLISHERS
-                        .iter()
-                        .map(|s| (*s).to_owned())
-                        .collect(),
-                )
+                windows_publisher_policy()
             }
         }
         #[cfg(not(windows))]
         {
-            WindowsPublisherPolicy::AnyOf(vec![crate::windows::EXPECTED_PUBLISHER.to_owned()])
+            windows_publisher_policy()
         }
     };
 
-    // Keep Ed25519 verification disabled until Anomaly embeds a real verifying public key so
-    // enabling manifest signing server-side never bricks installed clients.
+    // Payload integrity relies on HTTPS and the SHA-256 checksums in the manifest. Keep Ed25519
+    // verification disabled until a signing key is embedded, so unsigned fork manifests work and
+    // enabling signing later never bricks installed clients.
     cfg.trust = TrustPolicy {
         ed25519_public_keys: Vec::new(),
         signature_mode: SignatureMode::Disabled,
@@ -348,6 +388,24 @@ pub(crate) fn build_updater_config() -> RuneUpdaterConfig {
 }
 
 pub(crate) fn build_feed(service: &str, feed_channel: &str) -> Arc<dyn Feed> {
+    if is_fork_static_feed(service) && debug_feed().is_none() {
+        let manifest_url = format!("{}/{feed_channel}.json", service.trim_end_matches('/'));
+        let feed = StaticJsonFeed::new(manifest_url)
+            .with_id("theia-code-github-releases")
+            .with_version_policy(VersionPolicy::Different)
+            .with_expected_identity("theia-code", "desktop", feed_channel);
+        #[cfg(target_os = "macos")]
+        let feed = {
+            let targets: &[&str] = if cfg!(target_arch = "aarch64") {
+                &["macos-arm64-zst", "macos-arm64"]
+            } else {
+                &["macos-x64-zst", "macos-x64"]
+            };
+            feed.with_preferred_targets(targets.iter().map(|s| (*s).to_owned()).collect())
+        };
+        return Arc::new(feed);
+    }
+    // Debug harness/local loopback feeds keep the legacy Anomaly feed adapter.
     let unified = is_unified_service(service);
     let artifact = if unified { "desktop" } else { "desktop-rune" };
     let protocol = if unified {

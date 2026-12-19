@@ -196,10 +196,10 @@ pub(crate) fn macos_supervisor_options() -> rune_update::macos::SupervisorOption
 #[cfg(target_os = "linux")]
 pub(crate) fn linux_package_name() -> &'static str {
     match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
-        Some("stable") => "opencode",
-        Some("dev") => "opencode-dev",
-        Some("beta") => "opencode-rune",
-        _ => "opencode-dev-local",
+        Some("stable") => "theiacode-desktop",
+        Some("dev") => "theiacode-desktop-dev",
+        Some("beta") => "theiacode-desktop-beta",
+        _ => "theiacode-desktop-dev-local",
     }
 }
 
@@ -226,9 +226,9 @@ fn linux_url_scheme() -> String {
         return raw.to_ascii_lowercase();
     }
     match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
-        Some("stable" | "dev") => "opencode".to_owned(),
-        Some("beta") => "opencode-rune-beta".to_owned(),
-        _ => "opencode-local".to_owned(),
+        Some("stable" | "dev") => "theiacode".to_owned(),
+        Some("beta") => "theiacode-beta".to_owned(),
+        _ => "theiacode-local".to_owned(),
     }
 }
 

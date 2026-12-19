@@ -1,8 +1,20 @@
 name: release-tag
 
-# Publishing a tag like v2.4.2 or v2.4.2-theia.1 builds the CLI for every supported target and
-# creates a GitHub Release with the archives and checksums. This is a fork-local workflow; the
-# upstream release.yml is not used here.
+# Publishing a tag like v2.4.2 or v2.4.2-theia.1 builds the CLI for every supported target,
+# builds Theia Code Desktop for Linux/macOS/Windows (x64 and arm64), and creates a GitHub Release
+# with the CLI and desktop archives, update manifest, and checksums. This is a fork-local workflow;
+# the upstream release.yml is not used here.
+#
+# Optional desktop signing is configured through repository secrets and variables:
+#   macOS:   secrets THEIACODE_MACOS_CERTIFICATE (base64 .p12), THEIACODE_MACOS_CERTIFICATE_PASSWORD,
+#            optional THEIACODE_MACOS_KEYCHAIN_PASSWORD; vars THEIACODE_MACOS_SIGNING_IDENTITY (or
+#            derived Developer ID Application identity), THEIACODE_MAC_TEAM_ID, and
+#            THEIACODE_MACOS_NOTARY_APPLE_ID / THEIACODE_MACOS_NOTARY_PASSWORD (secrets or vars).
+#            If THEIACODE_MACOS_CERTIFICATE is absent, the job warns and ships unsigned/ad-hoc artifacts.
+#   Windows: secrets THEIACODE_WINDOWS_PFX (base64 .pfx), THEIACODE_WINDOWS_PFX_PASSWORD; var
+#            THEIACODE_WINDOWS_PUBLISHER. If THEIACODE_WINDOWS_PFX is absent, the job warns and ships
+#            unsigned artifacts.
+#   Linux:   unsigned packages, no secrets required.
 
 on:
   push:
@@ -33,6 +45,8 @@ jobs:
       tag: ${{ steps.tag.outputs.tag }}
       version: ${{ steps.tag.outputs.version }}
       channel: ${{ steps.tag.outputs.channel }}
+      desktop_channel: ${{ steps.tag.outputs.desktop_channel }}
+      desktop_manifest_asset: ${{ steps.tag.outputs.desktop_manifest_asset }}
       prerelease: ${{ steps.tag.outputs.prerelease }}
     steps:
       - name: Checkout tag
@@ -57,7 +71,7 @@ jobs:
               echo "::error::Tag '$TAG' is not on the experimental branch; release experimental builds from there"
               exit 1
             fi
-            echo "channel=experimental" >> "$GITHUB_OUTPUT"
+            channel=experimental
           else
             git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
             if ! git merge-base --is-ancestor HEAD origin/main; then
@@ -65,11 +79,19 @@ jobs:
               exit 1
             fi
             if [[ "$TAG" == *-* ]]; then
-              echo "channel=beta" >> "$GITHUB_OUTPUT"
+              channel=beta
             else
-              echo "channel=latest" >> "$GITHUB_OUTPUT"
+              channel=latest
             fi
           fi
+          case "$channel" in
+            experimental) desktop_channel=dev ;;
+            beta) desktop_channel=beta ;;
+            *) desktop_channel=stable ;;
+          esac
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "desktop_channel=$desktop_channel" >> "$GITHUB_OUTPUT"
+          echo "desktop_manifest_asset=$desktop_channel.json" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
           if [[ "$TAG" == *-* ]]; then
@@ -213,9 +235,318 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-desktop-linux:
+    name: desktop (linux-${{ matrix.arch }})
+    needs: [prepare, build]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+            host_target: x86_64-unknown-linux-gnu
+            cli_artifact: cli-linux-x64-baseline
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            host_target: aarch64-unknown-linux-gnu
+            cli_artifact: cli-linux-arm64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Install Rust toolchain
+        working-directory: packages/desktop
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.host_target }}
+
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            clang cmake pkg-config nasm binutils zstd jq rpm squashfs-tools \
+            libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev \
+            libdbus-1-dev libudev-dev libssl-dev xz-utils
+
+      - name: Configure Linux glibc toolchain
+        run: bash packages/desktop/scripts/setup-linux-zig-cc.sh --glibc 2.31 --mode desktop
+
+      - name: Download same-run CLI binary
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ matrix.cli_artifact }}
+          path: ${{ runner.temp }}/cli-dist
+
+      - name: Build desktop binary
+        working-directory: packages/desktop
+        env:
+          OPENCODE_RUNE_VERSION: ${{ needs.prepare.outputs.version }}
+          OPENCODE_RUNE_BUILD_CHANNEL: ${{ needs.prepare.outputs.desktop_channel }}
+          OPENCODE_RUNE_BUNDLE_CLI: "0"
+        run: |
+          set -euo pipefail
+          bash apps/desktop/scripts/set-crate-version.sh "$PWD" "$OPENCODE_RUNE_VERSION"
+          cargo build --locked --profile release-quick -p opencode-desktop
+          bin=target/release-quick/opencode-desktop
+          test -x "$bin"
+          "$bin" --version
+
+      - name: Package desktop artifacts
+        env:
+          OPENCODE_RUNE_VERSION: ${{ needs.prepare.outputs.version }}
+          OPENCODE_RUNE_BUILD_CHANNEL: ${{ needs.prepare.outputs.desktop_channel }}
+          OPENCODE_RUNE_BUNDLE_CLI: "0"
+          OPENCODE_RUNE_CLI_BIN: ${{ runner.temp }}/cli-dist/${{ matrix.cli_artifact }}/bin/opencode
+          OPENCODE_LINUX_REQUIRE_ZST: "1"
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test -x "$OPENCODE_RUNE_CLI_BIN"
+          pkg="$RUNNER_TEMP/pkg"
+          rm -rf "$pkg"
+          mkdir -p "$pkg"
+          bash packages/desktop/apps/desktop/scripts/package-linux.sh \
+            packages/desktop/target/release-quick/opencode-desktop "$pkg"
+          case "$ARCH" in
+            x64) runtime_arch=x86_64; deb_arch=amd64 ;;
+            arm64) runtime_arch=arm64; deb_arch=arm64 ;;
+            *) echo "::error::Unknown arch $ARCH"; exit 1 ;;
+          esac
+          out="$GITHUB_WORKSPACE/dist/desktop-linux-$ARCH"
+          rm -rf "$out"
+          mkdir -p "$out"
+          stem="$pkg/Theia-Code-$OPENCODE_RUNE_VERSION-linux-$ARCH"
+          for suffix in tar.zst AppImage deb rpm; do
+            [ -f "$stem.$suffix" ] || { echo "::error::Missing $stem.$suffix"; exit 1; }
+          done
+          mv "$stem.tar.zst" "$out/theia-desktop-linux-$runtime_arch.tar.zst"
+          mv "$stem.AppImage" "$out/theia-desktop-linux-$runtime_arch.AppImage"
+          mv "$stem.deb" "$out/theia-desktop-linux-$deb_arch.deb"
+          mv "$stem.rpm" "$out/theia-desktop-linux-$runtime_arch.rpm"
+          ls -lh "$out"
+
+      - name: Upload desktop artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-linux-${{ matrix.arch }}
+          path: dist/desktop-linux-${{ matrix.arch }}/*
+          if-no-files-found: error
+          retention-days: 7
+
+  build-desktop-macos:
+    name: desktop (macos-${{ matrix.arch }})
+    needs: [prepare, build]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-14
+            target: aarch64-apple-darwin
+            cli_artifact: cli-darwin-arm64
+          - arch: x64
+            # Available Intel runner (macos-13 has been retired); native architecture keeps lipo checks honest.
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            cli_artifact: cli-darwin-x64-baseline
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Install Rust toolchain
+        working-directory: packages/desktop
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+
+      - name: Install macOS desktop build dependencies
+        run: |
+          command -v nasm >/dev/null 2>&1 || brew install nasm
+          command -v zstd >/dev/null 2>&1 || brew install zstd
+
+      - name: Download same-run CLI binary
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ matrix.cli_artifact }}
+          path: ${{ runner.temp }}/cli-dist
+
+      - name: Build macOS app bundle
+        working-directory: packages/desktop
+        env:
+          OPENCODE_RUNE_VERSION: ${{ needs.prepare.outputs.version }}
+          OPENCODE_RUNE_BUILD_CHANNEL: ${{ needs.prepare.outputs.desktop_channel }}
+          OPENCODE_RUNE_PROFILE: release-quick
+          OPENCODE_RUNE_TARGET: ${{ matrix.target }}
+          OPENCODE_RUNE_BUNDLE_CLI: "0"
+          OPENCODE_RUNE_CLI_BIN: ${{ runner.temp }}/cli-dist/${{ matrix.cli_artifact }}/bin/opencode
+          THEIACODE_MAC_TEAM_ID: ${{ vars.THEIACODE_MAC_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          bash apps/desktop/scripts/set-crate-version.sh "$PWD" "$OPENCODE_RUNE_VERSION"
+          test -x "$OPENCODE_RUNE_CLI_BIN"
+          bash apps/desktop/scripts/build-app.sh "$RUNNER_TEMP/app-out"
+
+      - name: Sign and notarize macOS app
+        id: sign
+        env:
+          OPENCODE_RUNE_BUILD_CHANNEL: ${{ needs.prepare.outputs.desktop_channel }}
+          THEIACODE_MACOS_CERTIFICATE: ${{ secrets.THEIACODE_MACOS_CERTIFICATE }}
+          THEIACODE_MACOS_CERTIFICATE_PASSWORD: ${{ secrets.THEIACODE_MACOS_CERTIFICATE_PASSWORD }}
+          THEIACODE_MACOS_KEYCHAIN_PASSWORD: ${{ secrets.THEIACODE_MACOS_KEYCHAIN_PASSWORD }}
+          THEIACODE_MACOS_SIGNING_IDENTITY: ${{ vars.THEIACODE_MACOS_SIGNING_IDENTITY }}
+          THEIACODE_MAC_TEAM_ID: ${{ vars.THEIACODE_MAC_TEAM_ID }}
+          THEIACODE_MACOS_NOTARY_APPLE_ID: ${{ secrets.THEIACODE_MACOS_NOTARY_APPLE_ID || vars.THEIACODE_MACOS_NOTARY_APPLE_ID }}
+          THEIACODE_MACOS_NOTARY_PASSWORD: ${{ secrets.THEIACODE_MACOS_NOTARY_PASSWORD || vars.THEIACODE_MACOS_NOTARY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          case "$OPENCODE_RUNE_BUILD_CHANNEL" in
+            stable) app_name="Theia Code" ;;
+            beta) app_name="Theia Code (Rune) Beta" ;;
+            *) app_name="Theia Code Dev" ;;
+          esac
+          app="$RUNNER_TEMP/app-out/$app_name.app"
+          bash "$GITHUB_WORKSPACE/.github/release/desktop-sign-macos.sh" "$app"
+
+      - name: Package macOS artifacts
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          CHANNEL: ${{ needs.prepare.outputs.desktop_channel }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          case "$CHANNEL" in
+            stable) app_name="Theia Code" ;;
+            beta) app_name="Theia Code (Rune) Beta" ;;
+            *) app_name="Theia Code Dev" ;;
+          esac
+          app="$RUNNER_TEMP/app-out/$app_name.app"
+          exe="$app/Contents/MacOS/$app_name"
+          [ -x "$exe" ] || { echo "::error::Missing app executable $exe"; exit 1; }
+          [ "$("$exe" --version)" = "opencode-rune $VERSION ($CHANNEL)" ] || {
+            echo "::error::Unexpected app version: $("$exe" --version)"
+            exit 1
+          }
+          out="$GITHUB_WORKSPACE/dist/desktop-macos-$ARCH"
+          rm -rf "$out"
+          mkdir -p "$out"
+          zstd_level=$([ "$CHANNEL" = stable ] && echo 19 || echo 3)
+          (
+            cd "$RUNNER_TEMP/app-out"
+            COPYFILE_DISABLE=1 /usr/bin/tar --format paxr --no-xattrs --no-mac-metadata \
+              -cf - "$app_name.app" | zstd -T0 -"$zstd_level" -q -o "$out/theia-desktop-macos-$ARCH.tar.zst"
+          )
+          /usr/bin/ditto -c -k --norsrc --keepParent "$app" "$out/theia-desktop-macos-$ARCH.zip"
+          dmg_work="$RUNNER_TEMP/dmg-work"
+          rm -rf "$dmg_work"
+          mkdir -p "$dmg_work"
+          /usr/bin/ditto "$app" "$dmg_work/$app_name.app"
+          ln -s /Applications "$dmg_work/Applications"
+          hdiutil create -quiet -fs APFS -format ULFO -volname "$app_name" \
+            -srcfolder "$dmg_work" -ov "$out/theia-desktop-macos-$ARCH.dmg"
+          ls -lh "$out"
+
+      - name: Upload desktop artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-macos-${{ matrix.arch }}
+          path: dist/desktop-macos-${{ matrix.arch }}/*
+          if-no-files-found: error
+          retention-days: 7
+
+  build-desktop-windows:
+    name: desktop (windows-${{ matrix.arch }})
+    needs: [prepare, build]
+    runs-on: windows-2025
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            cli_artifact: cli-windows-x64-baseline
+          - arch: arm64
+            cli_artifact: cli-windows-arm64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Install Rust toolchain
+        working-directory: packages/desktop
+        shell: pwsh
+        run: |
+          rustup toolchain install
+          rustup target add x86_64-pc-windows-msvc
+          rustup target add aarch64-pc-windows-msvc
+
+      - name: Download same-run CLI binary
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ matrix.cli_artifact }}
+          path: ${{ runner.temp }}/cli-dist
+
+      - name: Stamp Windows crate version
+        working-directory: packages/desktop
+        shell: bash
+        env:
+          OPENCODE_RUNE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: apps/desktop/scripts/set-crate-version.sh "$PWD" "$OPENCODE_RUNE_VERSION"
+
+      - name: Build and package Windows artifacts
+        shell: pwsh
+        env:
+          OPENCODE_RUNE_VERSION: ${{ needs.prepare.outputs.version }}
+          OPENCODE_RUNE_BUILD_CHANNEL: ${{ needs.prepare.outputs.desktop_channel }}
+          OPENCODE_RUNE_BUNDLE_CLI: "0"
+          OPENCODE_RUNE_CLI_BIN: ${{ runner.temp }}/cli-dist/${{ matrix.cli_artifact }}/bin/opencode.exe
+          THEIACODE_WINDOWS_PFX: ${{ secrets.THEIACODE_WINDOWS_PFX }}
+          THEIACODE_WINDOWS_PFX_PASSWORD: ${{ secrets.THEIACODE_WINDOWS_PFX_PASSWORD }}
+          THEIACODE_WINDOWS_PUBLISHER: ${{ vars.THEIACODE_WINDOWS_PUBLISHER }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path -LiteralPath $env:OPENCODE_RUNE_CLI_BIN -PathType Leaf)) {
+            throw "Missing same-run CLI binary: $env:OPENCODE_RUNE_CLI_BIN"
+          }
+          $out = Join-Path $env:RUNNER_TEMP 'pkg'
+          if (Test-Path -LiteralPath $out) { Remove-Item -Recurse -Force -LiteralPath $out }
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          & pwsh -NoProfile -File packages/desktop/apps/installer/scripts/package.ps1 -Out $out -Arch '${{ matrix.arch }}' -Profile release-quick -NoPgo
+          if ($LASTEXITCODE -ne 0) { throw 'package.ps1 failed' }
+          $stem = Join-Path $out "Theia-Code-$env:OPENCODE_RUNE_VERSION-windows-${{ matrix.arch }}"
+          $dest = Join-Path $env:GITHUB_WORKSPACE "dist/desktop-windows-${{ matrix.arch }}"
+          if (Test-Path -LiteralPath $dest) { Remove-Item -Recurse -Force -LiteralPath $dest }
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $files = @{
+            "$stem.tar.zst" = "theia-desktop-windows-${{ matrix.arch }}.tar.zst"
+            "$stem.zip" = "theia-desktop-windows-${{ matrix.arch }}.zip"
+            "$stem-setup.exe" = "theia-desktop-windows-${{ matrix.arch }}-setup.exe"
+          }
+          foreach ($pair in $files.GetEnumerator()) {
+            if (-not (Test-Path -LiteralPath $pair.Key -PathType Leaf)) { throw "Missing Windows artifact: $($pair.Key)" }
+            Copy-Item -LiteralPath $pair.Key -Destination (Join-Path $dest $pair.Value) -Force
+          }
+          Get-ChildItem -LiteralPath $dest | Format-Table Name, Length
+
+      - name: Upload desktop artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-windows-${{ matrix.arch }}
+          path: dist/desktop-windows-${{ matrix.arch }}/*
+          if-no-files-found: error
+          retention-days: 7
+
   package:
     name: package
-    needs: [prepare, build]
+    needs: [prepare, build, build-desktop-linux, build-desktop-macos, build-desktop-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -298,7 +629,71 @@ jobs:
               -DOUTFILE="$GITHUB_WORKSPACE/dist/release/opencode-${VERSION}-windows-${target}-setup.exe" \
               packages/cli/script/windows-installer.nsi
           done
-          (cd dist/release && sha256sum * > SHA256SUMS.txt)
+          ls -lh dist/release
+
+      - name: Download desktop artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: desktop-*
+          path: dist/release/desktop
+          merge-multiple: true
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Generate desktop update manifest
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          DESKTOP_CHANNEL: ${{ needs.prepare.outputs.desktop_channel }}
+        run: |
+          set -euo pipefail
+          desktop_dir=dist/release/desktop
+          expected=(
+            theia-desktop-linux-x86_64.tar.zst
+            theia-desktop-linux-x86_64.AppImage
+            theia-desktop-linux-amd64.deb
+            theia-desktop-linux-x86_64.rpm
+            theia-desktop-linux-arm64.tar.zst
+            theia-desktop-linux-arm64.AppImage
+            theia-desktop-linux-arm64.deb
+            theia-desktop-linux-arm64.rpm
+            theia-desktop-macos-x64.tar.zst
+            theia-desktop-macos-x64.zip
+            theia-desktop-macos-x64.dmg
+            theia-desktop-macos-arm64.tar.zst
+            theia-desktop-macos-arm64.zip
+            theia-desktop-macos-arm64.dmg
+            theia-desktop-windows-x64.tar.zst
+            theia-desktop-windows-x64.zip
+            theia-desktop-windows-x64-setup.exe
+            theia-desktop-windows-arm64.tar.zst
+            theia-desktop-windows-arm64.zip
+            theia-desktop-windows-arm64-setup.exe
+          )
+          shopt -s nullglob
+          actual=("$desktop_dir"/*)
+          if [ "${#actual[@]}" -ne "${#expected[@]}" ]; then
+            echo "::error::Expected ${#expected[@]} desktop artifacts, found ${#actual[@]}"
+            printf '%s\n' "${actual[@]}" >&2
+            exit 1
+          fi
+          for name in "${expected[@]}"; do
+            [ -f "$desktop_dir/$name" ] || { echo "::error::Missing desktop artifact $name"; exit 1; }
+          done
+          node .github/release/desktop-update-manifest.mjs \
+            --tag "$TAG" \
+            --channel "$DESKTOP_CHANNEL" \
+            --version "$VERSION" \
+            --sequence "$GITHUB_RUN_NUMBER" \
+            --dir "$desktop_dir" \
+            --out dist/release/desktop-update.json
+          cp "$desktop_dir"/* dist/release/
+          rm -rf "$desktop_dir"
+          rm -f dist/release/SHA256SUMS.txt
+          (cd dist/release && sha256sum -- * > SHA256SUMS.txt)
           ls -lh dist/release
 
       - name: Upload release files
@@ -346,6 +741,28 @@ jobs:
           else
             gh release create "$TAG" dist/release/* "${args[@]}"
           fi
+
+      - name: Upload desktop update feed manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DESKTOP_CHANNEL: ${{ needs.prepare.outputs.desktop_channel }}
+          DESKTOP_MANIFEST_ASSET: ${{ needs.prepare.outputs.desktop_manifest_asset }}
+        run: |
+          set -euo pipefail
+          manifest=dist/release/desktop-update.json
+          [ -f "$manifest" ] || { echo "::error::Missing $manifest"; exit 1; }
+          if ! gh release view desktop-update >/dev/null 2>&1; then
+            gh release create desktop-update \
+              --target "$GITHUB_SHA" \
+              --prerelease \
+              --title "Theia Code Desktop update feed" \
+              --notes "Rolling desktop update manifests."
+          fi
+          feed_dir=$(mktemp -d)
+          trap 'rm -rf "$feed_dir"' EXIT
+          cp "$manifest" "$feed_dir/$DESKTOP_MANIFEST_ASSET"
+          gh release upload desktop-update "$feed_dir/$DESKTOP_MANIFEST_ASSET" --clobber
 
   publish-npm:
     name: publish-npm

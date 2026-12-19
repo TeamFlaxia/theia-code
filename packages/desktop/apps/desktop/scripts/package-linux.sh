@@ -8,41 +8,44 @@ version=${OPENCODE_RUNE_VERSION:?}
 expected="opencode-rune $version (${OPENCODE_RUNE_BUILD_CHANNEL:?})"
 [[ $("$bin" --version) == "$expected" ]] || { echo "Expected $expected" >&2; exit 1; }
 
-# Match official OpenCode channel identities, icons, and window classes
-# (packages/desktop/src/main/identity.ts; apps/desktop/src/workspace/lifecycle/launch/boot.rs).
+# Match Theia Code channel identities, icons, and window classes
+# (packages/desktop/crates/win-install/src/product.rs; apps/desktop/src/workspace/lifecycle/launch/boot.rs).
+# Stable, dev, beta, and local use distinct package slugs so they never collide with the CLI's
+# `/usr/bin/theiacode` command. The opt/OpenCode paths and hidden opencode-desktop.desktop file
+# stay as Electron migration compatibility (`ai.opencode.desktop` / `ai.opencode.desktop.dev` IDs).
 case $OPENCODE_RUNE_BUILD_CHANNEL in
   stable)
-    app_name=${OPENCODE_RUNE_APP_NAME:-OpenCode}
+    app_name=${OPENCODE_RUNE_APP_NAME:-Theia Code}
     wm_class=${OPENCODE_RUNE_BUNDLE_ID:-ai.opencode.desktop}
     icon_assets=$(dirname "$0")/../assets/icon-prod
-    slug=opencode
+    slug=theiacode-desktop
     deb_replaces=$'Replaces: opencode\n'
     compat_relaunch_dir=opt/OpenCode
     compat_relaunch_link=opt/OpenCode/ai.opencode
     ;;
   dev)
-    app_name=${OPENCODE_RUNE_APP_NAME:-OpenCode Dev}
+    app_name=${OPENCODE_RUNE_APP_NAME:-Theia Code Dev}
     wm_class=${OPENCODE_RUNE_BUNDLE_ID:-ai.opencode.desktop.dev}
     icon_assets=$(dirname "$0")/../assets/icon-dev
-    slug=opencode-dev
+    slug=theiacode-desktop-dev
     deb_replaces=$'Replaces: opencode-dev\n'
     compat_relaunch_dir="opt/OpenCode Dev"
     compat_relaunch_link="opt/OpenCode Dev/ai.opencode.desktop.dev"
     ;;
   beta)
-    app_name=${OPENCODE_RUNE_APP_NAME:-OpenCode (Rune) Beta}
+    app_name=${OPENCODE_RUNE_APP_NAME:-Theia Code (Rune) Beta}
     wm_class=${OPENCODE_RUNE_BUNDLE_ID:-opencode-rune}
     icon_assets=$(dirname "$0")/../assets/icon
-    slug=opencode-rune
+    slug=theiacode-desktop-beta
     deb_replaces=
     compat_relaunch_dir=
     compat_relaunch_link=
     ;;
   *)
-    app_name=${OPENCODE_RUNE_APP_NAME:-OpenCode Dev}
+    app_name=${OPENCODE_RUNE_APP_NAME:-Theia Code Dev}
     wm_class=${OPENCODE_RUNE_BUNDLE_ID:-ai.opencode.desktop.local}
     icon_assets=$(dirname "$0")/../assets/icon-dev
-    slug=opencode-dev-local
+    slug=theiacode-desktop-dev-local
     deb_replaces=
     compat_relaunch_dir=
     compat_relaunch_link=
@@ -55,7 +58,7 @@ case $machine in
   aarch64) arch=arm64 deb_arch=arm64 runtime_asset_id=326011362 runtime_sha=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444 ;;
   *) echo "Unsupported machine: $machine" >&2; exit 1 ;;
 esac
-stem="$out/OpenCode-Rune-$version-linux-$arch"
+stem="$out/Theia-Code-$version-linux-$arch"
 work=$(mktemp -d "$out/.package.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 script_dir=$(cd "$(dirname "$0")" && pwd)
@@ -74,9 +77,9 @@ doc=share/doc/$slug
 scheme=${OPENCODE_RUNE_URL_SCHEME:-}
 if [[ -z $scheme ]]; then
   case $OPENCODE_RUNE_BUILD_CHANNEL in
-    stable|dev) scheme=opencode ;;
-    beta) scheme=opencode-rune-beta ;;
-    *) scheme=opencode-local ;;
+    stable|dev) scheme=theiacode ;;
+    beta) scheme=theiacode-beta ;;
+    *) scheme=theiacode-local ;;
   esac
 fi
 scheme=${scheme,,}
@@ -133,18 +136,23 @@ office_out=$("$root/usr/bin/$slug" --office-check 2>&1) || {
 }
 echo "package-linux: $office_out" >&2
 cli_rpm_files=""
-if [ "${OPENCODE_RUNE_BUNDLE_CLI:-1}" != "0" ]; then
+cli_share="$root/usr/share/$slug"
+if [ -n "${OPENCODE_RUNE_CLI_BIN:-}" ]; then
+  [ -f "$OPENCODE_RUNE_CLI_BIN" ] || { echo "package-linux: OPENCODE_RUNE_CLI_BIN does not exist: $OPENCODE_RUNE_CLI_BIN" >&2; exit 1; }
+  [ -s "$OPENCODE_RUNE_CLI_BIN" ] || { echo "package-linux: OPENCODE_RUNE_CLI_BIN is empty: $OPENCODE_RUNE_CLI_BIN" >&2; exit 1; }
+  install -Dm755 "$OPENCODE_RUNE_CLI_BIN" "$cli_share/opencode-cli"
+  printf '%s\n' "$version" > "$cli_share/opencode-cli.version"
+elif [ "${OPENCODE_RUNE_BUNDLE_CLI:-1}" != "0" ]; then
   bash "$repo_root/scripts/guardrails/run-js.sh" "$repo_root/scripts/fetch-cli.mjs" \
-    --target "linux-$arch" --dest "$root/usr/share/$slug" --channel "$OPENCODE_RUNE_BUILD_CHANNEL"
-  if [ -f "$root/usr/share/$slug/opencode-cli" ]; then
-    chmod 0755 "$root/usr/share/$slug/opencode-cli"
-    if [ -n "${OPENCODE_RUNE_MAX_GLIBC:-}" ]; then
-      check_elf_glibc "$root/usr/share/$slug/opencode-cli" "$OPENCODE_RUNE_MAX_GLIBC"
-    fi
+    --target "linux-$arch" --dest "$cli_share" --channel "$OPENCODE_RUNE_BUILD_CHANNEL"
+fi
+if [ -f "$cli_share/opencode-cli" ]; then
+  chmod 0755 "$cli_share/opencode-cli"
+  if [ -n "${OPENCODE_RUNE_MAX_GLIBC:-}" ]; then
+    check_elf_glibc "$cli_share/opencode-cli" "$OPENCODE_RUNE_MAX_GLIBC"
   fi
-  if [ -f "$root/usr/share/$slug/opencode-cli.version" ]; then
-    chmod 0644 "$root/usr/share/$slug/opencode-cli.version"
-  fi
+  [ -f "$cli_share/opencode-cli.version" ] || printf '%s\n' "$version" > "$cli_share/opencode-cli.version"
+  chmod 0644 "$cli_share/opencode-cli.version"
   cli_rpm_files=$'/usr/share/'$slug$'/opencode-cli\n/usr/share/'$slug$'/opencode-cli.version'
 fi
 icon_rpm_files=""
@@ -371,7 +379,7 @@ if command -v zstd >/dev/null 2>&1; then
   for size in 16 22 24 32 48 64 128 256 512; do
     grep -Eq "^-rw-r--r-- 0/0 .* $icon_dir/${size}x${size}/apps/$slug\.png\$" <<< "$tar_listing"
   done
-  if [ "${OPENCODE_RUNE_BUNDLE_CLI:-1}" != "0" ] && [ -f "$root/usr/share/$slug/opencode-cli" ]; then
+  if [ -f "$root/usr/share/$slug/opencode-cli" ]; then
     grep -Eq "^-rwxr-xr-x 0/0 .* share/$slug/opencode-cli\$" <<< "$tar_listing"
   fi
 elif [ "${OPENCODE_LINUX_REQUIRE_ZST:-0}" = "1" ]; then
@@ -491,7 +499,7 @@ cat > "$root/DEBIAN/control" <<EOF
 Package: $slug
 Version: $pkg_version
 Architecture: $deb_arch
-Maintainer: Anomaly <support@opencode.ai>
+Maintainer: Theia Code <noreply@theia-code.local>
 ${deb_replaces}Depends: libc6, libgcc-s1, libstdc++6, libasound2t64 | libasound2, libfontconfig1, libxkbcommon0, libwayland-client0, libx11-6, libnss3, libnspr4, libatk1.0-0t64 | libatk1.0-0, libatk-bridge2.0-0t64 | libatk-bridge2.0-0, libcups2t64 | libcups2, libdrm2, libdbus-1-3, libxcomposite1, libxdamage1, libxfixes3, libxrandr2, libgbm1, libpango-1.0-0, libcairo2
 Description: $app_name native desktop client
 EOF

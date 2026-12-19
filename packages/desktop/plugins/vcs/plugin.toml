@@ -1,0 +1,7 @@
+#:schema ../plugin.schema.json
+id = "vcs"
+name = "Version control"
+version = "0.1.0"
+contract = "1.21"
+description = "Read-only version control view: current and default branch, changed files, local and remote branches, review base, and a bounded diff preview for the active session's folder"
+entry = "init.js"

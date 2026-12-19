@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# Builds OpenCode.app / OpenCode Dev.app into OUT, ad-hoc signed, for the desktop release and PR
-# workflows. opencode-rune-sign-macos.sh signs it with the Developer ID afterwards. Local dev
-# installs (ai.opencode.desktop.local) use apps/desktop/scripts/bundle.sh and are never touched here.
+# Builds Theia Code.app / Theia Code Dev.app into OUT, ad-hoc signed, for the desktop release and PR
+# workflows. .github/release/desktop-sign-macos.sh signs it with the Developer ID afterwards. Local
+# dev installs (ai.opencode.desktop.local) use apps/desktop/scripts/bundle.sh and are never touched here.
 #
 #   apps/desktop/scripts/build-app.sh OUT
 #
 # Environment:
 #   OPENCODE_RUNE_VERSION        (stamped into apps/desktop/Cargo.toml first)
 #   OPENCODE_RUNE_BUILD_CHANNEL  (compiled in; `opencode-desktop --version` prints both)
-#   OPENCODE_RUNE_APP_NAME       (default: "OpenCode" on stable, "OpenCode Dev" on dev/other)
-#   OPENCODE_RUNE_EXECUTABLE     (default: "OpenCode" on stable, "OpenCode Dev" on dev, "opencode-desktop" on other)
+#   OPENCODE_RUNE_APP_NAME       (default: "Theia Code" on stable, "Theia Code Dev" on dev/other,
+#                                 "Theia Code (Rune) Beta" on beta)
+#   OPENCODE_RUNE_EXECUTABLE     (default: "Theia Code" on stable, "Theia Code Dev" on dev/other,
+#                                 "Theia Code (Rune) Beta" on beta; dev keeps an opencode-desktop trampoline)
 #   OPENCODE_RUNE_SQUIRREL_BRIDGE (1 bundles the minimal Squirrel.framework ShipIt relaunch shim for
 #                                 Electron -> Rune cutover; default: 1 on stable/dev, 0 on beta/other)
 #   OPENCODE_RUNE_LEGACY_MACOS_TRAMPOLINE (1 bundles a signed Mach-O exec trampoline at
@@ -21,7 +23,8 @@
 #   OPENCODE_RUNE_ICON           (default: "$ROOT/apps/desktop/assets/icon-prod/icon.icns" on stable, plus its
 #                                 Liquid Glass icon.icon compiled to Assets.car when actool is there;
 #                                 "$ROOT/apps/desktop/assets/icon-dev/icon.icns" on dev/other)
-#   OPENCODE_RUNE_URL_SCHEME     (default: "opencode" on stable/dev; "opencode-local" on other)
+#   OPENCODE_RUNE_URL_SCHEME     (default: "theiacode" on stable/dev; "theiacode-beta" on beta;
+#                                 "theiacode-local" on other)
 #   OPENCODE_RUNE_TARGET         (optional Cargo target triple, e.g. x86_64-apple-darwin)
 #   OPENCODE_RUNE_PROFILE        (default: "release"; e.g. "release-thin" for faster dev CI; a pull request
 #                                 from a branch with "thin-build" in its name builds release-thin)
@@ -29,6 +32,8 @@
 #   OPENCODE_RUNE_KEEP_SYMBOLS   (1 ships the exe with its symbol names and writes no dSYM)
 #   OPENCODE_RUNE_BUNDLE_CLI     (0 skips bundling Contents/Resources/opencode-cli + opencode-cli.version from npm;
 #                                 default 1, matching official Desktop)
+#   OPENCODE_RUNE_CLI_BIN        (path to a local CLI binary to bundle instead of downloading from npm;
+#                                 pairs with OPENCODE_RUNE_BUNDLE_CLI=0 in release-tag.yml)
 #   OPENCODE_RUNE_LAYERS         (1 ships part of the app's code as a library in Contents/Frameworks beside a
 #                                 smaller exe (apps/desktop/layers/layers.txt), so the first launch of a new
 #                                 build waits for the largest file and not for all the code; so does a pull
@@ -57,43 +62,44 @@ OUT=${1:?usage: build-app.sh OUT}
 : "${OPENCODE_RUNE_VERSION:?Set OPENCODE_RUNE_VERSION}"
 : "${OPENCODE_RUNE_BUILD_CHANNEL:?Set OPENCODE_RUNE_BUILD_CHANNEL}"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-# Match official OpenCode channel identities, executables, and icons (packages/desktop/src/main/identity.ts).
-# Squirrel.Mac renames the installed bundle to <CFBundleExecutable>.app on update, so packaged stable/dev
-# channels keep Electron's CFBundleExecutable ("OpenCode" / "OpenCode Dev") and ship a minimal
-# Squirrel.framework ShipIt relaunch shim for the one-time Electron -> Rune cutover.
+# Match Theia Code channel identities, executables, and icons (win_install::Product::from_build in
+# packages/desktop/crates/win-install/src/product.rs). Squirrel.Mac renames the installed bundle to
+# <CFBundleExecutable>.app on update, so packaged stable/dev channels use the Theia Code executable
+# names and ship a minimal Squirrel.framework ShipIt relaunch shim for the one-time Electron -> Rune
+# cutover. Dev also keeps an opencode-desktop trampoline for upgrades from old Rune builds.
 case "$OPENCODE_RUNE_BUILD_CHANNEL" in
   stable)
-    PRODUCT_NAME=OpenCode
-    DEFAULT_EXE_NAME=OpenCode
+    PRODUCT_NAME="Theia Code"
+    DEFAULT_EXE_NAME="Theia Code"
     DEFAULT_BUNDLE_ID=ai.opencode.desktop
-    DEFAULT_URL_SCHEME=opencode
+    DEFAULT_URL_SCHEME=theiacode
     ICON_DIR=$ROOT/apps/desktop/assets/icon-prod
     DEFAULT_SQUIRREL_BRIDGE=1
     DEFAULT_LEGACY_MACOS_TRAMPOLINE=0
     ;;
   dev)
-    PRODUCT_NAME="OpenCode Dev"
-    DEFAULT_EXE_NAME="OpenCode Dev"
+    PRODUCT_NAME="Theia Code Dev"
+    DEFAULT_EXE_NAME="Theia Code Dev"
     DEFAULT_BUNDLE_ID=ai.opencode.desktop.dev
-    DEFAULT_URL_SCHEME=opencode
+    DEFAULT_URL_SCHEME=theiacode
     ICON_DIR=$ROOT/apps/desktop/assets/icon-dev
     DEFAULT_SQUIRREL_BRIDGE=1
     DEFAULT_LEGACY_MACOS_TRAMPOLINE=1
     ;;
   beta)
-    PRODUCT_NAME="OpenCode (Rune) Beta"
-    DEFAULT_EXE_NAME=opencode-desktop
+    PRODUCT_NAME="Theia Code (Rune) Beta"
+    DEFAULT_EXE_NAME="Theia Code (Rune) Beta"
     DEFAULT_BUNDLE_ID=anomaly.opencode-rune.beta
-    DEFAULT_URL_SCHEME=opencode-rune-beta
+    DEFAULT_URL_SCHEME=theiacode-beta
     ICON_DIR=$ROOT/apps/desktop/assets
     DEFAULT_SQUIRREL_BRIDGE=0
     DEFAULT_LEGACY_MACOS_TRAMPOLINE=0
     ;;
   *)
-    PRODUCT_NAME="OpenCode Dev"
-    DEFAULT_EXE_NAME=opencode-desktop
+    PRODUCT_NAME="Theia Code Dev"
+    DEFAULT_EXE_NAME="Theia Code Dev"
     DEFAULT_BUNDLE_ID=ai.opencode.desktop.local
-    DEFAULT_URL_SCHEME=opencode-local
+    DEFAULT_URL_SCHEME=theiacode-local
     ICON_DIR=$ROOT/apps/desktop/assets/icon-dev
     DEFAULT_SQUIRREL_BRIDGE=0
     DEFAULT_LEGACY_MACOS_TRAMPOLINE=0
@@ -689,7 +695,22 @@ if [ -n "$ICON_DIR" ] && [ -z "${OPENCODE_RUNE_ICON:-}" ] && [ -d "$ICON_DIR/ico
   fi
   rm -rf "$icon_build"
 fi
-if [ "${OPENCODE_RUNE_BUNDLE_CLI:-1}" != "0" ]; then
+cli_dest="$APP/Contents/Resources/opencode-cli"
+if [ -n "${OPENCODE_RUNE_CLI_BIN:-}" ]; then
+  [ -f "$OPENCODE_RUNE_CLI_BIN" ] || { echo "OPENCODE_RUNE_CLI_BIN does not exist: $OPENCODE_RUNE_CLI_BIN" >&2; exit 1; }
+  [ -s "$OPENCODE_RUNE_CLI_BIN" ] || { echo "OPENCODE_RUNE_CLI_BIN is empty: $OPENCODE_RUNE_CLI_BIN" >&2; exit 1; }
+  if [ -n "$expected_arch" ] && command -v lipo >/dev/null 2>&1; then
+    cli_arch=$(lipo -archs "$OPENCODE_RUNE_CLI_BIN")
+    [ "$cli_arch" = "$expected_arch" ] || {
+      echo "OPENCODE_RUNE_CLI_BIN arch reported '$cli_arch', expected '$expected_arch'" >&2
+      exit 1
+    }
+  fi
+  cp "$OPENCODE_RUNE_CLI_BIN" "$cli_dest"
+  chmod 0755 "$cli_dest"
+  printf '%s\n' "$OPENCODE_RUNE_VERSION" > "$APP/Contents/Resources/opencode-cli.version"
+  codesign --force --sign - "$cli_dest"
+elif [ "${OPENCODE_RUNE_BUNDLE_CLI:-1}" != "0" ]; then
   cli_target=$([ "$target_triple" = "x86_64-apple-darwin" ] && echo darwin-x64 || echo darwin-arm64)
   bash "$ROOT/scripts/guardrails/run-js.sh" "$ROOT/scripts/fetch-cli.mjs" \
     --target "$cli_target" --dest "$APP/Contents/Resources" --channel "$OPENCODE_RUNE_BUILD_CHANNEL"
@@ -727,7 +748,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSMicrophoneUsageDescription</key><string>$ESC_PRODUCT uses the microphone when you dictate prompts or join voice sessions.</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
-  <key>NSHumanReadableCopyright</key><string>Copyright © $(date +%Y) OpenCode</string>
+  <key>NSHumanReadableCopyright</key><string>Copyright © $(date +%Y) Theia Code</string>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>NSDesktopFolderUsageDescription</key><string>$ESC_PRODUCT uses files on your Desktop for projects you open and commands you run there.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>$ESC_PRODUCT uses files in your Documents folder for projects you open and commands you run there.</string>

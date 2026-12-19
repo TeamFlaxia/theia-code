@@ -8,7 +8,7 @@
 
 ## ステータス
 
-初期開発中です。Theia Code は上流の opencode v2 を追従しています。TUI を主要クライアントとし、実験的な Rune デスクトップアプリを `packages/desktop` に復活させてソースから実行できるようにしています。TUI の表示言語は既定で日本語です。英語に切り替えるには **設定 → 言語** を使います。
+初期開発中です。Theia Code は上流の opencode v2 を追従しています。TUI を主要クライアントとし、実験的な Rune デスクトップアプリを `packages/desktop` に配置してソースまたは `release-tag.yml` がビルドするリリース成果物から実行できます。TUI とデスクトップの表示言語は既定で日本語です。英語に切り替えるには **設定 → 言語** を使います。
 
 | ブランチ          | 用途                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------------------- |
@@ -30,11 +30,11 @@ TUI では以下の機能がすべて既定で有効です。**設定 → 機能
 | TUI ツール           | エージェントが実行中の TUI 内にターミナルを開けるようにします（サーバー側の対応が必要です）。                                                                                                                                                                                                                     | —                                            |
 | 新しいデザイン       | 刷新された TUI の画面をプレビューします。                                                                                                                                                                                                                                                                         | —                                            |
 | プロジェクトダッシュボード | TASKS / VCS / FILES ドックに並ぶ専用のダッシュボードドックを追加します（トップレベルのタブではありません）。アクティビティカレンダー、メトリクス、読みやすい上位モデル名、モデル別トークン使用量の棒グラフ、最近のセッションを使用量とともに表示し、既定では全プロジェクト（直近 30 日）、`⇆` または `p` のピッカーでプロジェクト単位に切り替えられます。`/dashboard`（別名 `/stats`）、`<leader>d`、Dashboard ランチャーで開き、`esc` でチャットに戻ります。 | [docs/features/project-dashboard.md](docs/features/project-dashboard.md) |
-| デスクトップ（実験的） | 上流から復活させたネイティブ Rune デスクトップクライアントを `packages/desktop` に配置（Cargo ワークスペース、`bun run dev:desktop`）。Theia Code の名称・既定日本語・チャンネル別 `theiacode` サービス検出、`/orchestration` ティア編集、Settings › Theia Code Flags をプラグインで統合。同じ `theiacode` サーバーに接続する。 | [docs/features/desktop.md](docs/features/desktop.md) |
+| デスクトップ（実験的） | 上流から復活させたネイティブ Rune デスクトップクライアントを `packages/desktop` に配置（Cargo ワークスペース、`bun run dev:desktop`）。Theia Code の名称・既定日本語（全 787 キーの日本語カタログ）・チャンネル別 `theiacode` サービス検出・`/orchestration` の完全編集（ティア、候補、プリセット、Council、fallback、タスクプロファイル）・Settings › Theia Code Flags・読み取り専用の Project Dashboard / Task graph / Version control をプラグインで統合。同じ `theiacode` サーバーへ接続する。`release-tag.yml` が Linux / macOS / Windows のデスクトップ成果物をビルドし、任意署名と `desktop-update` フィードへの自動更新マニフェストを公開する。 | [docs/features/desktop.md](docs/features/desktop.md) |
 
 モデルの選択は役割ごとに明示します。エージェントは JSON の `agents` で定義し、`orchestration.tiers` が `small` / `medium` / `strong` のモデルをマップし、エージェントは順序付き候補モデル（`models` と `selection: "ordered" | "primary"`）や役割ごとのバリアント（`provider/model#high` など）も指定できます。`agent_roster` フラグは 7 役の組み込みエージェント（`librarian` / `architect` / `reviewer` / `security` / `designer` / `observer` / `translator`）と委譲方針を追加し、読み取り中心の役割には `small` ティアを既定にします。experimental フラグでは `subagent` の実行時モデル上書き、モデル系統別プロンプト（GPT / Claude / GLM / Kimi / DeepSeek など）、Council（`council` ツールと `/council`）、失敗したリクエストを次のモデルで再試行する `fallback` チェーン、`presets` と `/preset`、プロンプト先頭の `ultrawork` / `ulw`、`/setup`、`/check`、解決済みモデル・ティア・候補・プリセット・タスク・Council・フォールバックを確認・編集する `/orchestration` ハブ（別名 `/roster`、`/router`、`/model-router`）を提供します。タスク種別による自動配分は行いません。`verify_command` フラグは `/verify` を追加し、ダッシュボードの AGENTS にはエージェント別の steps・トークン・コストが出ます。詳しくは [docs/agent/guide.md](docs/agent/guide.md)、[docs/agent/orchestration.md](docs/agent/orchestration.md)、[docs/agent/roster.md](docs/agent/roster.md) を参照してください。
 
-このほか、日本語インターフェース、スタンドアロンインストール向けのフォーク対応アップデート確認、実験的な Rune デスクトップクライアントの復活（デスクトップのリリースパッケージは未対応）もフォーク固有の変更です。
+このほか、日本語インターフェース、スタンドアロンインストール向けのフォーク対応アップデート確認、実験的な Rune デスクトップクライアントの復活（`release-tag.yml` でのデスクトップ成果物ビルド、任意の macOS / Windows 署名、GitHub Releases `desktop-update` フィードによる自動更新）もフォーク固有の変更です。
 
 ## インストール
 
@@ -138,7 +138,7 @@ git tag v2.6.3-theia.1
 git push origin v2.6.3-theia.1
 ```
 
-フォークのタグは上流の semver 本体に `-theia.N` を付けます。`N` は上流のベースバージョンごとに 1 から始めます。タグは `v<major>.<minor>.<patch>[-prerelease]` の形式で、タグのコミットが `main` の祖先である必要があります。`-` を含むタグは prerelease として公開されます。リリースワークフローは 12 ターゲット分の CLI をビルドし、Linux は `tar.gz`、macOS と Windows は `zip` にまとめ、`SHA256SUMS.txt` 付きで GitHub Release を公開し、`@theiacode/*` パッケージを npm へ公開します。必要に応じて `dist-tag` ワークフローで prerelease を `latest` に昇格できます。ジョブ構成は [docs/development/development.md](docs/development/development.md#リリース) を参照してください。
+フォークのタグは上流の semver 本体に `-theia.N` を付けます。`N` は上流のベースバージョンごとに 1 から始まります。タグは `v<major>.<minor>.<patch>[-prerelease]` の形式で、タグのコミットが `main` の祖先である必要があります。`-` を含むタグは prerelease として公開されます。リリースワークフローは 12 ターゲット分の CLI に加えて Linux / macOS / Windows（x64 / arm64）のデスクトップ成果物をビルドし、Linux は `tar.gz`、macOS と Windows は `zip` にまとめ、`SHA256SUMS.txt` とデスクトップ成果物付きで GitHub Release を公開します。`rune-update` schema 1 の更新マニフェストを生成してローリング prerelease `desktop-update` に `stable.json` / `beta.json` / `dev.json` としてアップロードし、`@theiacode/*` パッケージを npm へ公開します。デスクトップの署名は任意で、macOS の署名・公証用 secrets/variables、または Windows の PFX secret と publisher variable を設定すると署名し、未設定時は警告付きで未署名成果物を配布します。自動更新は `https://github.com/TeamFlaxia/theia-code/releases/download/desktop-update/<channel>.json` を参照します。必要に応じて `dist-tag` ワークフローで prerelease を `latest` に昇格できます。ジョブ構成は [docs/development/development.md](docs/development/development.md#リリース) を参照してください。
 
 ## ドキュメント
 
@@ -150,7 +150,7 @@ git push origin v2.6.3-theia.1
 - [docs/features/task-graph.md](docs/features/task-graph.md) — タスクグラフと `/divide`
 - [docs/features/vcs-dock.md](docs/features/vcs-dock.md) — 内蔵バージョン管理ビュー
 - [docs/features/project-dashboard.md](docs/features/project-dashboard.md) — ダッシュボードドック（全プロジェクト既定、プロジェクト切替付き）
-- [docs/features/desktop.md](docs/features/desktop.md) — 実験的な Rune デスクトップアプリの起動、検証、リリース状況
+- [docs/features/desktop.md](docs/features/desktop.md) — 実験的な Rune デスクトップアプリの起動、プラグイン、検証、リリース成果物、自動更新
 - [docs/development/development.md](docs/development/development.md) — セットアップ、ブランチ運用、上流の取り込み、検証、リリース
 - [docs/development/upstream-sync.md](docs/development/upstream-sync.md) — 上流ミラー用ヘルパー、コンフリクト対応、バージョンタグ
 - [docs/archive/model-router.md](docs/archive/model-router.md) — 廃止したモデル自動配分プラグインと移行手順

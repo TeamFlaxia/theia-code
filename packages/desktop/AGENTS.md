@@ -2,7 +2,7 @@
 
 `packages/desktop` in `TeamFlaxia/theia-code` houses **Theia Code Desktop (Rune)** (`apps/desktop`, `apps/web`, `apps/installer`) and the shared Rust crates (`crates/*`) restored from the upstream Rune desktop workspace. All paths below are relative to `packages/desktop/`, and all Cargo and `scripts/*` commands run with `packages/desktop` as the working directory.
 
-> **Fork status (experimental):** Theia Code restored the upstream Rune desktop app as an experimental client after previously removing desktop/web surfaces. Keep the upstream crate structure and guardrails; current fork releases ship the CLI only. See [README.md](README.md) and [docs/features/desktop.md](../../docs/features/desktop.md).
+> **Fork status (experimental):** Theia Code restored the upstream Rune desktop app as an experimental client after previously removing desktop/web surfaces. Keep the upstream crate structure and guardrails; `release-tag.yml` builds desktop artifacts alongside the CLI with optional macOS/Windows signing and a GitHub Releases update feed. See [README.md](README.md) and [docs/features/desktop.md](../../docs/features/desktop.md).
 
 ## Layout (Progressive Disclosure)
 

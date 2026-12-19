@@ -68,6 +68,14 @@ The feature is gated by the `project-dashboard` experiment
 `packages/tui/src/component/features.ts`. With the gate off, the Dashboard
 launcher and the opening commands are unavailable.
 
+## Desktop (Rune)
+
+The Rune desktop client provides a read-only version of this dashboard through
+`packages/desktop/plugins/dashboard`: `/dashboard` (hidden alias `/insights`) and
+Settings › Project Dashboard show projects, usage totals and top models/agents,
+project/global budgets, and recent sessions for 7d/30d/90d/all ranges. See
+[docs/features/desktop.md](desktop.md).
+
 ## Data sources
 
 - `project.list` supplies the project picker.

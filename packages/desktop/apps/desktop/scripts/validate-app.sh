@@ -1,7 +1,7 @@
 #!/bin/sh
-# Checks a signed OpenCode.app / OpenCode Dev.app: its Info.plist, --version output, Developer ID
-# signature, URL scheme, local-network usage text, stable's icon assets, signing team, hardened
-# runtime, and entitlements.
+# Checks a signed Theia Code.app / Theia Code Dev.app / Theia Code (Rune) Beta.app: its Info.plist,
+# --version output, Developer ID signature, URL scheme, local-network usage text, stable's icon
+# assets, signing team, hardened runtime, and entitlements.
 #   apps/desktop/scripts/validate-app.sh "<App.app>" <version> <channel>
 set -eu
 
@@ -11,34 +11,34 @@ version=$2
 channel=$3
 case "$channel" in
   stable)
-    default_name=OpenCode
-    default_exe=OpenCode
+    default_name="Theia Code"
+    default_exe="Theia Code"
     default_id=ai.opencode.desktop
-    default_scheme=opencode
+    default_scheme=theiacode
     default_squirrel=1
     default_legacy_trampoline=0
     ;;
   dev)
-    default_name="OpenCode Dev"
-    default_exe="OpenCode Dev"
+    default_name="Theia Code Dev"
+    default_exe="Theia Code Dev"
     default_id=ai.opencode.desktop.dev
-    default_scheme=opencode
+    default_scheme=theiacode
     default_squirrel=1
     default_legacy_trampoline=1
     ;;
   beta)
-    default_name="OpenCode (Rune) Beta"
-    default_exe=opencode-desktop
+    default_name="Theia Code (Rune) Beta"
+    default_exe="Theia Code (Rune) Beta"
     default_id=anomaly.opencode-rune.beta
-    default_scheme=opencode-rune-beta
+    default_scheme=theiacode-beta
     default_squirrel=0
     default_legacy_trampoline=0
     ;;
   *)
-    default_name="OpenCode Dev"
-    default_exe=opencode-desktop
+    default_name="Theia Code Dev"
+    default_exe="Theia Code Dev"
     default_id=ai.opencode.desktop.local
-    default_scheme=opencode-local
+    default_scheme=theiacode-local
     default_squirrel=0
     default_legacy_trampoline=0
     ;;
@@ -49,7 +49,8 @@ expected_id=${OPENCODE_RUNE_BUNDLE_ID:-$default_id}
 expected_scheme=${OPENCODE_RUNE_URL_SCHEME:-$default_scheme}
 expect_squirrel=${OPENCODE_RUNE_SQUIRREL_BRIDGE:-$default_squirrel}
 expect_legacy_trampoline=${OPENCODE_RUNE_LEGACY_MACOS_TRAMPOLINE:-$default_legacy_trampoline}
-team_id=${SEER_TEAM_ID:?Set SEER_TEAM_ID to the Apple Developer signing team}
+team_id=${SEER_TEAM_ID:-${THEIACODE_MAC_TEAM_ID:-}}
+[ -n "$team_id" ] || { echo "Set SEER_TEAM_ID or THEIACODE_MAC_TEAM_ID to the Apple Developer signing team" >&2; exit 1; }
 plist="$bundle/Contents/Info.plist"
 
 fail() {

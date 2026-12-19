@@ -6,6 +6,10 @@
 const state = {};
 
 state.TIERS = ["small", "medium", "strong"];
+state.SELECTIONS = ["ordered", "primary"];
+state.VERIFICATIONS = ["off", "typecheck", "task", "integration"];
+state.MAX_CANDIDATE_MODELS = 16;
+state.MAX_MODEL_REF_LENGTH = 256;
 
 function isObject(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -61,6 +65,32 @@ state.refOf = refString;
 
 state.isValidSelection = function (value) {
     return /^[^/#\s]+\/[^#\s]+(?:#[^#\s]+)?$/.test(value);
+};
+
+state.parseRefList = function (value) {
+    if (typeof value !== "string") {
+        return [];
+    }
+    const out = [];
+    for (const part of value.split(/[\n,]/)) {
+        const trimmed = part.trim();
+        if (trimmed.length > 0) {
+            out.push(trimmed);
+        }
+    }
+    return out;
+};
+
+state.isValidTier = function (value) {
+    return typeof value === "string" && state.TIERS.includes(value);
+};
+
+state.isValidSelectionMode = function (value) {
+    return typeof value === "string" && state.SELECTIONS.includes(value);
+};
+
+state.isValidVerification = function (value) {
+    return typeof value === "string" && state.VERIFICATIONS.includes(value);
 };
 
 function normalizeTier(raw) {
