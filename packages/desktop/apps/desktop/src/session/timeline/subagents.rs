@@ -264,7 +264,7 @@ impl SubagentsHost for App {
     fn subagent_model(&self, id: &str) -> Option<SubagentModel> {
         let m = session_view::TimelineHost::subagent_model_ref(self, id)?;
         let provider = self.composer_ext.pickers.provider_label(m);
-        let provider_icon = session_view::pickers::mark::icon_for(&m.provider, None, Some(&m.id));
+        let provider_icon = opencode_pickers::mark::icon_for(&m.provider, None, Some(&m.id));
         let name = self.composer_ext.pickers.model_name(m);
         let variant = (!m.variant.is_empty() && m.variant != "default").then(|| m.variant.clone());
         Some(SubagentModel { provider, provider_icon, name, variant })
@@ -336,16 +336,19 @@ impl SubagentsHost for App {
     fn spawn_shell_request(&mut self, job: SubagentJob) {
         match job {
             SubagentJob::Server { request, sync_if_headless } => {
+                #[cfg(not(target_arch = "wasm32"))]
                 if sync_if_headless && crate::headless() && !crate::harness_writes() {
                     if let Source::Live { server, .. } = &*self.source {
                         let srv = server.clone();
-                        let reply = execute_request(&srv, request);
+                        let reply = opencode_kit::async_task::block_on_fast(execute_request(&srv, request));
                         apply_reply(self, reply);
                     }
                     return;
                 }
-                self.job(move |srv| {
-                    let reply = execute_request(srv, request);
+                #[cfg(target_arch = "wasm32")]
+                let _ = sync_if_headless;
+                self.job_async(move |srv| async move {
+                    let reply = execute_request(&srv, request).await;
                     Box::new(move |s: &mut App, _tx: &mut Tx| apply_reply(s, reply)) as Apply
                 });
             }
@@ -407,6 +410,9 @@ impl App {
 
     /// A replaced server half drops its reply channel. Drop its hydration state too.
     pub(crate) fn forget_server_jobs(&mut self, key: &ServerKey) {
+        if self.kernel.slots.try_untracked(&SHELLS).is_none_or(|s| !s.jobs.contains_key(key.as_str())) {
+            return;
+        }
         if let Some(tracker) = self.kernel.slots.get_mut(&SHELLS).jobs.remove(key.as_str())
             && tracker.running().any(|job| job.is_working_background())
         {
@@ -438,6 +444,40 @@ impl App {
     pub(crate) fn running_jobs_untracked(&self) -> impl Iterator<Item = &JobInfo> {
         self.job_tracker_on(self.checkout.active_untracked())
             .into_iter().flat_map(JobTracker::running)
+    }
+
+    /// Order-independent stamp of running `JobKind::Subagent` child session IDs on the active
+    /// server, optionally scoped to descendants of `ancestor` (`0` in O(1) when none run).
+    /// Avoids bumping on shell output, timers, activity-panel state, or unrelated tabs' jobs.
+    pub(crate) fn subagent_jobs_stamp(&self, ancestor: Option<&str>) -> u64 {
+        let Some(tracker) = self.job_tracker_on(self.checkout.active_untracked()) else {
+            return 0;
+        };
+        if tracker.is_empty() {
+            return 0;
+        }
+        use std::hash::{Hash, Hasher};
+        let (mut sum, mut any) = (0u64, false);
+        for job in tracker.running() {
+            let opencode_kit::model::JobKind::Subagent { child_session_id, .. } = &job.kind else {
+                continue;
+            };
+            if child_session_id.is_empty() {
+                continue;
+            }
+            if let Some(root) = ancestor
+                && (child_session_id.as_str() == root
+                    || (!self.descends(child_session_id, root)
+                        && !self.descends(&job.session_id, root)))
+            {
+                continue;
+            }
+            let mut h = rustc_hash::FxHasher::default();
+            child_session_id.hash(&mut h);
+            sum = sum.wrapping_add(h.finish());
+            any = true;
+        }
+        if any { sum.max(1) } else { 0 }
     }
 
     /// Whether `id` is `ancestor` or a session below it.
@@ -531,6 +571,7 @@ impl Feature<App> for SubagentsFeature {
                     {
                         let dismiss = rune::el()
                             .key("activity-dismiss")
+                            .a11y_hidden()
                             .absolute(0.0, 0.0)
                             .w_full()
                             .h_full()
@@ -571,7 +612,8 @@ impl Feature<App> for SubagentsFeature {
                 s.kernel.slots.untracked(&POLL_STAMP).0.set(Some(cur));
                 return false;
             }
-            let changed = shells::poll(s, tx);
+            let was_open = s.kernel.slots.untracked(&SHELLS).activity.is_open();
+            let outcome = shells::poll(s, tx);
             let active = match &*s.route {
                 crate::Route::Session { id, server }
                     if crate::servers::runtime::same_peer_key(server, crate::servers::runtime::active(s)) =>
@@ -593,7 +635,17 @@ impl Feature<App> for SubagentsFeature {
             let after_quick = quick_stamp(s);
             let after = resolve_poll_stamp(s, after_quick, Some(cur));
             s.kernel.slots.untracked(&POLL_STAMP).0.set(Some(after));
-            changed
+            match outcome {
+                shells::PollChange::None => false,
+                shells::PollChange::CapsuleOnly
+                    if !was_open
+                        && !s.kernel.slots.untracked(&SHELLS).activity.is_open()
+                        && crate::view::invalidate_session_jump_controls(s, tx) =>
+                {
+                    false
+                }
+                shells::PollChange::CapsuleOnly | shells::PollChange::Full => true,
+            }
         });
     }
 }

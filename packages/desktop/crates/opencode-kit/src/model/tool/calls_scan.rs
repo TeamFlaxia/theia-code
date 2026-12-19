@@ -13,7 +13,7 @@ use super::summary::{
     truncate_line,
 };
 use crate::model::parse::lenient::{
-    Atom, KeyStr, drain_map, drain_seq, hash64, lenient_arms, map_visitor,
+    Atom, KeyStr, drain_map, drain_seq, hash64_str, lenient_arms, map_visitor,
 };
 
 const GENERIC_LABELS: [&str; 6] = ["description", "query", "url", "path", "pattern", "name"];
@@ -274,7 +274,7 @@ pub(crate) fn scan_input_json(tool_name: &str, raw: &str) -> InputScanResult {
     {
         scan.f.custom = Some(custom_summary(&obj));
     }
-    scan.input_hash = hash64(raw);
+    scan.input_hash = hash64_str(raw);
     scan.finish()
 }
 
@@ -299,7 +299,8 @@ struct AppMetadata<'a> {
 }
 
 fn has_app(raw: &str) -> bool {
-    (raw.contains("mcpApp") || raw.contains('\\'))
+    // In RFC 8259 JSON, only `\uXXXX` escapes can spell the ASCII letters of `"mcpApp"`.
+    (raw.contains("mcpApp") || raw.contains("\\u"))
         && serde_json::from_str::<AppMetadata<'_>>(raw)
             .is_ok_and(|meta| meta.app.is_some_and(|app| app.get().starts_with('{')))
 }
