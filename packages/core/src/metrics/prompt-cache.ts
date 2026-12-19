@@ -31,6 +31,8 @@ export interface RecordInput {
   readonly sessionID: string
   readonly providerID: string
   readonly modelID: string
+  /** Agent handling the step, so cache efficiency can be compared by role/audit agent. */
+  readonly agent?: string
   /** Defaults to "step". Compaction and background callers should label their entries explicitly. */
   readonly kind?: Kind
   /** Normalized token usage. A missing usage records nothing. */
@@ -50,6 +52,7 @@ export interface Entry {
   readonly kind: Kind
   readonly providerID: string
   readonly modelID: string
+  readonly agent?: string
   /** Total prompt input tokens: uncached input plus cache read and cache write. */
   readonly inputTokens: number
   readonly uncachedInputTokens: number
@@ -86,6 +89,17 @@ export interface Summary {
   /** Mean absolute token error of estimates that were recorded. */
   readonly estimateErrorTokens: number | undefined
   readonly queries: number
+  readonly byAgent: Record<
+    string,
+    {
+      readonly count: number
+      readonly inputTokens: number
+      readonly uncachedInputTokens: number
+      readonly cacheReadTokens: number
+      readonly cacheWriteTokens: number
+      readonly cacheHitRatio: number
+    }
+  >
 }
 
 export interface Options {
@@ -126,6 +140,7 @@ const makeEntry = (input: RecordInput, at: number): Entry => {
     kind: input.kind ?? "step",
     providerID: input.providerID,
     modelID: input.modelID,
+    ...(input.agent === undefined ? {} : { agent: input.agent }),
     inputTokens,
     uncachedInputTokens,
     cacheReadTokens,
@@ -288,6 +303,10 @@ export function summarize(events: readonly Event[]): Summary {
   let queries = 0
   const latencies: Array<number | undefined> = []
   const estimateErrors: number[] = []
+  const agents = new Map<
+    string,
+    { count: number; input: number; uncached: number; read: number; write: number }
+  >()
   for (const event of events) {
     byKind[event.kind] = (byKind[event.kind] ?? 0) + 1
     inputTokens += safe(event.inputTokens)
@@ -298,7 +317,29 @@ export function summarize(events: readonly Event[]): Summary {
     queries += safe(event.queries)
     latencies.push(event.latencyMs)
     if (event.estimateErrorTokens !== undefined) estimateErrors.push(Math.abs(event.estimateErrorTokens))
+    if (event.agent !== undefined) {
+      const current = agents.get(event.agent) ?? { count: 0, input: 0, uncached: 0, read: 0, write: 0 }
+      current.count++
+      current.input += safe(event.inputTokens)
+      current.uncached += safe(event.uncachedInputTokens)
+      current.read += safe(event.cacheReadTokens)
+      current.write += safe(event.cacheWriteTokens)
+      agents.set(event.agent, current)
+    }
   }
+  const byAgent = Object.fromEntries(
+    [...agents].map(([agent, values]) => [
+      agent,
+      {
+        count: values.count,
+        inputTokens: values.input,
+        uncachedInputTokens: values.uncached,
+        cacheReadTokens: values.read,
+        cacheWriteTokens: values.write,
+        cacheHitRatio: values.input === 0 ? 0 : values.read / values.input,
+      },
+    ]),
+  )
   const latencyValues = numbers(latencies)
   return {
     count: events.length,
@@ -316,6 +357,7 @@ export function summarize(events: readonly Event[]): Summary {
         ? undefined
         : estimateErrors.reduce((sum, error) => sum + error, 0) / estimateErrors.length,
     queries,
+    byAgent,
   }
 }
 
@@ -330,10 +372,17 @@ export function render(summary: Summary): string {
       ? "no estimate"
       : `mean |estimate error| ${Math.round(summary.estimateErrorTokens)} tokens`
   const hit = `${Math.round(summary.cacheHitRatio * 100)}%`
+  const agents = Object.entries(summary.byAgent)
+    .sort(([, a], [, b]) => b.inputTokens - a.inputTokens)
+    .map(
+      ([agent, values]) =>
+        `${agent}: ${Math.round(values.cacheHitRatio * 100)}% hit (${values.cacheReadTokens} read, ${values.cacheWriteTokens} write, ${values.uncachedInputTokens} uncached / ${values.inputTokens} input)`,
+    )
   return [
     "=== Prompt cache ===",
     `steps: ${summary.count} (${summary.byKind.step} step, ${summary.byKind.compaction} compaction, ${summary.byKind.background} background)`,
     `cache hit ${hit} (${summary.cacheReadTokens} read, ${summary.cacheWriteTokens} write, ${summary.uncachedInputTokens} uncached / ${summary.inputTokens} input)`,
     `${latency}; ${estimate}`,
+    ...agents,
   ].join("\n")
 }

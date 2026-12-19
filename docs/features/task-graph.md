@@ -17,11 +17,23 @@ clients must enable it explicitly. In `cli.json` or the Experiments dialog:
 
 ## Starting with /divide
 
-`/divide <instruction>` starts a goal that first splits the instruction into a task
-graph, then works through it. It is the task-graph-first entry point: the kickoff asks
-the model to call `taskwrite` with 2–8 tasks shaped for parallelism, and the goal
-reviewer keeps the session working until the instruction is met. The dock and full-pane
-view show the graph while it runs.
+`/divide [--reviewer] [--security] [--] <instruction>` starts a Goal and a TaskRun
+together: the kickoff asks the model to call `taskwrite` with 2–8 tasks shaped for
+parallelism, the task scheduler dispatches ready tasks, and the goal reviewer keeps the
+session working until the instruction is met and any configured completion audits pass.
+`/goal pause`, `/goal resume`, and `/goal clear` control both halves. The dock and
+full-pane view show the graph while it runs.
+
+The three entry points are distinct:
+
+- `/goal <objective>` is the Goal feature only (reviewer continuation loop plus optional
+  configured completion audits). It never starts a TaskRun or the task scheduler, even
+  when a task graph exists in the session.
+- `/divide [--reviewer] [--security] [--] <instruction>` combines a Goal with a TaskRun:
+  reviewer loop, configured completion audits (or explicit `--reviewer` / `--security`
+  overrides), and the task scheduler all apply.
+- `/ulw <instruction>` (see below) and the leading `ulw` / `ultrawork` keyword create a
+  TaskRun only, with no Goal, reviewer judge, or completion audits.
 
 The graph is designed to be as parallel as the work allows. `dependsOn` is used only
 when a task needs another task's output or edits the same files, so unrelated tasks land
@@ -39,7 +51,30 @@ same line, like `/goal`:
 ```
 
 Use `/goal pause`, `/goal resume`, and `/goal clear` to control the goal that
-`/divide` starts.
+`/divide` starts; they pause or resume both the Goal and its TaskRun dispatch.
+
+`/divide` advertises leading option completion metadata (usage
+`[--reviewer] [--security] [--] <instruction>`). Both the TUI and the desktop composer
+complete the leading options with their descriptions; options are suggested only before
+any instruction text and before `--`, and options already used are excluded.
+
+### Starting with /ulw (TaskRun only)
+
+`/ulw <instruction>` creates a TaskRun only: no Goal, no reviewer judge or continuation
+loop, and no completion audits. The leading `ulw` / `ultrawork` keyword (first token of
+a prompt, case-insensitive) takes the same TaskRun-only path when `orchestration_keyword`
+is on. The keyword is stripped from the instruction, and the task-graph/orchestration
+contract is injected once as a synthetic step message in durable history (not into the
+system prompt). The run completes when the task graph is all terminal and verified by
+the task scheduler/Core.
+
+- `/ulw pause`, `/ulw resume`, and `/ulw clear` control dispatch of the TaskRun.
+- After a server restart, an active TaskRun is paused; resume it with `/ulw resume`.
+- `/ulw` requires the `task-graph` flag. The keyword path with `task-graph` off falls
+  back to a one-turn plain orchestration directive without a TaskRun.
+- The contract no longer mutates the system prompt, which reduces prompt-cache
+  invalidation; `/divide` continuation likewise avoids re-injecting the full contract
+  on every round.
 
 ### Completion audits from `/divide`
 
@@ -54,7 +89,8 @@ Use `/goal pause`, `/goal resume`, and `/goal clear` to control the goal that
 - An unknown leading option fails with the usage message and does not create a goal.
 - Explicit flags override the configured `orchestration.completion.agents` list for that goal.
 - With no flags, the goal inherits `orchestration.completion.agents`; if that is empty, completion is disabled.
-- `/goal` and the `ultrawork` / `ulw` keyword also inherit `orchestration.completion.agents`.
+- `/goal` and `/divide` inherit `orchestration.completion.agents`; `/ulw` (command and
+  keyword) does not inherit or run completion audits.
 - Completion review requires the fork-only `completion_review` flag (local/dev default on).
 
 After all tasks and verification settle, Goal asks the configured read-only agents to audit
@@ -71,7 +107,8 @@ also pauses the goal rather than accepting completion. See
 
 The graph has three layers:
 
-- **Goal** — the objective of an active `/goal`, if one is set.
+- **Goal** — the objective of an active `/goal` or `/divide` goal, if one is set. A
+  `/ulw` TaskRun has no Goal layer.
 - **Tasks** — the declared units of work, with status and `dependsOn` links.
 - **Execution** — the observed steps, tool calls, and subagents, updated in real time.
 
@@ -233,13 +270,15 @@ ask the agent to update the graph after a mutation if the status changed.
 ### Core task scheduler
 
 The lightweight Core task scheduler is implemented behind the `task_scheduler` flag
-(local/dev default on, release off; fork-only). It activates only for an active Goal
-marked `orchestration: true` with `task-graph` enabled, such as an `ultrawork` / `ulw`
-prompt or `/divide` when `orchestration_keyword` is on. Ordinary prompts, explicit
-`/goal`, and flag-off behavior are unchanged.
+(local/dev default on, release off; fork-only). It activates for an active TaskRun
+(temporary `/ulw`) or a legacy Goal marked `orchestration: true` (for example `/divide`)
+with `task-graph` enabled. An ordinary `/goal` does not start it, even when a task graph
+exists, and ordinary prompts and flag-off behavior are unchanged.
 
-When active, the scheduler reads the latest graph from the transcript and the durable
-state stored per session in KV (`scheduler:<sessionID>`), merges them while preserving
+When active, the scheduler caches the latest task graph incrementally — invalidated by
+`taskwrite`, compaction, revert, and cancelled inbox items — instead of replaying the
+full transcript on every tick, and merges it with the durable
+state stored per session in KV (`scheduler:<sessionID>`), preserving
 Core-owned statuses, attempt counts, verification records, results, last failures, and
 active execution metadata, and persists each transition. Malformed stored state is
 discarded and rebuilt from the latest graph.
@@ -311,7 +350,9 @@ declaration is demoted, or kept active while its child is still running. Core-ow
 - **Observation and wake-up** — child execution success/failure/interrupted events,
   `session.step.ended`, deadline timers, and SubagentJob recovery drive ticks. The parent
   is woken with a synthetic resume message when a task settles, and the scheduler
-  re-scans stored state on startup for active orchestrated goals.
+  re-scans stored state on startup for active TaskRuns and legacy orchestrated goals;
+  a TaskRun that was active at shutdown restarts paused (`/ulw resume` re-enables
+  dispatch).
 - **Verification** — verification mode resolves as task `verify` > profile `verify` >
   scheduler `verification` (default `"task"`): `off`, `typecheck`, `task` (affected tests
   and nearest package `typecheck`), or `integration` (deferred to goal-level integration
@@ -334,13 +375,15 @@ declaration is demoted, or kept active while its child is still running. Core-ow
 - **Failure taxonomy** — failures are classified as `transient` (rate limits and
   retryable provider errors), `verification`, `timeout`, `execution`, `spawn`, or
   `unknown`.
-- **Goal integration** — the judge/continuation reads scheduler task statuses. When the
-  scheduler state can decide, the Goal settles without an LLM judge: it waits while
-  tasks are active, verification is pending, work is ready, or integration is pending,
-  and completes deterministically once the tasks are settled and verified. Ambiguous or
-  empty graphs fall back to the normal reviewer judge. Blocked and cancelled tasks do
-  not prevent goal completion. Creating a new goal or `/goal clear` clears stale
-  scheduler state.
+- **Goal integration (for `/divide` and legacy orchestrated goals)** — the
+  judge/continuation reads scheduler task statuses. When the scheduler state can decide,
+  the Goal settles without an LLM judge: it waits while tasks are active, verification is
+  pending, work is ready, or integration is pending, and completes deterministically once
+  the tasks are settled and verified. Ambiguous or empty graphs fall back to the normal
+  reviewer judge. Blocked and cancelled tasks do not prevent goal completion. Creating a
+  new `/divide` goal or `/goal clear` clears stale scheduler state. A `/ulw` TaskRun has
+  no judge: it completes when the graph is all terminal and verified by Core, and
+  `/ulw clear` clears its scheduler state. An ordinary `/goal` never enters this path.
 
 ### Task workspaces
 
@@ -467,11 +510,12 @@ workspace for retry, inspection, or TTL cleanup; cancelled tasks detach their wo
   retried / blocked / cancelled, tokens, cost, median/p90, first 10 entries) in
   `=== 5. Scheduler ===`.
 
-**Goal completion gating**: the Goal judge is skipped with reason
-`scheduler-workspace` while any task has workspace metadata whose state is not
-`integrated` or `removed`. A verified workspace awaiting manual integration, a
-conflict, or a kept failure therefore keeps the goal open until integrated/removed or
-the block is otherwise resolved.
+**Goal completion gating** (for `/divide` and legacy orchestrated goals; a `/ulw`
+TaskRun has no judge but likewise does not complete while a workspace is pending): the
+Goal judge is skipped with reason `scheduler-workspace` while any task has workspace
+metadata whose state is not `integrated` or `removed`. A verified workspace awaiting
+manual integration, a conflict, or a kept failure therefore keeps the goal open until
+integrated/removed or the block is otherwise resolved.
 
 Status:
 
@@ -525,15 +569,26 @@ for the config reference and troubleshooting.
 
 ## Goal integration
 
-`/goal` asks the model to split the objective into 2–8 tasks before starting. Each
-continuation includes the current graph and asks the model to update it as work starts,
-finishes, or becomes blocked. For `/goal` (non-orchestrated), the model owns task
-statuses; for an orchestrated goal with `task_scheduler` on, Core owns execution status
-transitions and the judge consumes those statuses.
+`/goal` is the Goal feature only: the reviewer continuation loop (plus optional
+configured completion audits) keeps the session working, and the model owns any task
+statuses it declares. `/goal` never starts a TaskRun or the task scheduler, even when a
+task graph exists.
 
-For an orchestrated goal using task workspaces, completion also waits until every
-workspace is `integrated` or `removed`; a verified manual workspace, a conflict, or a
-kept failed workspace keeps the goal open.
+`/divide` combines that Goal with a TaskRun. Its kickoff asks the model to split the
+instruction into 2–8 tasks before starting on task work; each continuation includes the
+current graph and asks the model to update it as work starts, finishes, or becomes
+blocked. With `task_scheduler` on, Core owns execution status transitions for the run
+and the judge consumes those statuses; `/goal pause` / `resume` / `clear` control both
+the Goal and dispatch.
+
+`/ulw` is a TaskRun only. There is no Goal, reviewer judge, or completion audit: the run
+completes when the task graph is all terminal (`done` / `blocked` / `cancelled`) and
+verified by the task scheduler/Core. `/ulw pause` / `resume` / `clear` control dispatch,
+and an active run restarts paused after a server restart.
+
+For a `/divide` goal (or legacy orchestrated goal) using task workspaces, completion
+also waits until every workspace is `integrated` or `removed`; a verified manual
+workspace, a conflict, or a kept failed workspace keeps the goal open.
 
 When the goal completes, unfinished tasks display as skipped. When it pauses, an active
 task displays as stalled with the goal's reason.

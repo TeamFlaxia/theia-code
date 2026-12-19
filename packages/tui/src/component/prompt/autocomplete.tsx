@@ -44,6 +44,7 @@ import { stringWidth } from "../../util/string-width"
 import { parseFileLineRange, stripFileLineRange } from "../../prompt/parse"
 import { moveSelection, reconcileSelectionWindow, revealSelectionOffset } from "../../ui/select-controller"
 import { directoryAutocomplete, slashArgumentAutocomplete } from "../../prompt/directory-completion"
+import { slashOptionTrigger } from "../../prompt/option-completion"
 import {
   joinServerPath,
   listReferenceEntries,
@@ -55,7 +56,7 @@ import {
 
 export type AutocompleteRef = {
   onInput: (value: string) => void
-  visible: false | "reference" | "command" | "directory"
+  visible: false | "reference" | "command" | "directory" | "option"
   completeQueueableCommand: () => boolean
 }
 
@@ -174,7 +175,7 @@ export function Autocomplete(props: {
 
     return props
       .input()
-      .getTextRange(store.visible === "directory" ? store.index : store.index + 1, props.input().cursorOffset)
+      .getTextRange(store.visible === "directory" || store.visible === "option" ? store.index : store.index + 1, props.input().cursorOffset)
   })
 
   // filter() reads reactive props.value plus non-reactive cursor/text state.
@@ -350,6 +351,26 @@ export function Autocomplete(props: {
     deleteCells(input, store.index, input.cursorOffset)
     input.insertText(directory)
   }
+
+  function insertOption(value: string) {
+    const input = props.input()
+    deleteCells(input, store.index, input.cursorOffset)
+    input.insertText(value + " ")
+    setStore("selected", 0)
+    props.setPrompt((draft) => {
+      draft.text = input.plainText
+    })
+  }
+
+  const optionCommands = createMemo(() =>
+    (data.location.command.list(location.current) ?? []) as unknown as ReadonlyArray<{
+      readonly name: string
+      readonly arguments?: {
+        readonly usage?: string
+        readonly options?: ReadonlyArray<{ readonly value: string; readonly description?: string }>
+      }
+    }>,
+  )
 
   const fileSearchKey = createMemo(
     () => {
@@ -670,6 +691,21 @@ export function Autocomplete(props: {
   })
 
   const options = createMemo(() => {
+    props.value
+    if (store.visible === "option") {
+      const input = props.input()
+      const before = input.getTextRange(0, input.cursorOffset)
+      const trigger = slashOptionTrigger(before, optionCommands())
+      if (!trigger) return []
+      return trigger.options.map(
+        (option): AutocompleteOption => ({
+          display: option.value,
+          value: option.value,
+          description: t(option.description ?? ""),
+          onSelect: () => insertOption(option.value),
+        }),
+      )
+    }
     const fileSearch = visibleFiles()
     const fileSearchOptions = visibleFileOptions()
     const referenceMatchValue = referenceMatch()
@@ -775,6 +811,10 @@ export function Autocomplete(props: {
   function select() {
     const selected = options()[store.selected]
     if (!selected) return
+    if (store.visible === "option") {
+      selected.onSelect?.()
+      return
+    }
     if (store.visible !== "directory") {
       hide(true)
       selected.onSelect?.()
@@ -938,6 +978,18 @@ export function Autocomplete(props: {
         const input = props.input()
         const offset = input.cursorOffset
         const beforeCursor = input.getTextRange(0, offset)
+        const option = slashOptionTrigger(beforeCursor, optionCommands())
+        if (option) {
+          show(
+            "option",
+            measureEditText(beforeCursor.slice(0, option.index), { widthMethod: renderer.widthMethod }),
+          )
+          return
+        }
+        if (store.visible === "option") {
+          hide()
+          return
+        }
         const argument = slashArgumentAutocomplete(
           beforeCursor,
           renderer.widthMethod,
@@ -994,6 +1046,7 @@ export function Autocomplete(props: {
   const emptyMessage = createMemo(() => {
     const fileSearch = visibleFiles()
     if (store.visible === "command") return "No matching commands"
+    if (store.visible === "option") return "No matching options"
     if (store.visible === "directory") {
       if (files.loading) return "Searching…"
       if (fileSearch.failed) return "Could not search directories. Keep typing to try again."

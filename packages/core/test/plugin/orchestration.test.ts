@@ -55,7 +55,7 @@ const setup = Effect.fnUntraced(function* (overrides: string) {
 const orchestrationParts = (event: SessionHooks["context"]) =>
   event.system.map((part) => part.text).filter((text) => text.includes("<orchestration>"))
 
-it.effect("strips a leading ultrawork keyword and injects the directive into context only", () =>
+it.effect("strips a leading ultrawork keyword without changing the system prompt", () =>
   Effect.gen(function* () {
     const hooks = yield* setup("orchestration_keyword")
     const event = prompt("ultrawork fix the bug")
@@ -63,8 +63,8 @@ it.effect("strips a leading ultrawork keyword and injects the directive into con
     expect(event.prompt.text).toBe("fix the bug")
     const request = context()
     yield* hooks.trigger("session", "context", request)
-    expect(orchestrationParts(request)).toHaveLength(1)
-    expect(request.system).toHaveLength(2)
+    expect(orchestrationParts(request)).toHaveLength(0)
+    expect(request.system).toEqual([SystemPart.make("Agent prompt")])
   }),
 )
 
@@ -76,7 +76,7 @@ it.effect("strips a leading ulw keyword and injects the directive into context o
     expect(event.prompt.text).toBe("do it")
     const request = context()
     yield* hooks.trigger("session", "context", request)
-    expect(orchestrationParts(request)).toHaveLength(1)
+    expect(orchestrationParts(request)).toHaveLength(0)
   }),
 )
 
@@ -88,7 +88,7 @@ it.effect("recognizes the keyword case-insensitively", () =>
     expect(event.prompt.text).toBe("do it")
     const request = context()
     yield* hooks.trigger("session", "context", request)
-    expect(orchestrationParts(request)).toHaveLength(1)
+    expect(orchestrationParts(request)).toHaveLength(0)
   }),
 )
 
@@ -116,7 +116,7 @@ it.effect("leaves a keyword-only prompt untouched and injects nothing", () =>
   }),
 )
 
-it.effect("stops injecting the directive after the session goes idle", () =>
+it.effect("leaves the system prompt untouched after the session goes idle", () =>
   Effect.gen(function* () {
     const hooks = yield* setup("orchestration_keyword")
     const event = prompt("ultrawork fix the bug")
@@ -156,7 +156,8 @@ it.effect("enables the keyword after a config update without rebuilding the plug
       expect(after.prompt.text).toBe("fix the bug")
       const request = context()
       yield* hooks.trigger("session", "context", request)
-      expect(orchestrationParts(request)).toHaveLength(1)
+      expect(orchestrationParts(request)).toHaveLength(0)
+      expect(request.system).toEqual([SystemPart.make("Agent prompt")])
     }),
   ),
 )
@@ -173,5 +174,6 @@ it.effect("does not arm an orchestration goal when orchestration_keyword is off"
     yield* hooks.trigger("session", "prompt", event)
     const storage = PluginHost.storage(yield* KV.Service, GoalPlugin.Plugin.id)
     expect(yield* storage.get(`session:${sessionID}`)).toBeUndefined()
+    expect(yield* storage.get(`taskrun:${sessionID}`)).toBeUndefined()
   }),
 )

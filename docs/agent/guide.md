@@ -22,9 +22,10 @@ TUI で `/flags` を開き、次のフラグを確認してください。
 | `lsp_tool` | `lsp` ツールで型診断を取れる |
 | `ast_tool` | `ast` ツールで構造検索ができる（要 ast-grep） |
 | `model_fallback` | `fallback` 設定に従ってモデルを切り替える |
-| `orchestration_keyword` | `ultrawork` / `ulw` で Core の Goal ループを起動し計画的に進める |
-| `task-graph` | Task graph と `/divide`、オーケストレーション Goal の完了ゲートを使う |
-| `task_scheduler` | オーケストレーション付き Goal のタスクグラフを Core が並列実行・検証し、失敗を再試行または blocked にする（`task-graph` 必要） |
+| `orchestration_keyword` | プロンプト先頭の `ultrawork` / `ulw` キーワードで TaskRun を作る（スケジューラ実行。Goal・reviewer judge・完了監査なし） |
+| `task-graph` | Task graph と `/divide`（Goal + TaskRun）、`/ulw`（TaskRun のみ）を使う |
+| `task_scheduler` | アクティブな TaskRun（`/ulw`）またはレガシーのオーケストレーション付き Goal（`/divide`）のタスクグラフを Core が並列実行・検証し、失敗を再試行または blocked にする（`task-graph` 必要。通常の `/goal` では起動しない） |
+| `completion_review` | Goal（`/goal`・`/divide`）の完了前に reviewer / security 監査を行う（`/ulw` には適用しない） |
 | `agent_workspaces` | subagent の独立ワークスペース実行と、`task_scheduler` でのタスク単位の git worktree / jj workspace 隔離を許可する（opt-in only。明示的に有効化が必要） |
 
 環境変数でまとめて有効にする場合:
@@ -48,7 +49,7 @@ OPENCODE_FLAGS=agent_roster,verify_command,council,presets,setup_command,health_
 | 複数のモデルの意見を並べたい | `council` ツール / `/council` |
 | モデル一式を切り替えたい | `presets` + `/preset <name>`（`preset` に永続化） |
 | 障害時に別のモデルへ逃がしたい | `fallback` |
-| 大きな作業を計画的に進めたい | `ultrawork` / `ulw` |
+| 大きな作業を計画的に進めたい | `/ulw` コマンドまたは先頭の `ulw` / `ultrawork` キーワード（TaskRun のみ）。Goal 付きは `/divide`、Goal のみは `/goal` |
 | 独立したタスクを Core に並列実行させたい | `task_scheduler`（+ `task-graph`） |
 | タスクごとに作業ツリーを分けて安全に並列化したい | `task_scheduler` + `agent_workspaces`（opt-in）+ `isolation` / `merge` 設定 |
 | 終わる前にテストと型を確認したい | `/verify` |
@@ -479,44 +480,46 @@ cd packages/core && bun run script/metrics.ts --scheduler /path/to/scheduler.jso
 
 ## 大きな作業を計画的に進める
 
-プロンプトの先頭に `ultrawork` または `ulw` を付けます。
+`/ulw <指示>` コマンドか、プロンプトの先頭に `ultrawork` または `ulw` を付けます。
 
 ```
 ultrawork 認証のリファクタをして
 ```
 
-キーワードはメッセージから取り除かれ、残りが objective になります。同時に Core の Goal が `orchestration: true` で永続的に作られ、ターンごとの「タスクグラフに分ける → 独立単位を並列で委譲する → 自分で検証する → 終わるまで止めない」という指示に加えて、GoalPlugin がアイドル時に reviewer / judge で継続を判定します。文中の `ultrawork` には反応しません。キーワードだけのプロンプトも何もしません。
+どちらも **TaskRun のみ**を作成します。キーワードは取り除かれ、タスクグラフ / オーケストレーション契約（「タスクグラフに分ける → 独立単位を並列で委譲する → 自分で検証する → 終わるまで止めない」）が **一度だけ**、永続履歴への synthetic な step メッセージとして注入されます（system prompt は変更しません）。Goal は作られず、reviewer / judge の継続判定も、完了監査もありません。文中の `ultrawork` には反応しません。キーワードだけのプロンプトも何もしません。
 
-Goal の継続は `/goal` と同じ `MAX_ROUNDS` / `MAX_STALLS` / 待機上限と、`/goal pause`・`/goal resume`・`/goal clear` の停止・再開セマンティクスを使います。`task-graph` が有効なら、reviewer が `done` と判定しても、タスクグラフが宣言済みで pending / active のタスクが無い場合を除いて `continue` に変換されます（blocked / cancelled は完了を妨げません）。`task-graph` が無効なら Goal の reviewer ループだけが継続を判定します。
+完了は Core が決めます。タスクグラフが宣言され、pending / active のタスクが無く（`blocked` / `cancelled` は終端として扱います）、スケジューラの検証が済んだときに TaskRun が完了します。dispatch の停止・再開・破棄は `/ulw pause`・`/ulw resume`・`/ulw clear` です。サーバー再起動後はアクティブだった TaskRun が paused で戻るため、`/ulw resume` で再開します。
 
-`orchestration_keyword` フラグで gate されます。`verify_command` が有効なときは reviewer のプロンプトと継続の契約で検証の確認を促し、さらに `task_scheduler` が有効なら子タスク成功後に Core が影響テストと最寄りの `typecheck` を実行して結果をタスクに記録します。`/verify` メッセージ自体を必須にするハードゲートではありません。
+`/ulw` コマンドは `task-graph` フラグが必要です。キーワードパスで `task-graph` が無効なときは TaskRun を作らず、そのターンだけの通常のオーケストレーション指示にフォールバックします。キーワードパスは `orchestration_keyword` フラグで gate されます。`verify_command` が有効で `task_scheduler` が動いているときは、子タスク成功後に Core が影響テストと最寄りの `typecheck` を実行して結果をタスクに記録し、その検証結果が完了条件になります。`/verify` メッセージ自体を必須にするハードゲートではありません。
+
+入口の使い分け: `/goal <objective>` は Goal のみ（reviewer 継続ループと任意の完了監査。タスクグラフがあっても TaskRun / スケジューラは起動しません）。`/divide [--reviewer] [--security] [--] <指示>` は Goal + TaskRun（reviewer ループ、完了監査、スケジューラがすべて働き、制御は `/goal pause`・`/goal resume`・`/goal clear`）です。
 
 ### Core のタスクスケジューラ（`task_scheduler`）
 
-`task_scheduler`（local/dev 既定 on、リリース既定 off）が有効なとき、`task-graph` を持つ **アクティブかつ `orchestration: true` の Goal** に対して Core がタスクを実行します。通常のプロンプト、明示的な `/goal`、フラグ無効時は挙動が変わりません。
+`task_scheduler`（local/dev 既定 on、リリース既定 off）が有効なとき、**アクティブな TaskRun（`/ulw`）**またはレガシーの `orchestration: true` の Goal（例: `/divide`）に対して Core がタスクを実行します。通常の `/goal` はスケジューラを起動しません（タスクグラフがあっても同様です）。通常のプロンプト、フラグ無効時は挙動が変わりません。
 
-- 最新のタスクグラフとセッション単位の永続状態（KV、`scheduler:<sessionID>`）を統合し、`attempts`、検証記録、`result`、`lastFailure`、実行中メタデータを保ったまま状態を保存します。壊れた状態はグラフから再構築します
+- 最新のタスクグラフは増分キャッシュされます（`taskwrite`、compaction、revert、キャンセルされた inbox で無効化。tick ごとにトランスクリプト全文を再生しません）。キャッシュとセッション単位の永続状態（KV、`scheduler:<sessionID>`）を統合し、`attempts`、検証記録、`result`、`lastFailure`、実行中メタデータを保ったまま状態を保存します。壊れた状態はグラフから再構築します
 - 依存先がすべて `done` の `pending` タスクだけを起動します。`priority` が高いタスクを先に並べ、同時実行は既定3、プロバイダごとに既定2、タイムアウトは10分、最大試行は3回です。`paths` が競合するタスクは並列に起動しません
 - 子は通常の subagent 経路（タスクの `agent`、なければプロファイルの `agent`、既定は `general`）で作成し、重複起動を防ぎます。モデルはタスク／プロファイルの `model`、エージェント設定、親の順に解決します。候補 `models` があるエージェントは `ordered`（先頭の利用可能候補）または `primary`（明示候補がなければ ordered 既定）で選び、候補外の明示 `model` や利用可能候補なしは候補一覧と理由付きで即 blocked（`spawn` 失敗、`maxAttempts: 0`）になります。候補の無いエージェントは従来どおり明示 `model` / `tier` / 継承で解決します。実行メタデータには `agent` / `model` / `provider` / `profile` / `selection` / `modelReason` / `fallbackFrom` が残ります。一時的失敗の再試行は候補内の次の利用可能候補へ回転し、尽きた場合はグローバル `fallback` チェーンへ最終フォールバックします。検証失敗は同じモデル・ワークスペースで再試行します。既定の共有タスクは親セッションと同じ場所で動きます。タスクに `isolation` を指定するか `orchestration.scheduler.isolation` を `auto` / `worktree` / `jj` にすると、タスクごとの git worktree / jj workspace で隔離します（`agent_workspaces` が opt-in で必要。`"none"` 既定は共有ツリーのまま）。隔離タスクはワークスペースへ子セッションを移動してプロンプトで場所を伝え、準備コマンド `workspace_setup` を新規作成時に実行します
 - 隔離タスクは完了後にワークスペースを確定し、その中で検証します。`merge` は既定 `manual` で、検証後は `verified` のまま親へ一度だけ統合を依頼し、親ツリーを統合すると次の tick で `done` になります。`merge: "auto"` は Git ならマージ、jj ならリベースして自動統合します。対象ツリーが dirty なら `target-dirty` として待機し、競合は対象を戻して `conflict` / `conflictFiles` を記録しタスクを blocked にしてワークスペースを保持します。統合後や失敗時の後始末、TTL、所有権のある孤児だけの掃除も行います
 - 子の完了はセッションイベントと期限タイマー、SubagentJob の復旧で観察します。タイムアウト時は子を中断し、失敗・中断・タイムアウト・検証失敗・コスト/トークン上限超過は上限まで再試行、その後は理由付きで `blocked` になります。実行・検証の再試行は同じワークスペースを再利用します
-- 検証モードはタスクの `verify` → プロファイルの `verify` → スケジューラの `verification`（既定 `"task"`）の順で決まります。`off` / `typecheck` / `task` / `integration` があり、`task` は影響テストと最寄りの `typecheck` です。`verify_command` が無効なら検証は `skipped` として成功扱いです。`integration` は全タスクが確定した後に Goal 単位で実行され、失敗は詳細付きで Goal を起こします（`passed` / `skipped` になるまで再実行され得ます）。失敗したタスクの再実行時は統合検証の記録を消します
-- 状態が変わると親 Goal を再開し、reviewer / judge はスケジューラのタスク状態を読みます。スケジューラの状態だけで完了・待機を決められる場合は LLM judge を呼ばずに判定し、曖昧な場合や空のグラフだけ reviewer にフォールバックします。アクティブなタスクや実行可能な `pending` タスクが残る間、またワークスペースが `integrated` / `removed` になっていない間は完了判定を待ちます。新しい Goal の作成や `/goal clear` は古いスケジューラ状態を消します
+- 検証モードはタスクの `verify` → プロファイルの `verify` → スケジューラの `verification`（既定 `"task"`）の順で決まります。`off` / `typecheck` / `task` / `integration` があり、`task` は影響テストと最寄りの `typecheck` です。`verify_command` が無効なら検証は `skipped` として成功扱いです。`integration` は全タスクが確定した後に実行単位（TaskRun / Goal）で実行され、失敗は詳細付きで親を起こします（`passed` / `skipped` になるまで再実行され得ます）。失敗したタスクの再実行時は統合検証の記録を消します
+- 状態が変わると親（`/divide` の Goal、または `/ulw` のセッション）を再開します。`/divide` とレガシーのオーケストレーション付き Goal では reviewer / judge がスケジューラのタスク状態を読み、スケジューラの状態だけで完了・待機を決められる場合は LLM judge を呼ばずに判定し、曖昧な場合や空のグラフだけ reviewer にフォールバックします。`/ulw` TaskRun には judge が無く、グラフがすべて終端で検証済みになったときに Core が完了させます。アクティブなタスクや実行可能な `pending` タスクが残る間、またワークスペースが `integrated` / `removed` になっていない間は完了を待ちます。新しい `/divide` Goal の作成や `/goal clear`（`/ulw clear`）は古いスケジューラ状態を消します
 - TUI の Task graph 詳細ペインには、実行が無い場合は宣言済みの `Agent` / `Model` / `Profile` / `Tier`、実行時は Execution 節（`Agent` / `Model` / `Provider` / `Profile` / `Selection` / `Model reason` / `Fallback from`）と、宣言済みの `Isolation` / `Merge` / `Bookmark` / `Change`、Workspace 節（状態・種別・ブランチ / ブックマーク / チェンジ・パス・理由・競合ファイル・統合状態）が表示されます。示されるのは最新の実行メタデータのみです。スケジューラ RPC `opencode.scheduler`（`get` / `changed`）は `task_scheduler` 有効時だけ登録され、取得できない場合は表示を隠します
 
 スケジューラの上限、プロファイル、ワークスペース設定は `orchestration.scheduler` と `orchestration.tasks` で設定できます（既定値と書式は [orchestration.md](orchestration.md#タスクスケジューラtask_scheduler)）。`orchestration.tasks` を省略しても組み込みの `research`（explore / small）、`implement`（general / medium / verify task）、`review`（reviewer / strong / verify typecheck）、`docs`（general / small / verify off）が使われます。`orchestration.tasks.<name>` は組み込みプロファイルをフィールド単位で上書きし、新しい名前は追加プロファイルになります。フィールドやプロファイルの削除は `null` で指定します。`verify` を省略したタスクはスケジューラの `verification`（既定 `task`）に従います。`/setup` はタスクプロファイルを書きません。
 
 現時点の制限: タスクワークスペースはローカル VCS のみで fetch / push はしません。Git LFS やサブモジュールの特別扱い、Mercurial はタスクワークスペースでは非対応（今後も対応しない恒久的な非目標）です（既存の VCS ドック / Core の VCS プロバイダの Mercurial 対応は変更しません）。jj colocated リポジトリでは対象 `@` の差分を target-dirty 扱いします。`workspace_setup` は最大8コマンド・各500文字（1コマンド120秒）です。起動時の復旧は KV の保存状態を1回のスキャンで読むためページング上限があります。スケジューラが使う `fallback` は `model_fallback` フラグでは gate されません。候補モデル選択の `primary` は taskwrite 時の選択で、追加の LLM 呼び出しや品質の自動学習はありません。候補は最大16件・各256文字、`modelReason` は最大500文字、プライマリへの候補注入は最大10エージェント・各行8参照です。Task graph は最新実行のみで選択履歴は保持しません。結合はユニット・tick / プラグイン・TUI テストで検証しており、実際の子エージェントとワークスペースを使ったライブ E2E はまだありません。
 
-キーワード無しの通常のプロンプトと、明示的な `/goal`・`/divide` は従来どおり動きます。
+キーワード無しの通常のプロンプト、明示的な `/goal`・`/divide` はそれぞれの入口の意味（`/goal` は Goal のみ、`/divide` は Goal + TaskRun）のまま動きます。
 
-`/divide` でも同じキーワードが使えます。
+`/divide [--reviewer] [--security] [--] <指示>` は Goal と TaskRun を組み合わせた入口です。`--reviewer` / `--security` の挙動は従来どおりで、先頭オプションの補完メタデータ（usage `[--reviewer] [--security] [--] <instruction>`）により、TUI とデスクトップの composer は指示文と `--` の前でだけ、説明付きで先頭オプションを補完します（使用済みオプションは除外）。制御は `/goal pause`・`/goal resume`・`/goal clear` で、Goal と dispatch の両方に効きます。契約はキックオフに一度だけ入り、継続ラウンドごとに全文が再注入されることはありません。
 
 ```
 /divide ulw 認証のリファクタをして
 ```
 
-`/divide` は、`orchestration_keyword` が有効ならキーワード無しでも**常に**オーケストレーションの指示を内包します。つまり `/divide <instruction>` はそのままウルトラワークとして動きます。先頭に `ulw` / `ultrawork` を付けても構いませんが、キーワードが取り除かれるだけで指示は同じです。
+`/divide` の指示の先頭に `ulw` / `ultrawork` を付けても構いませんが、キーワードが取り除かれるだけで指示は同じです。
 
 ## 終わる前に確認する
 

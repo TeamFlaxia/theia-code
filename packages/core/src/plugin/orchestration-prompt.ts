@@ -58,6 +58,8 @@ const DISPATCH = `Execute in dependency order.
 - Never run two children that edit the same files. Serialize those, and keep integration work, shared files and
   tasks that need your full context in the parent.
 - Give each child absolute paths, the pattern to follow, what done means, and the exact verification command.
+- Ask each child for a concise structured report (changed files, outcome, verification evidence, remaining issues)
+  with no pasted file dumps or logs.
 - While children run, continue with non-overlapping ready work. Do not poll them or repeat their work.
 - When a child returns, check its claim yourself, then finish the task or send it back.`
 

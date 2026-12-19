@@ -1,5 +1,6 @@
 import { Goal } from "@opencode/schema/goal"
 import { TaskGraph } from "@opencode/schema/task-graph"
+import { TaskRun } from "@opencode/schema/task-run"
 import { TaskLink } from "@opencode/schema/task-link"
 import { TaskScheduler } from "@opencode/schema/task-scheduler"
 import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
@@ -43,6 +44,7 @@ export type TaskGraphController = {
     running: boolean
   }>
   readonly goal: () => Goal.State | undefined
+  readonly run?: () => TaskRun.State | undefined
   readonly scheduler?: () => TaskScheduler.State | undefined
   readonly graph: () => TaskGraphModel
   readonly links: () => Readonly<Record<string, TaskLink.Link>>
@@ -61,9 +63,11 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
     const sessionTabs = useSessionTabs()
     const vcs = useVcs()
     const rpc = client.api.rpc(Goal.Definition)
+    const runRpc = client.api.rpc(TaskRun.Definition)
     const linkRpc = client.api.rpc(TaskLink.Definition)
     const schedulerRpc = client.api.rpc(TaskScheduler.Definition)
     const [goal, setGoal] = createSignal<Goal.State>()
+    const [run, setRun] = createSignal<TaskRun.State>()
     const [scheduler, setScheduler] = createSignal<TaskScheduler.State>()
     const [links, setLinks] = createSignal<Record<string, TaskLink.Link>>({})
     const [vcsLinks, setVcsLinks] = createSignal<Record<string, VcsLinkInfo>>({})
@@ -118,6 +122,21 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
         },
       )
     }
+    let runTurn = 0
+    const loadRun = (id: string) => {
+      const current = ++runTurn
+      const directory = data.session.get(id)?.location.directory
+      void runRpc.get({ sessionID: id }, directory ? { location: { directory } } : undefined).then(
+        (next) => {
+          if (current !== runTurn || sessionID() !== id) return
+          setRun(next ?? undefined)
+        },
+        () => {
+          if (current !== runTurn || sessionID() !== id) return
+          setRun(undefined)
+        },
+      )
+    }
     let schedulerTurn = 0
     const loadScheduler = (id: string) => {
       const current = ++schedulerTurn
@@ -136,12 +155,30 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
         },
       )
     }
+    let schedulerRefresh: ReturnType<typeof setTimeout> | undefined
+    const queueSchedulerLoad = (id: string) => {
+      if (schedulerRefresh !== undefined) return
+      schedulerRefresh = setTimeout(() => {
+        schedulerRefresh = undefined
+        if (sessionID() === id) loadScheduler(id)
+      }, 16)
+    }
+    onCleanup(() => {
+      if (schedulerRefresh !== undefined) clearTimeout(schedulerRefresh)
+    })
     onCleanup(
       rpc.events.on("changed", (event) => {
         if (event.data.sessionID !== sessionID()) return
         turn++
         setGoal(event.data.goal ?? undefined)
-        loadScheduler(event.data.sessionID)
+        queueSchedulerLoad(event.data.sessionID)
+      }),
+    )
+    onCleanup(
+      runRpc.events.on("changed", (event) => {
+        if (event.data.sessionID !== sessionID()) return
+        runTurn++
+        setRun(event.data.run ?? undefined)
       }),
     )
     onCleanup(
@@ -156,6 +193,7 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
         const id = sessionID()
         if (id) {
           load(id)
+          loadRun(id)
           loadScheduler(id)
         }
       }),
@@ -269,6 +307,7 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
       return buildTaskGraph({
         messages,
         goal: goal(),
+        run: run(),
         scheduler: scheduler(),
         sessions: sessions(),
         running: data.session.status(id) === "running",
@@ -289,6 +328,7 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
       if (!id) return
       setRefreshError(undefined)
       load(id)
+      loadRun(id)
       loadScheduler(id)
       loadLinks(id)
       const failures = await Promise.all([
@@ -359,6 +399,7 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
       clearSession: () => setSelectedSession(undefined),
       switchableSessions,
       goal,
+      run,
       scheduler,
       graph,
       links,

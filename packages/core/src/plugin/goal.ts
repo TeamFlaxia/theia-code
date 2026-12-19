@@ -5,6 +5,7 @@ import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionIdleBackground } from "@opencode/plugin/effect/session"
 import { Goal } from "@opencode/schema/goal"
 import { TaskGraph } from "@opencode/schema/task-graph"
+import { TaskRun } from "@opencode/schema/task-run"
 import { isExactRootFallback } from "@opencode/util/session-title-fallback"
 import { Cause, Clock, DateTime, Duration, Effect, FiberMap, Option, Schema, Stream } from "effect"
 import { Agent } from "../agent.js"
@@ -30,8 +31,9 @@ import DIVIDE from "./goal/divide.txt"
 import JUDGE from "./goal/judge.txt"
 import KICKOFF from "./goal/kickoff.txt"
 import REMINDER from "./goal/reminder.txt"
+import ULW from "./goal/ulw.txt"
 import { PluginHost } from "./host.js"
-import { GOAL_PLUGIN_ID, GOAL_PREFIX, SCHEDULER_PLUGIN_ID } from "./ids.js"
+import { GOAL_PLUGIN_ID, GOAL_PREFIX, SCHEDULER_PLUGIN_ID, TASKRUN_PREFIX } from "./ids.js"
 import { OrchestrationPrompt } from "./orchestration-prompt.js"
 import { stripKeyword } from "./orchestration.js"
 import { SchedulerPlugin } from "./scheduler.js"
@@ -49,9 +51,13 @@ const boot = () => (processBoot ??= crypto.randomUUID())
 // A Session keeps its goal across Locations, each with its own plugin instance.
 const locks = KeyedMutex.makeUnsafe<Session.ID>()
 type State = Goal.State
+type Run = TaskRun.State
 const decodeState = Schema.decodeUnknownOption(Goal.State)
+const decodeRun = Schema.decodeUnknownOption(TaskRun.State)
 // Storage key prefix of a Session's goal. Plugin storage is the plugin's own, so children and forks start without one.
 const PREFIX = GOAL_PREFIX
+const RUN_PREFIX = TASKRUN_PREFIX
+const CONTRACT_MARKER = "Record the work with taskwrite"
 
 const Verdict = Schema.Struct({
   verdict: Schema.Literals(["done", "continue", "blocked", "paused", "wait"]),
@@ -63,6 +69,7 @@ const decodeVerdict = Schema.decodeUnknownOption(Schema.fromJsonString(Verdict))
 
 const USAGE = "Usage: /goal <objective> | pause | resume | clear"
 const DIVIDE_USAGE = "Usage: /divide [--reviewer] [--security] <instruction>"
+const ULW_USAGE = "Usage: /ulw <instruction> | pause | resume | clear"
 
 const CompletionVerdict = Schema.Struct({
   verdict: Schema.Literals(["pass", "block"]),
@@ -202,6 +209,17 @@ export const Plugin = define({
         get: (input) => read(input.sessionID).pipe(Effect.map((goal) => goal ?? null)),
       })
       .pipe(Effect.orDie)
+    const runRpc = yield* ctx.rpc
+      .register(TaskRun.Definition, {
+        get: (input) => readRun(input.sessionID).pipe(Effect.map((run) => run ?? null)),
+      })
+      .pipe(Effect.orDie)
+
+    function readRun(sessionID: string) {
+      return ctx.storage
+        .get(RUN_PREFIX + sessionID)
+        .pipe(Effect.map((value) => Option.getOrUndefined(decodeRun(value))))
+    }
 
     // Clients read the goal through `get` and follow `changed`, so every write publishes the new value.
     const write = Effect.fn("GoalPlugin.write")(function* (sessionID: string, goal: State | undefined) {
@@ -210,9 +228,44 @@ export const Plugin = define({
         .emit("changed", { sessionID, goal: goal ?? null })
         .pipe(Effect.catchCause((cause) => Effect.logWarning("failed to publish a goal change", { sessionID, cause })))
     })
+    const writeRun = Effect.fn("GoalPlugin.writeRun")(function* (sessionID: string, run: Run | undefined) {
+      yield* run ? ctx.storage.set(RUN_PREFIX + sessionID, run) : ctx.storage.remove(RUN_PREFIX + sessionID)
+      yield* runRpc.events
+        .emit("changed", { sessionID, run: run ?? null })
+        .pipe(Effect.catchCause((cause) => Effect.logWarning("failed to publish a task run change", { sessionID, cause })))
+    })
 
     // Admission may wake the runner or commit a staged revert. Both must see the state after the command.
     const snapshot = (sessionID: Session.ID) => locks.withLock(sessionID)(read(sessionID))
+    const snapshotRun = (sessionID: Session.ID) => locks.withLock(sessionID)(readRun(sessionID))
+    const replaceRun = Effect.fn("GoalPlugin.replaceRun")(
+      function* (sessionID: Session.ID, expected: Run, next: Run | undefined) {
+        const current = yield* readRun(sessionID)
+        if (current?.id !== expected.id || current.status !== expected.status || current.updatedAt !== expected.updatedAt)
+          return false
+        yield* writeRun(sessionID, next)
+        return true
+      },
+      (effect, sessionID) => locks.withLock(sessionID)(effect),
+    )
+    const pauseRunActive = (sessionID: Session.ID, reason: string) =>
+      snapshotRun(sessionID).pipe(
+        Effect.flatMap((run) =>
+          run?.status === "active"
+            ? Effect.gen(function* () {
+                return yield* replaceRun(sessionID, run, {
+                  ...run,
+                  status: "paused",
+                  reason,
+                  updatedAt: yield* runUpdatedAt(run),
+                })
+              })
+            : Effect.succeed(false),
+        ),
+      )
+
+    const runUpdatedAt = (run: Run) =>
+      Clock.currentTimeMillis.pipe(Effect.map((now) => Math.max(now, run.updatedAt + 1)))
 
     const replace = Effect.fn("GoalPlugin.replace")(
       function* (sessionID: Session.ID, expected: State, next: State | undefined) {
@@ -230,6 +283,15 @@ export const Plugin = define({
       reason: string,
     ) {
       yield* replace(sessionID, goal, { ...goal, status, reason, updatedAt: yield* updatedAt(goal) })
+      const run = yield* readRun(sessionID)
+      if (run === undefined || run.status === "complete") return
+      if (status === "paused" && run.status !== "active") return
+      yield* writeRun(sessionID, {
+        ...run,
+        status,
+        reason,
+        updatedAt: yield* runUpdatedAt(run),
+      })
     })
 
     const pauseActive = (sessionID: Session.ID, reason: string) =>
@@ -248,7 +310,7 @@ export const Plugin = define({
           ? "Check for concrete security issues: dependency or lockfile problems, permission problems, and secret leakage paths."
           : "Check for concrete correctness, requirement, and maintainability issues that should block completion.",
         'End your final response with a single JSON line in exactly this format: {"verdict":"pass","findings":[]}',
-        'If changes are required before completion, use {"verdict":"block","findings":["...","..."]} with concise actionable findings.',
+        'If changes are required before completion, use {"verdict":"block","findings":["...","..."]} with at most 5 concise, actionable findings (each under 300 characters).',
         'Use "pass" when no blocking findings remain. Put non-blocking observations outside the JSON line.',
       ].join("\n")
 
@@ -466,8 +528,8 @@ export const Plugin = define({
                 ? `Completion auditor did not provide a usable verdict${text === undefined ? "" : `: ${text.slice(0, 2000)}`}`
                 : verdict.findings.length === 0
                   ? undefined
-                  : verdict.findings.join("\n")
-              : (reason ?? `Completion auditor ${outcome}`)
+                  : verdict.findings.join("\n").slice(0, 2000)
+              : (reason ?? `Completion auditor ${outcome}`).slice(0, 2000)
           const updated: Goal.CompletionRun =
             outcome !== "succeeded" || verdict === undefined
               ? { ...current, status: "failed", ...(report === undefined ? {} : { report }) }
@@ -610,6 +672,60 @@ export const Plugin = define({
       return result
     })
 
+    const idleRun = Effect.fn("GoalPlugin.idleRun")(function* (
+      sessionID: Session.ID,
+      run: Run,
+      background: ReadonlyArray<SessionIdleBackground>,
+    ) {
+      if (run.boot !== boot())
+        return yield* replaceRun(sessionID, run, {
+          ...run,
+          status: "paused",
+          reason: "The server restarted while the task run was active",
+          updatedAt: yield* runUpdatedAt(run),
+        })
+      if (
+        background.some(
+          (work) =>
+            (work.kind === "subagent" || work.kind === "image" || work.kind === "video" || work.kind === "codemode") &&
+            work.sessionID === sessionID,
+        )
+      )
+        return
+      const loaded = yield* loadTasks(sessionID)
+      if (!loaded.taskGraph || loaded.tasks.length === 0) return
+      const tasks = loaded.tasks
+      const allTerminal = tasks.every(
+        (task) => task.status === "done" || task.status === "blocked" || task.status === "cancelled",
+      )
+      if (!allTerminal) return
+      const unverified =
+        (yield* flags.enabled("verify_command")) &&
+        loaded.scheduler !== undefined &&
+        loaded.scheduler.tasks.some(
+          (task) =>
+            task.status === "done" &&
+            task.verification?.status !== "passed" &&
+            task.verification?.status !== "skipped",
+        )
+      if (unverified) return
+      const done = tasks.filter((task) => task.status === "done").length
+      const blocked = tasks.filter((task) => task.status === "blocked").length
+      const cancelled = tasks.filter((task) => task.status === "cancelled").length
+      const reason =
+        blocked > 0 || cancelled > 0
+          ? `The task graph is closed: ${done} done, ${blocked} blocked, ${cancelled} cancelled.`
+          : done === 1
+            ? "The task is done and verified."
+            : `All ${done} tasks are done and verified.`
+      yield* replaceRun(sessionID, run, {
+        ...run,
+        status: "complete",
+        reason,
+        updatedAt: yield* runUpdatedAt(run),
+      })
+    })
+
     // Stop-hook style loop: the runner fires this only once the Session would go idle with nothing pending, and input
     // admitted here continues the same execution.
     const idle = Effect.fn("GoalPlugin.idle")(function* (
@@ -617,7 +733,11 @@ export const Plugin = define({
       background: ReadonlyArray<SessionIdleBackground>,
     ) {
       const goal = yield* snapshot(sessionID)
-      if (goal?.status !== "active") return
+      const run = yield* snapshotRun(sessionID)
+      if (goal?.status !== "active") {
+        if (run?.status === "active") yield* idleRun(sessionID, run, background)
+        return
+      }
       if (goal.boot !== boot())
         return yield* settle(sessionID, goal, "paused", "The server restarted while the goal was active")
       // The Session's own running subagent, image, video or script wakes it with its notice, and the hook runs again then. A
@@ -756,7 +876,7 @@ export const Plugin = define({
           [checked.reason, checked.next_step && `Next step: ${checked.next_step}`],
           tasks,
           taskGraph,
-          next.orchestration
+          next.orchestration && run === undefined
             ? OrchestrationPrompt.directive({
                 taskGraph,
                 workspaces: yield* flags.enabled("agent_workspaces"),
@@ -768,35 +888,46 @@ export const Plugin = define({
       })
     })
 
-    // A leading ultrawork/ulw keyword starts a real Goal loop instead of only adding a one-turn prompt directive.
-    // GoalPlugin registers before OrchestrationPlugin, which owns stripping the keyword and adding the directive, so
-    // the prompt still carries the keyword here. The user's message remains the prompt; the Goal enforces continuation.
+    // A leading ultrawork/ulw keyword starts a TaskRun without a Goal. The keyword is stripped here; the
+    // orchestration contract is written into durable history by the step hook rather than switching the system prompt.
     yield* ctx.session.hook("prompt", (event) =>
       Effect.gen(function* () {
         if (!(yield* flags.enabled("orchestration_keyword"))) return
         const rest = stripKeyword(event.prompt.text)
         if (rest === undefined) return
         const objective = rest.length > MAX_OBJECTIVE ? `${rest.slice(0, MAX_OBJECTIVE - 1)}…` : rest
-        const completion = yield* completionPlan()
-        const created: State = {
+        event.prompt.text = rest
+        if (!(yield* flags.enabled("task-graph"))) {
+          event.prompt.text = [
+            rest,
+            "",
+            OrchestrationPrompt.directive({
+              taskGraph: false,
+              workspaces: yield* flags.enabled("agent_workspaces"),
+              verify: yield* flags.enabled("verify_command"),
+            }),
+          ].join("\n")
+          return
+        }
+        const created: Run = {
           id: crypto.randomUUID(),
           objective,
           status: "active",
-          rounds: 0,
-          maxRounds: MAX_ROUNDS,
+          source: "ulw",
           boot: boot(),
-          orchestration: true,
-          ...(completion === undefined ? {} : { completion }),
+          contractInjected: false,
           updatedAt: yield* Clock.currentTimeMillis,
         }
         yield* clearScheduler(event.sessionID)
-        yield* write(event.sessionID, created)
-        event.metadata = { ...event.metadata, goalID: created.id, keywordGoal: true }
+        const oldGoal = yield* read(event.sessionID)
+        if (oldGoal !== undefined) yield* write(event.sessionID, undefined)
+        yield* writeRun(event.sessionID, created)
+        event.metadata = { ...event.metadata, runID: created.id }
       }).pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.interrupt
-            : Effect.logWarning("failed to arm an orchestration goal", { sessionID: event.sessionID, cause }),
+            : Effect.logWarning("failed to arm a task run", { sessionID: event.sessionID, cause }),
         ),
       ),
     )
@@ -864,6 +995,29 @@ export const Plugin = define({
         ),
       )
 
+    yield* ctx.session.hook("experimental.step", (event) =>
+      Effect.gen(function* () {
+        const sessionID = event.sessionID
+        const run = yield* snapshotRun(sessionID)
+        if (run?.status !== "active" || run.boot !== boot()) return
+        const checkpoint = yield* SessionHistory.compactionBeforeStep(database.db, sessionID)
+        if (checkpoint) {
+          const present = yield* context.userTextAfter(sessionID, checkpoint, CONTRACT_MARKER)
+          if (present === undefined || present) return
+        } else if (run.contractInjected) return
+        const contract = OrchestrationPrompt.divide({
+          taskGraph: yield* flags.enabled("task-graph"),
+          workspaces: yield* flags.enabled("agent_workspaces"),
+          verify: yield* flags.enabled("verify_command"),
+        })
+        event.messages.push({
+          text: `Task run contract (data):\n\n${contract}`,
+          metadata: { source: "taskrun", runID: run.id },
+        })
+        if (!run.contractInjected) yield* writeRun(sessionID, { ...run, contractInjected: true })
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning("failed to inject the task run contract", { cause }))),
+    )
+
     // A subagent's executions carry its own Session ID, so a step anywhere below a waiting goal restarts its timer.
     // Otherwise a healthy subagent working past WAIT_LIMIT would pause the goal it works for.
     const touch = Effect.fn("GoalPlugin.touch")(function* (sessionID: Session.ID) {
@@ -921,8 +1075,12 @@ export const Plugin = define({
               )
             }
           }
-          if (event.type === "session.deleted")
-            return FiberMap.remove(timers, sessionID).pipe(Effect.andThen(ctx.storage.remove(PREFIX + sessionID)))
+          if (event.type === "session.deleted") {
+            return FiberMap.remove(timers, sessionID).pipe(
+              Effect.andThen(ctx.storage.remove(PREFIX + sessionID)),
+              Effect.andThen(writeRun(sessionID, undefined)),
+            )
+          }
           if (event.type === "session.revert.committed" || event.type === "session.inbox.cancelled")
             return Effect.gen(function* () {
               const goal = yield* snapshot(sessionID)
@@ -947,6 +1105,7 @@ export const Plugin = define({
               ? `The session failed: ${event.data.error.message}`
               : "Stopped by the user"
           return pauseActive(event.data.sessionID, reason).pipe(
+            Effect.andThen(pauseRunActive(event.data.sessionID, reason)),
             Effect.catchCause((cause) =>
               Effect.logWarning("failed to pause goal", { sessionID: event.data.sessionID, cause }),
             ),
@@ -980,6 +1139,31 @@ export const Plugin = define({
       Effect.forkScoped({ startImmediately: true }),
     )
 
+    yield* Effect.gen(function* () {
+      const stored = yield* KV.scanAll(ctx.storage, RUN_PREFIX, 100)
+      yield* Effect.forEach(
+        stored,
+        (entry) =>
+          Effect.gen(function* () {
+            const sessionID = Session.ID.make(entry.key.slice(RUN_PREFIX.length))
+            const session = yield* ctx.session.get({ sessionID }).pipe(Effect.option)
+            if (Option.isNone(session)) return yield* ctx.storage.remove(entry.key)
+            const run = Option.getOrUndefined(decodeRun(entry.value))
+            if (run?.status !== "active" || run.boot === boot()) return
+            yield* writeRun(sessionID, {
+              ...run,
+              status: "paused",
+              reason: "The server restarted while the task run was active",
+              updatedAt: yield* runUpdatedAt(run),
+            })
+          }),
+        { discard: true },
+      )
+    }).pipe(
+      Effect.catchCause((cause) => Effect.logWarning("failed to pause task runs left by an earlier process", { cause })),
+      Effect.forkScoped({ startImmediately: true }),
+    )
+
     yield* ctx.command.transform((editor) => {
       editor.add({
         name: "goal",
@@ -994,6 +1178,14 @@ export const Plugin = define({
             if (control === "pause") {
               if (goal?.status !== "active") return yield* Effect.fail(new Error("No active goal to pause."))
               // The user's command wins over the loop, so it writes without the loop's guard.
+              const run = yield* readRun(input.sessionID)
+              if (run?.status === "active")
+                yield* writeRun(input.sessionID, {
+                  ...run,
+                  status: "paused",
+                  reason: "Paused by the user",
+                  updatedAt: yield* runUpdatedAt(run),
+                })
               return yield* write(input.sessionID, {
                 ...goal,
                 status: "paused",
@@ -1017,6 +1209,17 @@ export const Plugin = define({
                   : { completion: { ...goal.completion, rounds: 0, runs: [] } }),
                 updatedAt: yield* updatedAt(goal),
               }
+              const run = yield* readRun(input.sessionID)
+              if (run !== undefined) {
+                if (run.status === "paused")
+                  yield* writeRun(input.sessionID, {
+                    ...run,
+                    status: "active",
+                    reason: "Resumed by the user",
+                    boot: boot(),
+                    updatedAt: yield* runUpdatedAt(run),
+                  })
+              }
               const loaded = yield* loadTasks(input.sessionID)
               const taskGraph = loaded.taskGraph
               const tasks = loaded.tasks
@@ -1028,7 +1231,7 @@ export const Plugin = define({
                   ["The user resumed the goal."],
                   tasks,
                   taskGraph,
-                  resumed.orchestration
+                  resumed.orchestration && run === undefined
                     ? OrchestrationPrompt.directive({
                         taskGraph,
                         workspaces: yield* flags.enabled("agent_workspaces"),
@@ -1043,6 +1246,8 @@ export const Plugin = define({
             if (control === "clear") {
               if (!goal) return yield* Effect.fail(new Error("No goal is set."))
               yield* clearScheduler(input.sessionID)
+              const run = yield* readRun(input.sessionID)
+              if (run !== undefined) yield* writeRun(input.sessionID, undefined)
               return yield* write(input.sessionID, undefined)
             }
 
@@ -1062,6 +1267,8 @@ export const Plugin = define({
               updatedAt: yield* Clock.currentTimeMillis,
             }
             yield* clearScheduler(input.sessionID)
+            const oldRun = yield* readRun(input.sessionID)
+            if (oldRun !== undefined) yield* writeRun(input.sessionID, undefined)
             const session = yield* ctx.session.get({ sessionID: input.sessionID })
             // Titles come from the first user message, and a notice kickoff is not one, so name the Session here.
             if (
@@ -1090,7 +1297,15 @@ export const Plugin = define({
       })
       editor.add({
         name: "divide",
-        description: "split an instruction into a parallel task graph and work through it with subagents",
+        description: "split an instruction into a parallel task graph and work through it with subagents; [--reviewer] [--security] [--] <instruction>",
+        arguments: {
+          usage: "[--reviewer] [--security] [--] <instruction>",
+          options: [
+            { value: "--reviewer", description: "Run a reviewer audit before the goal completes" },
+            { value: "--security", description: "Run a security audit before the goal completes" },
+            { value: "--", description: "End option parsing and treat the rest as the instruction" },
+          ],
+        },
         execute: (input) =>
           Effect.gen(function* () {
             const parsed = yield* Effect.try({
@@ -1125,7 +1340,17 @@ export const Plugin = define({
               ...(completion === undefined ? {} : { completion }),
               updatedAt: yield* Clock.currentTimeMillis,
             }
+            const run: Run = {
+              id: crypto.randomUUID(),
+              objective,
+              status: "active",
+              source: "divide",
+              boot: boot(),
+              contractInjected: orchestration,
+              updatedAt: yield* Clock.currentTimeMillis,
+            }
             yield* clearScheduler(input.sessionID)
+            yield* writeRun(input.sessionID, run)
             yield* write(input.sessionID, created)
             const session = yield* ctx.session.get({ sessionID: input.sessionID })
             if (
@@ -1163,6 +1388,115 @@ export const Plugin = define({
               delivery: input.delivery,
             })
           }).pipe(Effect.asVoid),
+      })
+      editor.add({
+        name: "ulw",
+        description: "split an instruction into a parallel task graph and orchestrate it without a goal reviewer [pause|resume|clear]",
+        execute: (input) =>
+          Effect.gen(function* () {
+            const raw = unquote(input.prompt.text.trim())
+            const control = raw.toLowerCase()
+            const current = yield* readRun(input.sessionID)
+            if (raw === "")
+              return yield* Effect.fail(
+                new Error(
+                  current
+                    ? `Task run ${current.status}: ${current.objective}${current.reason ? `\n${current.reason}` : ""}\n${ULW_USAGE}`
+                    : ULW_USAGE,
+                ),
+              )
+            if (control === "pause") {
+              if (current?.status !== "active")
+                return yield* Effect.fail(new Error("No active task run to pause."))
+              yield* writeRun(input.sessionID, {
+                ...current,
+                status: "paused",
+                reason: "Paused by the user",
+                updatedAt: yield* runUpdatedAt(current),
+              })
+              return
+            }
+            if (control === "resume") {
+              if (current?.status !== "paused")
+                return yield* Effect.fail(new Error("No paused task run to resume."))
+              const resumed: Run = {
+                ...current,
+                status: "active",
+                reason: "Resumed by the user",
+                boot: boot(),
+                updatedAt: yield* runUpdatedAt(current),
+              }
+              yield* writeRun(input.sessionID, resumed)
+              yield* ctx.session.synthetic({
+                delivery: input.delivery,
+                sessionID: input.sessionID,
+                text: "The task run was resumed. Continue with the active task graph; do not repeat finished work.",
+                metadata: { source: "taskrun", runID: resumed.id },
+              })
+              return
+            }
+            if (control === "clear") {
+              if (!current) return yield* Effect.fail(new Error("No task run is set."))
+              yield* clearScheduler(input.sessionID)
+              yield* writeRun(input.sessionID, undefined)
+              return
+            }
+            if (!(yield* flags.enabled("task-graph")))
+              return yield* Effect.fail(
+                new Error("The task graph experiment is disabled. Enable experimental.task-graph to use /ulw."),
+              )
+            const objective = stripKeyword(raw) ?? raw
+            if (objective.length > MAX_OBJECTIVE)
+              return yield* Effect.fail(
+                new Error(`A ulw instruction is limited to ${MAX_OBJECTIVE} characters (got ${objective.length}).`),
+              )
+            const created: Run = {
+              id: crypto.randomUUID(),
+              objective,
+              status: "active",
+              source: "ulw",
+              boot: boot(),
+              contractInjected: true,
+              updatedAt: yield* Clock.currentTimeMillis,
+            }
+            yield* clearScheduler(input.sessionID)
+            const oldGoal = yield* read(input.sessionID)
+            if (oldGoal !== undefined) yield* write(input.sessionID, undefined)
+            yield* writeRun(input.sessionID, created)
+            const session = yield* ctx.session.get({ sessionID: input.sessionID })
+            if (
+              isExactRootFallback({
+                title: session.title,
+                time: { created: DateTime.toEpochMillis(session.time.created) },
+              })
+            )
+              yield* ctx.session.update({ sessionID: input.sessionID, title: truncate(objective, 60) })
+            const contract = OrchestrationPrompt.divide({
+              taskGraph: true,
+              workspaces: yield* flags.enabled("agent_workspaces"),
+              verify: yield* flags.enabled("verify_command"),
+            })
+            const message = render(ULW, { objective: escape(objective), contract })
+            const metadata = { source: "taskrun", runID: created.id }
+            const attached = [input.prompt.files, input.prompt.agents, input.prompt.skills].some(
+              (items) => items !== undefined && items.length > 0,
+            )
+            if (attached)
+              return yield* ctx.session.prompt({
+                ...input.prompt,
+                sessionID: input.sessionID,
+                text: message,
+                metadata,
+                delivery: input.delivery,
+              })
+            yield* ctx.session.synthetic({
+              sessionID: input.sessionID,
+              text: message,
+              description: `Task run: ${truncate(objective, 120)}`,
+              metadata,
+              delivery: input.delivery,
+            })
+          }).pipe(locks.withLock(input.sessionID), Effect.asVoid),
       })
     })
   }),

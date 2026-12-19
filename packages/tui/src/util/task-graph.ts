@@ -1,4 +1,5 @@
 import type { Goal } from "@opencode/schema/goal"
+import type { TaskRun } from "@opencode/schema/task-run"
 import type { TaskScheduler } from "@opencode/schema/task-scheduler"
 import type { SessionMessageAssistantTool, SessionMessageInfo } from "@opencode/client"
 import { TaskGraph } from "@opencode/schema/task-graph"
@@ -54,6 +55,7 @@ export type TaskNode = {
 
 export type TaskGraphModel = {
   goal?: Goal.State
+  run?: TaskRun.State
   integration?: TaskScheduler.Integration
   tasks: TaskNode[]
   execution: TaskNode[]
@@ -88,6 +90,7 @@ export type SessionSummary = {
 export function buildTaskGraph(input: {
   messages: ReadonlyArray<SessionMessageInfo>
   goal?: Goal.State
+  run?: TaskRun.State
   scheduler?: TaskScheduler.State
   sessions?: ReadonlyArray<SessionSummary>
   running?: boolean
@@ -158,6 +161,7 @@ export function buildTaskGraph(input: {
     tasks.find((node) => node.status === "waiting" || node.status === "blocked" || node.status === "stalled")
   return {
     goal: input.goal,
+    ...(input.run === undefined ? {} : { run: input.run }),
     ...(input.scheduler?.integration === undefined ? {} : { integration: input.scheduler.integration }),
     tasks,
     execution,

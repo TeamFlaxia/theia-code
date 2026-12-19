@@ -1,6 +1,6 @@
 // Parsing and graph derivation for the read-only Task graph plugin. Reads come from
-// GET /api/session/:sessionID/message (paginated) plus the optional goal, scheduler and
-// tasklinks RPC gets. Declaration parsing and status derivation mirror
+// GET /api/session/:sessionID/message (paginated) plus the optional goal, task run,
+// scheduler and tasklinks RPC gets. Declaration parsing and status derivation mirror
 // packages/schema/src/task-graph.ts and packages/tui/src/util/task-graph.ts.
 
 const data = {};
@@ -18,6 +18,8 @@ const ISOLATIONS = new Set(["share", "worktree", "jj", "auto"]);
 const MERGES = new Set(["manual", "auto"]);
 const VERIFY_MODES = new Set(["off", "typecheck", "task", "integration"]);
 const GOAL_STATUSES = new Set(["active", "paused", "complete"]);
+const TASKRUN_STATUSES = new Set(["active", "paused", "complete"]);
+const TASKRUN_SOURCES = new Set(["ulw", "divide"]);
 const VERIFICATION_STATUSES = new Set(["pending", "passed", "failed", "skipped"]);
 const SELECTION_SOURCES = new Set(["primary", "ordered", "explicit", "fallback", "tier"]);
 const FAILURE_KINDS = new Set(["transient", "verification", "timeout", "execution", "spawn", "unknown"]);
@@ -254,6 +256,38 @@ data.parseGoalState = function (value) {
         stalls,
         boot: value.boot,
         orchestration,
+        updatedAt: value.updatedAt,
+    };
+};
+
+data.parseTaskRunState = function (value) {
+    if (value === null) return null;
+    if (!isObject(value)) return undefined;
+    if (typeof value.id !== "string" || typeof value.objective !== "string") return undefined;
+    if (typeof value.status !== "string" || !TASKRUN_STATUSES.has(value.status)) return undefined;
+    if (typeof value.source !== "string" || !TASKRUN_SOURCES.has(value.source)) return undefined;
+    if (typeof value.boot !== "string" || !isFiniteNumber(value.updatedAt)) return undefined;
+    const reason =
+        value.reason === undefined || value.reason === null
+            ? null
+            : typeof value.reason === "string"
+              ? value.reason
+              : INVALID;
+    const contractInjected =
+        value.contractInjected === undefined || value.contractInjected === null
+            ? null
+            : typeof value.contractInjected === "boolean"
+              ? value.contractInjected
+              : INVALID;
+    if (reason === INVALID || contractInjected === INVALID) return undefined;
+    return {
+        id: value.id,
+        objective: value.objective,
+        status: value.status,
+        source: value.source,
+        reason,
+        boot: value.boot,
+        contractInjected,
         updatedAt: value.updatedAt,
     };
 };
@@ -594,6 +628,7 @@ data.buildGraph = function (input) {
         }
     }
     const goal = input.goal && isObject(input.goal) ? input.goal : null;
+    const taskRun = input.taskRun && isObject(input.taskRun) ? input.taskRun : null;
     const links = input.links instanceof Map ? input.links : new Map();
     const declaredAt = isFiniteNumber(input.declaredAt) ? input.declaredAt : undefined;
     const running = input.running === true;
@@ -676,6 +711,7 @@ data.buildGraph = function (input) {
 
     return {
         goal,
+        taskRun,
         integration: scheduler && scheduler.integration ? scheduler.integration : null,
         tasks,
         dependents,

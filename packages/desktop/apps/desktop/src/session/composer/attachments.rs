@@ -361,12 +361,20 @@ impl Feature<App> for ComposerInputFeature {
                 .above("overlay.slash"),
         );
         builder.register_overlay(
+            OverlayRegistration::<App>::new("overlay.options")
+                .with_render(crate::overlays::layer::SURFACE_POPOVER, |s, cx| {
+                    let p = &crate::palette::pal(s.dark(cx));
+                    opencode_feature_composer_input::suggestions::options::view::<App>(s, p, cx).into_iter().collect()
+                })
+                .above("overlay.directory"),
+        );
+        builder.register_overlay(
             OverlayRegistration::<App>::new("overlay.history_suggestions")
                 .with_render(crate::overlays::layer::SURFACE_POPOVER, |s, cx| {
                     let p = &crate::palette::pal(s.dark(cx));
                     crate::suggestions::history::view(s, p, cx).into_iter().collect()
                 })
-                .above("overlay.directory"),
+                .above("overlay.options"),
         );
         builder.register_overlay(
             OverlayRegistration::<App>::new("overlay.add_menu")

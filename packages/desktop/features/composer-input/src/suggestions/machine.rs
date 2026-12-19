@@ -68,6 +68,10 @@ pub enum Popover {
     /// Directories for the argument of a slash command such as `/cd`: `command` is its name,
     /// and the list's `query` is the typed path.
     Directory { command: String, list: List },
+    /// Leading options a slash command declares (`/divide --reviewer …`): `command` is its name,
+    /// and the list's `query` is the token being typed. Picking one keeps the list open for the
+    /// next option, except `--`, which ends option parsing and closes it.
+    Option { command: String, list: List },
     /// Shift+↑: sent prompts with a search field; the highlighted one previews in the draft,
     /// which keeps the composer's `height` from before the first preview.
     History { list: List, saved: Saved, height: Option<f32> },
@@ -78,7 +82,7 @@ impl Popover {
     pub fn list(&self) -> Option<&List> {
         match self {
             Popover::Context(l) | Popover::CommandInline(l) | Popover::CommandMenu(l) => Some(l),
-            Popover::Directory { list, .. } => Some(list),
+            Popover::Directory { list, .. } | Popover::Option { list, .. } => Some(list),
             Popover::History { list, .. } => Some(list),
             Popover::Closed | Popover::Browsing { .. } => None,
         }
@@ -87,7 +91,7 @@ impl Popover {
     fn list_mut(&mut self) -> Option<&mut List> {
         match self {
             Popover::Context(l) | Popover::CommandInline(l) | Popover::CommandMenu(l) => Some(l),
-            Popover::Directory { list, .. } => Some(list),
+            Popover::Directory { list, .. } | Popover::Option { list, .. } => Some(list),
             Popover::History { list, .. } => Some(list),
             Popover::Closed | Popover::Browsing { .. } => None,
         }
@@ -128,6 +132,14 @@ impl Popover {
         }
     }
 
+    /// The leading-option list and the command whose options it completes.
+    pub fn option(&self) -> Option<(&str, &List)> {
+        match self {
+            Popover::Option { command, list } => Some((command, list)),
+            _ => None,
+        }
+    }
+
     /// The composer's height a history preview holds.
     pub fn held_height(&self) -> Option<f32> {
         match self {
@@ -162,14 +174,17 @@ pub enum Pick {
     Mention(String),
     /// A directory row (`/cd`): its path, and whether Tab completes it in place of closing.
     Directory { path: String, complete: bool },
+    /// A leading-option row (`/divide --reviewer`): its value, such as `--reviewer`.
+    CommandOption(String),
 }
 
 pub enum Event<'a> {
     /// Typing changed the draft (`input.changed`). `context` reads the `@` before the caret by
     /// the rule a closed list uses, and `context_open` by an open one's (single spaces join
     /// words); `command` is the word after a draft's leading `/` when the draft is just that;
-    /// `directory` is the command and argument when the argument completes as a directory.
-    Input { context: Option<&'a str>, context_open: Option<&'a str>, command: Option<&'a str>, directory: Option<(&'a str, &'a str)> },
+    /// `directory` is the command and argument when the argument completes as a directory;
+    /// `option` is the command and current token when the caret is in its leading options.
+    Input { context: Option<&'a str>, context_open: Option<&'a str>, command: Option<&'a str>, directory: Option<(&'a str, &'a str)>, option: Option<(&'a str, &'a str)> },
     /// The draft changed some other way (an attachment, a comment): recall is now the draft.
     DraftEdited,
     /// The + menu's Commands (`commands.open`). `populated`: the draft holds something; `bare`:
@@ -214,6 +229,8 @@ pub enum Effect {
     /// A command row was picked, from the menu or inline (`draft.setText`, or the app's own
     /// command running).
     Command { id: String, menu: bool },
+    /// A leading-option row was picked: its value replaces the token being typed, plus a space.
+    CommandOption(String),
     FocusEditor,
     /// The list's own search field takes the keys (`focus.command-search`).
     FocusSearch,
@@ -249,11 +266,12 @@ fn took(effects: Effects<Effect>) -> Step {
 /// letting callers skip mutating the host's `Tracked` suggestion slot on plain typing and cursor moves.
 pub fn is_noop(state: &Popover, event: &Event<'_>) -> bool {
     match event {
-        Event::Input { context, command, directory, .. } => {
+        Event::Input { context, command, directory, option, .. } => {
             matches!(state, Popover::Closed)
                 && context.is_none()
                 && command.is_none()
                 && directory.is_none()
+                && option.is_none()
         }
         Event::DraftEdited | Event::HistoryReset | Event::Close | Event::ModeSynced { .. } => {
             matches!(state, Popover::Closed)
@@ -283,7 +301,7 @@ pub fn is_noop(state: &Popover, event: &Event<'_>) -> bool {
 
 pub fn step(state: &mut Popover, event: Event<'_>) -> Step {
     match event {
-        Event::Input { context, context_open, command, directory } => input(state, context, context_open, command, directory),
+        Event::Input { context, context_open, command, directory, option } => input(state, context, context_open, command, directory, option),
         Event::DraftEdited => {
             if matches!(state, Popover::Browsing { .. }) {
                 *state = Popover::Closed;
@@ -326,17 +344,20 @@ fn input(
     context_open: Option<&str>,
     command: Option<&str>,
     directory: Option<(&str, &str)>,
+    option: Option<(&str, &str)>,
 ) -> Step {
     // An open mention keeps single spaces, so multi-word session titles stay searchable.
     let context = if matches!(state, Popover::Context(_)) { context_open } else { context };
-    *state = match (context, directory, command) {
-        (Some(query), _, _) => Popover::Context(List::of(query)),
+    *state = match (context, directory, option, command) {
+        (Some(query), _, _, _) => Popover::Context(List::of(query)),
         // The argument of a directory command such as `/cd` lists directories.
-        (None, Some((command, query)), _) => Popover::Directory { command: command.to_owned(), list: List::of(query) },
-        (None, None, Some(query)) => Popover::CommandInline(List::of(query)),
+        (None, Some((command, query)), _, _) => Popover::Directory { command: command.to_owned(), list: List::of(query) },
+        // Leading options of a command such as `/divide` list its declared options.
+        (None, None, Some((command, query)), _) => Popover::Option { command: command.to_owned(), list: List::of(query) },
+        (None, None, None, Some(query)) => Popover::CommandInline(List::of(query)),
         // Typing leaves the commands menu, whose search field takes its own input, and makes
         // recalled history the draft.
-        (None, None, None) => Popover::Closed,
+        (None, None, None, None) => Popover::Closed,
     };
     Step::default()
 }
@@ -485,6 +506,18 @@ fn picked(state: &mut Popover, pick: Pick) -> Step {
             };
             did(Effects::two(Effect::SetText(format!("/{command} {path}")), Effect::FocusEditor))
         }
+        Pick::CommandOption(value) => {
+            let Popover::Option { command, .. } = state else { return Step::default() };
+            let command = command.clone();
+            // `--` ends option parsing, so the instruction that follows it gets no list;
+            // any other option stays open for the next one.
+            *state = if value == "--" {
+                Popover::Closed
+            } else {
+                Popover::Option { command, list: List::of("") }
+            };
+            did(Effects::two(Effect::CommandOption(value), Effect::FocusEditor))
+        }
     }
 }
 
@@ -548,7 +581,7 @@ fn mode_synced(state: &mut Popover, shell: bool) -> Step {
             did(Effects::one(Effect::Restore { saved, focus: false }))
         }
         // Leaving it keeps a list a typed `@` or `/` opened.
-        Popover::Context(_) | Popover::CommandInline(_) | Popover::CommandMenu(_) | Popover::Directory { .. } if !shell => Step::default(),
+        Popover::Context(_) | Popover::CommandInline(_) | Popover::CommandMenu(_) | Popover::Directory { .. } | Popover::Option { .. } if !shell => Step::default(),
         _ => {
             *state = Popover::Closed;
             Step::default()

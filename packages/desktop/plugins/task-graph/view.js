@@ -321,6 +321,7 @@ function reasonText(I18n, spec) {
 
 function goalCard(I18n, snapshot) {
     const goal = snapshot.graph.goal;
+    const taskRun = snapshot.graph.taskRun;
     const children = [];
     const rows = [];
     if (goal) {
@@ -343,6 +344,20 @@ function goalCard(I18n, snapshot) {
         if (goal.stalls !== null && goal.stalls !== undefined) {
             rows.push({ id: "stalls", label: I18n.T("field.stalls"), value: I18n.Number(goal.stalls) });
         }
+    } else if (taskRun) {
+        rows.push({ id: "objective", label: I18n.T("field.objective"), value: taskRun.objective });
+        rows.push({
+            id: "source",
+            label: I18n.T("field.source"),
+            value: I18n.T(`taskrun.source.${taskRun.source}`),
+        });
+        rows.push({
+            id: "status",
+            label: I18n.T("field.status"),
+            value: I18n.T(`goal.status.${taskRun.status}`),
+            color: goalColor(taskRun.status),
+        });
+        if (taskRun.reason) rows.push({ id: "reason", label: I18n.T("field.reason"), value: taskRun.reason });
     } else {
         children.push(mutedText(I18n.T("goal.none"), "task-graph-goal-none"));
     }
@@ -378,7 +393,12 @@ function goalCard(I18n, snapshot) {
             if (node) children.push(node);
         }
     }
-    return card("task-graph-goal", I18n.T("goal.cardTitle"), null, children);
+    return card(
+        "task-graph-goal",
+        !goal && taskRun ? I18n.T("taskrun.cardTitle") : I18n.T("goal.cardTitle"),
+        null,
+        children
+    );
 }
 
 function summaryText(I18n, counts) {
@@ -406,7 +426,7 @@ function overviewCard(I18n, snapshot) {
     const graph = snapshot.graph;
     const children = [];
     const unavailable = snapshot.unavailable || {};
-    if (unavailable.goal || unavailable.scheduler || unavailable.links) {
+    if (unavailable.goal || unavailable.taskRun || unavailable.scheduler || unavailable.links) {
         children.push(mutedText(I18n.T("optional.unavailable"), "task-graph-optional-unavailable"));
     }
     children.push(bodyText(summaryText(I18n, graph.counts), "task-graph-summary"));
@@ -709,7 +729,8 @@ function tasksSection(I18n, snapshot) {
     const graph = snapshot.graph;
     const children = [];
     if (graph.tasks.length === 0) {
-        children.push(mutedText(I18n.T("tasks.empty"), "task-graph-tasks-empty"));
+        const emptyKey = !graph.goal && graph.taskRun ? "tasks.emptyTaskRun" : "tasks.empty";
+        children.push(mutedText(I18n.T(emptyKey), "task-graph-tasks-empty"));
     } else {
         const layerCounts = new Map();
         for (const task of graph.tasks) {

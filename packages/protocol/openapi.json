@@ -22264,6 +22264,34 @@
         "required": ["preRestore", "paths"],
         "additionalProperties": false
       },
+      "Command.ArgumentOption": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": ["value"],
+        "additionalProperties": false
+      },
+      "Command.Arguments": {
+        "type": "object",
+        "properties": {
+          "usage": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Command.ArgumentOption"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "Command.Info": {
         "type": "object",
         "properties": {
@@ -22272,6 +22300,9 @@
           },
           "description": {
             "type": "string"
+          },
+          "arguments": {
+            "$ref": "#/components/schemas/Command.Arguments"
           }
         },
         "required": ["name"],

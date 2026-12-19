@@ -108,6 +108,10 @@ impl SuggestionsHost for App {
         crate::mentions::directory::close(self);
     }
 
+    fn slash_command_options(&self, name: &str) -> Vec<opencode_feature_composer_input::slash::CommandOption> {
+        opencode_feature_composer_input::slash::command_options(self, name)
+    }
+
     fn pick_mention(&mut self, key: &str) {
         App::pick_mention(self, key);
     }

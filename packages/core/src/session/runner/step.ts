@@ -406,6 +406,7 @@ export const make = Effect.gen(function* () {
               sessionID: input.sessionID,
               providerID: input.model.ref.providerID,
               modelID: input.model.ref.id,
+              agent: String(input.agent),
               kind: "step",
               usage: usage.tokens,
               latencyMs,

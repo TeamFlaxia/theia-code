@@ -92,6 +92,27 @@ describe("metrics/prompt-cache collector", () => {
     expect(summary.cacheHitRatio).toBe(380 / 500)
   })
 
+  test("groups cache efficiency by agent", () => {
+    const collector = createCollector()
+    collector.record({ ...baseInput, agent: "general", usage: usage(100, 900, 0), at })
+    collector.record({ ...baseInput, agent: "reviewer", usage: usage(80, 20, 900), at: at + 1 })
+    const summary = collector.snapshot().summary
+    expect(summary.byAgent.general).toMatchObject({
+      count: 1,
+      inputTokens: 1_000,
+      cacheReadTokens: 900,
+      cacheWriteTokens: 0,
+      cacheHitRatio: 0.9,
+    })
+    expect(summary.byAgent.reviewer).toMatchObject({
+      count: 1,
+      inputTokens: 1_000,
+      cacheReadTokens: 20,
+      cacheWriteTokens: 900,
+      cacheHitRatio: 0.02,
+    })
+  })
+
   test("uses a zero cache hit ratio when the prompt had no input tokens", () => {
     const collector = createCollector()
     const entry = collector.record({ ...baseInput, usage: usage(0, 0, 0), latencyMs: 5, at })

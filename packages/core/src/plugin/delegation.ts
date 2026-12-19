@@ -23,6 +23,8 @@ Choosing an agent:
 
 Delegating well:
 - The child starts with no history. Give it paths, existing patterns, and the exact verification command.
+- Keep the brief self-contained and short; do not paste the parent transcript. Ask for a concise structured report
+  (changed files, outcome, verification evidence, remaining issues) with no large log dumps.
 - Have it answer with DONE:, NEED MORE:, or ESCALATE:.
 - Send independent requests together in one message; decide the next step only after they arrive.
 - Do not build on a result that has not arrived.

@@ -386,7 +386,7 @@ export type PermissionSource = { type: "tool"; messageID: string; id: string }
 
 export type PermissionSavedID = string
 
-export type CommandInfo = { name: string; description?: string }
+export type CommandArgumentOption = { value: string; description?: string }
 
 export type RpcOutput = { output?: any }
 
@@ -1211,6 +1211,8 @@ export type PermissionSavedInfo = {
   resource: string
   time: { created: number; updated: number }
 }
+
+export type CommandArguments = { usage?: string; options?: Array<CommandArgumentOption> }
 
 export type Pty = {
   id: PtyID
@@ -2866,6 +2868,8 @@ export type VoiceSessionResponse = { data: { transport: VoiceTransport } }
 export type CredentialValue = CredentialOAuth | CredentialKey | CredentialExternal
 
 export type ConnectionInfo = ConnectionCredentialInfo | ConnectionEnvInfo
+
+export type CommandInfo = { name: string; description?: string; arguments?: CommandArguments }
 
 export type PtyCreated = {
   id: EventID

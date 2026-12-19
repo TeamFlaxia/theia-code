@@ -46,6 +46,7 @@ export function TaskGraphDock(props: {
     }
     if (current()) return current()!.title
     if (model().goal) return model().goal!.objective
+    if (model().run) return model().run!.objective
     return t("No tasks yet")
   }
   const detail = () => {
@@ -53,6 +54,8 @@ export function TaskGraphDock(props: {
     if (current()) return t(statusLabel(current()!.status))
     if (model().goal?.status === "paused") return t("paused")
     if (model().goal?.status === "complete") return t("complete")
+    if (model().run?.status === "paused") return t("paused")
+    if (model().run?.status === "complete") return t("complete")
     return summarizeGraph(model(), t)
   }
   const pointer = {

@@ -17,6 +17,7 @@ import { SessionContext } from "@opencode/core/session/context"
 import { AbsolutePath } from "@opencode/core/schema"
 import { ConfigOrchestration } from "@opencode/schema/config/orchestration"
 import { Goal } from "@opencode/schema/goal"
+import { TaskRun } from "@opencode/schema/task-run"
 import { TaskGraph } from "@opencode/schema/task-graph"
 import { TaskScheduler } from "@opencode/schema/task-scheduler"
 import { it } from "../lib/effect"
@@ -245,6 +246,24 @@ describe("SchedulerPlugin.tick", () => {
       yield* h.run()
       expect(h.spawns.map((item) => item.taskID)).toEqual(["a", "c"])
       expect(h.saves.length).toBe(savesBefore)
+    }),
+  )
+
+  it.effect("warms one same-profile child before starting its sibling so the shared prefix can cache", () =>
+    Effect.gen(function* () {
+      const h = makeHarness({
+        graph: [
+          graphTask("a", "pending", [], { profile: "impl" }),
+          graphTask("b", "pending", [], { profile: "impl" }),
+        ],
+        maxConcurrent: 2,
+        timeoutMs: 10_000,
+      })
+      yield* h.run()
+      expect(h.spawns.map((item) => item.taskID)).toEqual(["a"])
+      h.advance(SchedulerPlugin.CACHE_WARM_MS)
+      yield* h.run()
+      expect(h.spawns.map((item) => item.taskID)).toEqual(["a", "b"])
     }),
   )
 
@@ -1928,6 +1947,24 @@ describe("Goal scheduler integration", () => {
     const setScheduler = (state: TaskScheduler.State) =>
       PluginHost.storage(kv, SchedulerPlugin.PLUGIN_ID).set(Scheduler.key(parentID), Scheduler.encodeState(state))
     if (options.schedulerState !== undefined) yield* setScheduler(options.schedulerState)
+    // These integration tests exercise a goal-orchestrated (divide-compatible) Goal, so replace the
+    // keyword's TaskRun-only state with a Goal that has orchestration enabled.
+    const seededRun = goalStored.get(`taskrun:${parentID}`) as TaskRun.State | undefined
+    goalStored.delete(`taskrun:${parentID}`)
+    goalStored.set(
+      `session:${parentID}`,
+      Goal.State.make({
+        id: "goal_1",
+        objective: "Ship the feature",
+        status: "active",
+        rounds: 0,
+        maxRounds: 20,
+        boot: seededRun?.boot ?? "",
+        orchestration: true,
+        updatedAt: 1,
+      }),
+    )
+    messages.at(-1)!.metadata = { ...(messages.at(-1)!.metadata as Record<string, unknown>), goalID: "goal_1", keywordGoal: true }
     return {
       goal,
       judged,

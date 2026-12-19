@@ -8,12 +8,14 @@
 pub mod directory;
 pub mod history;
 pub mod machine;
+pub mod options;
 pub mod popover;
 
 use rune::{Key, KeyEvent, TextEdit, Tx};
 use session_view::composer::history::Entry;
 
 use crate::prompt_history::PromptHistory;
+use crate::slash::CommandOption;
 use machine::{Effect, Event, Pick, Popover, Saved};
 
 pub use history::history_rows;
@@ -102,6 +104,11 @@ pub trait SuggestionsHost {
     }
     /// Closes the directory search when the draft is replaced.
     fn close_directory_search(&mut self) {}
+    /// The leading options server command `name` declares (`arguments.options`); empty when it
+    /// declares none, so no option list opens for it.
+    fn slash_command_options(&self, _name: &str) -> Vec<CommandOption> {
+        Vec::new()
+    }
 
     /// Inserts the picked `@` mention pill for `key`.
     fn pick_mention(&mut self, key: &str) {
@@ -203,10 +210,18 @@ fn apply_suggestion(host: &mut dyn SuggestionsHost, effect: Effect, tx: &mut Tx)
         Effect::Mention(key) => host.pick_mention(&key),
         Effect::Command { id, menu } => {
             host.pick_command(&id, menu, tx);
-            if !host.suggest().state.is_open() && directory_argument(&host.composer().text, host).is_some() {
+            let leading_option = {
+                let composer = host.composer();
+                let caret = composer.text.floor_char_boundary(composer.range().1.min(composer.text.len()));
+                option_argument(&composer.text[..caret], host).is_some()
+            };
+            if !host.suggest().state.is_open()
+                && (directory_argument(&host.composer().text, host).is_some() || leading_option)
+            {
                 suggest_input(host, tx);
             }
         }
+        Effect::CommandOption(value) => replace_option_token(host.composer_mut(), &value),
         Effect::FocusEditor => {
             host.suggest_mut().search.focused = false;
             if host.auto_focus_composer(tx) {
@@ -256,6 +271,7 @@ fn apply_suggestion(host: &mut dyn SuggestionsHost, effect: Effect, tx: &mut Tx)
                 Popover::Context(_) => Some(Pick::Mention(id)),
                 Popover::CommandInline(_) | Popover::CommandMenu(_) => Some(Pick::Command(id)),
                 Popover::Directory { .. } => Some(Pick::Directory { path: id, complete }),
+                Popover::Option { .. } => Some(Pick::CommandOption(id)),
                 Popover::Closed | Popover::Browsing { .. } => None,
             };
             if let Some(pick) = pick {
@@ -267,6 +283,7 @@ fn apply_suggestion(host: &mut dyn SuggestionsHost, effect: Effect, tx: &mut Tx)
                 Popover::Context(_) => ("mentions-scroll", format!("mention-{id}")),
                 Popover::History { .. } => ("history-scroll", format!("history-row-{id}")),
                 Popover::Directory { .. } => ("directory-scroll", format!("directory-{id}")),
+                Popover::Option { .. } => ("options-scroll", format!("option-{id}")),
                 _ => ("commands-scroll", format!("command-{id}")),
             };
             tx.scroll_into_view_in(scroll, row);
@@ -280,6 +297,7 @@ pub fn suggestion_ids(host: &dyn SuggestionsHost) -> Vec<String> {
         Popover::Context(list) => host.mention_suggestion_ids(&list.query),
         Popover::CommandInline(_) | Popover::CommandMenu(_) => host.slash_suggestion_ids(),
         Popover::Directory { list, .. } if !host.directory_stale(&list.query) => host.directory_suggestion_ids(&list.query),
+        Popover::Option { .. } => option_rows(host).into_iter().map(|o| o.value).collect(),
         Popover::History { list, .. } => history_rows(host, &list.query).into_iter().map(|(id, _)| id).collect(),
         Popover::Closed | Popover::Browsing { .. } | Popover::Directory { .. } => Vec::new(),
     }
@@ -339,7 +357,7 @@ impl SmallStr {
 /// The composer's text changed by typing (`input.changed`).
 pub fn suggest_input(host: &mut dyn SuggestionsHost, tx: &mut Tx) {
     let is_context_open = matches!(host.suggest().state, Popover::Context(_));
-    let (context_match, command, directory) = {
+    let (context_match, command, directory, option) = {
         let composer = host.composer();
         let caret = composer.text.floor_char_boundary(composer.range().1.min(composer.text.len()));
         let before = &composer.text[..caret];
@@ -355,12 +373,13 @@ pub fn suggest_input(host: &mut dyn SuggestionsHost, tx: &mut Tx) {
         } else {
             (None, None)
         };
+        let option = option_argument(before, host);
         let (closed, open) = if is_context_open {
             (None, context_match)
         } else {
             (context_match, None)
         };
-        let ev = Event::Input { context: closed, context_open: open, command, directory };
+        let ev = Event::Input { context: closed, context_open: open, command, directory, option };
         if machine::is_noop(&host.suggest().state, &ev) {
             return;
         }
@@ -368,6 +387,7 @@ pub fn suggest_input(host: &mut dyn SuggestionsHost, tx: &mut Tx) {
             context_match.map(SmallStr::new),
             command.map(SmallStr::new),
             directory.map(|(c, q)| (SmallStr::new(c), SmallStr::new(q))),
+            option.map(|(c, q)| (SmallStr::new(c), SmallStr::new(q))),
         )
     };
     // The `/` list offers the commands a plugin enables.
@@ -386,6 +406,7 @@ pub fn suggest_input(host: &mut dyn SuggestionsHost, tx: &mut Tx) {
             context_open: open,
             command: command.as_ref().map(SmallStr::as_str),
             directory: directory.as_ref().map(|(c, q)| (c.as_str(), q.as_str())),
+            option: option.as_ref().map(|(c, q)| (c.as_str(), q.as_str())),
         },
         tx,
     );
@@ -401,6 +422,78 @@ fn directory_argument<'a>(text: &'a str, host: &dyn SuggestionsHost) -> Option<(
         return None;
     }
     Some((name, rest[space..].trim_start()))
+}
+
+/// The command, current token and already-typed leading tokens when `before` (the draft up to
+/// the caret) is `/name` followed only by options: every earlier token starts with `--` and
+/// none is the `--` terminator, and the current token is empty or starts with `-`. The command
+/// must declare options, so other drafts (and `/goal`, `/ulw`) never open the option list.
+fn option_context<'a>(before: &'a str, host: &dyn SuggestionsHost) -> Option<(&'a str, &'a str, Vec<&'a str>)> {
+    let rest = before.strip_prefix('/')?;
+    let space = rest.find(char::is_whitespace)?;
+    let name = &rest[..space];
+    if host.slash_command_options(name).is_empty() {
+        return None;
+    }
+    let after = &rest[space..];
+    let tokens: Vec<&str> = after.split_whitespace().collect();
+    let (previous, current) = if after.ends_with(char::is_whitespace) {
+        (tokens.as_slice(), "")
+    } else {
+        let (current, used) = tokens.split_last()?;
+        (used, *current)
+    };
+    if previous.iter().any(|t| *t == "--" || !t.starts_with("--")) {
+        return None;
+    }
+    if !(current.is_empty() || current.starts_with('-')) {
+        return None;
+    }
+    Some((name, current, previous.to_vec()))
+}
+
+/// The command and current token when the caret is in its leading options (`option_context`).
+fn option_argument<'a>(before: &'a str, host: &dyn SuggestionsHost) -> Option<(&'a str, &'a str)> {
+    option_context(before, host).map(|(name, current, _)| (name, current))
+}
+
+/// The declared options still on offer at the caret: those the current token prefixes, minus
+/// the ones already typed before it.
+pub(crate) fn option_rows(host: &dyn SuggestionsHost) -> Vec<CommandOption> {
+    let composer = host.composer();
+    let caret = composer.text.floor_char_boundary(composer.range().1.min(composer.text.len()));
+    let Some((name, current, used)) = option_context(&composer.text[..caret], host) else {
+        return Vec::new();
+    };
+    host.slash_command_options(name)
+        .into_iter()
+        .filter(|o| o.value.starts_with(current) && !used.iter().any(|t| *t == o.value))
+        .collect()
+}
+
+/// The picked option replaces the token being typed (plus one following whitespace, when any),
+/// followed by a space, so the next option can be picked straight away.
+fn replace_option_token(edit: &mut TextEdit, value: &str) {
+    let caret = edit.text.floor_char_boundary(edit.range().1.min(edit.text.len()));
+    let start = edit.text[..caret]
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_whitespace())
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    let end = match edit.text[caret..].char_indices().find(|(_, c)| c.is_whitespace()) {
+        Some((i, _)) => caret + i,
+        None => edit.text.len(),
+    };
+    let replace_end = edit.text[end..]
+        .chars()
+        .next()
+        .filter(|c| c.is_whitespace())
+        .map_or(end, |c| end + c.len_utf8());
+    let inserted = format!("{value} ");
+    edit.undo_group(|e| {
+        e.set_selection(start, replace_end);
+        e.insert(&inserted);
+    });
 }
 
 /// The composer's keys while a list is open (`onKeyDown`); PageUp and PageDown, which the
@@ -510,6 +603,7 @@ pub fn suggest_mode(host: &mut dyn SuggestionsHost) {
             && matches!(
                 state,
                 Popover::Context(_) | Popover::CommandInline(_) | Popover::CommandMenu(_) | Popover::Directory { .. }
+                    | Popover::Option { .. }
             ))
     {
         return;

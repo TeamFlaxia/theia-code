@@ -22,6 +22,7 @@ import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { Document, Info, type Entry } from "@opencode/schema/config"
 import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { Goal } from "@opencode/schema/goal"
+import { TaskRun } from "@opencode/schema/task-run"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
 import { tempGlobalLayer } from "../fixture/global"
@@ -272,51 +273,45 @@ describe("goal plugin", () => {
     }),
   )
 
-  it.live("arms an enforced goal for a leading ulw keyword and waits for the task graph to finish", () =>
+  it.live("starts a task run for a leading ulw keyword without a Goal and completes on a verified graph", () =>
     Effect.gen(function* () {
       const session = yield* project()
       const sessions = yield* Session.Service
-      const verdicts = reviewer(
-        '{"verdict":"done","reason":"The parser is fixed."}',
-        '{"verdict":"done","reason":"The parser is fixed and verified."}',
+      let calls = 0
+      yield* serve(() =>
+        calls++ === 0
+          ? TestLLM.toolCall("call-taskwrite-1", "taskwrite", {
+              tasks: [
+                {
+                  id: "parser",
+                  title: "Fix the parser",
+                  status: "done",
+                  dependsOn: [],
+                },
+              ],
+            })
+          : TestLLM.text("Done.", "work"),
       )
-      let graph = 0
-      yield* serve((request) => {
-        if (isReview(request)) return verdicts.respond(request)
-        const last = JSON.stringify(request.messages.at(-1))
-        if (last.includes("tool") && !last.includes("untrusted_objective")) return TestLLM.text("Done.", "work")
-        graph++
-        return TestLLM.toolCall(`call-taskwrite-${graph}`, "taskwrite", {
-          tasks: [
-            {
-              id: "parser",
-              title: "Fix the parser",
-              status: graph === 1 ? "pending" : "done",
-              dependsOn: [],
-            },
-          ],
-        })
-      })
 
       yield* sessions.prompt({ sessionID: session.id, text: "ulw Fix the parser" })
       yield* sessions.wait(session.id)
+      yield* eventually(run(session.id), (current) => current?.status === "complete")
 
-      expect(verdicts.asked()).toBe(2)
-      expect(yield* goal(session.id)).toMatchObject({
+      expect(yield* goal(session.id)).toBeUndefined()
+      expect(yield* run(session.id)).toMatchObject({
         objective: "Fix the parser",
+        source: "ulw",
         status: "complete",
-        reason: "The parser is fixed and verified.",
-        rounds: 1,
-        orchestration: true,
       })
       const messages = yield* sessions.messages({ sessionID: session.id, order: "asc" })
       expect(messages.find((message) => message.type === "user")).toMatchObject({ text: "Fix the parser" })
-      const continuations = messages.flatMap((message) =>
-        message.type === "synthetic" && message.metadata?.source === "goal" ? [message.text] : [],
+      const contracts = messages.filter(
+        (message) => message.type === "synthetic" && message.metadata?.source === "taskrun",
       )
-      expect(continuations).toHaveLength(1)
-      expect(continuations[0]).toContain("The task graph still has unfinished tasks: parser (pending).")
-      expect(continuations[0]).toContain("<orchestration>")
+      expect(contracts).toHaveLength(1)
+      expect(contracts[0]?.type === "synthetic" && contracts[0].text).toContain("Record the work with taskwrite")
+      const reviews = yield* TestLLM.Test.use((llm) => llm.requests())
+      expect(reviews.some(isReview)).toBe(false)
     }),
   )
 
@@ -337,24 +332,53 @@ describe("goal plugin", () => {
     }),
   )
 
-  it.live("pauses an orchestrated goal that never declares a task graph", () =>
+  it.live("keeps a task run active when no task graph is declared and never asks a reviewer", () =>
     Effect.gen(function* () {
       const session = yield* project()
       const sessions = yield* Session.Service
       const verdicts = reviewer(...Array<string>(4).fill('{"verdict":"done","reason":"Looks done."}'))
-      yield* serve(verdicts.respond)
+      yield* serve((request) =>
+        isReview(request) ? verdicts.respond(request) : TestLLM.text("Working.", "work"),
+      )
 
       yield* sessions.prompt({ sessionID: session.id, text: "ultrawork Ship the feature" })
       yield* sessions.wait(session.id)
 
-      expect(verdicts.asked()).toBe(4)
-      expect(yield* goal(session.id)).toMatchObject({
+      expect(verdicts.asked()).toBe(0)
+      expect(yield* goal(session.id)).toBeUndefined()
+      expect(yield* run(session.id)).toMatchObject({
         objective: "Ship the feature",
-        status: "paused",
-        reason: "Not making progress: No task graph has been declared yet.",
-        rounds: 3,
-        orchestration: true,
+        source: "ulw",
+        status: "active",
       })
+    }),
+  )
+
+  it.live("supports /ulw pause, resume and clear without creating a goal", () =>
+    Effect.gen(function* () {
+      const session = yield* project()
+      const sessions = yield* Session.Service
+      const verdicts = reviewer('{"verdict":"done","reason":"Not used."}')
+      yield* serve((request) =>
+        isReview(request) ? verdicts.respond(request) : TestLLM.text("Working.", "work"),
+      )
+
+      yield* sessions.command({ sessionID: session.id, command: "ulw", text: "  Do the work  " })
+      yield* sessions.wait(session.id)
+      expect(yield* goal(session.id)).toBeUndefined()
+      expect(yield* run(session.id)).toMatchObject({
+        objective: "Do the work",
+        source: "ulw",
+        status: "active",
+      })
+
+      yield* sessions.command({ sessionID: session.id, command: "ulw", text: "pause" })
+      expect(yield* run(session.id)).toMatchObject({ status: "paused", reason: "Paused by the user" })
+      yield* sessions.command({ sessionID: session.id, command: "ulw", text: "resume" })
+      expect(yield* run(session.id)).toMatchObject({ status: "active" })
+      yield* sessions.command({ sessionID: session.id, command: "ulw", text: "clear" })
+      expect(yield* run(session.id)).toBeUndefined()
+      expect(verdicts.asked()).toBe(0)
     }),
   )
 
@@ -1339,6 +1363,14 @@ function goal(sessionID: Session.ID) {
 
 function setGoal(sessionID: Session.ID, state: Goal.State) {
   return goals.pipe(Effect.flatMap((storage) => storage.set(`session:${sessionID}`, state)))
+}
+
+const decodeRun = Schema.decodeUnknownOption(TaskRun.State)
+function run(sessionID: Session.ID) {
+  return goals.pipe(
+    Effect.flatMap((storage) => storage.get(`taskrun:${sessionID}`)),
+    Effect.map((value) => Option.getOrUndefined(decodeRun(value))),
+  )
 }
 
 // The interrupt watcher reacts to the bus stream, after the interrupted execution has settled.

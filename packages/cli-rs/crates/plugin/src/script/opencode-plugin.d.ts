@@ -1338,9 +1338,20 @@ declare module "opencode:plugin" {
     paths: RelativePath[]
   }
 
+  export type CommandArgumentOption = {
+    value: string
+    description?: string
+  }
+
+  export type CommandArguments = {
+    usage?: string
+    options?: CommandArgumentOption[]
+  }
+
   export type CommandInfo = {
     name: string
     description?: string
+    arguments?: CommandArguments
   }
 
   export type CommandUpdated = _Event1<"command.updated", unknown>

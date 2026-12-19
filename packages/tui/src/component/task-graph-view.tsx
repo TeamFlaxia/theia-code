@@ -790,7 +790,11 @@ export function TaskGraphView(props: {
             </text>
           </box>
           <text fg={theme.text.muted} wrapMode="none" truncate selectable={false}>
-            {model().goal ? `◎ ${model().goal!.objective}` : t("no goal")}
+            {model().goal
+              ? `◎ ${model().goal!.objective}`
+              : model().run
+                ? `▷ ${model().run!.objective} · ${t("ulw task run")}`
+                : t("no goal")}
           </text>
           <box flexGrow={1} minWidth={0} />
           <text fg={theme.text.muted} selectable={false}>
@@ -806,7 +810,12 @@ export function TaskGraphView(props: {
                 max: model().goal!.maxRounds,
                 integration: model().integration ? ` · integration ${t(model().integration!.status)}` : "",
               })
-            : t("Ask the agent to split work, or start a goal with /goal <objective>.")}
+            : model().run
+              ? t("task run {{status}}{{reason}}", {
+                  status: t(model().run!.status),
+                  reason: model().run!.reason ? ` · ${model().run!.reason}` : "",
+                })
+              : t("Ask the agent to split work, or start a goal with /goal <objective> or a task run with /ulw <instruction>.")}
         </text>
       </box>
 
@@ -815,7 +824,7 @@ export function TaskGraphView(props: {
         fallback={
           <box flexGrow={1} paddingLeft={1} paddingTop={1}>
             <text fg={theme.text.muted} selectable={false}>
-              {t("No tasks yet. Start a goal with /goal <objective> or ask the agent to split the work.")}
+              {t("No tasks yet. Start a goal with /goal <objective>, start a task run with /ulw <instruction>, or ask the agent to split the work.")}
             </text>
           </box>
         }

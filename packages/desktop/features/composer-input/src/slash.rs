@@ -26,10 +26,19 @@ pub use wire::commands;
 /// Hard LRU cap on cached `(ServerKey, directory)` `/api/command` slots (preserving active location).
 const MAX_SLASH_LOCATIONS: usize = 32;
 
+/// One leading option a server command declares in `arguments.options` (`GET /api/command`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommandOption {
+    pub value: String,
+    pub description: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Command {
     pub name: String,
     pub description: String,
+    /// The `arguments.options` the server sent, leniently retained for composer completion.
+    pub options: Vec<CommandOption>,
 }
 
 /// The app's `/` commands in the order Desktop registers them: the session's
@@ -692,6 +701,19 @@ pub fn poll_commands(host: &mut dyn SlashHost, tx: &mut Tx) -> bool {
         (active_server, directory, attempt, result)
     });
     changed
+}
+
+/// The leading options the server declared for `name` (`Command.Info.arguments.options`), so the
+/// composer can complete them in place; empty for commands that declare none.
+pub fn command_options(host: &dyn SlashHost, name: &str) -> Vec<CommandOption> {
+    let server_key = host.slash_server_key();
+    let dir = host.slash_directory();
+    host.slash()
+        .active_commands(host.slash_is_live(), &server_key, &dir)
+        .iter()
+        .find(|c| c.name == name)
+        .map(|c| c.options.clone())
+        .unwrap_or_default()
 }
 
 /// A `/name args` draft naming a known command: the name and the arguments.

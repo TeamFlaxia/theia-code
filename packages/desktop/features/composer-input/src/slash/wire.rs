@@ -1,7 +1,7 @@
 //! Zero-DOM streaming JSON decoder for `GET /api/command?location[directory]=…`, fixture
 //! `serde_json::Value` parsing, borrowed slot lookup keys, and heap byte accounting.
 //!
-//! Streams `(name, description)` directly from response bytes via `opencode_kit::json::from_slice`
+//! Streams `(name, description, arguments.options)` directly from response bytes via `opencode_kit::json::from_slice`
 //! while draining unread fields (`"template"`, `"hints"`, `"subtask"`, …) through
 //! `opencode_kit::json::lenient::StrictIgnored` so malformed JSON, out-of-range numbers, lone
 //! UTF-16 surrogates, and last-duplicate-wins keys behave identically to `serde_json::Value`
@@ -19,30 +19,130 @@ use opencode_kit::servers::ServerKey;
 use rune::Chord;
 use serde_json::Value;
 
-use super::{Command, Item};
+use super::{Command, CommandOption, Item};
 use crate::suggestions::popover::data_list;
 
 /// Matches `Server::get`'s default 15-second read timeout (`opencode-kit/src/client.rs`).
 pub(super) const COMMANDS_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// `/api/command`'s `{ data: [{ name, description }] }`, or the fixture's list.
+/// `/api/command`'s `{ data: [{ name, description, arguments? }] }`, or the fixture's list.
 pub fn commands(v: &Value) -> Vec<Command> {
     data_list(v)
         .filter_map(|c| {
             Some(Command {
                 name: c["name"].as_str()?.to_owned(),
                 description: c["description"].as_str().unwrap_or("").to_owned(),
+                options: c["arguments"]["options"]
+                    .as_array()
+                    .map(|options| {
+                        options
+                            .iter()
+                            .filter_map(|o| {
+                                Some(CommandOption {
+                                    value: o["value"].as_str()?.to_owned(),
+                                    description: o["description"].as_str().unwrap_or("").to_owned(),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             })
         })
         .collect()
 }
 
-/// Streams `(name, description)` entries from `/api/command` response bytes without allocating a
+/// Streams `(name, description, arguments.options)` entries from `/api/command` response bytes without allocating a
 /// `serde_json::Value` DOM or retaining `"template"` / `"hints"` payloads.
 pub(super) fn parse_commands_bytes(bytes: &[u8]) -> Result<Vec<Command>, String> {
     opencode_kit::json::from_slice::<WireCommandsEnvelope>(bytes)
         .map(|env| env.0)
         .map_err(|e| e.to_string())
+}
+
+/// `arguments`: only `options` is retained; `usage` and any later fields drain leniently.
+struct WireArguments(Vec<CommandOption>);
+
+impl<'de> Deserialize<'de> for WireArguments {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            lenient_arms!(WireArguments, WireArguments(Vec::new()));
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<WireArguments, A::Error> {
+                strict_drain_seq(seq)?;
+                Ok(WireArguments(Vec::new()))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<WireArguments, A::Error> {
+                let mut options = Vec::new();
+                while let Some(k) = map.next_key::<KeyStr<'de>>()? {
+                    if &*k == "options" {
+                        options = map.next_value::<WireOptions>()?.0;
+                    } else {
+                        map.next_value::<StrictIgnored>()?;
+                    }
+                }
+                Ok(WireArguments(options))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+struct WireOptions(Vec<CommandOption>);
+
+impl<'de> Deserialize<'de> for WireOptions {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            lenient_arms!(WireOptions, WireOptions(Vec::new()));
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<WireOptions, A::Error> {
+                strict_drain_map(map)?;
+                Ok(WireOptions(Vec::new()))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<WireOptions, A::Error> {
+                let mut out = Vec::new();
+                while let Some(option) = seq.next_element::<WireOption>()? {
+                    if let Some(option) = option.0 {
+                        out.push(option);
+                    }
+                }
+                Ok(WireOptions(out))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+struct WireOption(Option<CommandOption>);
+
+impl<'de> Deserialize<'de> for WireOption {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            lenient_arms!(WireOption, WireOption(None));
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<WireOption, A::Error> {
+                strict_drain_seq(seq)?;
+                Ok(WireOption(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<WireOption, A::Error> {
+                let mut value = None;
+                let mut description = None;
+                while let Some(k) = map.next_key::<KeyStr<'de>>()? {
+                    match &*k {
+                        "value" => value = map.next_value::<StrictLenientString>()?.0,
+                        "description" => description = map.next_value::<StrictLenientString>()?.0,
+                        _ => {
+                            map.next_value::<StrictIgnored>()?;
+                        }
+                    }
+                }
+                Ok(WireOption(value.map(|value| CommandOption {
+                    value,
+                    description: description.unwrap_or_default(),
+                })))
+            }
+        }
+        d.deserialize_any(V)
+    }
 }
 
 struct WireCommand(Option<Command>);
@@ -59,10 +159,12 @@ impl<'de> Deserialize<'de> for WireCommand {
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<WireCommand, A::Error> {
                 let mut name = None;
                 let mut description = None;
+                let mut options = Vec::new();
                 while let Some(k) = map.next_key::<KeyStr<'de>>()? {
                     match &*k {
                         "name" => name = map.next_value::<StrictLenientString>()?.0,
                         "description" => description = map.next_value::<StrictLenientString>()?.0,
+                        "arguments" => options = map.next_value::<WireArguments>()?.0,
                         _ => {
                             map.next_value::<StrictIgnored>()?;
                         }
@@ -71,6 +173,7 @@ impl<'de> Deserialize<'de> for WireCommand {
                 Ok(WireCommand(name.map(|name| Command {
                     name,
                     description: description.unwrap_or_default(),
+                    options,
                 })))
             }
         }
@@ -190,11 +293,14 @@ impl Hash for dyn SlotKeyRef + '_ {
 }
 
 pub(super) fn commands_bytes(list: &[Command], cap: usize) -> usize {
-    cap.saturating_mul(size_of::<Command>())
-        .saturating_add(list.iter().fold(0usize, |acc, c| {
-            acc.saturating_add(c.name.capacity())
-                .saturating_add(c.description.capacity())
-        }))
+    cap.saturating_mul(size_of::<Command>()).saturating_add(list.iter().fold(0usize, |acc, c| {
+        acc.saturating_add(c.name.capacity())
+            .saturating_add(c.description.capacity())
+            .saturating_add(c.options.capacity().saturating_mul(size_of::<CommandOption>()))
+            .saturating_add(c.options.iter().fold(0usize, |acc, o| {
+                acc.saturating_add(o.value.capacity()).saturating_add(o.description.capacity())
+            }))
+    }))
 }
 
 pub(super) fn projection_bytes(list: &[Item], arena: &opencode_search::SearchArena) -> usize {

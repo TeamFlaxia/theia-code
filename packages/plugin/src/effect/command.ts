@@ -1,3 +1,4 @@
+import type { Command } from "@opencode/schema/command"
 import type { CommandApi } from "@opencode/client/effect/api"
 import type { PromptInput } from "@opencode/schema/prompt-input"
 import type { Session } from "@opencode/schema/session"
@@ -14,6 +15,7 @@ export interface CommandInvocation {
 export interface CommandDefinition {
   readonly name: string
   readonly description?: string
+  readonly arguments?: Command.Arguments
   readonly execute: (input: CommandInvocation) => Effect.Effect<void, unknown>
 }
 

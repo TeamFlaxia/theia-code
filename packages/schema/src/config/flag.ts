@@ -52,11 +52,11 @@ export const registry = {
   browser_stream_tunnel:
     "Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.",
   "task-graph":
-    "Enable the experimental task graph: /divide splits an instruction into a task graph the session works through, and the taskwrite tool lets it record the graph.",
+    "Enable the experimental task graph: /divide and /ulw split an instruction into a task graph the session works through, and the taskwrite tool lets it record the graph.",
   task_scheduler:
-    "Let Core schedule ready tasks in an orchestrated goal's task graph as subagent children, verify completed tasks, and retry or block failed tasks.",
+    "Let Core schedule ready tasks in an active task run's graph as subagent children, verify completed tasks, and retry or block failed tasks.",
   completion_review:
-    "Run optional reviewer and security audits after an orchestrated goal's work is otherwise complete, before accepting completion. Configure with orchestration.completion or enable per run with /divide --reviewer --security; blocked audits send findings back for fixes and pause after the round limit.",
+    "Run optional reviewer and security audits after a goal's work is otherwise complete, before accepting completion. Configure with orchestration.completion or enable per run with /divide --reviewer --security; blocked audits send findings back for fixes and pause after the round limit.",
   budget_guard:
     "Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.",
   test_loop:
@@ -88,7 +88,7 @@ export const registry = {
   presets:
     "Switch the models named in a configured preset with /preset. The active preset is stored persistently in the top-level preset config key; Off by default in releases.",
   orchestration_keyword:
-    "Recognize an orchestration keyword at the start of a prompt and prepend a plan-delegate-verify directive for that turn. Off by default in releases.",
+    "Recognize ultrawork or ulw at the start of a prompt and start a task run (task graph and scheduler, without a goal reviewer), stripping the keyword and writing the orchestration contract once into durable history. Enables /ulw with its pause, resume and clear controls. Off by default in releases.",
   model_fallback:
     "Switch to the next model in the configured fallback chain when a request keeps failing, then retry. Off by default in releases.",
   setup_command:

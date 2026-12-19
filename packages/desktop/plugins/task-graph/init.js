@@ -1,7 +1,7 @@
 // Desktop's read-only Task graph plugin: the `/task-graph` command (with hidden `/tasks` alias
 // matching the TUI) opens a dialog, and Settings › Task graph renders the same view. Declared
 // tasks come from the latest completed taskwrite in the session messages (falling back to
-// todowrite), merged with the optional goal, scheduler and tasklinks RPC state. Reads are plain
+// todowrite), merged with the optional goal, task run, scheduler and tasklinks RPC state. Reads are plain
 // GETs and RPC get calls; nothing here mutates state. Every load carries a generation so stale
 // answers never overwrite a newer selection or refresh.
 
@@ -238,6 +238,14 @@ module.exports = plugin.defineWindow((ctx) => {
         return { value: parsed, unavailable: false };
     }
 
+    function decodeTaskRun(result) {
+        if (!result.available) return { value: null, unavailable: true };
+        if (result.output === null) return { value: null, unavailable: false };
+        const parsed = data.parseTaskRunState(result.output);
+        if (parsed === undefined) return { value: null, unavailable: true };
+        return { value: parsed, unavailable: false };
+    }
+
     function decodeScheduler(result) {
         if (!result.available) return { value: null, unavailable: true };
         if (result.output === null) return { value: null, unavailable: false };
@@ -283,6 +291,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 fetchRpcOutput("opencode.goal", "get", saved),
                 fetchRpcOutput("opencode.scheduler", "get", saved),
                 fetchRpcOutput("opencode.tasklinks", "get", saved),
+                fetchRpcOutput("opencode.taskrun", "get", saved),
             ]);
             if (disposed || gen !== generation) return;
             const messages = results[0];
@@ -298,12 +307,14 @@ module.exports = plugin.defineWindow((ctx) => {
             const goal = decodeGoal(results[1]);
             const scheduler = decodeScheduler(results[2]);
             const links = decodeLinks(results[3]);
+            const taskRun = decodeTaskRun(results[4]);
             const waiting = saved.status === "waiting-permission" || saved.status === "waiting-question";
             const running = saved.busy || saved.status === "busy" || waiting;
             const graph = data.buildGraph({
                 tasks: messages.tasks,
                 declaredAt: messages.declaredAt === null ? undefined : messages.declaredAt,
                 goal: goal.value,
+                taskRun: taskRun.value,
                 scheduler: scheduler.value,
                 links: links.value,
                 running,
@@ -316,6 +327,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 declaredAt: messages.declaredAt,
                 unavailable: {
                     goal: goal.unavailable,
+                    taskRun: taskRun.unavailable,
                     scheduler: scheduler.unavailable,
                     links: links.unavailable,
                 },
@@ -476,6 +488,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     for (const eventName of [
         "rpc.opencode.goal.changed",
+        "rpc.opencode.taskrun.changed",
         "rpc.opencode.scheduler.changed",
         "rpc.opencode.tasklinks.changed",
     ]) {

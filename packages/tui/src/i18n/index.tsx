@@ -1201,6 +1201,12 @@ export const ja: Record<string, string> = {
   tool: "ツール",
   subagent: "サブエージェント",
   "no goal": "ゴールなし",
+  "Ask the agent to split work, or start a goal with /goal <objective> or a task run with /ulw <instruction>.":
+    "エージェントに作業を分割させるか、/goal <目的> でゴール、/ulw <指示> でタスクランを開始してください。",
+  "No tasks yet. Start a goal with /goal <objective>, start a task run with /ulw <instruction>, or ask the agent to split the work.":
+    "タスクはまだありません。/goal <目的> でゴール、/ulw <指示> でタスクランを開始するか、エージェントに作業分割を依頼してください。",
+  "ulw task run": "ulw タスクラン",
+  "task run {{status}}{{reason}}": "タスクラン {{status}}{{reason}}",
   "Ask the agent to split work, or start a goal with /goal <objective>.":
     "エージェントに作業の分割を依頼するか、/goal <objective> でゴールを開始してください。",
   "No tasks yet. Start a goal with /goal <objective> or ask the agent to split the work.":
@@ -1321,6 +1327,10 @@ export const ja: Record<string, string> = {
   "No matches · search all sessions with {{key}}": "一致なし · {{key}} ですべてのセッションを検索",
   "Searching sessions and projects…": "セッションとプロジェクトを検索中…",
   "No matching worktrees": "一致するワークツリーがありません",
+  "No matching options": "一致するオプションがありません",
+  "Run a reviewer audit before the goal completes": "ゴール完了前にレビュアー監査を実行します",
+  "Run a security audit before the goal completes": "ゴール完了前にセキュリティ監査を実行します",
+  "End option parsing and treat the rest as the instruction": "オプション解析を終了し、残りを指示として扱います",
   "Creating worktree…": "ワークツリーを作成中…",
   now: "たった今",
   default: "デフォルト",
@@ -1613,8 +1623,14 @@ export const ja: Record<string, string> = {
     "Google AI プランで Gemini モデルを実行する「Google でサインイン（AI Ultra）」を提供します（API キーの代わり）。",
   "Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.":
     "リモートデスクトップブラウザの TCP トラフィックを、チャンクごとの RPC ではなく、ブラウザ接続ごとに事前ウォームされたチケット認証付きバイナリ WebSocket 経由でストリーミングします。",
-  "Enable the experimental task graph: /divide splits an instruction into a task graph the session works through, and the taskwrite tool lets it record the graph.":
-    "実験的なタスクグラフを有効にします。/divide が指示をタスクグラフに分割し、セッションがそれを順に進めます。taskwrite ツールでグラフを記録できます。",
+  "Enable the experimental task graph: /divide and /ulw split an instruction into a task graph the session works through, and the taskwrite tool lets it record the graph.":
+    "実験的なタスクグラフを有効にします。/divide と /ulw が指示をタスクグラフに分割し、セッションがそれを順に進めます。taskwrite ツールでグラフを記録できます。",
+  "Let Core schedule ready tasks in an active task run's graph as subagent children, verify completed tasks, and retry or block failed tasks.":
+    "アクティブなタスクランのグラフにある準備完了タスクを Core がサブエージェントとしてスケジュールし、完了タスクを検証し、失敗タスクを再試行またはブロックします。",
+  "Run optional reviewer and security audits after a goal's work is otherwise complete, before accepting completion. Configure with orchestration.completion or enable per run with /divide --reviewer --security; blocked audits send findings back for fixes and pause after the round limit.":
+    "ゴールの作業が完了した後、完了扱いにする前に任意の reviewer / security 監査を実行します。orchestration.completion で設定するか、実行ごとに /divide --reviewer --security で有効にします。ブロックされた監査は指摘を修正のため差し戻し、上限回数に達すると一時停止します。",
+  "Recognize ultrawork or ulw at the start of a prompt and start a task run (task graph and scheduler, without a goal reviewer), stripping the keyword and writing the orchestration contract once into durable history. Enables /ulw with its pause, resume and clear controls. Off by default in releases.":
+    "プロンプト先頭の ultrawork / ulw を認識してタスクラン（ゴール reviewer なしのタスクグラフとスケジューラ）を開始し、キーワードを取り除いてオーケストレーション契約を履歴に一度だけ書き込みます。/ulw と pause / resume / clear 制御を有効にします。リリースでは既定で無効です。",
   "Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.":
     "設定されたセッションごとのトークン・コスト予算を各モデルステップで適用し、予算を超えた場合は続行前に確認するか拒否します。",
   "Run the repository's affected tests with the runaffectedtests tool, creating a checkpoint when they fail. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=test_loop or experimental.test_loop: true.":
@@ -1725,10 +1741,6 @@ export const ja: Record<string, string> = {
   "Find in session": "セッション内を検索",
   "Search the open session's messages with /find or <leader>f":
     "開いているセッションのメッセージを /find または <leader>f で検索します",
-  "Let Core schedule ready tasks in an orchestrated goal's task graph as subagent children, verify completed tasks, and retry or block failed tasks.":
-    "オーケストレーションされたゴールのタスクグラフで、Core が準備完了タスクをサブエージェントの子としてスケジュールし、完了タスクを検証し、失敗タスクを再試行またはブロックできるようにします。",
-  "Run optional reviewer and security audits after an orchestrated goal's work is otherwise complete, before accepting completion. Configure with orchestration.completion or enable per run with /divide --reviewer --security; blocked audits send findings back for fixes and pause after the round limit.":
-    "オーケストレーションされたゴールの作業が完了した後、完了扱いにする前に任意の reviewer / security 監査を実行します。orchestration.completion で設定するか、実行ごとに /divide --reviewer --security で有効にします。ブロックされた監査は指摘を修正のため差し戻し、上限回数に達すると一時停止します。",
   "Add the librarian, reviewer, security, designer, observer and translator built-in agents (translator inherits the parent model by default), give explore/librarian/observer the small tier default when they have none (orchestration.tiers.small first, then the provider heuristic), and append the delegation policy to primary agents' system prompt. Candidate agents.<id>.models with selection ordered or primary are injected into the primary prompt when this or task_scheduler is on, and the /orchestration hub (alias /roster) shows and edits candidates, selection, resolved models and resolution reasons. Off by default in releases.":
     "ライブラリアン、レビュアー、セキュリティ、デザイナー、オブザーバー、トランスレーターの組み込みエージェントを追加します（トランスレーターは既定で親モデルを継承します）。explore・ライブラリアン・オブザーバーに小型モデルが未設定なら small ティアの既定を割り当てます（orchestration.tiers.small を優先し、なければプロバイダーのヒューリスティックを使用）。プライマリエージェントのシステムプロンプトに委任ポリシーを追加します。これまたは task_scheduler がオンのとき、selection が ordered または primary の agents.<id>.models 候補がプライマリプロンプトに注入され、/orchestration ハブ（別名 /roster）で候補、selection、解決済みモデル、解決理由を表示・編集できます。リリースビルドでは既定でオフです。",
   "Add the /verify command, which runs the affected tests and the nearest package typecheck together and reports both without creating a checkpoint. Off by default in releases.":
@@ -1739,8 +1751,6 @@ export const ja: Record<string, string> = {
     "同じ質問を複数のモデルに並行して尋ね、呼び出し元が比較できるよう各回答を返す council ツールを追加します。明示的な使用のみ: 呼び出しごとに 1 回実行され、自動では実行されません。リリースビルドでは既定でオフです。",
   "Switch the models named in a configured preset with /preset. The active preset is stored persistently in the top-level preset config key; Off by default in releases.":
     "設定されたプリセットで指定されたモデルを /preset で切り替えます。有効なプリセットはトップレベルの preset 設定キーに永続化されます。リリースビルドでは既定でオフです。",
-  "Recognize an orchestration keyword at the start of a prompt and prepend a plan-delegate-verify directive for that turn. Off by default in releases.":
-    "プロンプト先頭のオーケストレーションキーワードを認識し、そのターン用に plan-delegate-verify ディレクティブを先頭に付けます。リリースビルドでは既定でオフです。",
   "Switch to the next model in the configured fallback chain when a request keeps failing, then retry. Off by default in releases.":
     "リクエストが失敗し続けると設定されたフォールバックチェーンの次のモデルに切り替えて再試行します。リリースビルドでは既定でオフです。",
   "Add the /setup command, which previews a starter agent, preset, fallback and council configuration from the models this installation can use, and can write it to a config document. Off by default in releases.":

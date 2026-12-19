@@ -5,9 +5,10 @@ import { ConfigModel } from "@opencode/schema/config/model"
 import { ConfigOrchestration } from "@opencode/schema/config/orchestration"
 import { Goal } from "@opencode/schema/goal"
 import { TaskGraph } from "@opencode/schema/task-graph"
+import { TaskRun } from "@opencode/schema/task-run"
 import { TaskScheduler } from "@opencode/schema/task-scheduler"
 import { TokenUsage } from "@opencode/schema/token-usage"
-import { Cause, Clock, Duration, Effect, FiberMap, Option, Schema, Semaphore, Stream } from "effect"
+import { Cause, Clock, Duration, Effect, FiberMap, Option, Ref, Schema, Semaphore, Stream } from "effect"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { Agent } from "../agent.js"
@@ -32,10 +33,23 @@ import { TaskProfiles } from "../task-profiles.js"
 import { TierResolver } from "../tier.js"
 import { run } from "../tool/plugin/test-run-affected.js"
 import { PluginHost } from "./host.js"
-import { GOAL_PLUGIN_ID, GOAL_PREFIX, SCHEDULER_PLUGIN_ID } from "./ids.js"
+import { GOAL_PLUGIN_ID, GOAL_PREFIX, SCHEDULER_PLUGIN_ID, TASKRUN_PREFIX } from "./ids.js"
 import { findTypecheckDirectory, typecheck, type CheckStatus, type TestStatus } from "./verify.js"
 
 export const PLUGIN_ID = SCHEDULER_PLUGIN_ID
+export const CACHE_WARM_MS = 1500
+
+function cacheGroup(task: Task) {
+  if (
+    task.profile === undefined &&
+    task.agent === undefined &&
+    task.model === undefined &&
+    task.tier === undefined
+  )
+    return `task:${task.id}`
+  return `${task.profile ?? ""}|${task.agent ?? ""}|${task.model ?? ""}|${task.tier ?? ""}`
+}
+
 export const DEFAULT_MAX_CONCURRENT = 3
 export const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000
 export const DEFAULT_MAX_ATTEMPTS = Scheduler.DEFAULT_MAX_ATTEMPTS
@@ -418,7 +432,15 @@ export interface SchedulerTickInput {
     readonly childSessionID: SessionSchema.ID
     readonly outcome: ObservedOutcome
   }
-  readonly trigger?: "outcome" | "idle" | "taskwrite" | "timer" | "recovery" | "parent" | "deleted"
+  readonly trigger?:
+    | "outcome"
+    | "idle"
+    | "taskwrite"
+    | "started"
+    | "timer"
+    | "recovery"
+    | "parent"
+    | "deleted"
 }
 
 export interface WorkspaceFailure {
@@ -471,6 +493,7 @@ export interface SchedulerWorkspaceOps {
 export interface SchedulerTickDeps {
   readonly now: Effect.Effect<number>
   readonly readGoal: (sessionID: SessionSchema.ID) => Effect.Effect<Goal.State | undefined>
+  readonly readRun?: (sessionID: SessionSchema.ID) => Effect.Effect<TaskRun.State | undefined>
   readonly readGraph: (sessionID: SessionSchema.ID) => Effect.Effect<ReadonlyArray<TaskGraph.Task>>
   readonly loadState: (sessionID: SessionSchema.ID) => Effect.Effect<State | undefined>
   readonly saveState: (sessionID: SessionSchema.ID, state: State) => Effect.Effect<void>
@@ -777,8 +800,13 @@ const manualIntegrationMessage = (task: Task, workspace: TaskScheduler.Workspace
  */
 export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect.Effect<State | undefined> {
   return Effect.gen(function* () {
-    const goal = yield* deps.readGoal(input.sessionID)
-    if (goal?.status !== "active" || goal.orchestration !== true) return undefined
+    const run = deps.readRun === undefined ? undefined : yield* deps.readRun(input.sessionID)
+    if (run !== undefined) {
+      if (run.status !== "active") return undefined
+    } else {
+      const goal = yield* deps.readGoal(input.sessionID)
+      if (goal?.status !== "active" || goal.orchestration !== true) return undefined
+    }
     const graph = yield* deps.readGraph(input.sessionID)
     const loaded = yield* deps.loadState(input.sessionID)
     const now = yield* deps.now
@@ -1884,9 +1912,23 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
 
     const attempted = new Set<string>()
     for (;;) {
-      const ready = Scheduler.ready(state, maxConcurrent, {
+      const readyPool = Scheduler.ready(state, maxConcurrent, {
         allowParallelWithoutPaths,
         isolated: isolatedFor,
+      })
+      if (readyPool.length === 0) break
+      const warmNow = yield* deps.now
+      const warmingUntil = new Map<string, number>()
+      for (const active of state.tasks) {
+        if (active.status !== "active" || active.startedAt === undefined) continue
+        const key = cacheGroup(active)
+        const until = active.startedAt + CACHE_WARM_MS
+        const current = warmingUntil.get(key)
+        if (current === undefined || until > current) warmingUntil.set(key, until)
+      }
+      const ready = readyPool.filter((task) => {
+        const until = warmingUntil.get(cacheGroup(task))
+        return until === undefined || until <= warmNow
       })
       if (ready.length === 0) break
       const counts = providerCounts(state)
@@ -2385,6 +2427,39 @@ export const Plugin = define({
       goalStorage
         .get(GOAL_PREFIX + sessionID)
         .pipe(Effect.map((value) => Option.getOrUndefined(decodeGoal(value))), Effect.orElseSucceed(() => undefined))
+    const decodeRun = Schema.decodeUnknownOption(TaskRun.State)
+    const readRun = (sessionID: SessionSchema.ID) =>
+      goalStorage
+        .get(TASKRUN_PREFIX + sessionID)
+        .pipe(Effect.map((value) => Option.getOrUndefined(decodeRun(value))), Effect.orElseSucceed(() => undefined))
+    const orchestrationActive = (sessionID: SessionSchema.ID) =>
+      Effect.gen(function* () {
+        const run = yield* readRun(sessionID)
+        if (run !== undefined) return run.status === "active"
+        const goal = yield* readGoal(sessionID)
+        return goal?.status === "active" && goal.orchestration === true
+      })
+    const graphCache = yield* Ref.make(new Map<string, ReadonlyArray<TaskGraph.Task>>())
+    const invalidateGraph = (sessionID: SessionSchema.ID) =>
+      Ref.update(graphCache, (cache) => {
+        if (!cache.has(sessionID)) return cache
+        const next = new Map(cache)
+        next.delete(sessionID)
+        return next
+      })
+    const readGraph = (sessionID: SessionSchema.ID) =>
+      Effect.gen(function* () {
+        const cached = (yield* Ref.get(graphCache)).get(sessionID)
+        if (cached !== undefined) return cached
+        const graph = yield* ctx.session
+          .context({ sessionID })
+          .pipe(
+            Effect.map((messages) => TaskGraph.latest(messages)),
+            Effect.orElseSucceed(() => [] as ReadonlyArray<TaskGraph.Task>),
+          )
+        yield* Ref.update(graphCache, (current) => new Map(current).set(sessionID, graph))
+        return graph
+      })
 
     const readStored = (sessionID: string) =>
       ctx.storage
@@ -2571,10 +2646,8 @@ export const Plugin = define({
     > = {
       now: Clock.currentTimeMillis,
       readGoal,
-      readGraph: (sessionID) =>
-        ctx.session
-          .context({ sessionID })
-          .pipe(Effect.map((messages) => TaskGraph.latest(messages)), Effect.orElseSucceed(() => [])),
+      readRun,
+      readGraph,
       loadState: readStored,
       saveState: (sessionID, state) =>
         ctx.storage
@@ -2585,8 +2658,7 @@ export const Plugin = define({
         sessions.interrupt(childSessionID).pipe(Effect.asVoid, Effect.ignore),
       wake: (sessionID, reason) =>
         Effect.gen(function* () {
-          const goal = yield* readGoal(sessionID)
-          if (goal?.status !== "active" || goal.orchestration !== true) return
+          if (!(yield* orchestrationActive(sessionID))) return
           yield* ctx.session.synthetic({
             sessionID,
             text: reason ?? "The task scheduler updated the task graph.",
@@ -2798,9 +2870,18 @@ export const Plugin = define({
     const earliestDeadline = (state: State | undefined) => {
       if (state === undefined) return undefined
       let earliest: number | undefined
+      const pendingByGroup = new Set<string>()
       for (const task of state.tasks) {
-        if (task.status !== "active" || task.deadlineAt === undefined) continue
-        if (earliest === undefined || task.deadlineAt < earliest) earliest = task.deadlineAt
+        if (task.status === "pending") pendingByGroup.add(cacheGroup(task))
+      }
+      for (const task of state.tasks) {
+        if (task.status !== "active") continue
+        if (task.deadlineAt !== undefined && (earliest === undefined || task.deadlineAt < earliest))
+          earliest = task.deadlineAt
+        if (task.startedAt !== undefined && pendingByGroup.has(cacheGroup(task))) {
+          const warmAt = task.startedAt + CACHE_WARM_MS
+          if (earliest === undefined || warmAt < earliest) earliest = warmAt
+        }
       }
       return earliest
     }
@@ -2813,8 +2894,7 @@ export const Plugin = define({
           if (deadline === undefined) return
           const now = yield* Clock.currentTimeMillis
           if (deadline > now) yield* Effect.sleep(Duration.millis(deadline - now))
-          const goal = yield* readGoal(sessionID)
-          if (goal?.status !== "active" || goal.orchestration !== true) return
+          if (!(yield* orchestrationActive(sessionID))) return
           yield* runTick({ sessionID, trigger: "timer" })
           const next = earliestDeadline(yield* readStored(sessionID))
           if (next !== undefined && next <= deadline && next <= (yield* Clock.currentTimeMillis)) return
@@ -2910,6 +2990,7 @@ export const Plugin = define({
 
     const handleEvent = (
       event:
+        | { readonly type: "session.execution.started"; readonly data: { readonly sessionID: SessionSchema.ID } }
         | { readonly type: "session.execution.succeeded"; readonly data: { readonly sessionID: SessionSchema.ID } }
         | {
             readonly type: "session.execution.failed"
@@ -2926,11 +3007,24 @@ export const Plugin = define({
             readonly type: "session.execution.interrupted"
             readonly data: { readonly sessionID: SessionSchema.ID; readonly reason: string }
           }
-        | { readonly type: "session.deleted"; readonly data: { readonly sessionID: SessionSchema.ID } },
+        | { readonly type: "session.deleted"; readonly data: { readonly sessionID: SessionSchema.ID } }
+        | { readonly type: "session.revert.committed"; readonly data: { readonly sessionID: SessionSchema.ID } }
+        | { readonly type: "session.compaction.ended"; readonly data: { readonly sessionID: SessionSchema.ID } }
+        | { readonly type: "session.inbox.cancelled"; readonly data: { readonly sessionID: SessionSchema.ID } },
     ) =>
       Effect.gen(function* () {
+        if (event.type === "session.execution.started") {
+          const active = yield* orchestrationActive(event.data.sessionID)
+          if (active) yield* enqueueTick({ sessionID: event.data.sessionID, trigger: "started" })
+          return
+        }
+        if (event.type === "session.revert.committed" || event.type === "session.compaction.ended" || event.type === "session.inbox.cancelled") {
+          yield* invalidateGraph(event.data.sessionID)
+          return
+        }
         if (event.type === "session.deleted") {
           const deleted = event.data.sessionID
+          yield* invalidateGraph(deleted)
           const parent = yield* parentOf(deleted).pipe(Effect.orElseSucceed(() => undefined))
           childParents.delete(deleted)
           for (const [child, parentID] of childParents) if (parentID === deleted) childParents.delete(child)
@@ -2981,9 +3075,13 @@ export const Plugin = define({
     yield* ctx.event
       .subscribe({
         types: [
+          "session.execution.started",
           "session.execution.succeeded",
           "session.execution.failed",
           "session.execution.interrupted",
+          "session.revert.committed",
+          "session.compaction.ended",
+          "session.inbox.cancelled",
           "session.deleted",
         ],
       })
@@ -2995,7 +3093,9 @@ export const Plugin = define({
     yield* ctx.tool
       .hook("execute.after", (event) => {
         if (event.tool !== "taskwrite" || event.status !== "completed") return Effect.void
-        return enqueueTick({ sessionID: event.sessionID, trigger: "taskwrite" })
+        return invalidateGraph(event.sessionID).pipe(
+          Effect.andThen(enqueueTick({ sessionID: event.sessionID, trigger: "taskwrite" })),
+        )
       })
       .pipe(
         Effect.catchCause((cause) =>
@@ -3009,8 +3109,7 @@ export const Plugin = define({
       const scanned = yield* ctx.storage.scan({ prefix: Scheduler.PREFIX })
       for (const entry of scanned.entries) {
         const sessionID = SessionSchema.ID.make(entry.key.slice(Scheduler.PREFIX.length))
-        const goal = yield* readGoal(sessionID)
-        if (goal?.status !== "active" || goal.orchestration !== true) continue
+        if (!(yield* orchestrationActive(sessionID))) continue
         yield* runTick({ sessionID, trigger: "recovery" })
         yield* refreshTimer(sessionID)
       }
