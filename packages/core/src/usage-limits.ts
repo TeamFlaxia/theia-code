@@ -57,6 +57,12 @@ export const layer = Layer.effect(
     const commandCodeKey = Effect.fnUntraced(function* () {
       const provider = yield* providers.get(Provider.ID.make("commandcode"))
       if (provider?.experimental?.identity !== undefined) return undefined
+      const connection = yield* integrations.connection.active(Integration.ID.make("commandcode"))
+      const credential = connection
+        ? yield* integrations.connection.resolve(connection).pipe(Effect.orElseSucceed(() => undefined))
+        : undefined
+      if (credential?.type === "key" && credential.key !== "" && credential.key !== AISDK.IDENTITY_KEY)
+        return credential.key
       const entries = Option.isSome(config) ? yield* config.value.entries() : []
       const configured = foldProvider(entries, "commandcode")
       // Provider plugins read configured `env` names before the catalog defaults, then an explicit settings key.
@@ -85,8 +91,13 @@ export const layer = Layer.effect(
           ? credential.metadata.orgID
           : undefined
       const opencode =
-        credential !== undefined && credential.type !== "external" && workspaceID !== undefined
-          ? { credential, workspaceID }
+        credential !== undefined && credential.type !== "external"
+          ? {
+              credential,
+              workspaceID,
+              announceKey:
+                workspaceID ?? (connection?.type === "credential" ? connection.id : Integration.ID.make("opencode")),
+            }
           : undefined
       const apiKey = yield* commandCodeKey()
       if (opencode === undefined && credentialError === undefined && apiKey === undefined) return undefined
@@ -109,15 +120,19 @@ export const layer = Layer.effect(
                       Effect.fail(new UnavailableError({ message: "OpenCode Console usage limits timed out" })),
                   }),
                 )
-                if (go !== undefined) yield* announce(opencode.workspaceID)
+                if (go !== undefined) yield* announce(opencode.announceKey)
                 return {
-                  workspace: {
-                    id: opencode.workspaceID,
-                    ...(typeof opencode.credential.metadata?.orgName === "string"
-                      ? { name: opencode.credential.metadata.orgName }
-                      : {}),
-                    usageURL: `${server}/${opencode.workspaceID}/activity/overview`,
-                  },
+                  ...(opencode.workspaceID === undefined
+                    ? {}
+                    : {
+                        workspace: {
+                          id: opencode.workspaceID,
+                          ...(typeof opencode.credential.metadata?.orgName === "string"
+                            ? { name: opencode.credential.metadata.orgName }
+                            : {}),
+                          usageURL: `${server}/${opencode.workspaceID}/activity/overview`,
+                        },
+                      }),
                   ...(go === undefined ? {} : { go }),
                   budgets,
                 }
@@ -265,15 +280,15 @@ function readGo(
   http: HttpClient.HttpClient,
   server: string,
   credential: Credential.Key | Credential.OAuth,
-  workspaceID: string,
+  workspaceID: string | undefined,
 ) {
+  const base = HttpClientRequest.get(`${new URL(server).origin}/zen/go/v1/usage`).pipe(
+    HttpClientRequest.acceptJson,
+    HttpClientRequest.bearerToken(credential.type === "oauth" ? credential.access : credential.key),
+  )
   return HttpClient.withScope(http)
     .execute(
-      HttpClientRequest.get(`${new URL(server).origin}/zen/go/v1/usage`).pipe(
-        HttpClientRequest.acceptJson,
-        HttpClientRequest.bearerToken(credential.type === "oauth" ? credential.access : credential.key),
-        HttpClientRequest.setHeader("x-opencode-org-id", workspaceID),
-      ),
+      workspaceID === undefined ? base : base.pipe(HttpClientRequest.setHeader("x-opencode-org-id", workspaceID)),
     )
     .pipe(
       Effect.flatMap((response) =>

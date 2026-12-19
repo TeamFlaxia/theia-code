@@ -73,11 +73,41 @@ const withLimits = <A, E>(
     readonly provider?: Provider.Info
     /** Config documents the read sees. */
     readonly entries?: readonly Entry[]
+    /** The active Command Code integration connection's credential. */
+    readonly commandCodeCredential?: Credential.Value
   },
   body: (limits: UsageLimits.Interface) => Effect.Effect<A, E>,
 ) => {
   const requests = input.requests ?? []
   const refreshes = input.refreshes ?? []
+  const connection = (id: Integration.ID) => {
+    if (id === "opencode" && credential)
+      return {
+        type: "credential" as const,
+        id: Credential.ID.make("console"),
+        label: "Anomaly",
+        method:
+          credential.type === "key"
+            ? ("key" as const)
+            : credential.type === "oauth"
+              ? ("oauth" as const)
+              : ("external" as const),
+      }
+    if (id === "commandcode" && input.commandCodeCredential)
+      return {
+        type: "credential" as const,
+        id: Credential.ID.make("commandcode"),
+        label: "Command Code",
+        method: "key" as const,
+      }
+    return undefined
+  }
+  const resolve = (info: { readonly type?: string; readonly id?: Credential.ID }) =>
+    info.id === Credential.ID.make("console")
+      ? credential
+      : info.id === Credential.ID.make("commandcode")
+        ? input.commandCodeCredential
+        : undefined
   return withEnv(
     {
       CMD_API_KEY: undefined,
@@ -104,16 +134,8 @@ const withLimits = <A, E>(
                     revision: () => 0,
                     get: unused,
                     connection: {
-                      active: () =>
-                        Effect.succeed(
-                          credential && {
-                            type: "credential" as const,
-                            id: Credential.ID.make("console"),
-                            label: "Anomaly",
-                            method: "oauth" as const,
-                          },
-                        ),
-                      resolve: () => Effect.succeed(credential),
+                      active: (id) => Effect.succeed(connection(id)),
+                      resolve: (info) => Effect.succeed(resolve(info)),
                       key: unused,
                       external: unused,
                       activate: unused,
@@ -160,6 +182,7 @@ const read = (
     readonly env?: Record<string, string | undefined>
     readonly provider?: Provider.Info
     readonly entries?: readonly Entry[]
+    readonly commandCodeCredential?: Credential.Value
   } = {},
 ) => withLimits(credential, respond, { requests, refreshes, ...input }, (limits) => limits.get())
 
@@ -279,6 +302,30 @@ it.effect("has no Go allowance or budgets to show where Console refuses them", (
     })
     // Without Go there is no subscription for the cached config to have missed.
     expect(refreshes).toEqual([])
+  }),
+)
+
+it.effect("reads OpenCode Go usage with an API key connection that names no workspace", () =>
+  Effect.gen(function* () {
+    const consoleKey = Credential.Key.make({ type: "key", key: "console-key" })
+    const requests: HttpClientRequest.HttpClientRequest[] = []
+    const limits = yield* read(
+      consoleKey,
+      (url) => (url.endsWith("/zen/go/v1/usage") ? Response.json(goUsage) : Response.json([])),
+      requests,
+    )
+
+    expect(limits).toEqual({
+      budgets: [],
+      go: {
+        rolling: { percent: 42, limited: false, resetsAt: Date.parse("2026-10-24T17:00:00.000Z") },
+        weekly: { percent: 18, limited: false, resetsAt: Date.parse("2026-10-24T17:00:00.000Z") },
+        monthly: { percent: 100, limited: true, resetsAt: Date.parse("2026-10-24T17:00:00.000Z") },
+      },
+    })
+    const usage = requests.find((request) => request.url.endsWith("/zen/go/v1/usage"))
+    expect(usage?.headers.authorization).toBe("Bearer console-key")
+    expect(usage?.headers["x-opencode-org-id"]).toBeUndefined()
   }),
 )
 
@@ -528,6 +575,32 @@ it.effect("prefers Command Code config document settings over provider settings"
 
     expect(limits?.commandcode?.credits?.monthly).toBe(Money.USD.make(1))
     expect(requests.every((request) => request.headers.authorization === "Bearer config-key")).toBe(true)
+  }),
+)
+
+it.effect("uses the Command Code integration connection's stored API key over environment and settings", () =>
+  Effect.gen(function* () {
+    const requests: HttpClientRequest.HttpClientRequest[] = []
+    const limits = yield* read(
+      undefined,
+      (url) => {
+        const path = new URL(url).pathname
+        if (path === "/alpha/whoami") return Response.json({ org: { id: "org_cc" } })
+        if (path === "/alpha/billing/credits")
+          return Response.json({ credits: { monthlyCredits: 1 }, windowLimits: { limited: false } })
+        if (path === "/alpha/billing/subscriptions") return Response.json({ success: true, data: null })
+        return new Response(null, { status: 404 })
+      },
+      requests,
+      [],
+      {
+        commandCodeCredential: Credential.Key.make({ type: "key", key: "stored-key" }),
+        env: { CMD_API_KEY: "env-key" },
+      },
+    )
+
+    expect(limits?.commandcode?.credits?.monthly).toBe(Money.USD.make(1))
+    expect(requests.every((request) => request.headers.authorization === "Bearer stored-key")).toBe(true)
   }),
 )
 
