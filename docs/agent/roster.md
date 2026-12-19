@@ -238,7 +238,7 @@ JSON と Markdown のどちらでも `variant:` を独立して書けますが�
 
 ## 既定のロスター
 
-> 実装状況: `build` / `plan` / `general` / `explore` / `title` / `summary` / `compaction` は常に登録されます。`librarian` / `architect` / `reviewer` / `designer` / `observer` / `translator` は `agent_roster` フラグが有効なときに追加されます。
+> 実装状況: `build` / `plan` / `general` / `explore` / `title` / `summary` / `compaction` は常に登録されます。`librarian` / `architect` / `reviewer` / `security` / `designer` / `observer` / `translator` は `agent_roster` フラグが有効なときに追加されます。
 
 | エージェント | mode | モデル | 権限 | 用途 |
 |---|---|---|---|---|
@@ -249,6 +249,7 @@ JSON と Markdown のどちらでも `variant:` を独立して書けますが�
 | `librarian` | subagent | 継承（安いモデルが既定） | 読み取り + websearch/webfetch | 外部ドキュメントの調査 |
 | `architect` | all | 継承 | 読み取り専用 | 設計相談と難所の分析 |
 | `reviewer` | all | 継承 | 読み取り専用（shell は都度承認） | 差分と設計のレビュー |
+| `security` | all | 継承 | 読み取り専用 | 依存関係・権限・秘密情報の漏えい監査 |
 | `designer` | all | 継承 | 編集可（shell は都度承認、子は不可） | UI の実装と画面検証 |
 | `observer` | subagent | 継承（安いモデルが既定） | 読み取り専用 | 画像・スクリーンショットの観察と要約 |
 | `translator` | subagent | 継承 | 読み取り専用 | テキストやファイルの翻訳（結果のみ返す） |
