@@ -13,6 +13,7 @@ import { Keymap } from "../../../context/keymap"
 import { useComposerTab } from "./context"
 import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
 import { ownedJobs, sessionFamily } from "../../../util/session"
+import { modelLabel } from "../../../util/model"
 
 interface SubagentEntry {
   sessionID: string
@@ -215,7 +216,10 @@ export function SubagentsTab(props: { sessionID: string }) {
               const active = createMemo(() => index() === store.selected)
               const cost = createMemo(() => data.session.cost(entry.sessionID))
               const status = createMemo(() => {
+                const child = data.session.get(entry.sessionID)
+                const model = modelLabel(child?.model, data.location.model.list(child?.location))
                 const parts: string[] = []
+                if (model) parts.push(model)
                 if (cost() > 0) parts.push(subagentTabMoney.format(cost()))
                 if (entry.status === "running") parts.push("Running")
                 return parts.join(" · ")

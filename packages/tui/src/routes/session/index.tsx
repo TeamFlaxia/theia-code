@@ -45,7 +45,6 @@ import {
   type SessionMessageAssistantTool,
   type SessionMessageUser,
   type SessionInfo,
-  type ModelInfo,
   type PermissionRequest,
 } from "@opencode/client"
 import { useLocal } from "../../context/local"
@@ -126,7 +125,7 @@ import {
   type PartRef,
   type SessionRow,
 } from "./rows"
-import { switchLabel } from "../../util/model"
+import { modelLabel, subagentModelLabel, switchLabel } from "../../util/model"
 import { findMessageBoundary, messageNavigationSlack } from "./message-navigation"
 import { stringWidth } from "../../util/string-width"
 import { useArgs } from "../../context/args"
@@ -3807,7 +3806,14 @@ function Subagent(props: ToolProps) {
   )
   const description = createMemo(() => stringValue(props.input.description))
   const continuation = createMemo(() => Boolean(stringValue(props.input.sessionID)))
-  const model = createMemo(() => subagentModelLabel(stringValue(props.input.model), data.location.model.list()))
+  const child = createMemo(() => {
+    const id = sessionID()
+    return id ? data.session.get(id) : undefined
+  })
+  const models = createMemo(() => data.location.model.list(child()?.location))
+  const model = createMemo(
+    () => modelLabel(child()?.model, models()) ?? subagentModelLabel(stringValue(props.input.model), models()),
+  )
   const isRunning = createMemo(() => {
     const id = sessionID()
     return props.part.state.status === "running" || Boolean(id && data.session.status(id) === "running")
@@ -3838,20 +3844,7 @@ function Subagent(props: ToolProps) {
   )
 }
 
-export function subagentModelLabel(
-  value: string | undefined,
-  models: readonly Pick<ModelInfo, "providerID" | "id" | "name">[] | undefined,
-) {
-  if (!value) return
-  const [reference, variant] = value.split("#")
-  const separator = reference.indexOf("/")
-  const providerID = separator === -1 ? "" : reference.slice(0, separator)
-  const modelID = separator === -1 ? reference : reference.slice(separator + 1)
-  const name = models?.find((item) => item.providerID === providerID && item.id === modelID)?.name
-  return `${name ?? reference}${variant ? ` (${variant})` : ""}`
-}
-
-export { executeCallSummary }
+export { executeCallSummary, subagentModelLabel }
 
 export function ExecuteCallSummaryRow(props: { call: ExecuteCall; expanded?: boolean; color?: RGBA }) {
   let measured: number | undefined

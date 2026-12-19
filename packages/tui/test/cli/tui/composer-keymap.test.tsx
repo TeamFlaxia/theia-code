@@ -23,7 +23,10 @@ import { until } from "../../fixture/turn"
 
 const sessions = {
   parent: session("parent", "Parent"),
-  "child-a": session("child-a", "First", "parent"),
+  "child-a": {
+    ...session("child-a", "First", "parent"),
+    model: { providerID: "anthropic", id: "claude-opus-4-1", variant: "high" },
+  },
   "child-b": session("child-b", "Second", "parent"),
   "child-c": session("child-c", "Third", "parent"),
 }
@@ -49,6 +52,11 @@ async function renderComposer(
   let dispatch!: ReturnType<typeof Keymap.use>["dispatch"]
   let route!: ReturnType<typeof useRoute>
   const calls = createFetch((url, request) => {
+    if (url.pathname === "/api/model")
+      return json({
+        location: { directory, project: { id: "proj_test", directory, canonical: directory } },
+        data: [{ id: "claude-opus-4-1", providerID: "anthropic", name: "Claude Opus 4.1", variants: [] }],
+      })
     if (url.pathname === "/api/session/active")
       return json({ data: { "child-a": { type: "running" }, "child-b": { type: "running" } } })
     const sessionID = url.pathname.match(/^\/api\/session\/([^/]+)$/)?.[1]
@@ -95,6 +103,7 @@ async function renderComposer(
         data.session.sync("child-b"),
         data.session.sync("child-c"),
         data.shell.sync(),
+        data.location.sync(),
       ])
         .then(() => wait(() => data.session.status("child-a") === "running"))
         .then(() => ready.resolve(), ready.reject)
@@ -165,6 +174,17 @@ async function renderComposer(
     listReads: () => listReads,
   }
 }
+
+test("subagent rows show the model the child session uses", async () => {
+  const composer = await renderComposer("subagents", {})
+  try {
+    const frame = composer.app.captureCharFrame()
+    expect(frame).toContain("First")
+    expect(frame).toContain("Claude Opus 4.1 (high)")
+  } finally {
+    composer.app.renderer.destroy()
+  }
+})
 
 test("disabled subagent bindings have no component fallbacks", async () => {
   const composer = await renderComposer("subagents", {

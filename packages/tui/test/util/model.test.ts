@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { formatRef, parse, switchLabel } from "../../src/util/model"
+import { formatRef, modelLabel, parse, switchLabel } from "../../src/util/model"
 
 describe("util.model", () => {
   test("splits provider from a nested model identifier", () => {
@@ -10,6 +10,22 @@ describe("util.model", () => {
   test("includes the selected variant in model refs", () => {
     expect(formatRef({ providerID: "anthropic", id: "sonnet", variant: "thinking" })).toBe("anthropic/sonnet/thinking")
     expect(formatRef({ providerID: "anthropic", id: "sonnet" })).toBe("anthropic/sonnet")
+  })
+
+  test("formats model labels with catalog names and variants", () => {
+    const models = [
+      { providerID: "anthropic", id: "claude-opus-4-1", name: "Claude Opus 4.1" },
+      { providerID: "commandcode", id: "meta/muse-ember-1.1", name: "Muse Ember 1.1" },
+    ]
+    expect(modelLabel(undefined, models)).toBeUndefined()
+    expect(modelLabel({ providerID: "anthropic", id: "claude-opus-4-1", variant: "high" }, models)).toBe(
+      "Claude Opus 4.1 (high)",
+    )
+    expect(modelLabel({ providerID: "commandcode", id: "meta/muse-ember-1.1" }, models)).toBe("Muse Ember 1.1")
+    expect(modelLabel({ providerID: "anthropic", id: "claude-opus-4-1", variant: "default" }, models)).toBe(
+      "Claude Opus 4.1",
+    )
+    expect(modelLabel({ providerID: "custom", id: "reviewer", variant: "max" }, models)).toBe("custom/reviewer (max)")
   })
 
   test("includes the selected variant in model switch notices", () => {
