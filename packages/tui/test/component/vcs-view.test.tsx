@@ -1214,3 +1214,60 @@ test("does not delete or rename a remote bookmark", async () => {
     app.renderer.destroy()
   }
 })
+
+test("collapses to the file list below the narrow width breakpoint and restores the preview on resize", async () => {
+  const app = await testRender(
+    () => (
+      <Providers>
+        <VcsView controller={controller({ summary: jj })} onClose={() => {}} />
+      </Providers>
+    ),
+    { width: 40, height: 12, kittyKeyboard: true },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame((frame) => frame.includes("Files · 1") && frame.includes("src/a.ts"))
+    expect(app.captureCharFrame()).not.toContain("Diff")
+
+    app.renderer.resize(100, 24)
+    await app.waitForFrame((frame) => frame.includes("Diff") && frame.includes("src/a.ts"))
+
+    app.renderer.resize(40, 12)
+    await app.waitForFrame(
+      (frame) => frame.includes("Files · 1") && frame.includes("src/a.ts") && !frame.includes("Diff"),
+    )
+
+    app.renderer.resize(20, 8)
+    await app.waitForFrame((frame) => frame.includes("Files") && frame.includes("a.ts") && !frame.includes("Diff"))
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("shows only the focused panel on short terminals and keeps navigation working", async () => {
+  const app = await testRender(
+    () => (
+      <Providers>
+        <VcsView controller={controller({ summary: jj, branches: () => gitBranchList })} onClose={() => {}} />
+      </Providers>
+    ),
+    { width: 100, height: 10, kittyKeyboard: true },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame(
+      (frame) => frame.includes("Files · 1") && frame.includes("src/a.ts") && !frame.includes("Changes"),
+    )
+    app.mockInput.pressKey("3")
+    await app.waitForFrame((frame) => frame.includes("Bookmarks · 2") && !frame.includes("Files · 1"))
+
+    app.renderer.resize(100, 24)
+    await app.waitForFrame(
+      (frame) => frame.includes("Files · 1") && frame.includes("Bookmarks · 2") && frame.includes("Changes"),
+    )
+  } finally {
+    app.renderer.destroy()
+  }
+})

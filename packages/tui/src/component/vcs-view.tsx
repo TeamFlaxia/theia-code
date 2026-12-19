@@ -221,9 +221,15 @@ export function VcsView(props: { onClose: () => void; controller?: VcsViewContro
     if (panel === "history") return historyEntries().length
     return 0
   }
-  const sidebarWidth = () => Math.max(32, Math.min(56, Math.floor(dimensions().width * 0.4)))
-  const listMinHeight = () => (dimensions().height >= 24 ? 5 : 3)
-  const previewLabelWidth = () => Math.max(8, dimensions().width - sidebarWidth() - 36)
+  const usableWidth = () => Math.max(1, dimensions().width - 2)
+  const narrow = () => usableWidth() < 48
+  const compactHeight = () => dimensions().height < 20
+  const sidebarWidth = () => (narrow() ? usableWidth() : Math.max(20, Math.min(56, Math.floor(usableWidth() * 0.4))))
+  const previewWidth = () => Math.max(0, usableWidth() - sidebarWidth() - 1)
+  const previewDetailWidth = () => Math.max(0, Math.min(24, Math.floor(previewWidth() / 3)))
+  const previewLabelWidth = () => Math.max(1, previewWidth() - previewDetailWidth() - 3)
+  const listMinHeight = () => (compactHeight() ? 1 : dimensions().height >= 24 ? 5 : 3)
+  const showFooter = () => !narrow() && !compactHeight()
   const previewLabel = () => {
     if (focus() === "files") return file()?.file ?? current()?.detail ?? ""
     if (focus() === "branches") return branch()?.label ?? current()?.detail ?? ""
@@ -1342,7 +1348,7 @@ export function VcsView(props: { onClose: () => void; controller?: VcsViewContro
         {item().current ? (kind() === "jj" ? "@" : "*") : " "}
       </text>
       <text fg={branchColor("branches", index, item())} wrapMode="none" selectable={false}>
-        {Locale.truncateWidth(item().label, sidebarWidth() - 17)}
+        {Locale.truncateWidth(item().label, Math.max(1, sidebarWidth() - 17))}
       </text>
       <box flexGrow={1} />
       <text fg={rowColor("branches", index, branchDetailColor(item()))} selectable={false}>
@@ -1405,6 +1411,7 @@ export function VcsView(props: { onClose: () => void; controller?: VcsViewContro
         </Show>
         <box flexGrow={1} minHeight={0} flexDirection="row" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1}>
           <box width={sidebarWidth()} flexShrink={0} flexDirection="column">
+            <Show when={!compactHeight() || focus() === "status"}>
             <box
               height={4}
               flexShrink={0}
@@ -1454,6 +1461,8 @@ export function VcsView(props: { onClose: () => void; controller?: VcsViewContro
                 </box>
               </box>
             </box>
+            </Show>
+            <Show when={!compactHeight() || focus() === "files"}>
             {listPanel(
               "files",
               panelTitle("files"),
@@ -1483,7 +1492,7 @@ export function VcsView(props: { onClose: () => void; controller?: VcsViewContro
                           <box width={1} />
                           <FilePath
                             value={item().file}
-                            maxWidth={sidebarWidth() - 9}
+                            maxWidth={Math.max(0, sidebarWidth() - 9)}
                             fg={rowColor("files", index, theme.text.muted)}
                           />
                           <box flexGrow={1} />
@@ -1499,6 +1508,8 @@ export function VcsView(props: { onClose: () => void; controller?: VcsViewContro
                 </Show>
               </scrollbox>,
             )}
+            </Show>
+            <Show when={!compactHeight() || focus() === "branches"}>
             {listPanel(
               "branches",
               panelTitle("branches"),
@@ -1524,6 +1535,8 @@ export function VcsView(props: { onClose: () => void; controller?: VcsViewContro
                 </Show>
               </scrollbox>,
             )}
+            </Show>
+            <Show when={!compactHeight() || focus() === "history"}>
             {listPanel(
               "history",
               panelTitle("history"),
@@ -1565,7 +1578,7 @@ export function VcsView(props: { onClose: () => void; controller?: VcsViewContro
                               wrapMode="none"
                               selectable={false}
                             >
-                              {Locale.truncateWidth(t(item().label), sidebarWidth() - 15)}
+                              {Locale.truncateWidth(t(item().label), Math.max(1, sidebarWidth() - 15))}
                             </text>
                             <box flexGrow={1} />
                             <text fg={rowColor("history", index, theme.text.muted)} selectable={false}>
@@ -1579,7 +1592,9 @@ export function VcsView(props: { onClose: () => void; controller?: VcsViewContro
                 </Show>
               </scrollbox>,
             )}
+            </Show>
           </box>
+          <Show when={!narrow()}>
           <box
             flexGrow={1}
             minWidth={0}
@@ -1596,7 +1611,7 @@ export function VcsView(props: { onClose: () => void; controller?: VcsViewContro
                 </text>
               </box>
               <text fg={previewDetailColor()} selectable={false}>
-                {previewDetail()}
+                {Locale.truncateWidth(previewDetail(), previewDetailWidth())}
               </text>
             </box>
             <Show
@@ -1709,8 +1724,10 @@ export function VcsView(props: { onClose: () => void; controller?: VcsViewContro
               </scrollbox>
             </Show>
           </box>
+          </Show>
         </box>
       </Show>
+      <Show when={showFooter()}>
       <box
         flexShrink={0}
         flexDirection="column"
@@ -1721,6 +1738,7 @@ export function VcsView(props: { onClose: () => void; controller?: VcsViewContro
         {hintRow(contextHints())}
         {hintRow(globalHints())}
       </box>
+      </Show>
     </box>
   )
 }
