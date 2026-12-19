@@ -348,7 +348,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-14
+            runner: macos-15
             target: aarch64-apple-darwin
             cli_artifact: cli-darwin-arm64
           - arch: x64
