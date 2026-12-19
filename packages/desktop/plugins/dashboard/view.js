@@ -172,11 +172,20 @@ function messagePanel(I18n, key, titleKey, descriptionKey, actionLabel, onAction
     return ui.frame({ ...CARD, key, pad: 16 }, children);
 }
 
-function loadingPanel(I18n, key) {
+function loadingPanel(I18n, key, labelKey) {
     return ui.frame({ ...CARD, key, pad: 16 }, [
         ui.row({ key: `${key}-row`, w: "full", gap: 8, align: "center", justify: "center", wrap: true }, [
             ui.loader({ key: `${key}-spinner`, size: 18 }),
-            ui.text(I18n.T("state.loading"), MUTED, { key: `${key}-label` }),
+            ui.text(I18n.T(labelKey || "state.loading"), MUTED, { key: `${key}-label` }),
+        ]),
+    ]);
+}
+
+function statsRefreshingPanel(I18n, key) {
+    return ui.frame({ ...CARD, key, pad: 10 }, [
+        ui.row({ key: `${key}-row`, w: "full", gap: 8, align: "center", wrap: true }, [
+            ui.loader({ key: `${key}-spinner`, size: 16 }),
+            ui.text(I18n.T("state.statsRefreshing"), MUTED, { key: `${key}-label` }),
         ]),
     ]);
 }
@@ -208,7 +217,7 @@ function filtersRow(I18n, state, callbacks) {
                 text: I18n.T("action.refresh"),
                 variant: "ghost",
                 size: "small",
-                loading: state.loading,
+                loading: state.refreshing,
                 disabled: state.loading,
                 onPress: () => {
                     callbacks.onRefresh();
@@ -232,7 +241,7 @@ function filtersRow(I18n, state, callbacks) {
                 },
             }),
         ]),
-        state.loading
+        state.refreshing
             ? ui.text(I18n.T("state.refreshing"), MUTED, { key: "dashboard-refreshing" })
             : null,
     ]);
@@ -441,9 +450,47 @@ function sessionsCard(I18n, sessions) {
     return card("dashboard-sessions", I18n.T("sessions.title"), children);
 }
 
-// `state` is the init half's snapshot view: { status, loading, error, range,
-// project, projects, sessions, stats, budgets }. Error kinds: "offline" |
-// "request" | "invalid"; a ready snapshot may still carry `partial: true`.
+// `state` is the init half's snapshot view: { snapshot, loading, error, range,
+// project, projects, refreshing, statsPending, statsError, statsTargetKey }.
+// Error kinds: "offline" | "request" | "invalid"; a ready snapshot may still
+// carry `partial: true`. Stats load and fail inside their own section so the
+// fast dashboard stays usable.
+function statsSection(I18n, state, callbacks) {
+    const snapshot = state.snapshot;
+    const shown = snapshot.stats;
+    const targetStats =
+        shown != null && snapshot.statsKey === state.statsTargetKey ? shown : null;
+    if (state.statsError != null) {
+        const nodes = [
+            messagePanel(
+                I18n,
+                "dashboard-stats-error",
+                "error.stats.title",
+                "error.stats.description",
+                I18n.T("action.retryStats"),
+                callbacks.onRetryStats
+            ),
+        ];
+        if (targetStats != null) {
+            nodes.push(summaryCard(I18n, targetStats));
+            nodes.push(modelsCard(I18n, targetStats));
+            nodes.push(agentsCard(I18n, targetStats));
+        }
+        return nodes;
+    }
+    if (shown != null) {
+        const nodes = [];
+        if (state.statsPending) {
+            nodes.push(statsRefreshingPanel(I18n, "dashboard-stats-refreshing"));
+        }
+        nodes.push(summaryCard(I18n, shown));
+        nodes.push(modelsCard(I18n, shown));
+        nodes.push(agentsCard(I18n, shown));
+        return nodes;
+    }
+    return [loadingPanel(I18n, "dashboard-stats-loading", "state.statsLoading")];
+}
+
 view.body = function (I18n, state, callbacks) {
     if (state.snapshot == null) {
         let node;
@@ -499,11 +546,7 @@ view.body = function (I18n, state, callbacks) {
     } else if (snapshot.partial) {
         children.push(ui.text(I18n.T("error.partial"), MUTED, { key: "dashboard-partial" }));
     }
-    if (snapshot.stats != null) {
-        children.push(summaryCard(I18n, snapshot.stats));
-        children.push(modelsCard(I18n, snapshot.stats));
-        children.push(agentsCard(I18n, snapshot.stats));
-    }
+    children.push(...statsSection(I18n, state, callbacks));
     children.push(budgetsCard(I18n, snapshot.budgets));
     children.push(sessionsCard(I18n, snapshot.sessions));
     return ui.col({ key: "dashboard-content", w: "full", gap: 14 }, children);

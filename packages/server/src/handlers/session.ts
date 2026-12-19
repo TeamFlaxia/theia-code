@@ -13,7 +13,9 @@ import { SessionTitle } from "@opencode/core/session/title"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { Form } from "@opencode/core/form"
-import { DateTime, Effect, Stream } from "effect"
+import { AbsolutePath } from "@opencode/core/schema"
+import { Project } from "@opencode/schema/project"
+import { Cache, Clock, DateTime, Duration, Effect, Exit, Stream } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { SessionMediaMessageResponse } from "@opencode/protocol/groups/message"
@@ -34,9 +36,23 @@ import {
   SessionBusyError,
   SkillNotFoundError,
 } from "@opencode/protocol/errors"
-import { AbsolutePath } from "@opencode/core/schema"
 import { locationErrors } from "../location"
 import { failedMessageDecode, failedSnapshot, missingMessage, missingSession, skillLoadFailed } from "./session-error"
+
+const STATS_CACHE_CAPACITY = 64
+const STATS_BUCKET_MS = 30_000
+const STATS_RECENT_WINDOW_MS = 5 * 60_000
+const STATS_CACHE_TTL = Duration.seconds(60)
+
+type StatsCacheKey = {
+  readonly project: string | null
+  readonly timezone: string
+  readonly tools: "none" | "summary" | "detail"
+  readonly from: "min" | number
+  readonly to: number
+}
+
+const invalidStatsRange = () => new InvalidRequestError({ message: "Stats range must end after it starts" })
 
 const promptErrors = {
   "Session.AttachmentError": (error: Session.AttachmentError) =>
@@ -64,6 +80,23 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
     const assetsEnabled = Flag.enabled("session_asset").pipe(
       Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(global.config) }))),
       Effect.orElseSucceed(() => false),
+    )
+    const statsCache = yield* Cache.makeWith(
+      (key: string) => {
+        const cached = JSON.parse(key) as StatsCacheKey
+        return SessionStats.get({
+          from: cached.from === "min" ? undefined : cached.from,
+          to: cached.to,
+          projectID: cached.project === null ? undefined : Project.ID.make(cached.project),
+          timezone: cached.timezone,
+          tools: cached.tools,
+        })
+      },
+      {
+        capacity: STATS_CACHE_CAPACITY,
+        timeToLive: (exit) => (Exit.isSuccess(exit) ? STATS_CACHE_TTL : Duration.zero),
+        requireServicesAt: "lookup",
+      },
     )
     const requireSession = (sessionID: Session.ID) =>
       session.get(sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
@@ -133,17 +166,34 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             try: () => new Intl.DateTimeFormat("en-US", { timeZone: timezone }),
             catch: () => new InvalidRequestError({ message: `Invalid time zone: ${timezone}` }),
           })
-          return {
-            data: yield* SessionStats.get({
-              from: ctx.query.from,
-              to: ctx.query.to,
-              projectID: ctx.query.project,
-              timezone,
-              tools: ctx.query.tools,
-            }).pipe(
-              Effect.mapError(() => new InvalidRequestError({ message: "Stats range must end after it starts" })),
-            ),
+          const input = {
+            from: ctx.query.from,
+            to: ctx.query.to,
+            projectID: ctx.query.project,
+            timezone,
+            tools: ctx.query.tools,
           }
+          const to = ctx.query.to
+          const now = yield* Clock.currentTimeMillis
+          const recent = to === undefined || Math.abs(to - now) <= STATS_RECENT_WINDOW_MS
+          if (!recent) {
+            return { data: yield* SessionStats.get(input).pipe(Effect.mapError(invalidStatsRange)) }
+          }
+          const from = ctx.query.from
+          const quantizedTo = Math.floor((to ?? now) / STATS_BUCKET_MS) * STATS_BUCKET_MS
+          const quantizedFrom =
+            from === undefined || from === 0 ? from : Math.floor(from / STATS_BUCKET_MS) * STATS_BUCKET_MS
+          if (quantizedFrom !== undefined && quantizedFrom >= quantizedTo) {
+            return { data: yield* SessionStats.get(input).pipe(Effect.mapError(invalidStatsRange)) }
+          }
+          const key = JSON.stringify({
+            project: ctx.query.project ?? null,
+            timezone,
+            tools: ctx.query.tools ?? "summary",
+            from: quantizedFrom === undefined ? "min" : quantizedFrom,
+            to: quantizedTo,
+          } satisfies StatsCacheKey)
+          return { data: yield* Cache.get(statsCache, key).pipe(Effect.mapError(invalidStatsRange)) }
         }),
       )
       .handle(
