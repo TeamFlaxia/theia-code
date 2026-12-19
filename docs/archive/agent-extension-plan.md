@@ -1,5 +1,7 @@
 # エージェント基盤 拡張計画
 
+> **ステータス: 履歴（実装済みの計画）** — W1–W8 はすべて実装済みです。現在のリファレンスは [roster.md](../agent/roster.md)、[orchestration.md](../agent/orchestration.md)、[docs/README.md](../README.md) を参照してください。
+
 長期間かけて進める大規模変更の要件をまとめたものです。個々の設計判断は [roster.md](../agent/roster.md)、[orchestration.md](../agent/orchestration.md)、[implementation-plan.md](implementation-plan.md) を参照してください。
 
 ## 目的
@@ -13,7 +15,7 @@ oh-my-opencode 系の体験に対して残っている差分を、**測定しな
 
 ## 方針
 
-- **索引を持たない**。シンボル索引・依存グラフは作らない（`docs/plans/implementation-plan.md:142` の恒久決定を維持）
+- **索引を持たない**。シンボル索引・依存グラフは作らない（`docs/archive/implementation-plan.md:142` の恒久決定を維持）
 - **測ってから広げる**。各段階に指標と撤退条件を置く
 - **置き換え先行**。新しい挙動を入れてから古い経路を消す
 - **既定は experimental**。危険な挙動はフラグで gate し、local/dev で on・リリースで off

@@ -64,7 +64,7 @@ git worktree add ../theia-code-index -b code-index main
 クリーンな `main` で同期ヘルパーを実行する。
 
 ```bash
-bun run sync:upstream --tag v2.4.2   # 安定リリースまで
+bun run sync:upstream --tag v2.6.3   # 安定リリースまで
 bun run sync:upstream                # upstream/dev まで
 ```
 
@@ -128,11 +128,11 @@ bun run script/test.ts test/session-runner.test.ts   # 1ファイルだけ
 ```bash
 git switch main
 git pull
-git tag v2.4.2-theia.1
-git push origin v2.4.2-theia.1
+git tag v2.6.3-theia.1
+git push origin v2.6.3-theia.1
 ```
 
-- フォークのタグは上流の semver 本体に `-theia.N` を付ける。`N` は上流のベースバージョンごとに 1 から始める（例: `v2.4.2-theia.1`）。
+- フォークのタグは上流の semver 本体に `-theia.N` を付ける。`N` は上流のベースバージョンごとに 1 から始める（例: `v2.6.3-theia.1`）。
 - タグは `v<major>.<minor>.<patch>[-prerelease]` の形式のみ受け付ける。
 - `-` を含むタグは GitHub Release 上で prerelease として扱う。
 - タグのコミットが `main` の祖先であることを確認する（`main` 以外からのリリースを防ぐ）。ただし `-experimental.N` のタグは `experimental` ブランチの祖先であればよく、`main` へのマージを待たずにリリースできる。
@@ -162,9 +162,9 @@ bun run release:experimental --dry-run  # 付くタグだけ確認
 - `curl` インストール版の更新は `opencode-<version>-<target>.tar.gz` / `.zip` を取得し、`SHA256SUMS.txt` で検証してから現在のバイナリを置き換える
 - 既定の更新ポリシーは通知のみ（`notify`）。自動インストールはグローバル設定の `"update": "auto"` で有効にする
 - `v2.2.5-better.8` より前の `curl` インストール版は上流インストーラーを使うため自動更新できない。`.8` 以降へは一度手動で置き換える
-- 現在の系列は `v2.4.3-theia.N`。上流ベースが変わったため `N` は 1 から始まる
-- npm / pnpm / bun / yarn / vp / brew / winget 経由の更新は上流の更新サービスを参照する
-- prerelease を `latest` に昇格する場合は `dist-tag.yml` を workflow_dispatch で実行する(例: `gh workflow run dist-tag.yml -f version=2.4.3-theia.11 -f tag=latest`)
+- 現在の系列は `v2.6.3-theia.N`（最新リリースは `v2.6.3-theia.1`）。上流ベースが変わったため `N` は 1 から始まる
+- npm / pnpm / bun / yarn / vp 経由の更新は `@theiacode/cli` の dist-tags を参照する。brew / winget は上流の更新サービスを参照する
+- prerelease を `latest` に昇格する場合は `dist-tag.yml` を workflow_dispatch で実行する(例: `gh workflow run dist-tag.yml -f version=2.6.3-theia.1 -f tag=latest`)
 
 現時点のリリース対象は CLI と、CLI が使うワークスペースライブラリ。`release-tag.yml` はアーカイブとインストーラーをビルドするほか、npm ターボール（`@theiacode/cli`、プラットフォーム別パッケージ、および `@theiacode/core` とその依存クロージャのライブラリパッケージ）も publish する。
 

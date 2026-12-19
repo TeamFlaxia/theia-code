@@ -943,7 +943,7 @@
         },
         "agent_roster": {
           "type": "boolean",
-          "description": "Add the librarian, architect, reviewer, designer, and observer built-in agents, give explore, librarian, and observer the provider's small model when they have none, and tell the primary agent when to delegate to each. Off by default in releases. Defaults to on in local and dev builds and off in releases."
+          "description": "Add the librarian, architect, reviewer, security, designer, observer and translator built-in agents (translator inherits the parent model by default), give explore/librarian/observer the small tier default when they have none (orchestration.tiers.small first, then the provider heuristic), and append the delegation policy to primary agents' system prompt. Candidate agents.<id>.models with selection ordered or primary are injected into the primary prompt when this or task_scheduler is on, and the /orchestration hub (alias /roster) shows and edits candidates, selection, resolved models and resolution reasons. Off by default in releases. Defaults to on in local and dev builds and off in releases."
         },
         "verify_command": {
           "type": "boolean",
@@ -959,7 +959,7 @@
         },
         "presets": {
           "type": "boolean",
-          "description": "Switch the models named in a configured preset with /preset, per request only and for this process. Off by default in releases. Defaults to on in local and dev builds and off in releases."
+          "description": "Switch the models named in a configured preset with /preset. The active preset is stored persistently in the top-level preset config key; Off by default in releases. Defaults to on in local and dev builds and off in releases."
         },
         "orchestration_keyword": {
           "type": "boolean",

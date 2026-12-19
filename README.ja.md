@@ -4,7 +4,7 @@
 
 コードベースを理解し、予算を守り、自分の作業を検証できるコーディングエージェントを求める開発者のための、[opencode](https://github.com/anomalyco/opencode) のフォーカスしたフォークです。
 
-> Theia Code（`theia-code` プロジェクト）は独立したフォークであり、Anomaly Innovations とは提携していません。OpenCode は Anomaly Innovations, Inc. の商標です。上流の変更を継続的にマージできるよう、ランタイムと `@opencode/*` パッケージ名前空間は上流のまま維持しています。現在は上流 v2.4.2 を追従しています。
+> Theia Code（`theia-code` プロジェクト）は独立したフォークであり、Anomaly Innovations とは提携していません。OpenCode は Anomaly Innovations, Inc. の商標です。上流の変更を継続的にマージできるよう、ランタイムと `@opencode/*` パッケージ名前空間は上流のまま維持しています。現在は上流 v2.6.3 を追従しています。
 
 ## ステータス
 
@@ -18,7 +18,7 @@
 
 ## 機能
 
-バージョン管理ドック、タスクグラフ、ファイルマネージャーはこのフォークで実装した機能です。TUI ツールと新しいデザインは上流由来の機能で、このフォークでは設定画面に表示し、既定で有効にしています。
+バージョン管理ドック、タスクグラフ、ファイルマネージャー、プロジェクトダッシュボードはこのフォークで実装した機能です。TUI ツールと新しいデザインは上流由来の機能で、このフォークでは設定画面に表示し、既定で有効にしています。
 
 TUI では以下の機能がすべて既定で有効です。**設定 → 機能**、または「実験的機能」ダイアログから個別にオン・オフできます。
 
@@ -29,8 +29,9 @@ TUI では以下の機能がすべて既定で有効です。**設定 → 機能
 | ファイルマネージャー | 現在のセッションの場所を閲覧し、プレビューする読み取り専用ブラウザです。`<leader>f` または `/files` で開きます。                                                                                                                                                                                                  | —                                            |
 | TUI ツール           | エージェントが実行中の TUI 内にターミナルを開けるようにします（サーバー側の対応が必要です）。                                                                                                                                                                                                                     | —                                            |
 | 新しいデザイン       | 刷新された TUI の画面をプレビューします。                                                                                                                                                                                                                                                                         | —                                            |
+| プロジェクトダッシュボード | TASKS / VCS / FILES ドックに並ぶ専用のダッシュボードドックを追加します（トップレベルのタブではありません）。アクティビティカレンダー、メトリクス、読みやすい上位モデル名、モデル別トークン使用量の棒グラフ、最近のセッションを使用量とともに表示し、既定では全プロジェクト（直近 30 日）、`⇆` または `p` のピッカーでプロジェクト単位に切り替えられます。`/dashboard`（別名 `/stats`）、`<leader>d`、Dashboard ランチャーで開き、`esc` でチャットに戻ります。 | [docs/features/project-dashboard.md](docs/features/project-dashboard.md) |
 
-モデルの選択は役割ごとに明示します。エージェントは JSON の `agents` で定義し、`model` を書かなければ親セッションのモデルを継承します。タスク種別による自動配分は行いません。役割ごとのモデルに加えて、experimental フラグで `subagent` の実行時モデル上書き、モデル系統別プロンプト（GPT / Claude / GLM / Kimi / DeepSeek など）、Council（同じ質問を複数モデルへ並列で投げ、必要なら統合モデルが回答をまとめる。ツールと `/council`）、失敗したリクエストだけを次のモデルで再試行する `fallback` 昇格チェーン、セッション中にモデル一式を切り替える `presets` と `/preset`、プロンプト先頭の `ultrawork` / `ulw` による計画的な実行を提供します。`agent_roster` フラグは `librarian` / `architect` / `reviewer` / `designer` / `observer` を追加し、読み取り中心の役割にはプロバイダの small モデルを既定にします。`/roster`（別名 `/model-router`、`/router`）は全エージェントを読み取り専用で一覧し、利用できないモデルには印を付けます。`verify_command` フラグは `/verify` を追加します。ダッシュボードの AGENTS にはエージェント別の steps・トークン・コストが出ます。詳しくは [docs/agent/guide.md](docs/agent/guide.md)、[docs/agent/orchestration.md](docs/agent/orchestration.md)、[docs/agent/roster.md](docs/agent/roster.md) を参照してください。
+モデルの選択は役割ごとに明示します。エージェントは JSON の `agents` で定義し、`orchestration.tiers` が `small` / `medium` / `strong` のモデルをマップし、エージェントは順序付き候補モデル（`models` と `selection: "ordered" | "primary"`）や役割ごとのバリアント（`provider/model#high` など）も指定できます。`agent_roster` フラグは 7 役の組み込みエージェント（`librarian` / `architect` / `reviewer` / `security` / `designer` / `observer` / `translator`）と委譲方針を追加し、読み取り中心の役割には `small` ティアを既定にします。experimental フラグでは `subagent` の実行時モデル上書き、モデル系統別プロンプト（GPT / Claude / GLM / Kimi / DeepSeek など）、Council（`council` ツールと `/council`）、失敗したリクエストを次のモデルで再試行する `fallback` チェーン、`presets` と `/preset`、プロンプト先頭の `ultrawork` / `ulw`、`/setup`、`/check`、解決済みモデル・ティア・候補・プリセット・タスク・Council・フォールバックを確認・編集する `/orchestration` ハブ（別名 `/roster`、`/router`、`/model-router`）を提供します。タスク種別による自動配分は行いません。`verify_command` フラグは `/verify` を追加し、ダッシュボードの AGENTS にはエージェント別の steps・トークン・コストが出ます。詳しくは [docs/agent/guide.md](docs/agent/guide.md)、[docs/agent/orchestration.md](docs/agent/orchestration.md)、[docs/agent/roster.md](docs/agent/roster.md) を参照してください。
 
 このほか、日本語インターフェース、スタンドアロンインストール向けのフォーク対応アップデート確認、デスクトップ／Web クライアントの削除もフォーク固有の変更です。
 
@@ -40,7 +41,7 @@ TUI では以下の機能がすべて既定で有効です。**設定 → 機能
 
 設定ディレクトリは `~/.config/opencode` です（上流と同じ）。旧 `~/.config/theiacode` の設定は初回起動時に `~/.config/opencode` へ一度だけマージされます。
 
-curl でインストールしたビルド（`~/.opencode/bin/opencode`）は、`theiacode upgrade` でこのフォークの GitHub Releases を確認します。既定の更新ポリシーは通知のみです。自動インストールを有効にするには、グローバル設定で `"update": "auto"` を指定します。パッケージマネージャー経由のインストールは、引き続き上流の更新サービスを使います。
+curl でインストールしたビルド（`~/.opencode/bin/opencode`）は、`theiacode upgrade` でこのフォークの GitHub Releases を確認します。既定の更新ポリシーは通知のみです。自動インストールを有効にするには、グローバル設定で `"update": "auto"` を指定します。npm・pnpm・Bun・Yarn・Vite+ 経由のインストールは npm の `@theiacode/cli` dist-tags を参照します。Homebrew と WinGet は引き続き上流の更新サービスを使います。
 
 ソースから実行する場合は、Bun 1.4.4（`.bun-version` で固定）を導入します。
 
@@ -117,7 +118,7 @@ git switch -c code-index
 クリーンな `main` から同期ヘルパーを実行します。
 
 ```bash
-bun run sync:upstream --tag v2.4.2   # 安定リリースまで取り込む
+bun run sync:upstream --tag v2.6.3   # 安定リリースまで取り込む
 bun run sync:upstream                # upstream/dev まで取り込む
 ```
 
@@ -130,11 +131,11 @@ bun run sync:upstream                # upstream/dev まで取り込む
 ```bash
 git switch main
 git pull
-git tag v2.4.2-theia.1
-git push origin v2.4.2-theia.1
+git tag v2.6.3-theia.1
+git push origin v2.6.3-theia.1
 ```
 
-フォークのタグは上流の semver 本体に `-theia.N` を付けます。`N` は上流のベースバージョンごとに 1 から始めます。タグは `v<major>.<minor>.<patch>[-prerelease]` の形式で、タグのコミットが `main` の祖先である必要があります。`-` を含むタグは prerelease として公開されます。リリースワークフローは 12 ターゲット分の CLI をビルドし、Linux は `tar.gz`、macOS と Windows は `zip` にまとめ、`SHA256SUMS.txt` と一緒に公開します。ジョブ構成は [docs/development/development.md](docs/development/development.md#リリース) を参照してください。
+フォークのタグは上流の semver 本体に `-theia.N` を付けます。`N` は上流のベースバージョンごとに 1 から始めます。タグは `v<major>.<minor>.<patch>[-prerelease]` の形式で、タグのコミットが `main` の祖先である必要があります。`-` を含むタグは prerelease として公開されます。リリースワークフローは 12 ターゲット分の CLI をビルドし、Linux は `tar.gz`、macOS と Windows は `zip` にまとめ、`SHA256SUMS.txt` 付きで GitHub Release を公開し、`@theiacode/*` パッケージを npm へ公開します。必要に応じて `dist-tag` ワークフローで prerelease を `latest` に昇格できます。ジョブ構成は [docs/development/development.md](docs/development/development.md#リリース) を参照してください。
 
 ## ドキュメント
 
@@ -148,10 +149,11 @@ git push origin v2.4.2-theia.1
 - [docs/features/project-dashboard.md](docs/features/project-dashboard.md) — ダッシュボードドック（全プロジェクト既定、プロジェクト切替付き）
 - [docs/development/development.md](docs/development/development.md) — セットアップ、ブランチ運用、上流の取り込み、検証、リリース
 - [docs/development/upstream-sync.md](docs/development/upstream-sync.md) — 上流ミラー用ヘルパー、コンフリクト対応、バージョンタグ
-- [docs/plans/agent-extension-plan.md](docs/plans/agent-extension-plan.md) — エージェント基盤の大規模拡張計画（LSP・アンカー・仕様・点検）
-- [docs/plans/implementation-plan.md](docs/plans/implementation-plan.md) — 「今後の候補」の実装計画（履歴・完了済み）
-- [docs/plans/harness-improvements.md](docs/plans/harness-improvements.md) — Command Code との比較から決めたハーネス改良（H1–H4）
 - [docs/archive/model-router.md](docs/archive/model-router.md) — 廃止したモデル自動配分プラグインと移行手順
+- [docs/archive/agent-extension-plan.md](docs/archive/agent-extension-plan.md) — 完了したエージェント基盤拡張計画（LSP・アンカー・仕様・点検）
+- [docs/archive/implementation-plan.md](docs/archive/implementation-plan.md) — 完了した旧ロードマップ実装計画
+- [docs/archive/harness-improvements.md](docs/archive/harness-improvements.md) — 完了した Command Code 比較由来のハーネス改良（H1–H4）
+- [docs/archive/performance-ux-plan.md](docs/archive/performance-ux-plan.md) — 完了した性能・UI/UX 最適化計画
 - [AGENTS.md](AGENTS.md) — 実装とスタイルのルール
 - [CONTRIBUTING.md](CONTRIBUTING.md) — コントリビューションの手順
 

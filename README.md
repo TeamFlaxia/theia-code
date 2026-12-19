@@ -4,7 +4,7 @@ English | [日本語](README.ja.md)
 
 A focused fork of [opencode](https://github.com/anomalyco/opencode) for developers who want the coding agent to understand the codebase, respect a budget, and verify its own work.
 
-> Theia Code (the `theia-code` project) is an independent fork and is not affiliated with Anomaly Innovations. OpenCode is a trademark of Anomaly Innovations, Inc. The fork keeps the upstream runtime and the `@opencode/*` package namespace so that upstream changes can be merged continuously. The command is `theiacode`; `opencode` remains a compatible alias. It currently tracks upstream v2.4.2.
+> Theia Code (the `theia-code` project) is an independent fork and is not affiliated with Anomaly Innovations. OpenCode is a trademark of Anomaly Innovations, Inc. The fork keeps the upstream runtime and the `@opencode/*` package namespace so that upstream changes can be merged continuously. The command is `theiacode`; `opencode` remains a compatible alias. It currently tracks upstream v2.6.3.
 
 ## Status
 
@@ -18,7 +18,7 @@ Early development. Theia Code tracks upstream opencode v2 and is TUI-first: the 
 
 ## Features
 
-The version control dock, task graph, and file manager are built in this fork. TUI tools and New designs come from upstream; this fork surfaces them in Settings and enables them by default.
+The version control dock, task graph, file manager, and project dashboard are built in this fork. TUI tools and New designs come from upstream; this fork surfaces them in Settings and enables them by default.
 
 The TUI enables all of these features by default. Turn each one on or off in **Settings → Features**, or from the Experiments dialog.
 
@@ -31,7 +31,7 @@ The TUI enables all of these features by default. Turn each one on or off in **S
 | New designs          | Previews the redesigned TUI surfaces.                                                                                                                                                                                                                                                                 | —                                            |
 | Project dashboard    | Adds a full-pane dashboard dock alongside the TASKS / VCS / FILES docks (not a top-level tab). It summarizes usage with an activity calendar, metrics, readable top-model names, a per-model token usage bar chart, and recent sessions, scoped to all projects by default (30-day range) or to one project via a picker opened with `⇆` or `p`. Open it with `/dashboard` (`/stats` alias), `<leader>d`, or the Dashboard launcher; `esc` returns to chat. | [docs/features/project-dashboard.md](docs/features/project-dashboard.md) |
 
-Model selection is explicit per role instead of automatic: agents are defined in the JSON `agents` config, and an agent without `model` inherits the parent session model. Task-type model routing is not used. Beyond per-role models, experimental flags add a per-call `subagent` model override, model-family system prompts (GPT, Claude, GLM, Kimi, DeepSeek, and others), `council` and `/council` (ask several models the same question in parallel, with an optional synthesizer), a `fallback` chain that escalates a failing request, `presets` with `/preset` to switch a whole model set mid-session, and `ultrawork` / `ulw` as a leading prompt keyword that turns on plan-delegate-verify for that turn. The `agent_roster` flag adds `librarian`, `architect`, `reviewer`, `designer`, and `observer`, gives the read-heavy roles the provider's small model, and `/roster` (aliases `/model-router`, `/router`) lists every agent read-only with unavailable models marked. The `verify_command` flag adds `/verify`. The dashboard shows per-agent steps, tokens and cost under AGENTS. See [docs/agent/guide.md](docs/agent/guide.md), [docs/agent/orchestration.md](docs/agent/orchestration.md), and [docs/agent/roster.md](docs/agent/roster.md).
+Model selection is explicit and role-based. Agents are defined in the JSON `agents` config; `orchestration.tiers` maps `small`, `medium`, and `strong` models; agents can also list ordered candidate models (`models` with `selection: "ordered" | "primary"`) and per-role variants such as `provider/model#high`. The `agent_roster` flag adds seven built-in roles (`librarian`, `architect`, `reviewer`, `security`, `designer`, `observer`, and `translator`) and the delegation policy, giving read-heavy roles the `small` tier by default. Experimental flags add a per-call `subagent` model override, model-family system prompts (GPT, Claude, GLM, Kimi, DeepSeek, and others), `council` and `/council`, a `fallback` chain, `presets` with `/preset`, `ultrawork` / `ulw`, `/setup` and `/check`, and the `/orchestration` hub (aliases `/roster`, `/router`, `/model-router`) for inspecting and editing resolved models, tiers, candidates, presets, tasks, councils, and fallbacks. Task-type automatic routing is not used. The `verify_command` flag adds `/verify`, and the dashboard shows per-agent steps, tokens, and cost under AGENTS. See [docs/agent/guide.md](docs/agent/guide.md), [docs/agent/orchestration.md](docs/agent/orchestration.md), and [docs/agent/roster.md](docs/agent/roster.md).
 
 Fork-specific work also includes the Japanese interface, fork-aware update checks for standalone installs, and the removal of the desktop and web clients.
 
@@ -41,7 +41,7 @@ Prebuilt CLI binaries are published on the [releases page](https://github.com/Te
 
 Configuration lives in `~/.config/opencode`; on first start, a legacy `~/.config/theiacode` configuration is merged into it once.
 
-A curl-installed build (`~/.opencode/bin/opencode`) checks this fork's GitHub releases on `theiacode upgrade`. The default update policy only notifies; set `"update": "auto"` in the global configuration to install automatically. Package-manager installs keep using the upstream update service.
+A curl-installed build (`~/.opencode/bin/opencode`) checks this fork's GitHub releases on `theiacode upgrade`. The default update policy only notifies; set `"update": "auto"` in the global configuration to install automatically. npm, pnpm, Bun, Yarn, and Vite+ installs read the `@theiacode/cli` dist-tags from npm; Homebrew and WinGet continue to use the upstream update service.
 
 To run from source, install Bun 1.4.4 (pinned in `.bun-version`):
 
@@ -118,7 +118,7 @@ This fork does not use Changesets. Do not add `.changeset` files.
 Run the sync helper from a clean `main`:
 
 ```bash
-bun run sync:upstream --tag v2.4.2   # sync up to a stable release
+bun run sync:upstream --tag v2.6.3   # sync up to a stable release
 bun run sync:upstream                # sync up to upstream/dev
 ```
 
@@ -131,11 +131,11 @@ Push a tag to build the CLI for every supported target and publish a GitHub Rele
 ```bash
 git switch main
 git pull
-git tag v2.4.2-theia.1
-git push origin v2.4.2-theia.1
+git tag v2.6.3-theia.1
+git push origin v2.6.3-theia.1
 ```
 
-Fork tags use the upstream semver core plus `-theia.N`; `N` restarts at 1 for each upstream base version. Tags must look like `v<major>.<minor>.<patch>[-prerelease]`, and the tagged commit must be an ancestor of `main`. Tags containing `-` are published as prereleases. The release workflow builds 12 CLI targets, packages Linux archives as `tar.gz` and macOS/Windows archives as `zip`, and publishes them with `SHA256SUMS.txt`. See [docs/development/development.md](docs/development/development.md#リリース) for the job layout.
+Fork tags use the upstream semver core plus `-theia.N`; `N` restarts at 1 for each upstream base version. Tags must look like `v<major>.<minor>.<patch>[-prerelease]`, and the tagged commit must be an ancestor of `main`. Tags containing `-` are published as prereleases. The release workflow builds 12 CLI targets, packages Linux archives as `tar.gz` and macOS/Windows archives as `zip`, publishes the GitHub Release with `SHA256SUMS.txt`, and publishes `@theiacode/*` packages to npm. Promote a prerelease to `latest` with the `dist-tag` workflow when needed. See [docs/development/development.md](docs/development/development.md#リリース) for the job layout.
 
 ## Documentation
 
@@ -149,10 +149,11 @@ Fork tags use the upstream semver core plus `-theia.N`; `N` restarts at 1 for ea
 - [docs/features/project-dashboard.md](docs/features/project-dashboard.md) — the usage dashboard dock (all projects by default, with a project picker)
 - [docs/development/development.md](docs/development/development.md) — setup, branch workflow, upstream sync, verification, and releases
 - [docs/development/upstream-sync.md](docs/development/upstream-sync.md) — upstream mirror helper, conflict flow, and version tags
-- [docs/plans/agent-extension-plan.md](docs/plans/agent-extension-plan.md) — large agent-platform extension plan (LSP, anchors, specs, checks)
-- [docs/plans/implementation-plan.md](docs/plans/implementation-plan.md) — historical implementation plan for the roadmap candidates
-- [docs/plans/harness-improvements.md](docs/plans/harness-improvements.md) — harness improvements from the Command Code comparison (H1–H4)
 - [docs/archive/model-router.md](docs/archive/model-router.md) — retired model routing plugin and migration notes
+- [docs/archive/agent-extension-plan.md](docs/archive/agent-extension-plan.md) — completed agent-platform extension plan (LSP, anchors, specs, checks)
+- [docs/archive/implementation-plan.md](docs/archive/implementation-plan.md) — completed historical roadmap implementation plan
+- [docs/archive/harness-improvements.md](docs/archive/harness-improvements.md) — completed harness improvements from the Command Code comparison (H1–H4)
+- [docs/archive/performance-ux-plan.md](docs/archive/performance-ux-plan.md) — completed performance and UI/UX optimization plan
 - [AGENTS.md](AGENTS.md) — implementation and style rules
 - [CONTRIBUTING.md](CONTRIBUTING.md) — contribution workflow
 

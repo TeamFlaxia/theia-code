@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 /**
- * Phase 0 gate measurement harness for docs/plans/implementation-plan.md.
+ * Phase 0 gate measurement harness for docs/archive/implementation-plan.md.
  *
  * Developer-only tool. It opens the Theia Code SQLite database READ-ONLY and
  * prints the baselines the plan's 観測 section needs. It never writes to the

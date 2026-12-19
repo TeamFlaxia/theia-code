@@ -7,7 +7,7 @@ Theia Code (the `theia-code` project) is a fork of opencode. Upstream changes ar
 
 ## Choose work
 
-Prefer the current scope and open candidates in `docs/README.md`. New product ideas should be written up as a short proposal in `docs/` before implementation, so the scope and the affected packages are clear.
+Prefer the current scope and non-goals in `docs/README.md`; design history and completed plans live in `docs/archive/`. New product ideas should be written up as a short proposal in `docs/` before implementation, so the scope and the affected packages are clear.
 
 Upstream-compatible fixes (bugs, performance, environment issues) are always welcome. Keep the diff small so it can be synced or upstreamed later.
 
@@ -63,7 +63,7 @@ Tests must run from the package directory. Running `bun test` from the repositor
 Never commit fork work to `upstream`. From a clean `main`, run the sync helper:
 
 ```bash
-bun run sync:upstream --tag v2.4.2   # a stable release
+bun run sync:upstream --tag v2.6.3   # a stable release
 bun run sync:upstream                # upstream/dev
 ```
 

@@ -6,7 +6,7 @@
 
 ```bash
 bun run sync:upstream                      # upstream/dev を取り込む
-bun run sync:upstream --tag v2.4.2         # タグを指定
+bun run sync:upstream --tag v2.6.3         # タグを指定
 bun run sync:upstream --ref <git-ref>      # 任意の ref を指定（--tag が優先）
 bun run sync:upstream --dry-run            # 実行する git コマンドだけを表示
 ```
@@ -48,7 +48,7 @@ bun run sync:upstream --continue
 
 最後に次のチェックリストが表示されます。Protocol に変更があった場合は
 `packages/client` でクライアントを再生成してから検証し、
-`v<base>-theia.N`（例: `v2.4.2-theia.1`）のタグを付けます。
+`v<base>-theia.N`（例: `v2.6.3-theia.1`）のタグを付けます。
 
 ```bash
 bun install
