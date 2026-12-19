@@ -158,6 +158,7 @@ export const Plugin = define({
               id: SessionMessage.ID.make(`msg_spec_${input.sessionID}_${Date.now()}`),
               text,
               description: "Spec interview",
+              metadata: { source: "command" },
               resume: false,
             })
           }).pipe(Effect.asVoid),

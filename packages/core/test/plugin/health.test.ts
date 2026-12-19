@@ -39,6 +39,7 @@ const enabledExcept = (...disabled: Flag.Key[]) =>
 const mount = Effect.gen(function* () {
   const definitions: CommandDefinition[] = []
   const synthetic: string[] = []
+  const metadata: Array<Record<string, unknown> | undefined> = []
   yield* HealthPlugin.Plugin.effect(
     host({
       command: {
@@ -52,6 +53,7 @@ const mount = Effect.gen(function* () {
       session: {
         synthetic: (input) => {
           synthetic.push(input.text)
+          metadata.push(input.metadata)
           return Effect.succeed({} as never)
         },
       },
@@ -66,7 +68,7 @@ const mount = Effect.gen(function* () {
       delivery: "steer",
     })
   }
-  return { definitions, synthetic, run }
+  return { definitions, synthetic, metadata, run }
 })
 
 const registered = (overrides: string) => mount.pipe(Effect.provide(Flag.testLayer([], { overrides })))
@@ -833,10 +835,18 @@ test("reports a preset choice that sets both model and tier as a hint", () => {
   expect(findings[0]?.fix).toContain("both `model` and `tier`")
 })
 
+test("parses documented --live and legacy live check arguments", () => {
+  expect(HealthPlugin.parseOptions("--live")).toEqual({ live: true, probe: undefined })
+  expect(HealthPlugin.parseOptions("--live --probe tools")).toEqual({ live: true, probe: "tools" })
+  expect(HealthPlugin.parseOptions("live")).toEqual({ live: true, probe: undefined })
+  expect(HealthPlugin.parseOptions("--probe tools")).toEqual({ live: false, probe: "tools" })
+  expect(HealthPlugin.parseOptions("")).toEqual({ live: false, probe: undefined })
+})
+
 it.effect("prints lint findings and fixes through the /check command", () =>
   withLiveFlags([], {}, ({ setEntries }) =>
     Effect.gen(function* () {
-      const { run, synthetic } = yield* mount
+      const { run, synthetic, metadata } = yield* mount
       yield* setEntries([
         configDocument({
           experimental: { health_check: true },
@@ -845,6 +855,7 @@ it.effect("prints lint findings and fixes through the /check command", () =>
       ])
       yield* run()
       const text = synthetic.at(-1) ?? ""
+      expect(metadata.at(-1)).toEqual({ source: "command" })
       expect(text).toContain("## Check")
       expect(text).toContain("- flags.task_scheduler = off: disabled")
       expect(text).toContain("Fix: Orchestration tasks require the `task_scheduler` flag.")

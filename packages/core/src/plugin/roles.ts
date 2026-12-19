@@ -107,6 +107,7 @@ export const Plugin = define({
                 id: SessionMessage.ID.make(`msg_preset_${input.sessionID}_${Date.now()}`),
                 text,
                 description: "Preset",
+                metadata: { source: "command" },
                 resume: false,
               })
             if (!(yield* flags.enabled("presets"))) {

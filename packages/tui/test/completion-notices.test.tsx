@@ -6,6 +6,66 @@ import { Global } from "@opencode/util/global"
 import { createEventStream, createFetch, directory, json } from "./fixture/tui-client"
 import { tmpdir } from "./fixture/fixture"
 
+test("command notices render the report body below the description", async () => {
+  await using state = await tmpdir()
+  const setup = await createTestRenderer({ width: 80, height: 20, kittyKeyboard: true, targetFps: 60 })
+  await setup.renderer.setupTerminal()
+  setup.renderer.start()
+  const session = {
+    id: "ses_command_notice",
+    title: "Command notice",
+    projectID: "project",
+    location: { directory },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 0, updated: 0 },
+  }
+  const messages = [
+    { id: "user-0", type: "user", text: "Check config", time: { created: 0 } },
+    {
+      id: "notice-0",
+      type: "synthetic",
+      text: "## Check\n\n- agents.general.tier = @medium: ok\n\n1 references, 0 problems, 0 hints",
+      description: "Check",
+      metadata: { source: "command" },
+      time: { created: 1 },
+    },
+  ]
+  const calls = createFetch((url) => {
+    if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
+    if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
+    if (url.pathname === `/api/session/${session.id}/message`) return json({ data: messages.toReversed(), cursor: {} })
+    if (url.pathname.endsWith("/inbox") || url.pathname.endsWith("/permission")) return json({ data: [] })
+    return undefined
+  }, createEventStream())
+  const server = Bun.serve({ port: 0, idleTimeout: 0, fetch: (request) => calls.fetch(request) })
+  const { run } = await import("../src/app")
+  const ready = Promise.withResolvers<void>()
+  const task = Effect.runPromise(
+    run({
+      app: { name: "test", version: "test", channel: "test" },
+      server: { endpoint: { url: server.url.toString() } },
+      config: {
+        get: async () => ({ animations: false, tabs: { mode: "off" } }),
+        update: async () => ({}),
+      },
+      packages: { prepare: async () => ({ directory: "" }) },
+      args: { sessionID: session.id },
+      terminalHandoff: async () => ({ renderer: setup.renderer, mode: "dark", complete: ready.resolve }),
+      log: () => {},
+    }).pipe(Effect.provide(Global.layerWith({ state: state.path })), Effect.provide(FileSystem.layerNoop({}))),
+  )
+  try {
+    await Promise.race([ready.promise, task])
+    await setup.waitForFrame((frame) => frame.includes("Check") && frame.includes("1 references, 0 problems, 0 hints"))
+    expect(setup.captureCharFrame()).toContain("agents.general.tier")
+  } finally {
+    setup.renderer.destroy()
+    await task
+    await server.stop()
+  }
+})
+
 test.each([40])("shell completion notices do not navigate at width %s", async (width) => {
   await using state = await tmpdir()
   const setup = await createTestRenderer({ width, height: 36, kittyKeyboard: true, targetFps: 60 })

@@ -3,6 +3,7 @@ export * as TestRunAffectedTool from "./test-run-affected.js"
 import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { Clock, Effect, Option, Schema } from "effect"
+import { bunCommand } from "../../bun.js"
 import { Checkpoint } from "../../checkpoint.js"
 import { Flag } from "../../flag.js"
 import { Permission } from "../../permission.js"
@@ -63,7 +64,19 @@ const count = (output: string, word: "pass" | "fail") => {
 
 export const run = (directory: string): Effect.Effect<Result> =>
   Effect.promise(async () => {
-    const child = Bun.spawn([process.execPath, ...command], {
+    const spawnCommand = bunCommand(command)
+    if (spawnCommand === undefined) {
+      return {
+        status: "failed",
+        exitCode: -1,
+        passed: 0,
+        failed: 0,
+        failingTests: [],
+        directory,
+        output: "bun was not found in PATH; cannot run affected tests.",
+      }
+    }
+    const child = Bun.spawn(spawnCommand, {
       cwd: directory,
       stdin: "ignore",
       stdout: "pipe",

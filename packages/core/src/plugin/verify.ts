@@ -5,6 +5,7 @@ import { SessionMessage } from "@opencode/schema/session-message"
 import type { Session } from "@opencode/schema/session"
 import { Effect } from "effect"
 import path from "path"
+import { bunCommand } from "../bun.js"
 import { Flag } from "../flag.js"
 import { Location } from "../location.js"
 import { run } from "../tool/plugin/test-run-affected.js"
@@ -67,7 +68,13 @@ const TYPECHECK_TIMEOUT_MS = 120_000
 
 export const typecheck = (directory: string, timeoutMs = TYPECHECK_TIMEOUT_MS) =>
   Effect.promise(async () => {
-    const child = Bun.spawn([process.execPath, "run", "typecheck"], {
+    const spawnCommand = bunCommand(["run", "typecheck"])
+    if (spawnCommand === undefined)
+      return {
+        status: "failed" as const,
+        output: "bun was not found in PATH; cannot run typecheck.",
+      }
+    const child = Bun.spawn(spawnCommand, {
       cwd: directory,
       stdin: "ignore",
       stdout: "pipe",
@@ -149,6 +156,7 @@ export const Plugin = define({
           id: SessionMessage.ID.make(`msg_verify_${sessionID}_${Date.now()}`),
           text,
           description: "Verify results",
+          metadata: { source: "command" },
           resume: false,
         })
         .pipe(Effect.asVoid)

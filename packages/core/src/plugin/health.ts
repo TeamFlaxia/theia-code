@@ -572,6 +572,20 @@ export function liveChecks(
   )
 }
 
+export const parseOptions = (text: string) => {
+  const tokens = text
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((token) => token !== "")
+  return {
+    live: tokens.includes("live") || tokens.includes("--live"),
+    probe:
+      tokens.includes("--probe") && tokens[tokens.indexOf("--probe") + 1] === "tools"
+        ? ("tools" as const)
+        : undefined,
+  }
+}
+
 export const Plugin = define({
   id: "opencode.health",
   effect: Effect.fn("HealthPlugin")(function* (ctx) {
@@ -595,6 +609,7 @@ export const Plugin = define({
                 id: SessionMessage.ID.make(`msg_check_${input.sessionID}_${Date.now()}`),
                 text: FlagGuidance.disabled("health_check", "Check", "check"),
                 description: "Check",
+                metadata: { source: "command" },
                 resume: false,
               })
               return
@@ -619,15 +634,7 @@ export const Plugin = define({
               enabled: new Set(flagStates.filter(([, enabled]) => enabled).map(([key]) => key)),
             })
             // `live` costs one request per model, so it is opt-in wherever the arguments place it.
-            const tokens = input.prompt.text
-              .toLowerCase()
-              .split(/\s+/)
-              .filter((token) => token !== "")
-            const live = tokens.includes("live")
-            const probe =
-              tokens.includes("--probe") && tokens[tokens.indexOf("--probe") + 1] === "tools"
-                ? ("tools" as const)
-                : undefined
+            const { live, probe } = parseOptions(input.prompt.text)
             const results = live ? yield* liveChecks(generate, references, catalog, { probe, cache }) : []
             yield* ctx.session.synthetic({
               sessionID: input.sessionID,
@@ -637,6 +644,7 @@ export const Plugin = define({
                 ...(live ? [liveReport(results, probe === "tools")] : []),
               ].join("\n\n"),
               description: "Check",
+              metadata: { source: "command" },
               resume: false,
             })
           }).pipe(Effect.asVoid),

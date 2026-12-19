@@ -4,6 +4,7 @@ import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { dirname, join, resolve } from "path"
 import { Duration, Effect, Option, Schema } from "effect"
+import { bunCommand } from "../../bun.js"
 import { Environment } from "../../environment/index.js"
 import { Flag } from "../../flag.js"
 import { Permission } from "../../permission.js"
@@ -171,7 +172,20 @@ export const run = ({
     const packageDirectory = yield* findPackage(directory)
     if (packageDirectory === undefined) return unavailable(directory)
 
-    const child = Bun.spawn([process.execPath, "run", "typecheck"], {
+    const spawnCommand = bunCommand(["run", "typecheck"])
+    if (spawnCommand === undefined)
+      return {
+        status: "errors",
+        exitCode: -1,
+        packageDirectory,
+        command,
+        diagnostics: [],
+        total: 0,
+        truncated: false,
+        output: "bun was not found in PATH; cannot run typecheck.",
+      }
+
+    const child = Bun.spawn(spawnCommand, {
       cwd: packageDirectory,
       stdin: "ignore",
       stdout: "pipe",

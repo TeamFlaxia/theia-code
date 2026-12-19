@@ -2500,12 +2500,18 @@ function SessionSwitchMessageV2(props: { message: SessionMessageInfo }) {
 function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
   const ctx = use()
   const theme = useTheme()
+  const { currentSyntax: syntax } = useThemes()
+  const plugins = usePlugin()
+  const links = useSessionLinks()
+  const math = useInlineMath()
   const renderer = useRenderer()
   const { navigate } = useRoute()
   const [hover, setHover] = createSignal(false)
   const metadata = () => (props.message.type === "synthetic" ? props.message.metadata : undefined)
   const source = () => stringValue(metadata()?.source)
   const completion = () => source() === "subagent" || source() === "shell" || source() === "codemode"
+  const commandReport = () =>
+    source() === "command" && props.message.type === "synthetic" ? props.message.text.trim() : ""
   const childID = () => (source() === "subagent" ? stringValue(metadata()?.childID) : undefined)
   const state = () => stringValue(metadata()?.state)
   const actor = () => {
@@ -2539,9 +2545,30 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
     <Show
       when={completion()}
       fallback={
-        <InlineToolRow icon={source() === "goal" ? "◎" : "◈"} color={theme.text.muted} pending="Notice" complete={true}>
-          {text()}
-        </InlineToolRow>
+        <box>
+          <InlineToolRow icon={source() === "goal" ? "◎" : "◈"} color={theme.text.muted} pending="Notice" complete={true}>
+            {text()}
+          </InlineToolRow>
+          <Show when={commandReport()}>
+            {(body) => (
+              <box paddingTop={1} paddingLeft={3}>
+                <markdown
+                  ref={(renderable) => {
+                    links(renderable)
+                    math(renderable)
+                  }}
+                  syntaxStyle={syntax()}
+                  renderBlock={plugins.markdown()}
+                  content={body()}
+                  tableOptions={{ style: "grid", cellPaddingX: 1, borderColor: theme.border.base }}
+                  conceal={ctx.markdownMode() === "rendered"}
+                  fg={theme.markdown.text}
+                  bg={theme.background.base}
+                />
+              </box>
+            )}
+          </Show>
+        </box>
       }
     >
       <box

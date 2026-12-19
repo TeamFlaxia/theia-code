@@ -100,6 +100,7 @@ export const Plugin = define({
                 id: SessionMessage.ID.make(`msg_setup_${input.sessionID}_${Date.now()}`),
                 text: FlagGuidance.disabled("setup_command", "Setup", "setup"),
                 description: "Setup",
+                metadata: { source: "command" },
                 resume: false,
               })
               return
@@ -135,6 +136,7 @@ export const Plugin = define({
               id: SessionMessage.ID.make(`msg_setup_${input.sessionID}_${Date.now()}`),
               text: render(starter, available, outcome),
               description: "Setup",
+              metadata: { source: "command" },
               resume: false,
             })
           }).pipe(Effect.asVoid),
