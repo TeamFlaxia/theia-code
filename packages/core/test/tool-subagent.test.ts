@@ -246,6 +246,7 @@ test("subagent_join wording simplifies idle wording while leaving flag-off uncha
     'Subagents always run in the background: the call returns immediately with a sessionID, and you receive a `<background-result kind="subagent">` message when the child goes idle.',
   )
   expect(SubagentTool.description(false, true)).not.toContain("each time the child goes idle")
+  expect(SubagentTool.description(false, true)).toContain("Choose the most specific available agent")
 
   const legacy = SubagentTool.backgroundResult(child, false)
   expect(legacy.output).toContain("when it goes idle, and again after each later round of work.")

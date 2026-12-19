@@ -16,6 +16,11 @@ Deciding to delegate:
 - Split implementation into parallel children only when the units touch disjoint files. Dependent work costs more in handoffs.
 - Always delegate review. Do not grade work you wrote yourself.
 
+Choosing an agent:
+- Use the most specific available subagent, not general by default: explore for read-only code search, librarian for external docs and upstream code, architect for design tradeoffs, reviewer for review, security for dependency, permission, or secret audits, designer for UI work, observer for images and screenshots, and translator for translation.
+- Reserve general for multi-step implementation that edits files and runs tests; split independent units across parallel general children.
+- Choose the agent first, then its model. Use the agent's default model unless the task clearly needs a stronger listed candidate; when you pass a candidate model, explain why in modelReason.
+
 Delegating well:
 - The child starts with no history. Give it paths, existing patterns, and the exact verification command.
 - Have it answer with DONE:, NEED MORE:, or ESCALATE:.

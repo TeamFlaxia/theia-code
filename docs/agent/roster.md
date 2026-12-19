@@ -244,7 +244,7 @@ JSON と Markdown のどちらでも `variant:` を独立して書けますが�
 |---|---|---|---|---|
 | `build` | primary | ユーザー選択 | 既定 | オーケストレーター |
 | `plan` | primary | ユーザー選択 | 編集なし | 計画 |
-| `general` | subagent | 継承 | 既定 | 複数単位の作業を並列に実行 |
+| `general` | subagent | 継承 | 既定 | ファイル編集を伴う複数単位の実装・テストを並列に実行 |
 | `explore` | subagent | 継承（安いモデルが既定） | 読み取り + シェル | コードベースの探索 |
 | `librarian` | subagent | 継承（安いモデルが既定） | 読み取り + websearch/webfetch | 外部ドキュメントの調査 |
 | `architect` | all | 継承 | 読み取り専用 | 設計相談と難所の分析 |
@@ -271,10 +271,16 @@ JSON と Markdown のどちらでも `variant:` を独立して書けますが�
 ```
 <delegation>
 Deciding to delegate:
-- Do not delegate a lookup that one tool call can finish: starting a child session costs more than the call.
-- Delegate read-heavy work whose result is small. The child's reading stays out of your context.
-- Parallelize implementation only across independent units. Splitting dependent work costs more in handoffs.
+- Read 1 file or make 1 lookup yourself: starting a child session costs more than the call.
+- Read 3 or more files, or search widely, through explore: the child's reading stays out of your context.
+- Delegate when the work needs more than 4 tool calls. Below that, do it yourself.
+- Split implementation into parallel children only when the units touch disjoint files. Dependent work costs more in handoffs.
 - Always delegate review. Do not grade work you wrote yourself.
+
+Choosing an agent:
+- Use the most specific available subagent, not general by default: explore for read-only code search, librarian for external docs and upstream code, architect for design tradeoffs, reviewer for review, security for dependency, permission, or secret audits, designer for UI work, observer for images and screenshots, and translator for translation.
+- Reserve general for multi-step implementation that edits files and runs tests; split independent units across parallel general children.
+- Choose the agent first, then its model. Use the agent's default model unless the task clearly needs a stronger listed candidate; when you pass a candidate model, explain why in modelReason.
 
 Delegating well:
 - The child starts with no history. Give it paths, existing patterns, and the exact verification command.
@@ -287,7 +293,7 @@ Delegating well:
 
 注入は `mode !== "subagent"` のエージェントだけです。子エージェント（`explore` など）には入りません。
 
-候補 `models` を設定したエージェントがあると、`<model-candidates>` ブロックも同じプライマリ文脈に注入されます（`agent_roster` または `task_scheduler` 有効時は `delegation` プラグイン、どちらも無効ならキーワード起動ターン向けに `orchestration` プラグインがフォールバック）。最大10エージェント・各行最大8候補で、残りは `+N` / `… N more agents` と省略されます。タスク種別に合うエージェントを選び、候補から `model` と任意の `modelReason` を指定するよう案内し、候補が無ければ何も注入しません。
+候補 `models` を設定したエージェントがあると、`<model-candidates>` ブロックも同じプライマリ文脈に注入されます（`agent_roster` または `task_scheduler` 有効時は `delegation` プラグイン、どちらも無効ならキーワード起動ターン向けに `orchestration` プラグインがフォールバック）。最大10エージェント・各行最大8候補で、残りは `+N` / `… N more agents` と省略されます。ブロックは「まずタスクでエージェントを選び、候補はそのエージェントの任意のモデル上書き」と案内します。候補を持たないサブエージェントも既定モデルで有効であり、候補内の `model` と任意の `modelReason` を指定できます。候補が無ければ何も注入されません。
 
 **エージェント一覧はここに書きません。** `subagent` ツールの説明文に、呼び出し可能なエージェントが利用可能なものだけ毎回列挙されます。ロスターを増やせば自動で追従するため、二重に管理する必要はありません。
 

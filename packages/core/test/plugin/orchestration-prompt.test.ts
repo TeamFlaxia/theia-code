@@ -99,8 +99,11 @@ describe("OrchestrationPrompt.candidateModels", () => {
     }
     const text = OrchestrationPrompt.candidateModels([agent])
     expect(text).toContain("- general: openai/gpt-5, anthropic/claude (selection: ordered)")
+    expect(text).toContain("Choose the agent by task first")
+    expect(text).toContain("subagents without a candidate list keep their own configured/default model")
     expect(text).toContain("`modelReason`")
     expect(text).toContain("Omit both to use the agent's default ordered candidate")
+    expect(text).toContain("Models outside a listed agent's candidate list are rejected")
   })
 
   test("skips hidden and primary agents", () => {

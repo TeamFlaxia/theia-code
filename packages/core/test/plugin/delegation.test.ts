@@ -111,3 +111,27 @@ it.effect("states numeric thresholds for reading and tool calls", () =>
     expect(policy).toContain("ESCALATE:")
   }),
 )
+
+it.effect("routes each task to the most specific subagent before general", () =>
+  Effect.gen(function* () {
+    const hooks = yield* setup("agent_roster")
+    const event = context("primary")
+    yield* hooks.trigger("session", "context", event)
+    const policy = event.system.map((part) => part.text).join("\n")
+    expect(policy).toContain("Choosing an agent:")
+    expect(policy).toContain("most specific available subagent")
+    expect(policy).toContain("Reserve general for multi-step implementation")
+    expect(policy).toContain("Choose the agent first, then its model")
+    for (const role of [
+      "explore",
+      "librarian",
+      "architect",
+      "reviewer",
+      "security",
+      "designer",
+      "observer",
+      "translator",
+    ])
+      expect(policy).toContain(role)
+  }),
+)

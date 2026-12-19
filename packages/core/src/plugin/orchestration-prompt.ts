@@ -18,10 +18,10 @@ export function candidateModels(agents: ReadonlyArray<Agent.Info>): string | und
   const bounded = lines.slice(0, 10)
   return [
     "<model-candidates>",
-    "Configured candidate models for taskwrite and subagent calls (choose by task type):",
+    "Optional model overrides for the subagents listed below. Choose the agent by task first; subagents without a candidate list keep their own configured/default model and are still valid choices.",
     ...bounded,
     ...(lines.length > bounded.length ? [`- … ${lines.length - bounded.length} more agents`] : []),
-    "When you pick one of an agent's listed models, set `model` and a short `modelReason` explaining why. Omit both to use the agent's default ordered candidate. Models outside the list are rejected.",
+    "When you pick one of an agent's listed models, set `model` and a short `modelReason` explaining why. Omit both to use the agent's default ordered candidate. Models outside a listed agent's candidate list are rejected.",
     "</model-candidates>",
   ].join("\n")
 }

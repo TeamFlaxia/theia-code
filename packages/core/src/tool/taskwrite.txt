@@ -6,6 +6,7 @@ Use it when work has dependencies or when a goal must be split into several unit
 - Give every task a stable `id`, a short `title`, a `status`, and its `dependsOn` IDs.
 - Use `pending` before work starts, `active` while it runs, `done` when it is verified, and `blocked` with a `reason` when something outside the agent stops it.
 - Keep dependencies acyclic. A task may only depend on IDs in the same graph.
-- Choose an `agent` for each task by its work. When that agent has configured candidate models, you may set `model` to one of the listed candidates and add a short `modelReason` explaining the choice; omit both to use the agent's default ordered choice. Do not set a model outside the configured candidates.
+- Choose an `agent` (or a `profile` that names one) by its work instead of leaving it to default to general: use explore or research for read-only code search, reviewer or review for diff review, designer for UI work, and general or implement for work that edits files. Pick other specialists when they fit.
+- When that agent has configured candidate models, you may set `model` to one of the listed candidates and add a short `modelReason` explaining the choice; omit both to use the agent's default ordered choice. Do not set a model outside the configured candidates.
 - In a jj repository, include the task's bookmark as `bookmark` and its change ID as `change` when they exist. Use a bookmark named `task/<id>` unless the user chooses another name.
 - Only call it when the graph changes.

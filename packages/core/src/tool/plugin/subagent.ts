@@ -52,7 +52,7 @@ export const backgroundResult = (sessionID: SessionSchema.ID, wait: boolean, joi
 export const Input = Schema.Struct({
   agent: Schema.String.annotate({
     description:
-      "The type of specialized agent to use for this task. If the user asks for a subagent by a name that is not one of the available subagents, they most likely mean a model: pick a suitable agent and pass the name through the model parameter instead.",
+      "Choose the most specific available agent for the task: read-only code search -> explore, external docs -> librarian, review -> reviewer, UI work -> designer, and so on; use general for multi-step implementation that edits files. If the user asks for a subagent by a name that is not one of the available subagents, they most likely mean a model: pick a suitable agent and pass the name through the model parameter instead.",
   }),
   description: Schema.String.annotate({ description: "A short 3-5 word label for the task, displayed to the user" }),
   prompt: Schema.String.annotate({ description: "The task for the subagent to perform" }),
@@ -100,7 +100,7 @@ export const Output = Schema.Struct({
 })
 export const description = (wait: boolean, join = false) =>
   [
-    "Spawns an agent in a child session to work on the specified task.",
+    "Spawns an agent in a child session to work on the specified task. Choose the most specific available agent for the task; do not default to general when a specialized agent fits.",
     join
       ? 'Subagents always run in the background: the call returns immediately with a sessionID, and you receive a `<background-result kind="subagent">` message when the child goes idle.'
       : 'Subagents always run in the background: the call returns immediately with a sessionID, and you receive a `<background-result kind="subagent">` message each time the child goes idle, including after later work.',

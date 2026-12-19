@@ -133,7 +133,7 @@ export const Plugin = define({
       editor.update(Agent.ID.make("general"), (item) => {
         item.name = Agent.Name.make("General")
         item.description =
-          "General-purpose agent for researching complex questions and executing multi-step tasks. Use this agent to execute multiple units of work in parallel."
+          "General-purpose implementation agent for multi-step work that edits files: features, refactors, bug fixes, and tests, including parallel units. Use explore for read-only code search, librarian for external docs, reviewer for review, designer for UI work, observer for images, and translator for translation."
         item.mode = "subagent"
         item.permissions.push({ action: "question", resource: "*", effect: "deny" })
       })
@@ -141,7 +141,7 @@ export const Plugin = define({
       editor.update(Agent.ID.make("explore"), (item) => {
         item.name = Agent.Name.make("Explore")
         item.description =
-          "Read-only search agent for broad searches, when an answer means looking across many files, directories, or naming conventions and you only need the conclusion, not the file contents. It works from excerpts rather than whole files, so it finds code but doesn't review or audit it."
+          "Read-only codebase search agent for broad searches, when an answer means looking across many files, directories, or naming conventions and you only need the conclusion, not the file contents. Use it instead of general for read-only investigation; it finds code but doesn't edit, review, or audit it."
         item.system = PROMPT_EXPLORE
         item.mode = "subagent"
         item.permissions.push(
@@ -168,7 +168,7 @@ export const Plugin = define({
         editor.update(Agent.ID.make("librarian"), (item) => {
           item.name = Agent.Name.make("Librarian")
           item.description =
-            "External documentation and upstream source lookup. Use when the answer is not in this repository."
+            "External documentation and upstream source lookup. Use instead of general when the answer is not in this repository."
           item.system = PROMPT_LIBRARIAN
           item.mode = "subagent"
           item.steps = 20
@@ -205,7 +205,7 @@ export const Plugin = define({
 
         editor.update(Agent.ID.make("reviewer"), (item) => {
           item.name = Agent.Name.make("Reviewer")
-          item.description = "Read-only review of a diff or design. Use before calling work done."
+          item.description = "Read-only review of a diff or design. Use before calling work done; prefer it over general for review."
           item.system = PROMPT_REVIEWER
           item.mode = "all"
           item.hidden = false
