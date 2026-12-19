@@ -1727,16 +1727,16 @@ export const ja: Record<string, string> = {
     "開いているセッションのメッセージを /find または <leader>f で検索します",
   "Let Core schedule ready tasks in an orchestrated goal's task graph as subagent children, verify completed tasks, and retry or block failed tasks.":
     "オーケストレーションされたゴールのタスクグラフで、Core が準備完了タスクをサブエージェントの子としてスケジュールし、完了タスクを検証し、失敗タスクを再試行またはブロックできるようにします。",
-  "Add the librarian, architect, reviewer, designer, and observer built-in agents, give explore, librarian, and observer the provider's small model when they have none, and tell the primary agent when to delegate to each. Off by default in releases.":
-    "ライブラリアン、アーキテクト、レビュアー、デザイナー、オブザーバーの組み込みエージェントを追加し、explore・ライブラリアン・オブザーバーにプロバイダーの小型モデルが未設定なら割り当て、プライマリエージェントに各エージェントへ委任すべきタイミングを伝えます。リリースビルドでは既定でオフです。",
+  "Add the librarian, architect, reviewer, security, designer, observer and translator built-in agents (translator inherits the parent model by default), give explore/librarian/observer the small tier default when they have none (orchestration.tiers.small first, then the provider heuristic), and append the delegation policy to primary agents' system prompt. Candidate agents.<id>.models with selection ordered or primary are injected into the primary prompt when this or task_scheduler is on, and the /orchestration hub (alias /roster) shows and edits candidates, selection, resolved models and resolution reasons. Off by default in releases.":
+    "ライブラリアン、アーキテクト、レビュアー、セキュリティ、デザイナー、オブザーバー、トランスレーターの組み込みエージェントを追加します（トランスレーターは既定で親モデルを継承します）。explore・ライブラリアン・オブザーバーに小型モデルが未設定なら small ティアの既定を割り当てます（orchestration.tiers.small を優先し、なければプロバイダーのヒューリスティックを使用）。プライマリエージェントのシステムプロンプトに委任ポリシーを追加します。これまたは task_scheduler がオンのとき、selection が ordered または primary の agents.<id>.models 候補がプライマリプロンプトに注入され、/orchestration ハブ（別名 /roster）で候補、selection、解決済みモデル、解決理由を表示・編集できます。リリースビルドでは既定でオフです。",
   "Add the /verify command, which runs the affected tests and the nearest package typecheck together and reports both without creating a checkpoint. Off by default in releases.":
     "影響範囲テストと最も近いパッケージの型チェックを一緒に実行し、チェックポイントを作成せずに両方の結果を報告する /verify コマンドを追加します。リリースビルドでは既定でオフです。",
   "Add the /check command, which resolves every configured model reference against the available models and reports what would fail. Off by default in releases.":
     "設定されたすべてのモデル参照を利用可能なモデルに対して解決し、失敗するものを報告する /check コマンドを追加します。リリースビルドでは既定でオフです。",
   "Add the council tool, which asks several models the same question in parallel and returns each answer for the caller to compare. Explicit only: it runs once per call and never on its own. Off by default in releases.":
     "同じ質問を複数のモデルに並行して尋ね、呼び出し元が比較できるよう各回答を返す council ツールを追加します。明示的な使用のみ: 呼び出しごとに 1 回実行され、自動では実行されません。リリースビルドでは既定でオフです。",
-  "Switch the models named in a configured preset with /preset, per request only and for this process. Off by default in releases.":
-    "設定されたプリセットで指定されたモデルを /preset で切り替えます。リクエスト単位かつこのプロセス内のみです。リリースビルドでは既定でオフです。",
+  "Switch the models named in a configured preset with /preset. The active preset is stored persistently in the top-level preset config key; Off by default in releases.":
+    "設定されたプリセットで指定されたモデルを /preset で切り替えます。有効なプリセットはトップレベルの preset 設定キーに永続化されます。リリースビルドでは既定でオフです。",
   "Recognize an orchestration keyword at the start of a prompt and prepend a plan-delegate-verify directive for that turn. Off by default in releases.":
     "プロンプト先頭のオーケストレーションキーワードを認識し、そのターン用に plan-delegate-verify ディレクティブを先頭に付けます。リリースビルドでは既定でオフです。",
   "Switch to the next model in the configured fallback chain when a request keeps failing, then retry. Off by default in releases.":
