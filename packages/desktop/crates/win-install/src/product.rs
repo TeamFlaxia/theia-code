@@ -12,10 +12,11 @@ pub const EXE: &str = "opencode-desktop.exe";
 /// The app's packaged library beside [`EXE`] (`apps/desktop-thin` + `apps/desktop-library`).
 pub const DLL: &str = "opencode-desktop.dll";
 /// Display publisher name shown in Apps & features and PE `CompanyName`.
-pub const PUBLISHER: &str = "OpenCode";
-pub const HOMEPAGE: &str = "https://opencode.ai";
-/// The official scheme and channel app IDs from `packages/desktop/electron-builder.config.ts`.
-pub const OPENCODE_SCHEME: &str = "opencode";
+pub const PUBLISHER: &str = "Theia Code";
+pub const HOMEPAGE: &str = "https://github.com/TeamFlaxia/theia-code";
+/// The fork's URL scheme and channel app IDs. Internal data/config roots stay `opencode`
+/// so existing Theia Code sessions and config remain shared with the TUI and CLI.
+pub const OPENCODE_SCHEME: &str = "theiacode";
 pub const STABLE_ID: &str = "ai.opencode.desktop";
 pub const DEV_ID: &str = "ai.opencode.desktop.dev";
 pub const LOCAL_ID: &str = "ai.opencode.desktop.local";
@@ -38,9 +39,9 @@ pub fn side_by_side(channel: Option<&str>) -> Option<&'static str> {
 /// The name a build of `channel` shows when its title isn't set.
 pub fn default_name(channel: Option<&str>) -> &'static str {
     match side_by_side(channel) {
-        Some("stable") => "OpenCode",
-        Some(_) => "OpenCode (Rune) Beta",
-        None => "OpenCode Dev",
+        Some("stable") => "Theia Code",
+        Some(_) => "Theia Code (Rune) Beta",
+        None => "Theia Code Dev",
     }
 }
 
@@ -65,8 +66,8 @@ fn default_linux_id(channel: Option<&str>) -> &'static str {
 fn default_scheme(channel: Option<&str>) -> &'static str {
     match channel {
         Some("stable" | "dev") => OPENCODE_SCHEME,
-        Some("beta") => "opencode-rune-beta",
-        _ => "opencode-local",
+        Some("beta") => "theiacode-beta",
+        _ => "theiacode-local",
     }
 }
 

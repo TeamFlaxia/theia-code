@@ -1,0 +1,8 @@
+#:schema ../plugin.schema.json
+id = "orchestration"
+name = "Orchestration"
+version = "0.1.0"
+contract = "1.21"
+description = "Orchestration state and tier configuration: inspect models, agents, presets, tasks, scheduler, fallback, council, and flags, and edit tier model references"
+entry = "init.js"
+capabilities = ["server-write"]

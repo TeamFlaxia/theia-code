@@ -1,7 +1,7 @@
 //! The display language, as Desktop's language provider has it (`runtime/i18n/language.tsx`):
 //! Settings › Preferences › Language picks one of Desktop's locales (`opencode_i18n::locales`),
-//! and until one is picked the system's preferred languages choose (`detectLocale`). A pick
-//! switches every window at once: each rebuilds its memoized rows on its next poll.
+//! and until one is picked Theia Code defaults to Japanese, matching the TUI. A pick switches
+//! every window at once: each rebuilds its memoized rows on its next poll.
 
 use rune::Tx;
 
@@ -11,8 +11,9 @@ use crate::App;
 #[derive(Debug, Default)]
 pub struct Applied(Option<usize>);
 
-/// Makes the saved language current, else `--language <id>`, else the system's; a headless run
-/// with neither stays in English, so captures don't follow the machine they run on.
+/// Makes the saved language current, else `--language <id>`, else Japanese (Theia Code's default
+/// display language, matching the TUI); a headless run with neither stays in English, so captures
+/// don't follow the machine they run on.
 pub fn apply(s: &mut App) {
     if let Some(id) = crate::arg("--language") {
         s.settings.language = Some(id);
@@ -20,7 +21,7 @@ pub fn apply(s: &mut App) {
     let id = match &s.settings.language {
         Some(id) => id.as_str(),
         None if crate::headless() => "en",
-        None => opencode_i18n::detect(),
+        None => "ja",
     };
     opencode_i18n::set_locale(id);
     s.appearance_state.language.0 = Some(opencode_i18n::I18N.locale());
@@ -42,13 +43,14 @@ pub fn set(s: &mut App, id: &str) {
     s.change_settings(|x| x.language = Some(id));
 }
 
-/// Applies a live `s.settings.language` change (including `None` resetting to the system locale),
-/// refreshing runtime labels, the menu bar, memoized views, and waking sibling windows.
+/// Applies a live `s.settings.language` change (including `None` resetting to the default
+/// Japanese locale; English in headless captures), refreshing runtime labels, the menu bar,
+/// memoized views, and waking sibling windows.
 pub fn sync_setting(s: &mut App, tx: &mut Tx) {
     let id = match &s.settings.language {
         Some(id) => id.as_str(),
         None if crate::headless() => "en",
-        None => opencode_i18n::detect(),
+        None => "ja",
     };
     let changed = opencode_i18n::set_locale(id);
     sync_runtime_locale();

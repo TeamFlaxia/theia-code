@@ -3,7 +3,10 @@
 //! `background-service.ts`): the service's registration `<state>/opencode/service.json` (`url`,
 //! `password`), with `<state>` = `XDG_STATE_HOME`, else `<home>/.local/state` on every platform
 //! and `<home>` = `USERPROFILE` on Windows; `service-local.json` there for Desktop's local channel
-//! (`OPENCODE_DESKTOP_SERVER_CHANNEL=local`). The CLI's own config (`hostname`, `port`,
+//! (`OPENCODE_DESKTOP_SERVER_CHANNEL=local`). Theia Code's CLI can isolate services into
+//! channel-specific registrations `<dir>/service-<channel>.json` (for example
+//! `service-v2.4.3-theia.4.json`); those are scanned newest-first alongside the standard file so
+//! Desktop connects to the active `theiacode` service. The CLI's own config (`hostname`, `port`,
 //! `password` in `OPENCODE_CONFIG_DIR`, else `<config>/opencode/service.json`) comes after, for a
 //! service that hasn't registered. Packages can set `OPENCODE_RUNE_SERVICE_FILE` at build time to
 //! match a bundled CLI that uses a different filename for both registration and config.
@@ -73,19 +76,70 @@ pub fn registration_filename(var: impl Fn(&str) -> Option<OsString>) -> &'static
     SERVICE_FILE
 }
 
+/// Unix timestamps of the newest-wins ordering are all we need; missing metadata sorts last.
+#[cfg(not(target_arch = "wasm32"))]
+fn modified_since_epoch(path: &Path) -> std::time::SystemTime {
+    std::fs::metadata(path).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH)
+}
+
+/// Theia Code service registrations (`service-*.json`) in `dir`, newest first.
+fn channel_registrations(dir: &Path) -> Vec<PathBuf> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = dir;
+        return Vec::new();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+        let mut files: Vec<PathBuf> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let name = name.to_str()?;
+                (name.starts_with("service-") && name.ends_with(".json")).then(|| entry.path())
+            })
+            .collect();
+        files.sort_by(|a, b| {
+            modified_since_epoch(b).cmp(&modified_since_epoch(a)).then_with(|| a.cmp(b))
+        });
+        files
+    }
+}
+
 /// The files to try, in order, from an environment lookup (see the module docs).
 fn candidate_paths(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
     let set = |k: &str| var(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let home = rune_core::dirs::home_from(&var);
     let xdg = |k: &str, fallback: &[&str]| set(k).or_else(|| Some(fallback.iter().fold(home.clone()?, |p, part| p.join(part))));
-    [
-        xdg("XDG_STATE_HOME", &[".local", "state"]).map(|d| d.join("opencode").join(registration_filename(&var))),
-        set("OPENCODE_CONFIG_DIR").map(|d| d.join(SERVICE_FILE)),
-        xdg("XDG_CONFIG_HOME", &[".config"]).map(|d| d.join("opencode").join(SERVICE_FILE)),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    let state = xdg("XDG_STATE_HOME", &[".local", "state"]).map(|d| d.join("opencode"));
+    let config_dir = set("OPENCODE_CONFIG_DIR");
+    let xdg_config = xdg("XDG_CONFIG_HOME", &[".config"]).map(|d| d.join("opencode"));
+    let mut paths = Vec::new();
+    let mut push = |path: PathBuf| {
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    };
+    if let Some(dir) = &state {
+        push(dir.join(registration_filename(&var)));
+        for path in channel_registrations(dir) {
+            push(path);
+        }
+    }
+    if let Some(dir) = &config_dir {
+        push(dir.join(SERVICE_FILE));
+        for path in channel_registrations(dir) {
+            push(path);
+        }
+    }
+    if let Some(dir) = &xdg_config {
+        push(dir.join(SERVICE_FILE));
+        for path in channel_registrations(dir) {
+            push(path);
+        }
+    }
+    paths
 }
 
 pub fn read_local_service_from(paths: &[PathBuf]) -> Option<LocalService> {

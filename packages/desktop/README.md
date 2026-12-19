@@ -4,6 +4,14 @@ Theia Code Desktop is the experimental native desktop client in `packages/deskto
 
 > **Status:** experimental in Theia Code. The source, development workflow and guardrails are maintained here; current `release-tag.yml` archives still ship only the CLI. Treat desktop changes as experimental until release packaging and signing are wired for the fork.
 
+## Theia Code integration
+
+- Product name/window title/publisher/homepage and URL schemes use Theia Code (`theiacode:`), while config/data/state/cache roots stay `opencode` so they are shared with the TUI and CLI.
+- Local service discovery reads the standard registration plus Theia Code channel registrations (`service-<channel>.json`, newest first) from the state/config roots, so the desktop app finds custom `theiacode` service channels.
+- The default display language is Japanese (headless captures stay English); Settings → Language overrides it and missing translations fall back to English.
+- `plugins/orchestration` adds `/orchestration` (hidden slash aliases `/roster`, `/router`, `/model-router`) and Settings › Orchestration, showing the server's resolved tiers/agents/candidates/variants/presets/council/fallback/tasks/flags and editing tier selections through `PATCH /api/experimental/config`.
+- `plugins/theia-flags` adds Settings › Theia Code Flags, listing resolved experimental flags with their channel/source and toggling config-sourced flags through the same config patch API (env-sourced flags stay read-only). These are desktop plugin UIs only; no new server endpoints or web-only features.
+
 ## Run from source
 
 Run all `cargo` and `scripts/*` commands from `packages/desktop` (or use `bun run dev:desktop` from the monorepo root):
