@@ -1050,6 +1050,11 @@ enum ActorMessage {
         bytes: Vec<u8>,
         newlines: u64,
     },
+    /// Pipe output metadata: the file was already written by the reader, so the actor only advances offsets.
+    PipeOutput {
+        length: u64,
+        newlines: u64,
+    },
     ReaderEof,
     ReaderFailed(String),
     WriterFailed(String),
@@ -1267,6 +1272,11 @@ fn run_actor(config: ActorConfig) -> Result<()> {
                     );
                 }
                 let _ = reply.send(Ok(()));
+            }
+            Ok(ActorMessage::PipeOutput { length, newlines }) => {
+                replay.advance(length);
+                output_lines += newlines;
+                update_offsets(&info, &replay, output_lines);
             }
             Ok(ActorMessage::Output { bytes, newlines }) => {
                 let (start, end) = replay.append(&bytes);
@@ -1720,32 +1730,57 @@ fn receive_actor_message(
             recv(messages) -> message => message.map_err(|_| crossbeam_channel::RecvTimeoutError::Disconnected)?,
         },
     };
-    let ActorMessage::Output {
-        mut bytes,
-        mut newlines,
-    } = message
-    else {
-        return Ok(message);
-    };
-    let deadline = Instant::now() + OUTPUT_BATCH_DELAY;
-    while bytes.len() < OUTPUT_BATCH_BYTES {
-        match messages.recv_deadline(deadline) {
-            Ok(ActorMessage::Output {
-                bytes: next,
-                newlines: next_newlines,
-            }) => {
-                bytes.extend(next);
-                newlines += next_newlines;
+    match message {
+        ActorMessage::Output {
+            mut bytes,
+            mut newlines,
+        } => {
+            let deadline = Instant::now() + OUTPUT_BATCH_DELAY;
+            while bytes.len() < OUTPUT_BATCH_BYTES {
+                match messages.recv_deadline(deadline) {
+                    Ok(ActorMessage::Output {
+                        bytes: next,
+                        newlines: next_newlines,
+                    }) => {
+                        bytes.extend(next);
+                        newlines += next_newlines;
+                    }
+                    Ok(message) => {
+                        *pending = Some(message);
+                        break;
+                    }
+                    Err(crossbeam_channel::RecvTimeoutError::Timeout)
+                    | Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                }
             }
-            Ok(message) => {
-                *pending = Some(message);
-                break;
-            }
-            Err(crossbeam_channel::RecvTimeoutError::Timeout)
-            | Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+            Ok(ActorMessage::Output { bytes, newlines })
         }
+        ActorMessage::PipeOutput {
+            mut length,
+            mut newlines,
+        } => {
+            let deadline = Instant::now() + OUTPUT_BATCH_DELAY;
+            while length < OUTPUT_BATCH_BYTES as u64 {
+                match messages.recv_deadline(deadline) {
+                    Ok(ActorMessage::PipeOutput {
+                        length: next_length,
+                        newlines: next_newlines,
+                    }) => {
+                        length = length.saturating_add(next_length);
+                        newlines += next_newlines;
+                    }
+                    Ok(message) => {
+                        *pending = Some(message);
+                        break;
+                    }
+                    Err(crossbeam_channel::RecvTimeoutError::Timeout)
+                    | Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            Ok(ActorMessage::PipeOutput { length, newlines })
+        }
+        message => Ok(message),
     }
-    Ok(ActorMessage::Output { bytes, newlines })
 }
 
 #[cfg(not(windows))]
@@ -2047,6 +2082,15 @@ impl ReplayBuffer {
         self.bytes.drain(..excess);
         self.head = self.tail.saturating_sub(self.bytes.len() as u64);
         (start, self.tail)
+    }
+
+    /// Advances offsets for file-backed pipe output without retaining its bytes.
+    fn advance(&mut self, length: u64) {
+        self.tail = self.tail.saturating_add(length);
+        if self.capacity == 0 {
+            self.bytes.clear();
+            self.head = self.tail;
+        }
     }
 
     fn read_from(&self, requested_offset: u64) -> Result<RawReplay> {

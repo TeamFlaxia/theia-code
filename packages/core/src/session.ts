@@ -103,6 +103,8 @@ type CreateBaseInput = {
   permissions?: Permission.Ruleset
   /** Experimental: a working directory for bare paths and commands; a child inherits its parent's when omitted. */
   cwd?: Environment.Place
+  /** Internal: a parent the caller already loaded, so child creation does not read it again. */
+  parentInfo?: SessionSchema.Info
 }
 type CreateInput = CreateBaseInput &
   ({ location: Location.Ref; parentID?: never } | { parentID: SessionSchema.ID; location?: never })
@@ -333,7 +335,12 @@ const layer = Layer.effect(
         const sessionID = input.id ?? SessionSchema.ID.create()
         const recorded = yield* store.get(sessionID)
         if (recorded) return recorded
-        const parent = input.parentID ? yield* store.get(input.parentID) : undefined
+        const parent =
+          input.parentInfo?.id === input.parentID
+            ? input.parentInfo
+            : input.parentID
+              ? yield* store.get(input.parentID)
+              : undefined
         if (input.parentID && parent === undefined) return yield* new NotFoundError({ sessionID: input.parentID })
         if (parent && (yield* folderMissing(parent.location)))
           return yield* new FolderNotFoundError({ directory: parent.location.directory })

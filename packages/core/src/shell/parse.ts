@@ -292,6 +292,11 @@ const THREE_PAIR = new Set([
   "yarn run",
 ])
 
+// Repeated commands (tests, builds, git status) are common, and the scanner is pure for a given shell, cwd,
+// home and path flavor. Keep a small LRU of successful results so permission analysis does not reparse each call.
+const SCAN_CACHE_LIMIT = 256
+const scanCache = new Map<string, Result>()
+
 export function scan(
   command: string,
   shell: string,
@@ -301,6 +306,13 @@ export function scan(
   // A non-local environment's home is not this server's, so `~` there is left as written for locating to resolve there.
   const home = options.home === null ? undefined : (options.home ?? os.homedir())
   const rules = options.path ?? path
+  const key = [shell, cwd, home ?? "", rules.sep, command].join("\0")
+  const cached = scanCache.get(key)
+  if (cached) {
+    scanCache.delete(key)
+    scanCache.set(key, cached)
+    return Effect.succeed(cached)
+  }
   return Effect.gen(function* () {
     const powershell = ShellSelect.ps(shell)
     const shellName = ShellSelect.name(shell)
@@ -387,7 +399,19 @@ export function scan(
       })
     }
     return output
-  })
+  }).pipe(
+    Effect.tap((result) =>
+      Effect.sync(() => {
+        scanCache.delete(key)
+        scanCache.set(key, result)
+        while (scanCache.size > SCAN_CACHE_LIMIT) {
+          const oldest = scanCache.keys().next().value
+          if (oldest === undefined) break
+          scanCache.delete(oldest)
+        }
+      }),
+    ),
+  )
 }
 
 function unwrapDirectoryCommand(rawWords: string[], parts: Part[], powershell: boolean) {

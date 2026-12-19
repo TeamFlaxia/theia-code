@@ -147,16 +147,22 @@ export const Plugin = {
                     (error) => new ToolFailure({ message: `Parent session not found: ${context.sessionID}`, error }),
                   ),
                 )
-              const limit = yield* SubagentDepth.reached(parent, sessions, config).pipe(
-                Effect.mapError(
-                  (error) => new ToolFailure({ message: `Parent session not found: ${error.sessionID}`, error }),
-                ),
+              // Depth ancestry and agent lookup are independent; resolve both in one parallel pass.
+              const [limit, agent] = yield* Effect.all(
+                [
+                  SubagentDepth.reached(parent, sessions, config).pipe(
+                    Effect.mapError(
+                      (error) => new ToolFailure({ message: `Parent session not found: ${error.sessionID}`, error }),
+                    ),
+                  ),
+                  agents.resolve(input.agent),
+                ],
+                { concurrency: "unbounded" },
               )
               if (limit !== undefined)
                 return yield* new ToolFailure({
                   message: `Subagent depth limit reached (${limit}). Increase "experimental.subagent_depth" to allow nested subagents.`,
                 })
-              const agent = yield* agents.resolve(input.agent)
               if (agent === undefined) return yield* new ToolFailure({ message: `Unknown agent: ${input.agent}` })
               if (agent.mode === "primary")
                 return yield* new ToolFailure({ message: `Agent ${input.agent} cannot run as a subagent` })
@@ -169,17 +175,29 @@ export const Plugin = {
                 })
                 .pipe(Effect.mapError((error) => new ToolFailure({ message: `Subagent denied: ${agent.id}`, error })))
 
-              const existing =
-                input.sessionID === undefined
-                  ? undefined
-                  : yield* sessions
-                      .get(input.sessionID)
-                      .pipe(
-                        Effect.mapError(
-                          (error) =>
-                            new ToolFailure({ message: `Subagent session not found: ${input.sessionID}`, error }),
+              const candidates = ModelSelection.candidates(agent)
+              // Session lookup, explicit model resolution, candidate availability, and the caller's agent
+              // are independent reads; start them together instead of making spawn latency the serial sum.
+              const needsCandidateDefault =
+                input.model === undefined && agent.model === undefined && candidates.length > 0
+              const [existing, override, available, callerAgent] = yield* Effect.all(
+                [
+                  input.sessionID === undefined
+                    ? Effect.succeed(undefined)
+                    : sessions
+                        .get(input.sessionID)
+                        .pipe(
+                          Effect.mapError(
+                            (error) =>
+                              new ToolFailure({ message: `Subagent session not found: ${input.sessionID}`, error }),
+                          ),
                         ),
-                      )
+                  input.model === undefined ? Effect.succeed(undefined) : resolveModel(input.model),
+                  needsCandidateDefault ? models.available().pipe(Effect.orElseSucceed(() => [])) : Effect.succeed([]),
+                  parent.agent === undefined ? Effect.succeed(undefined) : agents.resolve(parent.agent),
+                ],
+                { concurrency: "unbounded" },
+              )
               if (existing !== undefined && existing.parentID !== context.sessionID)
                 return yield* new ToolFailure({
                   message: `Session ${existing.id} is not a child of the current session`,
@@ -188,16 +206,13 @@ export const Plugin = {
                 return yield* new ToolFailure({
                   message: `Session ${existing.id} already exists; request a workspace only when starting a new subagent.`,
                 })
-              const override = input.model === undefined ? undefined : yield* resolveModel(input.model)
-              const candidates = ModelSelection.candidates(agent)
               if (override !== undefined && candidates.length > 0 && !ModelSelection.isCandidate(candidates, override))
                 return yield* new ToolFailure({
                   message: `Model ${ModelSelection.refKey(override)} is not a configured candidate for agent ${agent.id}; allowed: ${ModelSelection.describeCandidates(candidates)}.`,
                 })
               // Candidate-configured agents without a plugin pin resolve their default ordered candidate.
               let candidateDefault: Model.Ref | undefined
-              if (override === undefined && agent.model === undefined && candidates.length > 0) {
-                const available = yield* models.available().pipe(Effect.orElseSucceed(() => []))
+              if (needsCandidateDefault) {
                 const decision = ModelSelection.decide({
                   agent: {
                     models: agent.models ?? [],
@@ -227,7 +242,6 @@ export const Plugin = {
                 return yield* new ToolFailure({
                   message: overrideDecision.message ?? `Model override rejected for agent ${agent.id}`,
                 })
-              const callerAgent = parent.agent === undefined ? undefined : yield* agents.resolve(parent.agent)
               const callerRank = SubagentRank.callerRank(parent, callerAgent)
               const targetRank = SubagentRank.targetRank({
                 agent,
@@ -272,6 +286,7 @@ export const Plugin = {
                 (yield* sessions
                   .create({
                     parentID: context.sessionID,
+                    parentInfo: parent,
                     title: input.description,
                     agent: agent.id,
                     model,

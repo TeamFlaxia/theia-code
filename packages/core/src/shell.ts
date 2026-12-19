@@ -600,6 +600,8 @@ export const daemonNode = makeGlobalNode({
       const wrapPipe = (info: PersistentPty.PipeInfo): CommandProcess => {
         let lines: number | undefined = info.lifecycle.status === "running" ? undefined : info.outputLines
         let err: string | undefined = info.lifecycle.status === "running" ? undefined : info.outputError
+        // The exit frame carries the final file size, so result reads can skip stat when the file is intact.
+        let bytes: number | undefined
         return {
           pid: info.pid,
           startedAt: info.startedAt,
@@ -607,6 +609,7 @@ export const daemonNode = makeGlobalNode({
             files: Environment.localFiles,
             storagePath: info.outputPath,
             retry: false,
+            knownSize: () => bytes,
             newlines: () => lines,
             writeError: () => err,
           }),
@@ -617,6 +620,8 @@ export const daemonNode = makeGlobalNode({
                 Effect.sync(() => {
                   lines = exit.outputLines
                   err = exit.outputError
+                  // Only use a positive daemon-reported size; an empty offset cannot prove the file is unchanged.
+                  if (exit.outputError === undefined && exit.finalOffset > 0) bytes = exit.finalOffset
                 }),
               ),
             ),
@@ -704,8 +709,29 @@ const layer = () =>
       // Command fibers belong to the Location: closing it interrupts them, which releases (kills) their processes.
       const runFork = yield* FiberSet.makeRuntime()
       const outputDir = path.join(global.data, DIRECTORY, location.project.id)
-      // Take local commands back before returning the service so session restart recovery sees them.
-      const daemonRuns = environment.local && PersistentPty.available ? yield* daemon.at(location) : undefined
+      // Recovery scans every pipe in the daemon, so defer it until a caller actually needs daemon-backed commands.
+      // The cached effect still runs at most once per Location and shares its result across concurrent callers.
+      let recoveredDaemon: Runs<PersistentPty.UnavailableError | PersistentPty.RequestError> | undefined
+      const daemonRuns =
+        environment.local && PersistentPty.available
+          ? yield* Effect.cached(
+              daemon.at(location).pipe(
+                Effect.tap((runs) =>
+                  Effect.sync(() => {
+                    recoveredDaemon = runs
+                  }),
+                ),
+              ),
+            )
+          : undefined
+      const getDaemonRuns = daemonRuns
+        ? daemonRuns.pipe(
+            Effect.map((runs) => {
+              recoveredDaemon = runs
+              return runs
+            }),
+          )
+        : Effect.succeed(undefined)
 
       // Sweep expired remote output files on spawn, at most hourly per target directory.
       const sweptRemoteDirs = new Map<string, number>()
@@ -742,6 +768,7 @@ const layer = () =>
       > {
         const local = spawned.runs.get(id)
         if (local) return { run: local, pool: spawned.runs }
+        const daemonRuns = yield* getDaemonRuns
         const hosted = daemonRuns?.get(id)
         if (hosted && daemonRuns) return { run: hosted, pool: daemonRuns }
         return yield* new NotFoundError({ id })
@@ -984,8 +1011,9 @@ const layer = () =>
         const storagePath = target.local
           ? path.join(outputDir, `${id}.out`)
           : yield* ShellCapture.remoteStoragePath(target, invocation.cwd, location.project.id, id)
-        // Created per command on local hosts: the directory can be removed while the Location stays open.
-        if (target.local) {
+        // Check first so an existing directory skips mkdir/chmod on the command path; a missing or removed
+        // directory is still recreated and secured before spawning.
+        if (target.local && !(yield* fs.isDir(outputDir))) {
           yield* fs
             .ensureDir(outputDir)
             .pipe(Effect.mapError((cause) => new AppProcess.AppProcessError({ command: invocation.command, cause })))
@@ -1024,18 +1052,21 @@ const layer = () =>
           outputPath: storagePath,
         }
 
-        if (daemonRuns && target.local) {
-          return yield* daemonRuns.create(baseInput).pipe(
-            Effect.catchTags({
-              "PersistentPty.UnavailableError": (error) =>
-                Effect.logWarning("process daemon unavailable; spawning shell command instead", {
-                  error: error.message,
-                }).pipe(Effect.andThen(spawned.runs.create({ ...baseInput, target }))),
-              // The daemon may have run it: never run it again here.
-              "PersistentPty.RequestError": (cause) =>
-                Effect.fail(new AppProcess.AppProcessError({ command: invocation.command, cause })),
-            }),
-          )
+        if (target.local) {
+          const daemonRuns = yield* getDaemonRuns
+          if (daemonRuns) {
+            return yield* daemonRuns.create(baseInput).pipe(
+              Effect.catchTags({
+                "PersistentPty.UnavailableError": (error) =>
+                  Effect.logWarning("process daemon unavailable; spawning shell command instead", {
+                    error: error.message,
+                  }).pipe(Effect.andThen(spawned.runs.create({ ...baseInput, target }))),
+                // The daemon may have run it: never run it again here.
+                "PersistentPty.RequestError": (cause) =>
+                  Effect.fail(new AppProcess.AppProcessError({ command: invocation.command, cause })),
+              }),
+            )
+          }
         }
 
         return yield* spawned.runs.create({ ...baseInput, target })
@@ -1044,11 +1075,12 @@ const layer = () =>
       return Service.of({
         create,
         list: Effect.fn("Shell.list")(() =>
-          Effect.sync(() =>
-            [...spawned.runs.list(), ...(daemonRuns?.list() ?? [])]
+          Effect.gen(function* () {
+            const daemonRuns = yield* getDaemonRuns
+            return [...spawned.runs.list(), ...(daemonRuns?.list() ?? [])]
               .filter((run) => run.info.status === "running")
-              .map((run) => run.info),
-          ),
+              .map((run) => run.info)
+          }),
         ),
         get,
         wait,
@@ -1060,23 +1092,23 @@ const layer = () =>
           withRun(id, (run, pool) => pool.stop(run, reason).pipe(Effect.as(run.info))),
         ),
         byToolCall: Effect.fn("Shell.byToolCall")((call: ToolCall) =>
-          Effect.sync(
-            () =>
-              daemonRuns
-                ?.list()
-                .find(
-                  (run) =>
-                    run.toolCall?.sessionID === call.sessionID &&
-                    run.toolCall.assistantMessageID === call.assistantMessageID &&
-                    run.toolCall.callID === call.callID,
-                )?.info,
-          ),
+          Effect.gen(function* () {
+            const daemonRuns = yield* getDaemonRuns
+            return daemonRuns
+              ?.list()
+              .find(
+                (run) =>
+                  run.toolCall?.sessionID === call.sessionID &&
+                  run.toolCall.assistantMessageID === call.assistantMessageID &&
+                  run.toolCall.callID === call.callID,
+              )?.info
+          }),
         ),
         output,
         remove: Effect.fn("Shell.remove")((id: Shell.ID) => withRun(id, (_run, pool) => pool.remove(id))),
         release: Effect.fn("Shell.release")((id: Shell.ID) => withRun(id, (_run, pool) => pool.release(id))),
         watch: daemon.watch,
-        handoffPrepared: (id) => daemonRuns?.get(id) !== undefined && daemon.handoffPrepared(),
+        handoffPrepared: (id) => recoveredDaemon?.get(id) !== undefined && daemon.handoffPrepared(),
       })
     }),
   )

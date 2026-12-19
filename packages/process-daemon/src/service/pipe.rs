@@ -79,9 +79,11 @@ impl OutputSink {
                 return false;
             }
         }
+        // Pipe output is file-backed and has no terminal replay or subscribers; send only its size and line
+        // count so the reader does not copy every output chunk through the actor channel.
         self.actor
-            .send(ActorMessage::Output {
-                bytes: bytes.to_vec(),
+            .send(ActorMessage::PipeOutput {
+                length: bytes.len() as u64,
                 newlines,
             })
             .is_ok()
