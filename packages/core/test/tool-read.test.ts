@@ -500,7 +500,7 @@ describe("ReadTool", () => {
         name: "pixel.png",
       })
       expect(execution.content).toEqual([
-        { type: "text", text: "Image read successfully" },
+        { type: "text", text: "Image read successfully: pixel.png [image/png]" },
         { type: "file", uri: `data:image/png;base64,${png}`, mime: "image/png", name: "pixel.png" },
       ])
       expect(readPaths()).toEqual([AbsolutePath.make(path.join(process.cwd(), "pixel.png"))])
@@ -514,7 +514,7 @@ describe("ReadTool", () => {
       if (settled.status !== "completed") return
       expect(settled.metadata).toEqual({ truncated: false })
       expect(settled.content).toMatchObject([
-        { type: "text", text: "Image read successfully" },
+        { type: "text", text: "Image read successfully: pixel.png [image/png]" },
         { type: "file", mime: "image/png", uri: `data:image/png;base64,${png}` },
       ])
     }),
@@ -546,7 +546,7 @@ describe("ReadTool", () => {
         mime: "image/png",
       })
       expect(settled.content).toEqual([
-        { type: "text", text: "Image read successfully" },
+        { type: "text", text: "Image read successfully: large.png [image/png]" },
         { type: "file", uri: `data:image/png;base64,${png}`, mime: "image/png", name: "large.png" },
       ])
     }),
@@ -585,7 +585,7 @@ describe("ReadTool", () => {
       ).toMatchObject({
         status: "completed",
         content: [
-          { type: "text", text: "Image read successfully" },
+          { type: "text", text: "Image read successfully: truncated.png [image/png]" },
           { type: "text", text: "[1 image omitted: could not be decoded.]" },
         ],
       })
@@ -612,7 +612,7 @@ describe("ReadTool", () => {
       ).toMatchObject({
         status: "completed",
         content: [
-          { type: "text", text: "Image read successfully" },
+          { type: "text", text: "Image read successfully: wide.png [image/png]" },
           { type: "text", text: "[1 image omitted: could not be resized below the image size limit.]" },
         ],
       })
@@ -772,7 +772,7 @@ describe("ReadTool", () => {
       ).toMatchObject({
         status: "completed",
         content: [
-          { type: "text", text: "Image read successfully" },
+          { type: "text", text: "Image read successfully: pixel.png [image/png]" },
           { type: "text", text: "[1 image omitted: could not be resized below the image size limit.]" },
         ],
       })
@@ -793,7 +793,10 @@ describe("ReadTool", () => {
         }),
       ).toMatchObject({
         status: "completed",
-        content: [{ type: "text" }, { type: "file", mime: "image/png", name: "pixel.bin" }],
+        content: [
+          { type: "text", text: "Image read successfully: pixel.bin [image/png]" },
+          { type: "file", mime: "image/png", name: "pixel.bin" },
+        ],
       })
     }),
   )
@@ -819,7 +822,7 @@ describe("ReadTool", () => {
           name: "document.pdf",
         },
         content: [
-          { type: "text", text: "PDF read successfully" },
+          { type: "text", text: "PDF read successfully: document.pdf [application/pdf]" },
           { type: "file", uri: `data:application/pdf;base64,${pdf}`, mime: "application/pdf", name: "document.pdf" },
         ],
       })
@@ -843,7 +846,7 @@ describe("ReadTool", () => {
       }
       expect(result).toMatchObject({
         status: "completed",
-        content: [{ type: "text", text: "Audio read successfully" }, file],
+        content: [{ type: "text", text: "Audio read successfully: clip.m4a [audio/mp4]" }, file],
       })
       if (result.status !== "completed") return
 
@@ -865,7 +868,7 @@ describe("ReadTool", () => {
       expect(sent(["text", "image", "pdf"])).toMatchObject({
         result: {
           value: [
-            { type: "text", text: "Audio read successfully" },
+            { type: "text", text: "Audio read successfully: clip.m4a [audio/mp4]" },
             {
               type: "text",
               text: 'ERROR: Cannot read "clip.m4a" (this model does not support audio input). Inform the user.',
@@ -883,7 +886,7 @@ describe("ReadTool", () => {
           {
             name: "pixel.png",
             mime: "image/png",
-            text: "Image read successfully",
+            text: "Image read successfully: pixel.png [image/png]",
             bytes: Buffer.from(
               "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
               "base64",
@@ -892,7 +895,7 @@ describe("ReadTool", () => {
           {
             name: "document.pdf",
             mime: "application/pdf",
-            text: "PDF read successfully",
+            text: "PDF read successfully: document.pdf [application/pdf]",
             bytes: Buffer.from("%PDF-1.7\ncontent"),
           },
         ]
@@ -1551,7 +1554,7 @@ describe("ReadTool", () => {
           expect(pdf).toMatchObject({
             status: "completed",
             content: [
-              { type: "text", text: "PDF read successfully" },
+              { type: "text", text: "PDF read successfully: skill://guide/references/guide.pdf [application/pdf]" },
               {
                 type: "file",
                 uri: `data:application/pdf;base64,${Buffer.from("%PDF-1.7\nguide").toString("base64")}`,
