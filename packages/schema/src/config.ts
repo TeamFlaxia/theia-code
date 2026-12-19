@@ -209,10 +209,15 @@ const PatchTiers = Schema.Struct({
   medium: patchField(PatchSelection),
   strong: patchField(PatchSelection),
 })
+const PatchCompletion = Schema.Struct({
+  agents: patchField(Schema.Array(ConfigOrchestration.CompletionAgent)),
+  max_rounds: patchField(ConfigOrchestration.Completion.fields.max_rounds),
+})
 const PatchOrchestration = Schema.Struct({
   scheduler: patchField(PatchScheduler),
   tasks: patchField(Schema.Record(Schema.String, Schema.NullOr(PatchTaskProfile))),
   tiers: patchField(PatchTiers),
+  completion: patchField(PatchCompletion),
 })
 export const Patch = Schema.Struct({
   $schema: patchField(Schema.String).annotate({

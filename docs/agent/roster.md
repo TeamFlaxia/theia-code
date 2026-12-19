@@ -24,17 +24,6 @@
 ```jsonc
 {
   "agents": {
-    "architect": {
-      "description": "設計相談と難所の分析。読み取り専用。",
-      "mode": "all",
-      "steps": 20,
-      "permissions": [
-        { "action": "*", "resource": "*", "effect": "deny" },
-        { "action": "read", "resource": "*", "effect": "allow" },
-        { "action": "grep", "resource": "*", "effect": "allow" },
-        { "action": "glob", "resource": "*", "effect": "allow" }
-      ]
-    },
     "reviewer": {
       "description": "差分と設計のレビュー。読み取り専用。",
       "mode": "all",
@@ -238,7 +227,7 @@ JSON と Markdown のどちらでも `variant:` を独立して書けますが�
 
 ## 既定のロスター
 
-> 実装状況: `build` / `plan` / `general` / `explore` / `title` / `summary` / `compaction` は常に登録されます。`librarian` / `architect` / `reviewer` / `security` / `designer` / `observer` / `translator` は `agent_roster` フラグが有効なときに追加されます。
+> 実装状況: `build` / `plan` / `general` / `explore` / `title` / `summary` / `compaction` は常に登録されます。`librarian` / `reviewer` / `security` / `designer` / `observer` / `translator` は `agent_roster` フラグが有効なときに追加されます。
 
 | エージェント | mode | モデル | 権限 | 用途 |
 |---|---|---|---|---|
@@ -247,7 +236,6 @@ JSON と Markdown のどちらでも `variant:` を独立して書けますが�
 | `general` | subagent | 継承 | 既定 | ファイル編集を伴う複数単位の実装・テストを並列に実行 |
 | `explore` | subagent | 継承（安いモデルが既定） | 読み取り + シェル | コードベースの探索 |
 | `librarian` | subagent | 継承（安いモデルが既定） | 読み取り + websearch/webfetch | 外部ドキュメントの調査 |
-| `architect` | all | 継承 | 読み取り専用 | 設計相談と難所の分析 |
 | `reviewer` | all | 継承 | 読み取り専用（shell は都度承認） | 差分と設計のレビュー |
 | `security` | all | 継承 | 読み取り専用 | 依存関係・権限・秘密情報の漏えい監査 |
 | `designer` | all | 継承 | 編集可（shell は都度承認、子は不可） | UI の実装と画面検証 |
@@ -255,6 +243,15 @@ JSON と Markdown のどちらでも `variant:` を独立して書けますが�
 | `translator` | subagent | 継承 | 読み取り専用 | テキストやファイルの翻訳（結果のみ返す） |
 
 `explore` / `librarian` / `observer` は、エージェントに `model` を書かなければ `small` ティアで動きます（`agent_roster` 有効時）。`small` は `orchestration.tiers.small` を優先し、未設定・利用不可ならセッションのプロバイダ相対ヒューリスティックで解決します。明示的に `model` を書いた場合はそちらが優先されます。
+
+### Plan の調査委譲
+
+`plan` は読み取り専用の調査・設計エージェントです。Plan ディレクトリ以外の変更と、
+サブエージェントへの変更依頼は禁止したまま、読み取り専用サブエージェント
+（`explore` / `librarian` / `reviewer` / `security` / `observer` / `translator`）を
+起動できます。複数ファイルのコードベース調査は `explore`、外部ドキュメント・上流調査は
+`librarian` に委譲し、1ファイル・1回の確認は Plan 自身で行います。`general` と
+`designer` は書き込みを伴うため Plan からは起動できません。
 
 `mode` の意味:
 
@@ -278,7 +275,7 @@ Deciding to delegate:
 - Always delegate review. Do not grade work you wrote yourself.
 
 Choosing an agent:
-- Use the most specific available subagent, not general by default: explore for read-only code search, librarian for external docs and upstream code, architect for design tradeoffs, reviewer for review, security for dependency, permission, or secret audits, designer for UI work, observer for images and screenshots, and translator for translation.
+- Use the most specific available subagent, not general by default: explore for read-only code search, librarian for external docs and upstream code, reviewer for review, security for dependency, permission, or secret audits, designer for UI work, observer for images and screenshots, and translator for translation.
 - Reserve general for multi-step implementation that edits files and runs tests; split independent units across parallel general children.
 - Choose the agent first, then its model. Use the agent's default model unless the task clearly needs a stronger listed candidate; when you pass a candidate model, explain why in modelReason.
 
@@ -324,7 +321,7 @@ TUI の `/orchestration`（別名 `/roster` / `/router` / `/model-router`）は�
 
 | 段階 | 内容 | 状態 |
 |---|---|---|
-| 1 | ロスターに `librarian` / `architect` / `reviewer` を追加 | 実装済み（`agent_roster`） |
+| 1 | ロスターに `librarian` / `reviewer` を追加 | 実装済み（`agent_roster`） |
 | 2 | 委譲の方針を注入するプラグイン | 実装済み（`agent_roster`） |
 | 3 | テストとビルドを確認する `/verify` | 実装済み（`verify_command`） |
 | 4 | 未知キーの検出（JSON / Markdown で同じ警告と旧キー移行） | 実装済み（警告して無視。拒否はしない） |

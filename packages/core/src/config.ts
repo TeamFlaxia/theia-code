@@ -754,7 +754,11 @@ function mergeMapOf(entry: MergeEntry): MergeEntry {
 
 function mergeOrchestration(text: string, path: readonly string[], existing: unknown, patch: object): MergeResult {
   return mergeObject(text, path, existing, patch, (key) =>
-    key === "scheduler" || key === "tiers" ? mergeFields : key === "tasks" ? mergeMapOf(mergeFields) : undefined,
+    key === "scheduler" || key === "tiers" || key === "completion"
+      ? mergeFields
+      : key === "tasks"
+        ? mergeMapOf(mergeFields)
+        : undefined,
   )
 }
 

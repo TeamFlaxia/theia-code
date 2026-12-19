@@ -80,6 +80,11 @@ const CouncilState = Schema.Struct({
   synthesizer: Schema.optional(Schema.String),
 }).annotate({ identifier: "Orchestration.CouncilState" })
 
+const CompletionState = Schema.Struct({
+  agents: Schema.Array(Schema.String),
+  max_rounds: Schema.Int,
+}).annotate({ identifier: "Orchestration.CompletionState" })
+
 const TierSummary = Schema.Struct({
   small: Schema.optional(Schema.String),
   medium: Schema.optional(Schema.String),
@@ -100,6 +105,7 @@ export const OrchestrationState = Schema.Struct({
   scheduler: SchedulerState,
   fallback: Schema.Array(Schema.String),
   council: Schema.optional(CouncilState),
+  completion: Schema.optional(CompletionState),
   orchestration: Schema.Struct({ tiers: TierSummary }),
   flags: Schema.Record(Schema.String, Schema.Boolean),
   configPaths: Schema.Array(Schema.String),

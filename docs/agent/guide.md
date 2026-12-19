@@ -12,7 +12,7 @@ TUI で `/flags` を開き、次のフラグを確認してください。
 
 | フラグ | 有効にすると |
 |---|---|
-| `agent_roster` | `librarian` / `architect` / `reviewer` / `security` / `designer` / `observer` / `translator` が増え、委譲の方針と探索系の安い既定（`small` ティア）が入る |
+| `agent_roster` | `librarian` / `reviewer` / `security` / `designer` / `observer` / `translator` が増え、委譲の方針と探索系の安い既定（`small` ティア）が入る |
 | `verify_command` | `/verify` が使える |
 | `council` | `council` ツールと `/council` が使える |
 | `presets` | `presets` 設定、トップレベル `preset`、`/preset` が使える |
@@ -346,7 +346,6 @@ Agents では `tier`、`model` ハードピン、候補 `models`、`selection` �
 - **`explore`** — コードベースを探す。読み取り中心なので `small` が既定
 - **`general`** — 独立した実装作業を並列で。既定モデルで
 - **`librarian`** — リポジトリの外（公式ドキュメント、上流ソース）を調べる。`small` が既定
-- **`architect`** — 設計の相談。読み取り専用で、ファイルは変更しない
 - **`reviewer`** — 差分や設計のレビュー。読み取り専用。shell は**実行のたびに承認**が必要
 - **`security`** — 依存関係・権限・秘密情報の漏えいを監査する。読み取り専用で、ファイルは変更しない
 - **`designer`** — UI の実装と画面検証。編集はできるが、shell は承認制で子エージェントは使えない

@@ -586,6 +586,8 @@ export type OrchestrationSchedulerState = {
 
 export type OrchestrationCouncilState = { models: Array<string>; synthesizer?: string | null }
 
+export type OrchestrationCompletionState = { agents: Array<string>; max_rounds: number }
+
 export type OrchestrationTierSummary = { small?: string | null; medium?: string | null; strong?: string | null }
 
 export type OrchestrationPlanDiagnostic = {
@@ -3024,6 +3026,7 @@ export type OrchestrationState = {
   scheduler: OrchestrationSchedulerState
   fallback: Array<string>
   council?: OrchestrationCouncilState | null
+  completion?: OrchestrationCompletionState | null
   orchestration: { tiers: OrchestrationTierSummary }
   flags: { [x: string]: boolean }
   configPaths: Array<string>
@@ -3215,6 +3218,7 @@ export type ConfigEntry =
             medium?: ConfigModelShort | { providerID: string; model: string; variant?: string }
             strong?: ConfigModelShort | { providerID: string; model: string; variant?: string }
           }
+          completion?: { agents?: Array<"reviewer" | "security">; max_rounds?: number }
         }
         snapshots?: boolean
         watcher?: { ignore?: Array<string> }
@@ -3410,6 +3414,7 @@ export type ConfigEntry =
           browser_stream_tunnel?: boolean
           "task-graph"?: boolean
           task_scheduler?: boolean
+          completion_review?: boolean
           budget_guard?: boolean
           test_loop?: boolean
           prompt_spotlight?: boolean
@@ -3547,6 +3552,7 @@ export type ConfigPatch = {
       medium?: ConfigModelShort | { providerID: string; model: string; variant?: string | null } | null
       strong?: ConfigModelShort | { providerID: string; model: string; variant?: string | null } | null
     } | null
+    completion?: { agents?: Array<"reviewer" | "security"> | null; max_rounds?: number | null } | null
   } | null | null
 }
 
@@ -6462,6 +6468,10 @@ export type ExperimentalConfigUpdateInput = {
             | string
             | { readonly providerID: string; readonly model: string; readonly variant?: string | null }
             | null
+        } | null
+        readonly completion?: {
+          readonly agents?: ReadonlyArray<"reviewer" | "security"> | null
+          readonly max_rounds?: number | null
         } | null
       }
     | null

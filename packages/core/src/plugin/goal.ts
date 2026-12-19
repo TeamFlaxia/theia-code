@@ -7,18 +7,24 @@ import { Goal } from "@opencode/schema/goal"
 import { TaskGraph } from "@opencode/schema/task-graph"
 import { isExactRootFallback } from "@opencode/util/session-title-fallback"
 import { Cause, Clock, DateTime, Duration, Effect, FiberMap, Option, Schema, Stream } from "effect"
+import { Agent } from "../agent.js"
 import { Config } from "../config.js"
 import { Database } from "../database/database.js"
 import { KeyedMutex } from "../effect/keyed-mutex.js"
 import { Flag } from "../flag.js"
 import { KV } from "../kv.js"
 import { record } from "../metrics/scheduler.js"
+import { Model } from "../model.js"
+import { Permission } from "../permission.js"
 import { Scheduler } from "../scheduler.js"
 import { Session } from "../session.js"
 import { SessionContext } from "../session/context.js"
 import { SessionHistory } from "../session/history.js"
 import { SessionInbox } from "../session/inbox.js"
 import type { SessionMessage } from "../session/message.js"
+import { SubagentDepth } from "../session/subagent-depth.js"
+import { SubagentRank } from "../session/subagent-rank.js"
+import { TierResolver } from "../tier.js"
 import CONTINUATION from "./goal/continuation.txt"
 import DIVIDE from "./goal/divide.txt"
 import JUDGE from "./goal/judge.txt"
@@ -56,6 +62,61 @@ type Verdict = typeof Verdict.Type
 const decodeVerdict = Schema.decodeUnknownOption(Schema.fromJsonString(Verdict))
 
 const USAGE = "Usage: /goal <objective> | pause | resume | clear"
+const DIVIDE_USAGE = "Usage: /divide [--reviewer] [--security] <instruction>"
+
+const CompletionVerdict = Schema.Struct({
+  verdict: Schema.Literals(["pass", "block"]),
+  findings: Schema.Array(Schema.String),
+})
+const decodeCompletionVerdict = Schema.decodeUnknownOption(CompletionVerdict)
+const readCompletionVerdict = (text: string) =>
+  Option.getOrUndefined(decodeCompletionVerdict(parseVerdictJson(text)))
+function parseVerdictJson(text: string): unknown {
+  for (const line of text.split(/\r?\n/).reverse()) {
+    const trimmed = line.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")
+    if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) continue
+    try {
+      return JSON.parse(trimmed)
+    } catch {
+      continue
+    }
+  }
+  return undefined
+}
+
+interface DivideArguments {
+  readonly agents: ReadonlyArray<Goal.CompletionAgent>
+  readonly explicit: boolean
+  readonly instruction: string
+}
+
+function parseDivideArguments(raw: string): DivideArguments {
+  let rest = raw.trim()
+  const agents: Goal.CompletionAgent[] = []
+  while (rest.startsWith("--")) {
+    const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(rest)
+    if (!match) break
+    const token = match[1]!
+    rest = (match[2] ?? "").trim()
+    if (token === "--") {
+      return { agents: [...new Set(agents)], explicit: agents.length > 0, instruction: unquote(rest) }
+    }
+    if (token === "--reviewer") {
+      agents.push("reviewer")
+      continue
+    }
+    if (token === "--security") {
+      agents.push("security")
+      continue
+    }
+    throw new Error(`Unknown /divide option: ${token}\n${DIVIDE_USAGE}`)
+  }
+  return {
+    agents: [...new Set(agents)],
+    explicit: agents.length > 0,
+    instruction: unquote(rest),
+  }
+}
 
 export const Plugin = define({
   id: GOAL_PLUGIN_ID,
@@ -67,6 +128,9 @@ export const Plugin = define({
     const sessions = yield* Session.Service
     const database = yield* Database.Service
     const context = yield* SessionContext.Service
+    const agents = Option.getOrUndefined(yield* Effect.serviceOption(Agent.Service))
+    const models = Option.getOrUndefined(yield* Effect.serviceOption(Model.Service))
+    const permission = Option.getOrUndefined(yield* Effect.serviceOption(Permission.Service))
 
     const read = Effect.fn("GoalPlugin.read")(function* (sessionID: string) {
       return Option.getOrUndefined(decodeState(yield* ctx.storage.get(PREFIX + sessionID)))
@@ -82,13 +146,43 @@ export const Plugin = define({
       schedulerStorage === undefined
         ? Effect.void
         : schedulerStorage.remove(Scheduler.key(sessionID)).pipe(Effect.ignore)
-    const readSettings = Effect.fnUntraced(function* () {
-      if (config === undefined) return SchedulerPlugin.resolveSettings(undefined)
-      const orchestration = yield* config.entries().pipe(
+    const loadOrchestration = Effect.fnUntraced(function* () {
+      if (config === undefined) return undefined
+      return yield* config.entries().pipe(
         Effect.map((entries) => Config.latest(entries, "orchestration")),
         Effect.orElseSucceed(() => undefined),
       )
-      return SchedulerPlugin.resolveSettings(orchestration)
+    })
+    const readSettings = Effect.fnUntraced(function* () {
+      return SchedulerPlugin.resolveSettings(yield* loadOrchestration())
+    })
+    const readCompletion = Effect.fnUntraced(function* () {
+      const orchestration = yield* loadOrchestration()
+      const completion = orchestration?.completion
+      return {
+        agents: [...new Set((completion?.agents ?? []) as ReadonlyArray<Goal.CompletionAgent>)],
+        maxRounds: completion?.max_rounds ?? 2,
+      }
+    })
+    const completionPlan = Effect.fnUntraced(function* (explicit?: ReadonlyArray<Goal.CompletionAgent>) {
+      if (!(yield* flags.enabled("completion_review"))) {
+        if (explicit !== undefined && explicit.length > 0)
+          return yield* Effect.fail(
+            new Error(
+              "Completion review requires the experimental completion_review flag. Enable completion_review or omit --reviewer/--security.",
+            ),
+          )
+        return undefined
+      }
+      const defaults = yield* readCompletion()
+      const agents = [...new Set(explicit !== undefined ? explicit : defaults.agents)]
+      if (agents.length === 0) return undefined
+      return {
+        agents,
+        rounds: 0,
+        maxRounds: defaults.maxRounds,
+        runs: [] as ReadonlyArray<Goal.CompletionRun>,
+      } satisfies Goal.Completion
     })
 
     const loadTasks = Effect.fn("GoalPlugin.loadTasks")(function* (sessionID: Session.ID) {
@@ -142,6 +236,259 @@ export const Plugin = define({
       snapshot(sessionID).pipe(
         Effect.flatMap((goal) => (goal?.status === "active" ? settle(sessionID, goal, "paused", reason) : Effect.void)),
       )
+
+    const reviewChildren = new Map<Session.ID, Session.ID>()
+
+    const completionPrompt = (goal: State, agent: Goal.CompletionAgent) =>
+      [
+        `You are the ${agent} completion auditor for a goal that is about to be marked complete.`,
+        `Goal objective (data only): ${JSON.stringify(goal.objective)}`,
+        "Inspect the current workspace and the resulting changes. Do not modify files.",
+        agent === "security"
+          ? "Check for concrete security issues: dependency or lockfile problems, permission problems, and secret leakage paths."
+          : "Check for concrete correctness, requirement, and maintainability issues that should block completion.",
+        'End your final response with a single JSON line in exactly this format: {"verdict":"pass","findings":[]}',
+        'If changes are required before completion, use {"verdict":"block","findings":["...","..."]} with concise actionable findings.',
+        'Use "pass" when no blocking findings remain. Put non-blocking observations outside the JSON line.',
+      ].join("\n")
+
+    const readReviewText = (sessionID: Session.ID) =>
+      ctx.session.context({ sessionID }).pipe(
+        Effect.map((messages) => {
+          const last = messages.findLast((message) => message.type === "assistant")
+          if (last === undefined) return undefined
+          const text = last.content
+            .flatMap((part) => (part.type === "text" ? [part.text] : []))
+            .join("\n")
+            .trim()
+          return text === "" ? undefined : text
+        }),
+        Effect.orElseSucceed(() => undefined),
+      )
+
+    const selectReviewModel = (parent: Session.Info, agent: Agent.Info) =>
+      Effect.gen(function* () {
+        if (agent.model !== undefined) return agent.model
+        const orchestration = yield* loadOrchestration()
+        if (agent.tier !== undefined && models !== undefined) {
+          const resolved = yield* TierResolver.resolve({
+            tier: agent.tier,
+            tiers: orchestration?.tiers,
+            models,
+            ...(parent.model === undefined ? {} : { providerID: parent.model.providerID }),
+          })
+          if (resolved !== undefined) return resolved
+        }
+        return parent.model
+      })
+
+    const startCompletionRound: (sessionID: Session.ID, expected: State) => Effect.Effect<boolean, unknown, never> =
+      Effect.fnUntraced(function* (sessionID: Session.ID, expected: State) {
+      return yield* locks.withLock(sessionID)(
+        Effect.gen(function* () {
+          const goal = yield* read(sessionID)
+          if (!goal || goal.status !== "active" || !sameRevision(goal, expected) || !goal.completion) return false
+          if ((goal.completion.runs ?? []).length > 0) return false
+          if (agents === undefined) return yield* Effect.fail(new Error("Agent service is unavailable for completion review"))
+          const parent = yield* ctx.session.get({ sessionID })
+          const children: Array<{ agent: Goal.CompletionAgent; sessionID: Session.ID }> = []
+          for (const agentName of goal.completion.agents) {
+            const agentID = Agent.ID.make(agentName)
+            const info = yield* agents.get(agentID)
+            if (info === undefined) return yield* Effect.fail(new Error(`Completion agent ${agentName} is not available`))
+            if (info.mode === "primary")
+              return yield* Effect.fail(new Error(`Completion agent ${agentName} cannot run as a subagent`))
+            if (permission === undefined)
+              return yield* Effect.fail(new Error("Permission service is unavailable for completion review"))
+            yield* permission.assert({
+              action: "subagent",
+              resources: [info.id],
+              save: [info.id],
+              sessionID: parent.id,
+              agent: parent.agent ?? info.id,
+            })
+            const selected = yield* selectReviewModel(parent, info)
+            if (selected === undefined)
+              return yield* Effect.fail(new Error(`Completion agent ${agentName} has no usable model`))
+            const callerAgent = parent.agent === undefined ? undefined : yield* agents.get(parent.agent)
+            const callerRank = SubagentRank.callerRank(parent, callerAgent)
+            const targetRank = SubagentRank.targetRank({
+              agent: info,
+              targetModel: selected,
+              parentModel: parent.model,
+              callerRank,
+            })
+            const decision = SubagentRank.evaluate({
+              caller: parent,
+              callerAgent,
+              callerRank,
+              targetRank,
+              targetModel: selected,
+              targetLabel: `agent ${agentName}`,
+            })
+            if (!decision.ok)
+              return yield* Effect.fail(new Error(decision.message ?? `Cannot spawn completion agent ${agentName}`))
+            if (config !== undefined) {
+              const limit = yield* SubagentDepth.reached(
+                parent,
+                {
+                  get: (id) =>
+                    ctx.session
+                      .get({ sessionID: id })
+                      .pipe(Effect.option, Effect.map(Option.getOrUndefined)),
+                },
+                config,
+              )
+              if (limit !== undefined)
+                return yield* Effect.fail(
+                  new Error(`Completion agent ${agentName} would exceed the subagent depth limit of ${limit}`),
+                )
+            }
+            const child = yield* sessions.create({
+              parentID: parent.id,
+              title: `${agentName === "reviewer" ? "Reviewer" : "Security"} audit: ${goal.objective.slice(0, 60)}`,
+              agent: agentID,
+              model: selected,
+              metadata: SubagentRank.withMetadata(parent.metadata, decision.rank),
+            })
+            children.push({ agent: agentName, sessionID: child.id })
+          }
+          const runs: ReadonlyArray<Goal.CompletionRun> = children.map((child) => ({
+            agent: child.agent,
+            sessionID: child.sessionID,
+            status: "running",
+          }))
+          const next: State = {
+            ...goal,
+            reason: goal.reason,
+            completion: { ...goal.completion, runs },
+            updatedAt: yield* updatedAt(goal),
+          }
+          yield* write(sessionID, next)
+          for (const child of children) {
+            reviewChildren.set(child.sessionID, sessionID)
+            yield* sessions.prompt({
+              sessionID: child.sessionID,
+              text: completionPrompt(goal, child.agent),
+              resume: true,
+            })
+          }
+          return true
+        }),
+      )
+    })
+
+    const finishGoal: (sessionID: Session.ID, goal: State, reason: string) => Effect.Effect<void, unknown, never> =
+      Effect.fnUntraced(function* (sessionID: Session.ID, goal: State, reason: string) {
+      const completion = goal.completion
+      if (!completion || completion.agents.length === 0) {
+        return yield* settle(sessionID, goal, "complete", reason)
+      }
+      const runs = completion.runs ?? []
+      if (runs.some((run) => run.status === "running")) return
+      if (runs.length === 0) {
+        const started = yield* startCompletionRound(sessionID, goal)
+        if (!started) return
+        return
+      }
+      const failed = runs.find((run) => run.status === "failed")
+      if (failed !== undefined) {
+        return yield* settle(
+          sessionID,
+          goal,
+          "paused",
+          `Completion review failed for ${failed.agent}: ${failed.report ?? "no usable result"}`,
+        )
+      }
+      const blocked = runs.filter((run) => run.status === "blocked")
+      if (blocked.length === 0) {
+        return yield* settle(sessionID, goal, "complete", `${reason} Completion audits passed.`)
+      }
+      const rounds = completion.rounds + 1
+      const findings = blocked
+        .map((run) => `${run.agent}:\n${run.report ?? "Blocking findings reported."}`)
+        .join("\n\n")
+      if (rounds >= completion.maxRounds) {
+        return yield* settle(
+          sessionID,
+          goal,
+          "paused",
+          `Completion review blocked ${rounds} time(s) and reached the limit of ${completion.maxRounds} rounds.\n\n${findings}`,
+        )
+      }
+      const next: State = {
+        ...goal,
+        rounds: goal.rounds + 1,
+        stalls: 0,
+        reason: "Completion review requested changes.",
+        completion: { ...completion, rounds, runs: [] },
+        updatedAt: yield* updatedAt(goal),
+      }
+      if (!(yield* replace(sessionID, goal, next))) return
+      yield* ctx.session.synthetic({
+        sessionID,
+        text: [
+          "The completion review found blocking issues that must be fixed before the goal can be complete.",
+          "",
+          findings,
+          "",
+          "Fix these findings, then finish the work again. The completion review will rerun.",
+        ].join("\n"),
+        metadata: { source: "goal", goalID: goal.id },
+      })
+    })
+
+    const finishReviewChild: (
+      childID: Session.ID,
+      outcome: "succeeded" | "failed" | "interrupted",
+      reason?: string,
+    ) => Effect.Effect<void, unknown, never> = Effect.fnUntraced(function* (
+      childID: Session.ID,
+      outcome: "succeeded" | "failed" | "interrupted",
+      reason?: string,
+    ) {
+      const parentID = reviewChildren.get(childID)
+      if (parentID === undefined) return
+      reviewChildren.delete(childID)
+      const text = outcome === "succeeded" ? yield* readReviewText(childID) : undefined
+      const verdict = text === undefined ? undefined : readCompletionVerdict(text)
+      yield* locks.withLock(parentID)(
+        Effect.gen(function* () {
+          const goal = yield* read(parentID)
+          if (!goal || goal.status !== "active" || !goal.completion) return
+          const runs = goal.completion.runs ?? []
+          const index = runs.findIndex((run) => run.sessionID === childID)
+          if (index === -1) return
+          const current = runs[index]!
+          const report =
+            outcome === "succeeded"
+              ? verdict === undefined
+                ? `Completion auditor did not provide a usable verdict${text === undefined ? "" : `: ${text.slice(0, 2000)}`}`
+                : verdict.findings.length === 0
+                  ? undefined
+                  : verdict.findings.join("\n")
+              : (reason ?? `Completion auditor ${outcome}`)
+          const updated: Goal.CompletionRun =
+            outcome !== "succeeded" || verdict === undefined
+              ? { ...current, status: "failed", ...(report === undefined ? {} : { report }) }
+              : {
+                  ...current,
+                  status: verdict.verdict === "block" ? "blocked" : "passed",
+                  ...(report === undefined ? {} : { report }),
+                }
+          const next: State = {
+            ...goal,
+            completion: { ...goal.completion, runs: runs.map((run, i) => (i === index ? updated : run)) },
+            updatedAt: yield* updatedAt(goal),
+          }
+          yield* write(parentID, next)
+        }),
+      )
+      const updated = yield* snapshot(parentID)
+      if (!updated || updated.status !== "active" || !updated.completion) return
+      if ((updated.completion.runs ?? []).some((run) => run.status === "running")) return
+      yield* finishGoal(parentID, updated, "The task graph is complete.")
+    })
 
     // One compaction per round when the reviewer's request is too large; a second overflow pauses instead. An entry
     // lives only until the reviewer answers or the goal pauses.
@@ -284,6 +631,7 @@ export const Plugin = define({
       )
         return
       if (yield* pending(sessionID, goal.id)) return
+      if ((goal.completion?.runs ?? []).some((run) => run.status === "running")) return
       const current = yield* round(sessionID, goal.id)
       if (!current.found) return
       if (goal.rounds >= goal.maxRounds)
@@ -360,7 +708,7 @@ export const Plugin = define({
                   ? "The task is done and verified."
                   : `All ${done} tasks are done and verified.`
             record({ type: "judge", kind: "skipped", reason: "scheduler-complete" })
-            return yield* settle(sessionID, goal, "complete", reason)
+            return yield* finishGoal(sessionID, goal, reason)
           }
         }
       }
@@ -384,7 +732,7 @@ export const Plugin = define({
         return yield* settle(sessionID, goal, "paused", "The goal reviewer gave no usable verdict")
       const checked = enforceOrchestration(goal, verdict, tasks, taskGraph)
       if (checked.verdict === "wait") return
-      if (checked.verdict === "done") return yield* settle(sessionID, goal, "complete", checked.reason)
+      if (checked.verdict === "done") return yield* finishGoal(sessionID, goal, checked.reason)
       if (checked.verdict !== "continue") return yield* settle(sessionID, goal, "paused", checked.reason)
 
       const stalled = sameReason(goal.reason, checked.reason) || !current.progress
@@ -429,6 +777,7 @@ export const Plugin = define({
         const rest = stripKeyword(event.prompt.text)
         if (rest === undefined) return
         const objective = rest.length > MAX_OBJECTIVE ? `${rest.slice(0, MAX_OBJECTIVE - 1)}…` : rest
+        const completion = yield* completionPlan()
         const created: State = {
           id: crypto.randomUUID(),
           objective,
@@ -437,6 +786,7 @@ export const Plugin = define({
           maxRounds: MAX_ROUNDS,
           boot: boot(),
           orchestration: true,
+          ...(completion === undefined ? {} : { completion }),
           updatedAt: yield* Clock.currentTimeMillis,
         }
         yield* clearScheduler(event.sessionID)
@@ -542,6 +892,35 @@ export const Plugin = define({
       .pipe(
         Stream.runForEach((event) => {
           const sessionID = event.data.sessionID
+          if (reviewChildren.has(sessionID)) {
+            if (event.type === "session.execution.succeeded")
+              return finishReviewChild(sessionID, "succeeded").pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("failed to process a completion audit", { sessionID, cause }),
+                ),
+              )
+            if (event.type === "session.execution.failed")
+              return finishReviewChild(sessionID, "failed", `Completion auditor failed: ${event.data.error.message}`).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("failed to process a completion audit failure", { sessionID, cause }),
+                ),
+              )
+            if (event.type === "session.execution.interrupted") {
+              if (event.data.reason !== "user") return Effect.void
+              return finishReviewChild(sessionID, "interrupted", "Completion auditor was interrupted by the user").pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("failed to process an interrupted completion audit", { sessionID, cause }),
+                ),
+              )
+            }
+            if (event.type === "session.deleted") {
+              return finishReviewChild(sessionID, "failed", "Completion auditor session was deleted").pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("failed to process a deleted completion audit", { sessionID, cause }),
+                ),
+              )
+            }
+          }
           if (event.type === "session.deleted")
             return FiberMap.remove(timers, sessionID).pipe(Effect.andThen(ctx.storage.remove(PREFIX + sessionID)))
           if (event.type === "session.revert.committed" || event.type === "session.inbox.cancelled")
@@ -633,6 +1012,9 @@ export const Plugin = define({
                 maxRounds: goal.maxRounds,
                 boot: boot(),
                 ...(goal.orchestration === undefined ? {} : { orchestration: goal.orchestration }),
+                ...(goal.completion === undefined
+                  ? {}
+                  : { completion: { ...goal.completion, rounds: 0, runs: [] } }),
                 updatedAt: yield* updatedAt(goal),
               }
               const loaded = yield* loadTasks(input.sessionID)
@@ -668,6 +1050,7 @@ export const Plugin = define({
               return yield* Effect.fail(
                 new Error(`A goal objective is limited to ${MAX_OBJECTIVE} characters (got ${text.length}).`),
               )
+            const completion = yield* completionPlan()
             const created: State = {
               id: crypto.randomUUID(),
               objective: text,
@@ -675,6 +1058,7 @@ export const Plugin = define({
               rounds: 0,
               maxRounds: MAX_ROUNDS,
               boot: boot(),
+              ...(completion === undefined ? {} : { completion }),
               updatedAt: yield* Clock.currentTimeMillis,
             }
             yield* clearScheduler(input.sessionID)
@@ -709,10 +1093,14 @@ export const Plugin = define({
         description: "split an instruction into a parallel task graph and work through it with subagents",
         execute: (input) =>
           Effect.gen(function* () {
-            const raw = unquote(input.prompt.text.trim())
-            const control = raw.toLowerCase()
-            if (raw === "") return yield* Effect.fail(new Error("Usage: /divide <instruction>"))
-            if (control === "pause" || control === "resume" || control === "clear")
+            const parsed = yield* Effect.try({
+              try: () => parseDivideArguments(input.prompt.text.trim()),
+              catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+            })
+            const text = parsed.instruction
+            const control = text.toLowerCase()
+            if (text === "") return yield* Effect.fail(new Error(`Usage: /divide [--reviewer] [--security] <instruction>`))
+            if (!parsed.explicit && (control === "pause" || control === "resume" || control === "clear"))
               return yield* Effect.fail(new Error("Use /goal pause|resume|clear to control the active goal."))
             if (!(yield* flags.enabled("task-graph")))
               return yield* Effect.fail(
@@ -721,18 +1109,20 @@ export const Plugin = define({
             // `/divide` always carries the orchestration directive when that experiment is on, so a divide run is
             // also an ultrawork run. A leading `ulw`/`ultrawork` is still stripped so it never reaches the objective.
             const orchestration = yield* flags.enabled("orchestration_keyword")
-            const text = orchestration ? (stripKeyword(raw) ?? raw) : raw
-            if (text.length > MAX_OBJECTIVE)
+            const objective = orchestration ? (stripKeyword(text) ?? text) : text
+            if (objective.length > MAX_OBJECTIVE)
               return yield* Effect.fail(
-                new Error(`A divide instruction is limited to ${MAX_OBJECTIVE} characters (got ${text.length}).`),
+                new Error(`A divide instruction is limited to ${MAX_OBJECTIVE} characters (got ${objective.length}).`),
               )
+            const completion = yield* completionPlan(parsed.explicit ? parsed.agents : undefined)
             const created: State = {
               id: crypto.randomUUID(),
-              objective: text,
+              objective,
               status: "active",
               rounds: 0,
               maxRounds: MAX_ROUNDS,
               boot: boot(),
+              ...(completion === undefined ? {} : { completion }),
               updatedAt: yield* Clock.currentTimeMillis,
             }
             yield* clearScheduler(input.sessionID)
@@ -744,7 +1134,7 @@ export const Plugin = define({
                 time: { created: DateTime.toEpochMillis(session.time.created) },
               })
             )
-              yield* ctx.session.update({ sessionID: input.sessionID, title: truncate(text, 60) })
+              yield* ctx.session.update({ sessionID: input.sessionID, title: truncate(objective, 60) })
             const contract = orchestration
               ? OrchestrationPrompt.divide({
                   taskGraph: true,
@@ -752,7 +1142,7 @@ export const Plugin = define({
                   verify: yield* flags.enabled("verify_command"),
                 })
               : DIVIDE_TASK_GRAPH_KICKOFF
-            const message = render(DIVIDE, { objective: escape(text), contract })
+            const message = render(DIVIDE, { objective: escape(objective), contract })
             const metadata = { source: "divide", goalID: created.id }
             const attached = [input.prompt.files, input.prompt.agents, input.prompt.skills].some(
               (items) => items !== undefined && items.length > 0,
@@ -768,7 +1158,7 @@ export const Plugin = define({
             yield* ctx.session.synthetic({
               sessionID: input.sessionID,
               text: message,
-              description: `Divide: ${truncate(text, 120)}`,
+              description: `Divide: ${truncate(objective, 120)}`,
               metadata,
               delivery: input.delivery,
             })

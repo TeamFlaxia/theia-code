@@ -14501,6 +14501,21 @@ pub struct ConfigEntryDocumentInfoOrchestrationTiers {
     pub strong: Option<ConfigEntryDocumentInfoModel>,
 }
 
+literal_enum! {
+ConfigEntryDocumentInfoOrchestrationCompletionAgentsItem {
+    Reviewer => "reviewer",
+    Security => "security",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ConfigEntryDocumentInfoOrchestrationCompletion {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Vec<ConfigEntryDocumentInfoOrchestrationCompletionAgentsItem>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_rounds: Option<i64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ConfigEntryDocumentInfoOrchestration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -14509,6 +14524,8 @@ pub struct ConfigEntryDocumentInfoOrchestration {
     pub tasks: Option<IndexMap<String, ConfigEntryDocumentInfoOrchestrationTasksValue>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tiers: Option<ConfigEntryDocumentInfoOrchestrationTiers>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion: Option<ConfigEntryDocumentInfoOrchestrationCompletion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -15441,6 +15458,8 @@ pub struct ConfigEntryDocumentInfoExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_scheduler: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_review: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget_guard: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_loop: Option<bool>,
@@ -15815,6 +15834,14 @@ pub struct ExperimentalConfigUpdateInputOrchestrationTiers {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalConfigUpdateInputOrchestrationCompletion {
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Option<Vec<ConfigEntryDocumentInfoOrchestrationCompletionAgentsItem>>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub max_rounds: Option<Option<i64>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ExperimentalConfigUpdateInputOrchestration {
     #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
     pub scheduler: Option<Option<ExperimentalConfigUpdateInputOrchestrationScheduler>>,
@@ -15822,6 +15849,8 @@ pub struct ExperimentalConfigUpdateInputOrchestration {
     pub tasks: Option<Option<IndexMap<String, Option<ExperimentalConfigUpdateInputOrchestrationTasksValue>>>>,
     #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
     pub tiers: Option<Option<ExperimentalConfigUpdateInputOrchestrationTiers>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub completion: Option<Option<ExperimentalConfigUpdateInputOrchestrationCompletion>>,
 }
 
 /// Input of `Client::experimental_config_update`.
@@ -16000,6 +16029,12 @@ pub struct OrchestrationCouncilState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct OrchestrationCompletionState {
+    pub agents: Vec<String>,
+    pub max_rounds: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct OrchestrationTierSummary {
     #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
     pub small: Option<Option<String>>,
@@ -16033,6 +16068,8 @@ pub struct OrchestrationState {
     pub fallback: Vec<String>,
     #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
     pub council: Option<Option<OrchestrationCouncilState>>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub completion: Option<Option<OrchestrationCompletionState>>,
     pub orchestration: OrchestrationStateOrchestration,
     pub flags: IndexMap<String, bool>,
     #[serde(rename = "configPaths")]

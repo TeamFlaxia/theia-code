@@ -251,13 +251,12 @@ describe("Agent", () => {
       )
 
       const librarian = yield* agent.get(Agent.ID.make("librarian"))
-      const architect = yield* agent.get(Agent.ID.make("architect"))
       const reviewer = yield* agent.get(Agent.ID.make("reviewer"))
       const designer = yield* agent.get(Agent.ID.make("designer"))
       const observer = yield* agent.get(Agent.ID.make("observer"))
       const security = yield* agent.get(Agent.ID.make("security"))
       const translator = yield* agent.get(Agent.ID.make("translator"))
-      if (!librarian || !architect || !reviewer || !designer || !observer || !security || !translator)
+      if (!librarian || !reviewer || !designer || !observer || !security || !translator)
         throw new Error("expected the agent roster")
 
       expect(librarian.mode).toBe("subagent")
@@ -268,14 +267,13 @@ describe("Agent", () => {
       expect(Permission.evaluate("edit", "src/index.ts", librarian.permissions).effect).toBe("deny")
       expect(Permission.evaluate("shell", "git diff", librarian.permissions).effect).toBe("deny")
 
-      for (const info of [architect, reviewer]) {
+      for (const info of [reviewer]) {
         expect(info.mode).toBe("all")
         expect(info.hidden).toBe(false)
         expect(Permission.evaluate("read", "src/index.ts", info.permissions).effect).toBe("allow")
         expect(Permission.evaluate("read", ".env", info.permissions).effect).toBe("ask")
         expect(Permission.evaluate("edit", "src/index.ts", info.permissions).effect).toBe("deny")
       }
-      expect(Permission.evaluate("shell", "git diff", architect.permissions).effect).toBe("deny")
       expect(Permission.evaluate("shell", "git diff", reviewer.permissions).effect).toBe("ask")
       expect(Permission.evaluate("shell", "rm -rf src", reviewer.permissions).effect).toBe("ask")
 
@@ -337,7 +335,7 @@ describe("Agent", () => {
         }),
       )
 
-      for (const id of ["librarian", "architect", "reviewer", "translator"])
+      for (const id of ["librarian", "reviewer", "translator", "architect"])
         expect(yield* agent.get(Agent.ID.make(id))).toBeUndefined()
     }),
   )

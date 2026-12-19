@@ -10,10 +10,18 @@ import { Permission } from "../permission.js"
 
 const plan = Agent.ID.make("plan")
 
+const readonlySubagents = ["explore", "librarian", "reviewer", "security", "observer", "translator"] as const
+
 const selected = (directory: string) => `You are in Plan mode. Share and discuss the plan in the conversation, and use the \`question\` tool when available for decisions or clarifications that need the user's input. Do not create or update plan files unless the user explicitly asks you to; when they do, write them only in:
 ${directory}
 
-Do not modify any other files or ask a subagent to do so.
+Do not modify any other files, and never ask a subagent to modify files or run mutating commands.
+
+Delegate broad investigation instead of searching everything yourself:
+- Use \`explore\` for multi-file codebase searches and tracing how code works.
+- Use \`librarian\` for external documentation, upstream sources, and issue research when it is available.
+- Use \`reviewer\` or \`security\` for read-only design review or security audits when useful and available.
+- Keep a single-file or one-step lookup in this conversation when that is cheaper.
 
 You remain in Plan mode until the user switches agents. If the user asks you to implement changes, do not do so. Tell them they need to switch agents.`
 
@@ -33,6 +41,10 @@ export const Plugin = define({
         item.permissions.push({ action: "question", resource: "*", effect: "allow" })
         item.permissions.push({ action: "edit", resource: "*", effect: "deny" })
         item.permissions.push({ action: "edit", resource: path.join(directory, "*"), effect: "allow" })
+        item.permissions.push({ action: "subagent", resource: "*", effect: "deny" })
+        for (const id of readonlySubagents) {
+          item.permissions.push({ action: "subagent", resource: id, effect: "allow" })
+        }
       })
     })
 

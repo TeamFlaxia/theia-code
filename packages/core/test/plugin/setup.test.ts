@@ -205,7 +205,7 @@ describe("SetupPlugin.plan candidate mode", () => {
     expect(plan.candidateModels).toEqual(ordered)
     for (const role of ["explore", "librarian", "observer"])
       expect(plan.agents[role]).toEqual({ models: ordered, selection: "ordered" })
-    for (const role of ["build", "plan", "reviewer", "architect", "designer", "security"])
+    for (const role of ["build", "plan", "reviewer", "designer", "security"])
       expect(plan.agents[role]).toEqual({ models: ordered, selection: "primary" })
     expect(plan.agents.explore).not.toHaveProperty("model")
     expect(plan.agents.explore).not.toHaveProperty("tier")
@@ -268,7 +268,7 @@ describe("SetupPlugin.starterConfig", () => {
     expect(patch.orchestration?.scheduler).toBeUndefined()
   })
 
-  test("enables the nine starter flags and leaves agent_workspaces opt-in", () => {
+  test("enables the ten starter flags and leaves agent_workspaces opt-in", () => {
     const patch = SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai"))
     expect(patch.experimental).toEqual({
       agent_roster: true,
@@ -279,6 +279,7 @@ describe("SetupPlugin.starterConfig", () => {
       verify_command: true,
       health_check: true,
       task_scheduler: true,
+      completion_review: true,
       "task-graph": true,
     })
     expect(patch.experimental).not.toHaveProperty("agent_workspaces")

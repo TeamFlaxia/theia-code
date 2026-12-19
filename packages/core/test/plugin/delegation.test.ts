@@ -125,7 +125,6 @@ it.effect("routes each task to the most specific subagent before general", () =>
     for (const role of [
       "explore",
       "librarian",
-      "architect",
       "reviewer",
       "security",
       "designer",
@@ -133,5 +132,6 @@ it.effect("routes each task to the most specific subagent before general", () =>
       "translator",
     ])
       expect(policy).toContain(role)
+    expect(policy).not.toContain("architect")
   }),
 )

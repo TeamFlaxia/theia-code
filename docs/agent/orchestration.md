@@ -40,6 +40,7 @@
 | `orchestration.tiers.medium` | `ConfigModel.Selection` | なし | `medium` ティアのモデル。形式は同上 |
 | `orchestration.tiers.strong` | `ConfigModel.Selection` | なし | `strong` ティアのモデル。形式は同上 |
 | `orchestration.tasks.<name>` | `{ agent?, tier?, rank?, model?, verify? }` | 組み込み4プロファイル | タスクプロファイル。フィールド単位でマージ、`null` でフィールド削除、`null` 指定でプロファイル削除 |
+| `orchestration.completion` | `{ agents?: ("reviewer" \| "security")[], max_rounds?: 正整数 }` | `agents: []`, `max_rounds: 2` | 完了後監査。`completion_review` フラグが必要。`agents` が空なら無効 |
 | `orchestration.scheduler.max_concurrent` | 正整数 | `3` | 同時に実行する子タスクの上限 |
 | `orchestration.scheduler.max_per_provider` | 正整数 | `2` | 同じプロバイダを使う同時実行タスクの上限 |
 | `orchestration.scheduler.task_timeout_minutes` | 正整数 | `10` | 1タスクの実行期限（分） |
@@ -636,6 +637,34 @@ rank は別軸で、タスクプロファイルの `rank` > 実効 tier > エー
 - **隔離タスクが blocked になる**: `agent_workspaces` は opt-in only です。`OPENCODE_FLAGS=agent_workspaces` か `experimental.agent_workspaces: true` を明示し、`orchestration.scheduler.isolation` またはタスクの `isolation` を設定してください
 - **`/setup` や `/check` が案内だけを返す**: それぞれ `setup_command` / `health_check` が無効です。案内に従って有効化してください
 - **`/preset <name>` が拒否される**: 指定した名前が `presets` にありません。`/orchestration` の Presets セクションで作成するか、`/preset` で一覧を確認してください
+
+## 完了後 reviewer / security 監査
+
+オーケストレーションされた Goal が作業・検証を終えた後、完了を確定する前に任意の
+読み取り専用監査を実行できます。設定は `orchestration.completion`:
+
+```jsonc
+{
+  "orchestration": {
+    "completion": {
+      "agents": ["reviewer", "security"],
+      "max_rounds": 2
+    }
+  }
+}
+```
+
+- 個別の実行では `/divide --reviewer --security <instruction>` で上書きできます（詳細は
+  [task-graph.md](../features/task-graph.md)）。
+- `agents` は `reviewer` / `security` のみ。`/goal` と `ultrawork` / `ulw` は設定の既定値を使います。
+- 監査は親と同じワークスペースで並列実行し、監査エージェントは読み取り専用のままです。
+- 各監査の最終応答は JSON 1行（`{"verdict":"pass","findings":[]}` または
+  `{"verdict":"block","findings":["..."]}`）で終える必要があります。
+- 全員 pass なら完了。block の指摘は親セッションへ差し戻し、修正・再検証後に再実行します。
+  回数が `max_rounds` に達したら Goal を `paused` にします。
+- 起動失敗・実行失敗・中断・削除・判定解析不能は fail-closed で、完了にせず `paused` にします。
+- 監査の有効化には fork-only の `completion_review` フラグが必要です。設定参照の不備は
+  `/check` が報告します。
 
 ## 実装状況
 

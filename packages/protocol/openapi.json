@@ -22965,6 +22965,24 @@
                   }
                 },
                 "additionalProperties": false
+              },
+              "completion": {
+                "type": "object",
+                "properties": {
+                  "agents": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": ["reviewer", "security"]
+                    }
+                  },
+                  "max_rounds": {
+                    "type": "integer",
+                    "maximum": 9007199254740991,
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "additionalProperties": false
@@ -23327,6 +23345,9 @@
                 "type": "boolean"
               },
               "task_scheduler": {
+                "type": "boolean"
+              },
+              "completion_review": {
                 "type": "boolean"
               },
               "budget_guard": {
@@ -24910,6 +24931,45 @@
                                 },
                                 "required": ["providerID", "model"],
                                 "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "completion": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "agents": {
+                            "anyOf": [
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": ["reviewer", "security"]
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "max_rounds": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "maximum": 9007199254740991,
+                                "exclusiveMinimum": 0
                               },
                               {
                                 "type": "null"
@@ -29848,6 +29908,24 @@
         "required": ["id", "name", "mode", "models", "source", "explanation"],
         "additionalProperties": false
       },
+      "Orchestration.CompletionState": {
+        "type": "object",
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "max_rounds": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["agents", "max_rounds"],
+        "additionalProperties": false
+      },
       "Orchestration.CouncilState": {
         "type": "object",
         "properties": {
@@ -30280,6 +30358,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Orchestration.CouncilState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "completion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Orchestration.CompletionState"
               },
               {
                 "type": "null"

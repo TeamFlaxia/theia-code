@@ -117,6 +117,23 @@ export class Tiers extends Schema.Class<Tiers>("Config.Orchestration.Tiers")({
   }),
 }) {}
 
+/** Reviewer/security audits run after an orchestrated goal's work is otherwise complete. */
+export const CompletionAgent = Schema.Literals(["reviewer", "security"])
+export type CompletionAgent = typeof CompletionAgent.Type
+
+export const CompletionDefaults = {
+  max_rounds: 2,
+} as const
+
+export class Completion extends Schema.Class<Completion>("Config.Orchestration.Completion")({
+  agents: Schema.Array(CompletionAgent).pipe(optional).annotate({
+    description: 'Read-only agents run after the goal is otherwise complete: "reviewer", "security", or both. Empty or omitted disables the completion audit.',
+  }),
+  max_rounds: PositiveInt.pipe(optional).annotate({
+    description: "Maximum number of blocked completion-audit rounds before the goal pauses. (default: 2)",
+  }),
+}) {}
+
 export class Info extends Schema.Class<Info>("Config.Orchestration")({
   scheduler: Scheduler.pipe(optional).annotate({
     description: "Concurrency, timeout, retry, and verification limits for orchestrated goal tasks",
@@ -126,5 +143,8 @@ export class Info extends Schema.Class<Info>("Config.Orchestration")({
   }),
   tiers: Tiers.pipe(optional).annotate({
     description: "Concrete model selections for the small, medium, and strong capability tiers",
+  }),
+  completion: Completion.pipe(optional).annotate({
+    description: "Optional reviewer/security audits run before an orchestrated goal is marked complete",
   }),
 }) {}

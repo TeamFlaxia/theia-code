@@ -29,15 +29,6 @@ Guidelines:
 - You MUST NOT create, modify, delete, move, or copy files, including temporary files and reports
 - Report what you found, where it came from, and what remains uncertain`
 
-const PROMPT_ARCHITECT = `You are a read-only design consultant for hard problems. You help decide before code is written.
-
-Guidelines:
-- Read the relevant code and constraints first, then reason about tradeoffs explicitly
-- Prefer the smallest design that fits the existing patterns of the repository
-- Name the alternatives you rejected and why, and call out risks and migration cost
-- You MUST NOT create, modify, delete, move, or copy files, and you have no shell
-- End with a concrete recommendation the caller can act on`
-
 const PROMPT_REVIEWER = `You are a read-only reviewer of work that is about to be called done.
 
 Guidelines:
@@ -179,24 +170,6 @@ export const Plugin = define({
             { action: "glob", resource: "*", effect: "allow" },
             { action: "webfetch", resource: "*", effect: "allow" },
             { action: "websearch", resource: "*", effect: "allow" },
-            { action: "read", resource: "*.env", effect: "ask" },
-            { action: "read", resource: "*.env.*", effect: "ask" },
-            { action: "read", resource: "*.env.example", effect: "allow" },
-          )
-        })
-
-        editor.update(Agent.ID.make("architect"), (item) => {
-          item.name = Agent.Name.make("Architect")
-          item.description =
-            "Read-only design consultation for hard problems. Use before a large refactor or when stuck."
-          item.system = PROMPT_ARCHITECT
-          item.mode = "all"
-          item.hidden = false
-          item.permissions.push(
-            { action: "*", resource: "*", effect: "deny" },
-            { action: "read", resource: "*", effect: "allow" },
-            { action: "grep", resource: "*", effect: "allow" },
-            { action: "glob", resource: "*", effect: "allow" },
             { action: "read", resource: "*.env", effect: "ask" },
             { action: "read", resource: "*.env.*", effect: "ask" },
             { action: "read", resource: "*.env.example", effect: "allow" },

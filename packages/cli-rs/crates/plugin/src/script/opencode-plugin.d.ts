@@ -1509,6 +1509,10 @@ declare module "opencode:plugin" {
           variant?: string
         }
       }
+      completion?: {
+        agents?: Array<"reviewer" | "security">
+        max_rounds?: number
+      }
     }
     snapshots?: boolean
     watcher?: {
@@ -1587,6 +1591,7 @@ declare module "opencode:plugin" {
       browser_stream_tunnel?: boolean
       "task-graph"?: boolean
       task_scheduler?: boolean
+      completion_review?: boolean
       budget_guard?: boolean
       test_loop?: boolean
       prompt_spotlight?: boolean
@@ -1851,6 +1856,10 @@ declare module "opencode:plugin" {
           model: string
           variant?: string | null
         } | null
+      } | null
+      completion?: {
+        agents?: Array<"reviewer" | "security"> | null
+        max_rounds?: number | null
       } | null
     } | null
   }
@@ -3093,6 +3102,11 @@ declare module "opencode:plugin" {
     explanation: string
   }
 
+  export type OrchestrationCompletionState = {
+    agents: string[]
+    max_rounds: number
+  }
+
   export type OrchestrationCouncilState = {
     models: string[]
     synthesizer?: string | null
@@ -3171,6 +3185,7 @@ declare module "opencode:plugin" {
     scheduler: OrchestrationSchedulerState
     fallback: string[]
     council?: OrchestrationCouncilState | null
+    completion?: OrchestrationCompletionState | null
     orchestration: {
       tiers: OrchestrationTierSummary
     }
@@ -5705,6 +5720,10 @@ declare module "opencode:plugin" {
                 model: string
                 variant?: string | null
               } | null
+            } | null
+            completion?: {
+              agents?: Array<"reviewer" | "security"> | null
+              max_rounds?: number | null
             } | null
           } | null
         }) => Promise<void>

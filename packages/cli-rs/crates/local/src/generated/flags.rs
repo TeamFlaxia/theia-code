@@ -28,6 +28,7 @@ pub const FLAGS: &[&str] = &[
     "browser_stream_tunnel",
     "task-graph",
     "task_scheduler",
+    "completion_review",
     "budget_guard",
     "test_loop",
     "prompt_spotlight",

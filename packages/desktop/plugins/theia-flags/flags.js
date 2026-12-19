@@ -11,6 +11,7 @@ const groups = [
         flags: [
             flag("agent_roster"),
             flag("task_scheduler"),
+            flag("completion_review"),
             flag("task-graph"),
             flag("orchestration_keyword"),
             flag("model_fallback"),

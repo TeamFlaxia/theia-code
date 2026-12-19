@@ -7,6 +7,28 @@ import { optional } from "./schema.js"
 export const Status = Schema.Literals(["active", "paused", "complete"])
 export type Status = typeof Status.Type
 
+export const CompletionAgent = Schema.Literals(["reviewer", "security"])
+export type CompletionAgent = typeof CompletionAgent.Type
+
+export const CompletionStatus = Schema.Literals(["running", "passed", "blocked", "failed"])
+export type CompletionStatus = typeof CompletionStatus.Type
+
+export interface CompletionRun extends Schema.Schema.Type<typeof CompletionRun> {}
+export const CompletionRun = Schema.Struct({
+  agent: CompletionAgent,
+  sessionID: Schema.String,
+  status: CompletionStatus,
+  report: optional(Schema.String),
+}).annotate({ identifier: "Goal.CompletionRun" })
+
+export interface Completion extends Schema.Schema.Type<typeof Completion> {}
+export const Completion = Schema.Struct({
+  agents: Schema.Array(CompletionAgent),
+  rounds: Schema.Number,
+  maxRounds: Schema.Number,
+  runs: optional(Schema.Array(CompletionRun)),
+}).annotate({ identifier: "Goal.Completion" })
+
 export interface State extends Schema.Schema.Type<typeof State> {}
 export const State = Schema.Struct({
   id: Schema.String,
@@ -24,6 +46,8 @@ export const State = Schema.Struct({
   boot: Schema.String,
   /** True when a leading ultrawork/ulw keyword armed the goal, so the orchestration contract and task graph gate apply. */
   orchestration: optional(Schema.Boolean),
+  /** Optional reviewer/security audit run after the goal's work is otherwise complete. */
+  completion: optional(Completion),
   updatedAt: Schema.Number,
 }).annotate({ identifier: "Goal.State" })
 

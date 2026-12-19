@@ -395,6 +395,30 @@
           },
           "additionalProperties": false,
           "description": "Concrete model selections for the small, medium, and strong capability tiers"
+        },
+        "completion": {
+          "type": "object",
+          "properties": {
+            "agents": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "reviewer",
+                  "security"
+                ]
+              },
+              "description": "Read-only agents run after the goal is otherwise complete: \"reviewer\", \"security\", or both. Empty or omitted disables the completion audit."
+            },
+            "max_rounds": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0,
+              "description": "Maximum number of blocked completion-audit rounds before the goal pauses. (default: 2)"
+            }
+          },
+          "additionalProperties": false,
+          "description": "Optional reviewer/security audits run before an orchestrated goal is marked complete"
         }
       },
       "additionalProperties": false,
@@ -901,6 +925,10 @@
           "type": "boolean",
           "description": "Let Core schedule ready tasks in an orchestrated goal's task graph as subagent children, verify completed tasks, and retry or block failed tasks. Defaults to on in local and dev builds and off in releases."
         },
+        "completion_review": {
+          "type": "boolean",
+          "description": "Run optional reviewer and security audits after an orchestrated goal's work is otherwise complete, before accepting completion. Configure with orchestration.completion or enable per run with /divide --reviewer --security; blocked audits send findings back for fixes and pause after the round limit. Defaults to on in local and dev builds and off in releases."
+        },
         "budget_guard": {
           "type": "boolean",
           "description": "Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded. Defaults to on in local and dev builds and off in releases."
@@ -943,7 +971,7 @@
         },
         "agent_roster": {
           "type": "boolean",
-          "description": "Add the librarian, architect, reviewer, security, designer, observer and translator built-in agents (translator inherits the parent model by default), give explore/librarian/observer the small tier default when they have none (orchestration.tiers.small first, then the provider heuristic), and append the delegation policy to primary agents' system prompt. Candidate agents.<id>.models with selection ordered or primary are injected into the primary prompt when this or task_scheduler is on, and the /orchestration hub (alias /roster) shows and edits candidates, selection, resolved models and resolution reasons. Off by default in releases. Defaults to on in local and dev builds and off in releases."
+          "description": "Add the librarian, reviewer, security, designer, observer and translator built-in agents (translator inherits the parent model by default), give explore/librarian/observer the small tier default when they have none (orchestration.tiers.small first, then the provider heuristic), and append the delegation policy to primary agents' system prompt. Candidate agents.<id>.models with selection ordered or primary are injected into the primary prompt when this or task_scheduler is on, and the /orchestration hub (alias /roster) shows and edits candidates, selection, resolved models and resolution reasons. Off by default in releases. Defaults to on in local and dev builds and off in releases."
         },
         "verify_command": {
           "type": "boolean",

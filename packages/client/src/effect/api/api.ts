@@ -3657,6 +3657,13 @@ export type ExperimentalConfigUpdateInput = {
             }
           | null
           | undefined
+        readonly completion?:
+          | {
+              readonly agents?: ReadonlyArray<"reviewer" | "security"> | null | undefined
+              readonly max_rounds?: number | undefined | null | undefined
+            }
+          | null
+          | undefined
       }
     | null
     | undefined
@@ -3751,6 +3758,7 @@ export type ExperimentalOrchestrationGetOutput = {
   }
   readonly fallback: ReadonlyArray<string>
   readonly council?: { readonly models: ReadonlyArray<string>; readonly synthesizer?: string | undefined } | undefined
+  readonly completion?: { readonly agents: ReadonlyArray<string>; readonly max_rounds: number } | undefined
   readonly orchestration: {
     readonly tiers: {
       readonly small?: string | undefined

@@ -55,6 +55,8 @@ export const registry = {
     "Enable the experimental task graph: /divide splits an instruction into a task graph the session works through, and the taskwrite tool lets it record the graph.",
   task_scheduler:
     "Let Core schedule ready tasks in an orchestrated goal's task graph as subagent children, verify completed tasks, and retry or block failed tasks.",
+  completion_review:
+    "Run optional reviewer and security audits after an orchestrated goal's work is otherwise complete, before accepting completion. Configure with orchestration.completion or enable per run with /divide --reviewer --security; blocked audits send findings back for fixes and pause after the round limit.",
   budget_guard:
     "Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.",
   test_loop:
@@ -76,7 +78,7 @@ export const registry = {
   session_rewind:
     "Enable the experimental rewind route, which restores the files changed after a chosen message, drops the messages from it onward, or both.",
   agent_roster:
-    "Add the librarian, architect, reviewer, security, designer, observer and translator built-in agents (translator inherits the parent model by default), give explore/librarian/observer the small tier default when they have none (orchestration.tiers.small first, then the provider heuristic), and append the delegation policy to primary agents' system prompt. Candidate agents.<id>.models with selection ordered or primary are injected into the primary prompt when this or task_scheduler is on, and the /orchestration hub (alias /roster) shows and edits candidates, selection, resolved models and resolution reasons. Off by default in releases.",
+    "Add the librarian, reviewer, security, designer, observer and translator built-in agents (translator inherits the parent model by default), give explore/librarian/observer the small tier default when they have none (orchestration.tiers.small first, then the provider heuristic), and append the delegation policy to primary agents' system prompt. Candidate agents.<id>.models with selection ordered or primary are injected into the primary prompt when this or task_scheduler is on, and the /orchestration hub (alias /roster) shows and edits candidates, selection, resolved models and resolution reasons. Off by default in releases.",
   verify_command:
     "Add the /verify command, which runs the affected tests and the nearest package typecheck together and reports both without creating a checkpoint. Off by default in releases.",
   health_check:
@@ -137,6 +139,7 @@ export const localOnly: ReadonlySet<Key> = new Set(["opencode_api"])
 export const forkOnly: ReadonlySet<Key> = new Set([
   "task-graph",
   "task_scheduler",
+  "completion_review",
   "budget_guard",
   "test_loop",
   "prompt_spotlight",

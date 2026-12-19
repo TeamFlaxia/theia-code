@@ -229,6 +229,7 @@ describe("Orchestration.snapshot", () => {
       model_fallback: false,
       orchestration_keyword: false,
       task_scheduler: false,
+      completion_review: false,
       "task-graph": false,
       agent_workspaces: false,
     })

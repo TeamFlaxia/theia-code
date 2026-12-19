@@ -128,6 +128,91 @@ describe("goal plugin", () => {
     }),
   )
 
+  it.live("runs reviewer and security completion audits from /divide flags before completing", () =>
+    Effect.gen(function* () {
+      const session = yield* project()
+      const sessions = yield* Session.Service
+      const audits: string[] = []
+      yield* serve((request) => {
+        const last = JSON.stringify(request.messages.at(-1))
+        if (isReview(request)) return TestLLM.text('{"verdict":"done","reason":"All done."}', "judge")
+        if (last.includes("completion auditor")) {
+          audits.push(last)
+          return TestLLM.text('{"verdict":"pass","findings":[]}', "audit")
+        }
+        return TestLLM.text("Working on it", "work")
+      })
+
+      yield* sessions.command({
+        sessionID: session.id,
+        command: "divide",
+        text: "--reviewer --security Add a parser and tests",
+      })
+      const state = yield* eventually(goal(session.id), (value) => value?.status === "complete")
+      if (!state) return yield* Effect.die("goal did not complete")
+      expect(state.objective).toBe("Add a parser and tests")
+      expect(audits).toHaveLength(2)
+      expect(audits.some((text) => text.includes("reviewer completion auditor"))).toBe(true)
+      expect(audits.some((text) => text.includes("security completion auditor"))).toBe(true)
+      expect(state.completion).toMatchObject({
+        agents: ["reviewer", "security"],
+        rounds: 0,
+        maxRounds: 2,
+      })
+      expect(state.completion?.runs?.every((run) => run.status === "passed")).toBe(true)
+    }),
+  )
+
+  it.live("feeds blocking completion audit findings back and reruns the audits after fixes", () =>
+    Effect.gen(function* () {
+      const session = yield* project()
+      const sessions = yield* Session.Service
+      let reviewerCalls = 0
+      yield* serve((request) => {
+        const last = JSON.stringify(request.messages.at(-1))
+        if (isReview(request)) return TestLLM.text('{"verdict":"done","reason":"Done."}', "judge")
+        if (last.includes("reviewer completion auditor")) {
+          reviewerCalls++
+          return TestLLM.text(
+            reviewerCalls === 1
+              ? '{"verdict":"block","findings":["Add parser tests"]}'
+              : '{"verdict":"pass","findings":[]}',
+            "reviewer-audit",
+          )
+        }
+        if (last.includes("security completion auditor"))
+          return TestLLM.text('{"verdict":"pass","findings":[]}', "security-audit")
+        return TestLLM.text("Working on it", "work")
+      })
+
+      yield* sessions.command({
+        sessionID: session.id,
+        command: "divide",
+        text: "--reviewer --security Fix the parser",
+      })
+      const state = yield* eventually(goal(session.id), (value) => value?.status === "complete")
+      if (!state) return yield* Effect.die("goal did not complete")
+      expect(reviewerCalls).toBe(2)
+      expect(state.completion).toMatchObject({ rounds: 1 })
+      const notices = yield* sessions.messages({ sessionID: session.id, order: "asc" })
+      expect(notices.some((message) => message.type === "synthetic" && message.text.includes("Add parser tests"))).toBe(
+        true,
+      )
+    }),
+  )
+
+  it.live("rejects an unknown /divide option", () =>
+    Effect.gen(function* () {
+      const session = yield* project()
+      const sessions = yield* Session.Service
+      const result = yield* sessions
+        .command({ sessionID: session.id, command: "divide", text: "--bogus Do work" })
+        .pipe(Effect.exit)
+      expect(result._tag).toBe("Failure")
+      expect(yield* goal(session.id)).toBeUndefined()
+    }),
+  )
+
   it.live("starts a task graph workflow with /divide", () =>
     Effect.gen(function* () {
       const session = yield* project()
@@ -1282,7 +1367,12 @@ function configEntry(): Entry {
   return new Document({
     type: "document",
     info: new Info({
-      experimental: new ConfigExperimental.Info({ "task-graph": true, orchestration_keyword: true }),
+      experimental: new ConfigExperimental.Info({
+        "task-graph": true,
+        orchestration_keyword: true,
+        completion_review: true,
+        agent_roster: true,
+      }),
     }),
   })
 }

@@ -41,6 +41,32 @@ same line, like `/goal`:
 Use `/goal pause`, `/goal resume`, and `/goal clear` to control the goal that
 `/divide` starts.
 
+### Completion audits from `/divide`
+
+`/divide` accepts leading `--reviewer` and `--security` flags:
+
+```text
+/divide --reviewer --security Add the parser, cover it with tests, and update the changelog
+```
+
+- Flags may appear in any order before the instruction; duplicates are ignored.
+- `--` ends option parsing, so an instruction that begins with `--` can be passed after it.
+- An unknown leading option fails with the usage message and does not create a goal.
+- Explicit flags override the configured `orchestration.completion.agents` list for that goal.
+- With no flags, the goal inherits `orchestration.completion.agents`; if that is empty, completion is disabled.
+- `/goal` and the `ultrawork` / `ulw` keyword also inherit `orchestration.completion.agents`.
+- Completion review requires the fork-only `completion_review` flag (local/dev default on).
+
+After all tasks and verification settle, Goal asks the configured read-only agents to audit
+the result before it accepts completion. Reviewer and security run in parallel in the same
+workspace. Each auditor must end its final response with a single line such as
+`{"verdict":"pass","findings":[]}` or `{"verdict":"block","findings":["..."]}`.
+All passes complete the goal. Blocking findings are sent back to the parent session for
+fixes and the audits rerun after the goal is finished again, up to `max_rounds` (default 2);
+hitting the limit pauses the goal. A failed, interrupted, deleted, or unparseable audit
+also pauses the goal rather than accepting completion. See
+[orchestration.md](../agent/orchestration.md) for the config shape.
+
 ## What it shows
 
 The graph has three layers:

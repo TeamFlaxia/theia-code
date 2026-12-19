@@ -498,6 +498,21 @@ function normalizeOrchestration(
     }
   }
 
+  if (own(source, "completion")) {
+    const raw = source.completion
+    if (!isRecord(raw)) invalid(["orchestration", "completion"], diagnostics)
+    if (isRecord(raw)) {
+      diagnoseUnknownSettings(raw, ["orchestration", "completion"], Object.keys(ConfigOrchestration.Completion.fields), diagnostics)
+      const completion: Record<string, unknown> = {}
+      for (const [key, schema] of Object.entries(ConfigOrchestration.Completion.fields)) {
+        if (!own(raw, key)) continue
+        const value = decodeEncoded(schema, raw[key], ["orchestration", "completion", key], diagnostics)
+        if (value !== undefined) setOwn(completion, key, value)
+      }
+      if (Object.keys(completion).length || !Object.keys(raw).length) result.completion = completion
+    }
+  }
+
   if (own(source, "tiers")) {
     const raw = source.tiers
     if (!isRecord(raw)) invalid(["orchestration", "tiers"], diagnostics)

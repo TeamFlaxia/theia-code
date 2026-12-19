@@ -120,6 +120,18 @@ describe("plan plugin mutations", () => {
     }),
   )
 
+  it.effect("allows read-only subagents and refuses mutation agents", () =>
+    Effect.gen(function* () {
+      const { planAgent } = yield* run()
+      for (const id of ["explore", "librarian", "reviewer", "security", "observer", "translator"]) {
+        expect(Permission.evaluate("subagent", id, planAgent.permissions).effect).toBe("allow")
+      }
+      for (const id of ["general", "designer", "architect"]) {
+        expect(Permission.evaluate("subagent", id, planAgent.permissions).effect).toBe("deny")
+      }
+    }),
+  )
+
   it.effect("allows external directories without asking", () =>
     Effect.gen(function* () {
       const { planAgent } = yield* run()
@@ -127,6 +139,18 @@ describe("plan plugin mutations", () => {
         Permission.evaluate("external_directory", path.join(planDirectory, "*"), planAgent.permissions).effect,
       ).toBe("allow")
       expect(Permission.evaluate("external_directory", "/outside/*", planAgent.permissions).effect).toBe("allow")
+    }),
+  )
+
+  it.effect("delegates broad investigation and forbids mutation by subagents", () =>
+    Effect.gen(function* () {
+      const { planAgent } = yield* run()
+      const instructions = planAgent.instructions
+      if (typeof instructions !== "object") return yield* Effect.die("expected selected and unselected instructions")
+      expect(instructions.selected).toContain("Use `explore`")
+      expect(instructions.selected).toContain("Use `librarian`")
+      expect(instructions.selected).toContain("never ask a subagent to modify files")
+      expect(instructions.selected).toContain("single-file or one-step lookup")
     }),
   )
 
