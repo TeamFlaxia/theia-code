@@ -182,8 +182,9 @@ export function createFetch(override?: FetchHandler, events?: ReturnType<typeof 
     // experiment's reconnect loop cannot surface as an unexpected request between tests.
     if (url.pathname === "/api/experimental/client-mcp" && request.headers.get("upgrade") === "websocket")
       return new Response(null, { status: 404 })
-    // The prompt footer reads the routed session's goal from the goal plugin's RPC; no fixture sets one.
+    // The prompt footer reads the routed session's goal and task run from the goal plugin's RPCs; no fixture sets one.
     if (url.pathname === "/api/rpc/opencode.goal/get") return json({ output: null })
+    if (url.pathname === "/api/rpc/opencode.taskrun/get") return json({ output: null })
     if (url.pathname === "/api/rpc/opencode.scheduler/get") return json({ output: null })
     if (url.pathname === "/api/rpc/opencode.tasklinks/get") return json({ output: null })
     if (url.pathname === "/api/rpc/opencode.tasklinks/set") return json({ output: { links: {} } })

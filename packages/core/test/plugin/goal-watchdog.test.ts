@@ -86,10 +86,10 @@ const run = Effect.fnUntraced(function* (seed?: Goal.State) {
           throw new Error("unused rpc.client")
         },
         {
-          // SAFETY: the goal plugin registers one RPC, whose `get` handler and `changed` events these tests observe.
-          register: ((_definition: unknown, registered: typeof handlers) =>
+          // SAFETY: the goal plugin registers the goal and task-run RPCs; these tests observe the goal one.
+          register: ((definition: unknown, registered: typeof handlers) =>
             Effect.sync(() => {
-              handlers.get = registered.get
+              if ((definition as { id?: string }).id === Goal.Definition.id) handlers.get = registered.get
               return {
                 dispose: Effect.void,
                 events: { emit: (_name: string, data: unknown) => Effect.sync(() => void changed.push(data)) },
