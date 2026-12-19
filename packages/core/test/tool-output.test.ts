@@ -14,7 +14,7 @@ import { it } from "./lib/effect"
 
 const withStore = <A, E, R>(
   body: (output: ToolOutput.Interface, fs: FSUtil.Interface, root: string) => Effect.Effect<A, E, R>,
-  limits?: { maxLines?: number; maxBytes?: number },
+  limits?: Parameters<ToolOutput.Editor["configure"]>[0],
 ) =>
   withTempDir((tmp) => {
     const layer = AppNodeBuilder.build(LayerNode.group([ToolOutput.node, FSUtil.node]), [
@@ -28,15 +28,19 @@ const withStore = <A, E, R>(
     }).pipe(Effect.provide(layer))
   })
 
+const textOf = (result: Tool.NormalizedResult) =>
+  result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")
+
 describe("ToolOutput", () => {
-  it.live("writes oversized text and returns a bounded preview", () =>
+  it.live("keeps start and end lines around one cut marker and saves the full output", () =>
     withStore(
       (service, fs) =>
         Effect.gen(function* () {
           const output = { items: [1, 2, 3] }
-          const result = yield* service.truncate({ output, content: [{ type: "text", text: "one\ntwo\nthree" }] })
+          const lines = Array.from({ length: 100 }, (_, index) => `line ${index + 1}`)
+          const full = lines.join("\n")
+          const result = yield* service.truncate({ output, content: [{ type: "text", text: full }] })
           expect(result.output).toBe(output)
-          expect(result.metadata).toMatchObject({ truncated: true })
           const outputPath = result.metadata?.outputPath
           expect(typeof outputPath).toBe("string")
           if (typeof outputPath !== "string") return
@@ -47,7 +51,7 @@ describe("ToolOutput", () => {
             { type: "text", text: "three" },
           ])
         }),
-      { maxLines: 2, maxBytes: 1_000 },
+      { maxLines: 10, maxBytes: 100_000 },
     ),
   )
 
@@ -56,7 +60,8 @@ describe("ToolOutput", () => {
       (service, fs, root) =>
         Effect.gen(function* () {
           yield* fs.writeFileString(path.join(root, ToolOutput.DIRECTORY), "not a directory")
-          const result = yield* service.truncate({ content: [{ type: "text", text: "one\ntwo\nthree" }] })
+          const lines = Array.from({ length: 10 }, (_, index) => `line ${index + 1}`)
+          const result = yield* service.truncate({ content: [{ type: "text", text: lines.join("\n") }] })
           expect(result.metadata).toEqual({ truncated: true })
           expect(result.content).toEqual([
             { type: "text", text: "one" },
@@ -69,11 +74,11 @@ describe("ToolOutput", () => {
             { type: "text", text: "three" },
           ])
         }),
-      { maxLines: 2, maxBytes: 1_000 },
+      { maxLines: 4, maxBytes: 1_000 },
     ),
   )
 
-  it.live("cuts at the byte limit, inside a line when it falls there", () =>
+  it.live("cuts a single long line on UTF-8 character boundaries", () =>
     withStore(
       (output) =>
         Effect.gen(function* () {
@@ -89,15 +94,15 @@ describe("ToolOutput", () => {
             { type: "text", text: "two" },
           ])
         }),
-      { maxLines: 100, maxBytes: 5 },
+      { maxLines: 100, maxBytes: 1_000 },
     ),
   )
 
-  it.live("shows the start of a single line longer than the byte limit", () =>
+  it.live("keeps start and end of single-line JSON longer than the byte limit", () =>
     withStore(
       (output) =>
         Effect.gen(function* () {
-          const text = JSON.stringify({ items: Array.from({ length: 50 }, (_, index) => index) })
+          const text = JSON.stringify({ items: Array.from({ length: 500 }, (_, index) => index), ok: true })
           const result = yield* output.truncate({ content: [{ type: "text", text }] })
           expect(result.content).toEqual([
             { type: "text", text: text.slice(0, 10) },
@@ -110,11 +115,11 @@ describe("ToolOutput", () => {
             { type: "text", text: text.slice(-10) },
           ])
         }),
-      { maxLines: 100, maxBytes: 20 },
+      { maxLines: 100, maxBytes: 1_000 },
     ),
   )
 
-  it.live("never splits a character or an emoji at the cut", () =>
+  it.live("snaps to whole lines around a long line when they fill over half of each side", () =>
     withStore(
       (output) =>
         Effect.gen(function* () {
@@ -182,27 +187,44 @@ describe("ToolOutput", () => {
             { type: "text", text: "fgh" },
           ])
         }),
-      { maxLines: 100, maxBytes: 6 },
+      { maxLines: 100, maxBytes: 1_000 },
     ),
   )
 
-  it.live("ends a line cut before its line break", () =>
-    withStore(
-      (output) =>
-        Effect.gen(function* () {
-          const crlf = yield* output.truncate({ content: [{ type: "text", text: "one\r\ntwo\r\nthree" }] })
-          expect(crlf.content).toEqual([
-            { type: "text", text: "one" },
-            { type: "text", text: expect.stringMatching(/^\[showing lines 1-1 of 3;/) },
-          ])
-          const blank = yield* output.truncate({ content: [{ type: "text", text: "\nfoo\nbar" }] })
-          expect(blank.content).toEqual([{ type: "text", text: expect.stringMatching(/^\[showing lines 1-1 of 3;/) }])
-        }),
-      { maxLines: 1, maxBytes: 1_000 },
-    ),
+  it.live("handles very small line and byte limits cleanly", () =>
+    withTempDir((tmp) => {
+      const layer = AppNodeBuilder.build(LayerNode.group([ToolOutput.node, FSUtil.node]), [
+        Global.node.replace(Global.layerWith({ data: tmp.path })),
+      ])
+      return Effect.gen(function* () {
+        const output = yield* ToolOutput.Service
+
+        yield* output.transform((editor) => editor.configure({ maxLines: 0, maxBytes: 1_000 }))
+        const zero = yield* output.truncate({ content: [{ type: "text", text: "secret" }] })
+        expect(textOf(zero)).toMatch(/^\[line 1 of 1 cut \(6 bytes\); full output saved to .+\]$/)
+
+        yield* output.transform((editor) => editor.configure({ maxLines: 1, maxBytes: 1_000 }))
+        const one = yield* output.truncate({ content: [{ type: "text", text: "one\ntwo\nthree" }] })
+        expect(textOf(one)).toMatch(/^one\n\n\[lines 2-3 of 3 cut \(9 bytes\); full output saved to .+\]$/)
+
+        yield* output.transform((editor) => editor.configure({ maxLines: 2, maxBytes: 1_000 }))
+        const two = yield* output.truncate({ content: [{ type: "text", text: "one\ntwo\nthree" }] })
+        expect(textOf(two)).toMatch(/^one\n\n\[line 2 of 3 cut \(4 bytes\); full output saved to .+\]\n\nthree$/)
+
+        yield* output.transform((editor) => editor.configure({ maxLines: 100, maxBytes: 20 }))
+        const tiny = yield* output.truncate({ content: [{ type: "text", text: "a".repeat(200) }] })
+        expect(textOf(tiny)).toMatch(
+          /^a{10}\n\n\[part of line 1 of 1 cut \(180 bytes\); full output saved to .+\]\n\na{10}$/,
+        )
+
+        yield* output.transform((editor) => editor.configure({ maxLines: 100, maxBytes: 0 }))
+        const zeroBytes = yield* output.truncate({ content: [{ type: "text", text: "secret" }] })
+        expect(textOf(zeroBytes)).toMatch(/^\[line 1 of 1 cut \(6 bytes\); full output saved to .+\]$/)
+      }).pipe(Effect.provide(layer))
+    }),
   )
 
-  it.live("counts a blank last line of the preview", () =>
+  it.live("handles CRLF, blank lines and trailing newlines accurately", () =>
     withStore(
       (output) =>
         Effect.gen(function* () {
@@ -220,26 +242,32 @@ describe("ToolOutput", () => {
     ),
   )
 
-  it.live("shows nothing under a zero line limit", () =>
-    withStore(
-      (output) =>
-        Effect.gen(function* () {
-          const result = yield* output.truncate({ content: [{ type: "text", text: "secret" }] })
-          expect(result.content).toEqual([{ type: "text", text: expect.stringMatching(/^\[showing 0 lines of 1;/) }])
-        }),
-      { maxLines: 0, maxBytes: 1_000 },
-    ),
-  )
-
-  it.live("joins text parts with a line break only where one is missing", () =>
+  it.live("joins text parts with a line break only where one is missing and keeps files in place", () =>
     withStore(
       (output, fs) =>
         Effect.gen(function* () {
+          const file = { type: "file" as const, uri: "file:///image.png", mime: "image/png" }
           const result = yield* output.truncate({
+            content: [{ type: "text", text: "one\ntwo" }, file, { type: "text", text: "three\nfour\nfive" }],
+          })
+          const outputPath = result.metadata?.outputPath
+          if (typeof outputPath !== "string") throw new Error("expected an output path")
+          expect(yield* fs.readFileString(outputPath)).toBe("one\ntwo\nthree\nfour\nfive")
+          expect(result.content).toEqual([
+            {
+              type: "text",
+              text: expect.stringMatching(/^one\ntwo\n\n\[line 3 of 5 cut \(6 bytes\); .+\]\n\nfour\nfive$/),
+            },
+            file,
+          ])
+
+          const alreadyBroken = yield* output.truncate({
             content: [
               { type: "text", text: "one\n" },
               { type: "text", text: "two" },
               { type: "text", text: "three" },
+              { type: "text", text: "four" },
+              { type: "text", text: "five" },
             ],
           })
           const outputPath = result.metadata?.outputPath
