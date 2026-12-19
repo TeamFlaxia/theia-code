@@ -8,7 +8,7 @@
 
 ## ステータス
 
-初期開発中です。Theia Code は上流の opencode v2 を追従しており、TUI ファーストです。デスクトップアプリと Web UI は削除済みで、ターミナルインターフェースが唯一のクライアントです。TUI の表示言語は既定で日本語です。英語に切り替えるには **設定 → 言語** を使います。
+初期開発中です。Theia Code は上流の opencode v2 を追従しています。TUI を主要クライアントとし、実験的な Rune デスクトップアプリを `packages/desktop` に復活させてソースから実行できるようにしています。TUI の表示言語は既定で日本語です。英語に切り替えるには **設定 → 言語** を使います。
 
 | ブランチ          | 用途                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------------------- |
@@ -30,10 +30,11 @@ TUI では以下の機能がすべて既定で有効です。**設定 → 機能
 | TUI ツール           | エージェントが実行中の TUI 内にターミナルを開けるようにします（サーバー側の対応が必要です）。                                                                                                                                                                                                                     | —                                            |
 | 新しいデザイン       | 刷新された TUI の画面をプレビューします。                                                                                                                                                                                                                                                                         | —                                            |
 | プロジェクトダッシュボード | TASKS / VCS / FILES ドックに並ぶ専用のダッシュボードドックを追加します（トップレベルのタブではありません）。アクティビティカレンダー、メトリクス、読みやすい上位モデル名、モデル別トークン使用量の棒グラフ、最近のセッションを使用量とともに表示し、既定では全プロジェクト（直近 30 日）、`⇆` または `p` のピッカーでプロジェクト単位に切り替えられます。`/dashboard`（別名 `/stats`）、`<leader>d`、Dashboard ランチャーで開き、`esc` でチャットに戻ります。 | [docs/features/project-dashboard.md](docs/features/project-dashboard.md) |
+| デスクトップ（実験的） | 上流から復活させたネイティブ Rune デスクトップクライアントを `packages/desktop` に配置（Cargo ワークスペース、`bun run dev:desktop`）。同じ `theiacode` サーバーに接続します。現行のリリースアーカイブは CLI のみです。 | [docs/features/desktop.md](docs/features/desktop.md) |
 
 モデルの選択は役割ごとに明示します。エージェントは JSON の `agents` で定義し、`orchestration.tiers` が `small` / `medium` / `strong` のモデルをマップし、エージェントは順序付き候補モデル（`models` と `selection: "ordered" | "primary"`）や役割ごとのバリアント（`provider/model#high` など）も指定できます。`agent_roster` フラグは 7 役の組み込みエージェント（`librarian` / `architect` / `reviewer` / `security` / `designer` / `observer` / `translator`）と委譲方針を追加し、読み取り中心の役割には `small` ティアを既定にします。experimental フラグでは `subagent` の実行時モデル上書き、モデル系統別プロンプト（GPT / Claude / GLM / Kimi / DeepSeek など）、Council（`council` ツールと `/council`）、失敗したリクエストを次のモデルで再試行する `fallback` チェーン、`presets` と `/preset`、プロンプト先頭の `ultrawork` / `ulw`、`/setup`、`/check`、解決済みモデル・ティア・候補・プリセット・タスク・Council・フォールバックを確認・編集する `/orchestration` ハブ（別名 `/roster`、`/router`、`/model-router`）を提供します。タスク種別による自動配分は行いません。`verify_command` フラグは `/verify` を追加し、ダッシュボードの AGENTS にはエージェント別の steps・トークン・コストが出ます。詳しくは [docs/agent/guide.md](docs/agent/guide.md)、[docs/agent/orchestration.md](docs/agent/orchestration.md)、[docs/agent/roster.md](docs/agent/roster.md) を参照してください。
 
-このほか、日本語インターフェース、スタンドアロンインストール向けのフォーク対応アップデート確認、デスクトップ／Web クライアントの削除もフォーク固有の変更です。
+このほか、日本語インターフェース、スタンドアロンインストール向けのフォーク対応アップデート確認、実験的な Rune デスクトップクライアントの復活（デスクトップのリリースパッケージは未対応）もフォーク固有の変更です。
 
 ## インストール
 
@@ -56,6 +57,7 @@ bun run dev
 ```bash
 bun run dev            # ローカルビルドの V2 CLI / TUI
 bun run dev:live       # インストール済み theiacode サービスに接続する開発用 TUI
+bun run dev:desktop    # packages/desktop の実験的 Rune デスクトップアプリ（Rust が必要）
 bun run check          # lint + typecheck
 ```
 
@@ -85,7 +87,8 @@ bun typecheck
 | `packages/server`   | HTTP サーバーとランタイム合成                    |
 | `packages/client`   | 生成クライアントと SDK 向け型                    |
 | `packages/cli`      | CLI、サービスライフサイクル、ACP                 |
-| `packages/tui`      | ターミナル UI（唯一のクライアント）              |
+| `packages/tui`      | ターミナル UI（主要クライアント）                |
+| `packages/desktop`  | 実験的な Rune デスクトップクライアント（Cargo ワークスペース） |
 | `packages/plugin`   | サーバー／TUI プラグイン API                     |
 | `docs/`             | フォークの設計ノートと運用ガイド                 |
 
@@ -147,6 +150,7 @@ git push origin v2.6.3-theia.1
 - [docs/features/task-graph.md](docs/features/task-graph.md) — タスクグラフと `/divide`
 - [docs/features/vcs-dock.md](docs/features/vcs-dock.md) — 内蔵バージョン管理ビュー
 - [docs/features/project-dashboard.md](docs/features/project-dashboard.md) — ダッシュボードドック（全プロジェクト既定、プロジェクト切替付き）
+- [docs/features/desktop.md](docs/features/desktop.md) — 実験的な Rune デスクトップアプリの起動、検証、リリース状況
 - [docs/development/development.md](docs/development/development.md) — セットアップ、ブランチ運用、上流の取り込み、検証、リリース
 - [docs/development/upstream-sync.md](docs/development/upstream-sync.md) — 上流ミラー用ヘルパー、コンフリクト対応、バージョンタグ
 - [docs/archive/model-router.md](docs/archive/model-router.md) — 廃止したモデル自動配分プラグインと移行手順

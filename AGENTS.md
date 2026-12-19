@@ -8,7 +8,7 @@
 ## Fork Scope
 
 - The `theiacode` command name is now implemented. The config directory is `~/.config/opencode` again, matching upstream; a legacy `~/.config/theiacode` directory is merged into it once on first start. Keep `@opencode/*` package names, `OPENCODE_*` environment variables, and the `opencode`-named data, cache, state, and tmp roots. `opencode` remains a compatible command.
-- Documentation and repository metadata use Theia Code (project `theia-code`). Model provider names stay upstream so they are not confused with the OpenCode provider. The TUI is the only client; do not add desktop or web UI surfaces.
+- Documentation and repository metadata use Theia Code (project `theia-code`). Model provider names stay upstream so they are not confused with the OpenCode provider. The TUI is the primary client; the Rune desktop app in `packages/desktop` is restored as an experimental client. Keep desktop work inside the upstream desktop structure and its guardrails; do not add new web-only surfaces.
 - Feature proposals and design decisions live in `docs/`. Add new behavior as experimental first.
 
 ## Live TUI Testing
@@ -17,6 +17,12 @@
 - Pass a directory after the script when needed, for example `bun run dev:live /path/to/project`.
 - The script discovers the server with `theiacode service status`, injects its private local credential from `theiacode service get password`, and uses the `dev` TUI storage channel so tabs and other client-local state match the installed client.
 - Prefer `dev:live` over plain `bun run dev` for this workflow. An implicit managed-service connection may replace the live server when the worktree client version differs; explicit `--server` warns and continues without replacing it.
+
+## Desktop (Rune, experimental)
+
+- The desktop client lives in `packages/desktop` (Cargo workspace, upstream Rune app). Run it from the monorepo root with `bun run dev:desktop`, or from `packages/desktop` with `cargo run -p opencode-desktop -- --live`. See `docs/features/desktop.md` and `packages/desktop/README.md`.
+- Desktop code has no automated tests by design. For changes touching `packages/desktop`, run `bash scripts/guardrails.sh` from `packages/desktop` (or `pwsh scripts/guardrails.ps1`) and follow `packages/desktop/AGENTS.md` and `ARCHITECTURE.md`.
+- Current fork releases publish the CLI only; keep desktop release packaging behind the upstream structure and treat desktop features as experimental until release wiring is added.
 
 ## TUI Stories
 

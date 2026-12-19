@@ -8,7 +8,7 @@ A focused fork of [opencode](https://github.com/anomalyco/opencode) for develope
 
 ## Status
 
-Early development. Theia Code tracks upstream opencode v2 and is TUI-first: the desktop app and web UI are removed, so the terminal interface is the only client. The TUI defaults to Japanese; switch to English in **Settings → Language**.
+Early development. Theia Code tracks upstream opencode v2. The TUI is the primary client, and the experimental Rune desktop app is restored in `packages/desktop` and runs from source. The TUI defaults to Japanese; switch to English in **Settings → Language**.
 
 | Branch            | Purpose                                                                            |
 | ----------------- | ---------------------------------------------------------------------------------- |
@@ -30,10 +30,11 @@ The TUI enables all of these features by default. Turn each one on or off in **S
 | TUI tools            | Lets the agent open a terminal in the running TUI (requires server support).                                                                                                                                                                                                                          | —                                            |
 | New designs          | Previews the redesigned TUI surfaces.                                                                                                                                                                                                                                                                 | —                                            |
 | Project dashboard    | Adds a full-pane dashboard dock alongside the TASKS / VCS / FILES docks (not a top-level tab). It summarizes usage with an activity calendar, metrics, readable top-model names, a per-model token usage bar chart, and recent sessions, scoped to all projects by default (30-day range) or to one project via a picker opened with `⇆` or `p`. Open it with `/dashboard` (`/stats` alias), `<leader>d`, or the Dashboard launcher; `esc` returns to chat. | [docs/features/project-dashboard.md](docs/features/project-dashboard.md) |
+| Desktop (experimental) | Native Rune desktop client restored from upstream in `packages/desktop` (Cargo workspace; `bun run dev:desktop`). Connects to the same `theiacode` server; current release archives ship the CLI only. | [docs/features/desktop.md](docs/features/desktop.md) |
 
 Model selection is explicit and role-based. Agents are defined in the JSON `agents` config; `orchestration.tiers` maps `small`, `medium`, and `strong` models; agents can also list ordered candidate models (`models` with `selection: "ordered" | "primary"`) and per-role variants such as `provider/model#high`. The `agent_roster` flag adds seven built-in roles (`librarian`, `architect`, `reviewer`, `security`, `designer`, `observer`, and `translator`) and the delegation policy, giving read-heavy roles the `small` tier by default. Experimental flags add a per-call `subagent` model override, model-family system prompts (GPT, Claude, GLM, Kimi, DeepSeek, and others), `council` and `/council`, a `fallback` chain, `presets` with `/preset`, `ultrawork` / `ulw`, `/setup` and `/check`, and the `/orchestration` hub (aliases `/roster`, `/router`, `/model-router`) for inspecting and editing resolved models, tiers, candidates, presets, tasks, councils, and fallbacks. Task-type automatic routing is not used. The `verify_command` flag adds `/verify`, and the dashboard shows per-agent steps, tokens, and cost under AGENTS. See [docs/agent/guide.md](docs/agent/guide.md), [docs/agent/orchestration.md](docs/agent/orchestration.md), and [docs/agent/roster.md](docs/agent/roster.md).
 
-Fork-specific work also includes the Japanese interface, fork-aware update checks for standalone installs, and the removal of the desktop and web clients.
+Fork-specific work also includes the Japanese interface, fork-aware update checks for standalone installs, and the restored experimental Rune desktop client (release packaging for desktop is still pending).
 
 ## Install
 
@@ -56,6 +57,7 @@ bun run dev
 ```bash
 bun run dev            # V2 CLI and TUI against the local build
 bun run dev:live       # development TUI against the installed theiacode service
+bun run dev:desktop    # experimental Rune desktop app from packages/desktop (needs Rust)
 bun run check          # lint + typecheck
 ```
 
@@ -85,7 +87,8 @@ Repository layout:
 | `packages/server`   | HTTP server and runtime composition                     |
 | `packages/client`   | Generated client and SDK-facing types                   |
 | `packages/cli`      | CLI, service lifecycle, and ACP                         |
-| `packages/tui`      | Terminal UI, the only client                            |
+| `packages/tui`      | Terminal UI (primary client)                            |
+| `packages/desktop`  | Experimental Rune desktop client (Cargo workspace)      |
 | `packages/plugin`   | Server and TUI plugin APIs                              |
 | `docs/`             | Fork design notes and operations guides                 |
 
@@ -147,6 +150,7 @@ Fork tags use the upstream semver core plus `-theia.N`; `N` restarts at 1 for ea
 - [docs/features/task-graph.md](docs/features/task-graph.md) — task graph and `/divide`
 - [docs/features/vcs-dock.md](docs/features/vcs-dock.md) — built-in version control view
 - [docs/features/project-dashboard.md](docs/features/project-dashboard.md) — the usage dashboard dock (all projects by default, with a project picker)
+- [docs/features/desktop.md](docs/features/desktop.md) — experimental Rune desktop app: run from source, checks, and release status
 - [docs/development/development.md](docs/development/development.md) — setup, branch workflow, upstream sync, verification, and releases
 - [docs/development/upstream-sync.md](docs/development/upstream-sync.md) — upstream mirror helper, conflict flow, and version tags
 - [docs/archive/model-router.md](docs/archive/model-router.md) — retired model routing plugin and migration notes

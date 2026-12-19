@@ -1,0 +1,36 @@
+name: check-desktop
+
+# Runs Theia Code Desktop (Rune)'s cheap repository guardrails for packages/desktop.
+# Pull requests run it only when they touch packages/desktop (or this workflow); use
+# workflow_dispatch for manual runs.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - packages/desktop/**
+      - .github/workflows/check-desktop.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  guardrails:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: packages/desktop
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: ./.github/actions/setup-bun
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+      - name: Run Rune guardrails
+        run: bash scripts/guardrails.sh

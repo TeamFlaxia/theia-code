@@ -6,6 +6,7 @@
 - Git
 - ripgrep（`rg`）。`packages/core` の検索テストが使う。無いと多数のテストが失敗する
 - 任意: `lsof`（サービス系テストのポート所有者表示）
+- 任意: Rust ツールチェーン（`rustup`、`packages/desktop/rust-toolchain.toml` に従う）とデスクトップの OS 依存。`packages/desktop` を開発・実行する場合に必要
 - 任意: インストール済みの `theiacode`（`bun run dev:live` を使う場合）
 
 初回は Bun を導入してから依存をインストールする。
@@ -23,9 +24,12 @@ bun install
 bun run dev              # ローカルビルドの CLI / TUI
 bun run dev:live         # インストール済み theiacode サービスに接続
 bun run dev:live /path   # 対象ディレクトリを指定
+bun run dev:desktop      # 実験的 Rune デスクトップアプリ（packages/desktop）
 ```
 
 `dev:live` は `theiacode service status` でサーバーを探し、`theiacode service get password` の資格情報を注入する。`opencode` コマンドは互換エイリアスとして引き続き使える。TUI のストレージチャネルは `dev` を使うため、インストール済みクライアントとタブ状態が揃う。
+
+デスクトップアプリは experimental として `packages/desktop` に復活している。`bun run dev:desktop` で `cargo run -p opencode-desktop` を起動するか、`packages/desktop` で `cargo run -p opencode-desktop -- --live` を実行する。詳細と検証方法は [docs/features/desktop.md](../features/desktop.md) と [packages/desktop/README.md](../../packages/desktop/README.md) を参照。
 
 明示的に `--server` を渡した場合は、クライアントバージョン差でサービスが置き換えられない。暗黙接続では置き換わることがあるため、ライブセッションを守りたいときは `dev:live` を使う。
 
@@ -39,7 +43,8 @@ bun run dev:live /path   # 対象ディレクトリを指定
 | `packages/server`   | HTTP サーバーとランタイム合成       |
 | `packages/client`   | 生成クライアント                    |
 | `packages/cli`      | CLI とサービスライフサイクル        |
-| `packages/tui`      | ターミナル UI（唯一のクライアント） |
+| `packages/tui`      | ターミナル UI（主要クライアント）  |
+| `packages/desktop`  | 実験的な Rune デスクトップクライアント（Cargo ワークスペース） |
 | `packages/plugin`   | プラグイン API                      |
 | `docs/`             | このフォークの設計・運用ガイド      |
 
@@ -117,7 +122,8 @@ bun run script/test.ts test/session-runner.test.ts   # 1ファイルだけ
 - `workflow_dispatch` では影響範囲を絞らず、全パッケージの型チェック・全テスト・全ビルドを実行する。
 - PR の `check` / `test` / `build` は変更されたパッケージとその依存先だけを対象にする。未変更パッケージは `main` で検証済みという前提。
 - `upstream-sync-pr.yml` は毎時 17 分 UTC に上流の安定タグを確認し、未同期なら `main` 向けの同期 PR を自動作成する（詳細: [upstream-sync.md](upstream-sync.md)）。
-- 上流由来のデプロイ・デスクトップ・トリアージ workflow は削除済み。現在の workflow は `pr-check.yml`、`release-tag.yml`、`dist-tag.yml`、`upstream-sync-pr.yml`、`check-process-daemon.yml`、`check-ai-rs.yml`。
+- 上流由来のデプロイ・トリアージ workflow は削除済み。現在の workflow は `pr-check.yml`、`release-tag.yml`、`dist-tag.yml`、`check-desktop.yml`、`upstream-sync-pr.yml`、`check-process-daemon.yml`、`check-ai-rs.yml`。
+- `check-desktop.yml` は `packages/desktop` を触る PR と手動実行で Rune の軽量ガードレール（`packages/desktop/scripts/guardrails.sh`）を実行する。デスクトップは experimental のため、現行の `release-tag.yml` にはデスクトップのビルド・署名を含めていない。
 
 ブランチ保護で `check` / `test` / `build` を必須チェックにすると、PR のマージ前に検証を強制できる。
 
@@ -251,7 +257,7 @@ bun test --timeout 30000 test/cli/tui/dialog-select.test.tsx test/config.test.ts
 
 これらは上流とのマージコストと、モデルプロバイダ名との混同を避けるための判断。表示名や UI のブランディングは **Theia Code** に統一するが、これらの識別子の改名は行わない。全面改名は機能が固まった後に別ブランチで行う。
 
-デスクトップアプリと Web UI は削除済み。UI の変更は TUI のみを対象にする。
+TUI は主要クライアントであり、デスクトップアプリは experimental として `packages/desktop` に復活している。UI の新規変更は原則 TUI を対象にし、デスクトップ側は上流 Rune アプリの構造とガードレールに従う。詳細は [docs/features/desktop.md](../features/desktop.md)、[packages/desktop/AGENTS.md](../../packages/desktop/AGENTS.md) を参照。
 
 ## 困ったとき
 
