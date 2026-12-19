@@ -93,6 +93,7 @@ it.live("returns orchestration state and the setup plan patch without applying i
       council: true,
       model_fallback: true,
       orchestration_keyword: true,
+      completion_review: true,
       verify_command: true,
       health_check: true,
       task_scheduler: true,
