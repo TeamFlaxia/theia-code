@@ -622,6 +622,15 @@ export type PermissionRule = { action: string; resource: string; effect: Permiss
 
 export type PluginInfo = { id?: PluginID; source: PluginSource; features: PluginFeatures; state: PluginState }
 
+export type PluginGuiBundle = {
+  directory: string
+  manifest: string
+  revision: string
+  options: { [x: string]: JsonValue }
+  files?: Array<PluginGuiFile>
+  filesError?: string
+}
+
 export type SessionSearchSessionSummary = {
   sessionID: SessionID
   title: string
