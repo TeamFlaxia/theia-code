@@ -1,6 +1,8 @@
 //! Sessions, Models, Server (its cached reads and events; requests are in `net`), Servers and
 //! Theme: what a render reads of the app's data.
 
+pub mod owners;
+
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
@@ -41,13 +43,15 @@ pub fn build(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, name: &str, obj: Val) -> JsRe
 
 struct SessionsHost {
     window: bool,
+    vmx: Rc<Vmx>,
 }
 
 impl sessions_binding::Service for SessionsHost {
     fn get(&self, ctx: &mut HostCtx<'_>, id: String, server: Option<String>) -> JsResult<Encoded<Option<spec::Session>>> {
+        let Some(target) = super::session_peer::scoped_server_key(self.vmx.half.server.as_deref(), server.as_deref().filter(|s| !s.is_empty())) else { return Ok(Encoded::Ready(TypedVal::null())); };
         with_app("Sessions.Get", |app| {
             let active = crate::servers::runtime::active(app);
-            if let Some(key) = server.as_deref().filter(|s| !s.is_empty()).map(resolve_server_key).filter(|k| !crate::servers::runtime::same_peer_key(k, active)) {
+            if let Some(key) = target.filter(|k| !super::session_peer::is_active_server(k, active)) {
                 cx::read(Dep::Servers);
                 cx::read(Dep::PeerSessions(key.clone()));
                 peer_session_value(ctx, app, &key, &id).map(Encoded::Ready)
@@ -76,15 +80,17 @@ impl sessions_binding::Service for SessionsHost {
                 Ok(())
             };
             let srv_opt = opts.server.as_deref().filter(|s| !s.is_empty());
-            if srv_opt == Some("*") {
+            let origin = self.vmx.half.server.as_deref();
+            if srv_opt == Some("*") && origin.is_none() {
                 cx::read(Dep::Sessions);
                 cx::read(Dep::Servers);
                 cx::read(Dep::AllSessions);
                 push_active(ctx, &mut items)?;
-                for key in distinct_other_listed_keys(&active) {
-                    push_peer_sessions(ctx, &mut items, &key, dir_filter)?;
-                }
-            } else if let Some(key) = srv_opt.map(resolve_server_key).filter(|k| !crate::servers::runtime::same_peer_key(k, &active)) {
+                for key in distinct_other_listed_keys(&active) { push_peer_sessions(ctx, &mut items, &key, dir_filter)?; }
+            } else if let Some(key) = match super::session_peer::scoped_server_key(origin, srv_opt) {
+                Some(t) => t.filter(|k| !super::session_peer::is_active_server(k, &active)),
+                None => return Ok(Encoded::Ready(items.finish(ctx))),
+            } {
                 cx::read(Dep::Servers);
                 cx::read(Dep::PeerSessions(key.clone()));
                 push_peer_sessions(ctx, &mut items, &key, dir_filter)?;
@@ -126,11 +132,20 @@ impl sessions_binding::Service for SessionsHost {
             Ok(Encoded::Ready(items.finish(ctx)))
         })
     }
+
+    fn set_owner(&self, _ctx: &mut HostCtx<'_>, session_id: String, spec: Option<spec::SessionOwnerSpec>) -> JsResult<()> {
+        let plugin = self.vmx.half.id.to_string();
+        let vm = (self.vmx.vm.get() != 0).then(|| self.vmx.vm.get());
+        with_app("Sessions.SetOwner", |app| {
+            app.later(Box::new(move |s: &mut App, tx: &mut Tx| { tx.instant(); owners::set_owner(s, &plugin, vm, session_id, spec); }));
+            Ok(())
+        })
+    }
 }
 
 fn sessions(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, obj: Val) -> JsResult<()> {
     let window = vmx.half.kind == crate::plugin_host::plugin::Kind::Window;
-    sessions_binding::register(ctx, obj, spec_half(vmx.half.kind), Rc::new(SessionsHost { window }))?;
+    sessions_binding::register(ctx, obj, spec_half(vmx.half.kind), Rc::new(SessionsHost { window, vmx: vmx.clone() }))?;
     lazy_signals(ctx, vmx, obj, sessions_binding::SERVICE, sessions_binding::SIGNALS)
 }
 
@@ -532,7 +547,7 @@ fn server(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, obj: Val) -> JsResult<()> {
             opencode_plugin_runtime::js::decode_data(&Data::from_val(ctx, opts_val))
                 .map_err(|e| JsError::runtime(format!("ServerResourceOptions: {e}")))?
         };
-        let explicit_server = opts.server.filter(|s| !s.is_empty());
+        let explicit_server = super::net::enforce_server_scope(half.server.as_deref(), opts.server.filter(|s| !s.is_empty()), &path).map_err(JsError::runtime)?;
         with_app("Server.Resource", |app| {
             // Each server's reads are cached apart: a panel in a tab from another server reads that
             // server's answer, never this one's. Strip any `local:` prefix when an explicit server
@@ -565,9 +580,10 @@ fn server(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, obj: Val) -> JsResult<()> {
                 let finish = move |answer: Result<Fetched, String>| -> crate::jobs::Apply {
                     Box::new(move |s: &mut App, tx: &mut Tx| land(s, &plugin, &key, asked, answer, tx))
                 };
-                let fetch_from = move |srv: &opencode_kit::client::Server| {
+                let fetch_from = move |srv: opencode_kit::client::Server| async move {
                     // A server still loading its plugins answers `/api/skill` with 503 for a while.
                     srv.get_text_ready(&path)
+                        .await
                         .map(|text| {
                             // Split off the UI thread: a long list's JSON is too much to decode in a frame.
                             // Drop the duplicate raw body once split so neither Rust nor JS holds two copies.
@@ -581,12 +597,12 @@ fn server(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, obj: Val) -> JsResult<()> {
                     match live_server(app, &target) {
                         Some(srv) => {
                             let deliver = app.deliverer();
-                            crate::plugin_host::tasks::run(move || deliver(finish(fetch_from(&srv))));
+                            crate::plugin_host::tasks::run_async(async move { deliver(finish(fetch_from(srv).await)) });
                         }
                         None => app.later(finish(Err(format!("Server {target_label:?} is not connected")))),
                     }
                 } else {
-                    app.job(move |srv| finish(fetch_from(srv)));
+                    app.job_async(move |srv| async move { finish(fetch_from(srv).await) });
                 }
             }
             let out = resource_value(ctx, r, adopted)?;
@@ -633,7 +649,10 @@ impl server_binding::Service for ServerHost {
         prefix: String,
         options: Option<spec::ServerEventOptions>,
     ) -> JsResult<HostHandle<spec::Signal>> {
-        let server_filter = options.and_then(|o| o.server).filter(|s| !s.is_empty());
+        let server_filter = match options {
+            Some(o) => o.server.filter(|s| !s.is_empty()).or_else(|| (o.all_servers == Some(true)).then(|| "*".to_owned())),
+            None => None,
+        };
         let sig_fn = self.vmx.script_signal.val(ctx);
         let s = call_fn_val(ctx, sig_fn, Val::UNDEFINED, &[])?;
         let pin = JsVal::pin(ctx, s).ok_or_else(|| JsError::runtime("Server.OnEvent: failed to pin signal"))?;

@@ -19,7 +19,7 @@ use crate::{CloseButtonMode, SessionPane};
 
 use super::super::pane::hash_icon_source;
 use super::widths::{FILE_TAB_UI, TAB_SMALL, TAB_UI};
-use super::{INSTANT, on_open_tab_menu, safe_id};
+use super::{on_open_tab_menu, safe_id};
 
 /// Copyable mouse-close width-hold parameters; `MouseClose` (and its owned `session_id`) is
 /// materialized only when a close button or middle-click actually fires.
@@ -74,11 +74,34 @@ fn stack_safe_key<'a>(
     overflow.as_str()
 }
 
-fn tab_pill_shell(p: &Pal, key: String, width: f32, pl: f32, pr: f32, active: bool) -> El {
-    row()
+fn pane_panel_key(pane: SessionPane) -> &'static str {
+    match pane {
+        SessionPane::Side => "pane-panel-side",
+        SessionPane::Split => "pane-panel-split",
+        SessionPane::Bottom => "pane-panel-bottom",
+    }
+}
+
+fn tab_pill_shell(
+    p: &Pal,
+    pane: SessionPane,
+    key: String,
+    width: f32,
+    pl: f32,
+    pr: f32,
+    active: bool,
+) -> El {
+    let pill = row()
         .key(key)
         .role("tab")
-        .h(28.0)
+        .focus_selected(active)
+        .a11y_selected(active);
+    let pill = if active {
+        pill.controls(pane_panel_key(pane)).landmark_entry()
+    } else {
+        pill
+    };
+    pill.h(28.0)
         .w(width)
         .pl(pl)
         .pr(pr)
@@ -89,7 +112,6 @@ fn tab_pill_shell(p: &Pal, key: String, width: f32, pl: f32, pr: f32, active: bo
         .hover_group()
         .fill(if active { p.layer2 } else { Color::TRANSPARENT })
         .hover(if active { p.layer2 } else { p.hover })
-        .hover_motion(INSTANT, INSTANT)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -111,7 +133,7 @@ pub(super) fn new_tab_trigger<H: PanelsHost + 'static>(
     let close_sid = sid.clone();
     let middle_sid = sid.clone();
     let shown = active && focused;
-    tab_pill_shell(p, format!("side-new-{nid}"), width, 10.0, 4.0, active)
+    tab_pill_shell(p, pane, format!("side-new-{nid}"), width, 10.0, 4.0, active)
         .label_static(opencode_i18n::t!("session.tab.new"))
         // Selected as the mouse button goes down, as the pane's other tabs are (Kobalte's
         // `Tabs.Trigger`); a key or a tap selects it on the press.
@@ -129,6 +151,7 @@ pub(super) fn new_tab_trigger<H: PanelsHost + 'static>(
         .child(close_button::<H>(
             p,
             format!("side-new-close-{nid}"),
+            opencode_i18n::t!("session.tab.new"),
             active,
             move |s: &mut H, tx: &mut Tx| {
                 on_mouse_dismiss_new_tab(
@@ -253,6 +276,7 @@ fn build_tab_trigger<H: PanelsHost + 'static>(
     let is_file = lead.is_none() && entry.tab.file.is_some();
     let mut pill = tab_pill_shell(
         p,
+        pane,
         pill_key.to_owned(),
         width,
         if is_file { 8.0 } else { 10.0 },
@@ -351,6 +375,7 @@ fn build_tab_trigger<H: PanelsHost + 'static>(
         pill = pill.child(close_button::<H>(
             p,
             format!("side-tab-close-{id}"),
+            &entry.tab.title,
             always_visible,
             move |s: &mut H, tx: &mut Tx| {
                 on_mouse_close_tab(
@@ -374,18 +399,21 @@ fn build_tab_trigger<H: PanelsHost + 'static>(
 fn close_button<H: PanelsHost + 'static>(
     p: &Pal,
     key: String,
+    title: &str,
     shown: bool,
     close: impl Fn(&mut H, &mut Tx) + 'static,
 ) -> El {
-    el().key(key)
-        .ml(2.0)
-        .role("button")
-        .label_static(opencode_i18n::t!("common.closeTab"))
-        .size(20.0, 20.0)
+    let close_word = opencode_i18n::t!("common.closeTab");
+    let btn = el().key(key).ml(2.0).role("button");
+    let btn = if title.is_empty() {
+        btn.label_static(close_word)
+    } else {
+        btn.label(format!("{close_word} {title}"))
+    };
+    btn.size(20.0, 20.0)
         .radius(4.0)
         .center()
         .hover(p.hover)
-        .hover_motion(INSTANT, INSTANT)
         .on_press(close)
         .child(
             icon(&ic::CLOSE, 16.0)

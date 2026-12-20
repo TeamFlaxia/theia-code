@@ -11,6 +11,8 @@ pub mod machine;
 pub mod options;
 pub mod popover;
 
+use std::borrow::Cow;
+
 use rune::{Key, KeyEvent, TextEdit, Tx};
 use session_view::composer::history::Entry;
 
@@ -18,8 +20,8 @@ use crate::prompt_history::PromptHistory;
 use crate::slash::CommandOption;
 use machine::{Effect, Event, Pick, Popover, Saved};
 
-pub use history::history_rows;
-pub use popover::{PopoverRow, PopoverSpec, boundary, max_height, popup, suggest_search};
+pub use history::{history_ids, history_rows};
+pub use popover::{boundary, max_height, suggest_search};
 
 #[derive(Default)]
 pub struct Suggest {
@@ -173,23 +175,45 @@ pub fn mention_trigger(before: &str, open: bool) -> Option<(usize, &str)> {
     None
 }
 
+/// Pre-computed suggestion IDs that [`suggest_with_ids`] may reuse during its post-step refresh
+/// when stepping leaves the open list, its query, and directory staleness unchanged.
+#[derive(Clone, Copy)]
+enum ReusedIds<'a> {
+    None,
+    All(&'a [String]),
+    /// `id` was just verified against the active history list, so if the highlight stays
+    /// `Active::Chosen(id)`, `Event::Results` is a no-op without building the full ID list.
+    HistoryMember(&'a str),
+}
+
 /// Steps the machine and carries out what it asks; whether it took the key.
 pub fn suggest(host: &mut dyn SuggestionsHost, event: Event<'_>, tx: &mut Tx) -> bool {
+    suggest_with_ids(host, event, ReusedIds::None, tx)
+}
+
+fn suggest_with_ids(host: &mut dyn SuggestionsHost, event: Event<'_>, reused_ids: ReusedIds<'_>, tx: &mut Tx) -> bool {
     if machine::is_noop(&host.suggest().state, &event) {
         return false;
     }
     let was = host.suggest().state.is_open();
+    let before = match reused_ids {
+        ReusedIds::None => None,
+        ReusedIds::All(_) | ReusedIds::HistoryMember(_) => ListIdentity::of(host),
+    };
     let step = machine::step(&mut host.suggest_mut().state, event);
     let open = host.suggest().state.is_open();
     // The lists come, go and refilter in the frame of the key that did it.
     if was || open {
         tx.instant();
     }
+    let mut list_mutated = false;
     for effect in step.effects {
+        list_mutated |= !matches!(effect, Effect::Preview(_) | Effect::Reveal(_));
         apply_suggestion(host, effect, tx);
     }
     if was || host.suggest().state.is_open() {
-        refresh_suggestions(host, tx);
+        let (reused, before) = if list_mutated { (ReusedIds::None, None) } else { (reused_ids, before.as_ref()) };
+        refresh_suggestions_with_ids(host, reused, before, tx);
     }
     step.handled
 }
@@ -303,19 +327,69 @@ pub fn suggestion_ids(host: &dyn SuggestionsHost) -> Vec<String> {
     }
 }
 
+/// Whether `id` is among the rows the keys can currently highlight, checking history entries by
+/// index without cloning prompt text or building the full history ID list.
+pub fn has_suggestion_id(host: &dyn SuggestionsHost, id: &str) -> bool {
+    match &host.suggest().state {
+        Popover::History { list, .. } => history::has_history_id(host, &list.query, id),
+        _ => suggestion_ids(host).iter().any(|x| x == id),
+    }
+}
+
 /// After anything that can change the open list's rows: the highlight follows them
 /// (`popover.results`), the `@` searches follow the query, and a mention with a space
 /// that finds nothing ends, so `@` can still start prose.
 pub fn refresh_suggestions(host: &mut dyn SuggestionsHost, tx: &mut Tx) {
+    refresh_suggestions_with_ids(host, ReusedIds::None, None, tx);
+}
+
+/// Syncs searches and applies `reused_ids` when `before` still matches the open list, query,
+/// and directory staleness after syncing (otherwise rebuilds via [`suggestion_ids`]), then
+/// auto-closes an empty whitespace `@` mention query.
+fn refresh_suggestions_with_ids(
+    host: &mut dyn SuggestionsHost,
+    reused_ids: ReusedIds<'_>,
+    before: Option<&ListIdentity>,
+    tx: &mut Tx,
+) {
     host.sync_mention_search(tx);
     host.sync_directory_search(tx);
     if !host.suggest().state.is_open() {
         return;
     }
-    let ids = suggestion_ids(host);
-    let step = machine::step(&mut host.suggest_mut().state, Event::Results(&ids));
-    for effect in step.effects {
-        apply_suggestion(host, effect, tx);
+    let unchanged = before.is_some_and(|id| id.matches(host));
+    let skip_results = unchanged
+        && matches!(
+            reused_ids,
+            ReusedIds::HistoryMember(id)
+                if matches!(
+                    &host.suggest().state,
+                    Popover::History { list, .. } if matches!(&list.active, machine::Active::Chosen(a) if a.as_str() == id)
+                )
+        );
+    if !skip_results {
+        let first_history;
+        let ids: Option<Cow<'_, [String]>> = match (reused_ids, &host.suggest().state) {
+            (ReusedIds::All(ids), _) if unchanged => Some(Cow::Borrowed(ids)),
+            // `machine::results` for `Popover::History` keeps any active row that still matches
+            // (both `First` and `Chosen`) and otherwise selects the first match.
+            (_, Popover::History { list, .. })
+                if list.active.id().is_some_and(|id| history::has_history_id(host, &list.query, id)) =>
+            {
+                None
+            }
+            (_, Popover::History { list, .. }) => {
+                first_history = history::first_history_id(host, &list.query);
+                Some(Cow::Borrowed(first_history.as_slice()))
+            }
+            _ => Some(Cow::Owned(suggestion_ids(host))),
+        };
+        if let Some(ids) = ids {
+            let step = machine::step(&mut host.suggest_mut().state, Event::Results(&ids));
+            for effect in step.effects {
+                apply_suggestion(host, effect, tx);
+            }
+        }
     }
     let auto_close = matches!(
         &host.suggest().state,
@@ -504,18 +578,30 @@ pub fn suggest_key(host: &mut dyn SuggestionsHost, ev: &KeyEvent, tx: &mut Tx) -
         return false;
     }
     let key = keys(ev, tx);
-    let ids = suggestion_ids(host);
     let composing = host.composer().is_composing();
-    if suggest(host, Event::Key { key, ids: &ids, composing }, tx) {
+    let handled = if matches!(key, machine::Key::Step(_)) {
+        // Build `ids` before syncing searches so `handled` matches pre-sync membership;
+        // `suggest_with_ids` reuses `&ids` only if list, query, and directory staleness hold.
+        let ids = suggestion_ids(host);
+        suggest_with_ids(host, Event::Key { key, ids: &ids, composing }, ReusedIds::All(&ids), tx)
+    } else {
+        // `machine::key_down` reads `ids` only for `Key::Step(_)`.
+        suggest(host, Event::Key { key, ids: &[], composing }, tx)
+    };
+    if handled {
         return true;
     }
     let plain = !(ev.mods.shift || ev.mods.alt || ev.mods.ctrl || ev.mods.cmd);
     plain && matches!(ev.key, Key::PageUp | Key::PageDown)
 }
 
-/// ↑ and ↓ recall sent prompts (`history.step`); Shift+↑ on an empty draft opens the
-/// history list (`history.open`).
-pub fn history_key<H: SuggestionsHost + 'static>(host: &mut H, ev: &KeyEvent, tx: &mut Tx) -> bool {
+#[inline(never)]
+fn history_key_in(
+    host: &mut dyn SuggestionsHost,
+    ev: &KeyEvent,
+    tx: &mut Tx,
+    open: fn(&mut Tx),
+) -> bool {
     let (up, down) = (ev.key == Key::Up, ev.key == Key::Down);
     if !(up || down) || ev.mods.alt || ev.mods.ctrl || ev.mods.cmd || !host.composer().focused || !host.has_composer() {
         return false;
@@ -528,7 +614,7 @@ pub fn history_key<H: SuggestionsHost + 'static>(host: &mut H, ev: &KeyEvent, tx
         return false;
     }
     if ev.mods.shift {
-        return up && open_history(host, tx);
+        return up && open_history(host, tx, open);
     }
     let browsing = matches!(host.suggest().state, Popover::Browsing { .. });
     if host.suggest().state.is_open() {
@@ -553,24 +639,36 @@ pub fn history_key<H: SuggestionsHost + 'static>(host: &mut H, ev: &KeyEvent, tx
     stepped
 }
 
+/// ↑ and ↓ recall sent prompts (`history.step`); Shift+↑ on an empty draft opens the
+/// history list (`history.open`).
+#[inline]
+pub fn history_key<H: SuggestionsHost + 'static>(host: &mut H, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    history_key_in(host, ev, tx, |tx: &mut Tx| {
+        tx.read_layout("composer", |host: &mut H, rect, tx| apply_open_history(host, rect, tx));
+    })
+}
+
 /// Shift+↑: the history list over an empty draft, its newest entry previewed.
-fn open_history<H: SuggestionsHost + 'static>(host: &mut H, tx: &mut Tx) -> bool {
+fn open_history(host: &dyn SuggestionsHost, tx: &mut Tx, schedule: fn(&mut Tx)) -> bool {
     if host.suggest().state.is_open() || host.prompts().entries(host.shell_mode()).is_empty() || !host.composer().text.is_empty() {
         return false;
     }
     // Hold the empty editor's height while previewing a prompt. Read it
     // before this key commits so typing and sending need no feedback pass.
-    tx.read_layout("composer", |host: &mut H, rect, tx| {
-        let composer = host.composer();
-        let saved = Saved { entry: Entry::of(composer), caret: composer.focus };
-        let height = rect.map(|r| r[3].round()).filter(|h| h.is_finite() && *h > 0.0);
-        let s = host.suggest_mut();
-        s.search = TextEdit::new("");
-        s.search.focused = true;
-        host.composer_mut().focused = false;
-        suggest(host, Event::HistoryOpen { first: "history:0".into(), saved, height }, tx);
-    });
+    schedule(tx);
     true
+}
+
+#[inline(never)]
+fn apply_open_history(host: &mut dyn SuggestionsHost, rect: Option<[f32; 4]>, tx: &mut Tx) {
+    let composer = host.composer();
+    let saved = Saved { entry: Entry::of(composer), caret: composer.focus };
+    let height = rect.map(|r| r[3].round()).filter(|h| h.is_finite() && *h > 0.0);
+    let s = host.suggest_mut();
+    s.search = TextEdit::new("");
+    s.search.focused = true;
+    host.composer_mut().focused = false;
+    suggest(host, Event::HistoryOpen { first: "history:0".into(), saved, height }, tx);
 }
 
 /// The + menu's Commands (`commands.open`).
@@ -634,17 +732,30 @@ pub fn suggest_edited(host: &mut dyn SuggestionsHost) {
 
 /// The search field of the commands menu or the history list changed (`popover.query`).
 pub fn suggest_query(host: &mut dyn SuggestionsHost, tx: &mut Tx) {
-    let query = host.suggest().search.text.clone();
-    suggest(host, Event::Query(&query), tx);
+    let query = SmallStr::new(&host.suggest().search.text);
+    suggest(host, Event::Query(query.as_str()), tx);
 }
 
 /// The pointer moved over a row (`popover.active`); a stale row isn't offered.
 pub fn suggest_pointed(host: &mut dyn SuggestionsHost, id: &str, tx: &mut Tx) {
-    if host.suggest().state.active() == Some(id) || !suggestion_ids(host).iter().any(|x| x == id) {
+    if host.suggest().state.active() == Some(id) {
         tx.live_only();
         return;
     }
-    suggest(host, Event::Pointed(id), tx);
+    if matches!(host.suggest().state, Popover::History { .. }) {
+        if !has_suggestion_id(host, id) {
+            tx.live_only();
+            return;
+        }
+        suggest_with_ids(host, Event::Pointed(id), ReusedIds::HistoryMember(id), tx);
+        return;
+    }
+    let ids = suggestion_ids(host);
+    if !ids.iter().any(|x| x == id) {
+        tx.live_only();
+        return;
+    }
+    suggest_with_ids(host, Event::Pointed(id), ReusedIds::All(&ids), tx);
 }
 
 /// A row's press (`popover.select`).
@@ -676,11 +787,19 @@ fn keys(ev: &KeyEvent, tx: &Tx) -> machine::Key {
     if ev.key != Key::Escape && opencode_ui::keymap::Bind::Stop.matches_tx(ev, tx) {
         return K::Cancel;
     }
+    let bare_enter = ev.key == Key::Enter
+        && ev.mods == rune::Mods::default()
+        && !tx.key_modifier_state().hyper()
+        && !tx.key_modifier_state().xkb_meta();
+    let accepts = bare_enter
+        || opencode_ui::keymap::Bind::PROMPT
+            .into_iter()
+            .any(|b| b != opencode_ui::keymap::Bind::Newline && b.matches_tx(ev, tx));
     match &ev.key {
         Key::Escape => K::Escape,
         Key::Backspace => K::Backspace,
         Key::Tab => K::Tab,
-        Key::Enter if !ev.mods.cmd && !ev.mods.ctrl => K::Enter,
+        _ if accepts => K::Enter,
         _ => K::Other,
     }
 }
