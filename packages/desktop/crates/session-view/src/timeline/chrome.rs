@@ -7,30 +7,12 @@ use opencode_kit::model::{self, Inbox, Message, Part, Transcript};
 use rune::{El, KeyboardDismissMode, ScrollSpec, col, el, row, text};
 
 use super::{
-    FULLY_PROJECTED, Projection, RowContent, TAIL, attachments, echoes_user_shell_in, interrupted,
-    lru, projection, span,
+    Projection, RowContent, TAIL, attachments, echoes_user_shell_in, interrupted, span,
 };
+use crate::focus::FocusExt;
 use crate::palette::Pal;
 use crate::style::UI;
 use crate::turns;
-
-#[inline(never)]
-pub(super) fn is_fully_projected_cached(source_id: u64, session: &str) -> bool {
-    let lookup = (source_id, session);
-    FULLY_PROJECTED.with_borrow(|m| m.get(&lookup as &dyn lru::SessionKey).is_some())
-}
-
-#[inline(never)]
-pub(super) fn record_fully_projected(source_id: u64, session: &str) {
-    let lookup = (source_id, session);
-    FULLY_PROJECTED.with_borrow_mut(|m| {
-        if projection::is_climbing() {
-            m.remove(&lookup as &dyn lru::SessionKey);
-        } else {
-            m.insert_or_evict(lru::OwnedSessionKey(source_id, session.to_owned()), ());
-        }
-    });
-}
 
 pub(super) struct ScrollFactsInput {
     pub(super) sticky: f32,
@@ -59,7 +41,13 @@ pub(super) fn record_scroll_facts(marks: &crate::recall::Marks, input: ScrollFac
 }
 
 #[inline(never)]
-pub(super) fn timeline_stack_base(fade_floor: f32, native_assistive: bool) -> El {
+pub(super) fn timeline_stack_base(
+    p: &Pal,
+    fade_floor: f32,
+    assistive: bool,
+    title: Option<&str>,
+    busy: bool,
+) -> El {
     // Follow the live split. The start-edge hold in packages/app/src/session/timeline/virtualizer.tsx
     // makes end-aligned bubbles jump and would offset rows a second time on close.
     let base = col()
@@ -78,22 +66,31 @@ pub(super) fn timeline_stack_base(fade_floor: f32, native_assistive: bool) -> El
             .max(fade_floor))
         // One selection across the whole timeline, as a page's: a drag runs from a prompt
         // through tools and replies, Cmd+A takes every message, and Shift+Arrow / Home / End
-        // extend it (Rune's `selection_extend_key`, as a browser's page). Caret browsing stays off
-        // without a native assistive client so a click in a reply does not draw a text caret while
-        // typing goes to the composer.
-        .selection_group(true)
-        .no_focus_ring();
-    if native_assistive {
+        // extend it (Rune's `selection_extend_key`, as a browser's page). Caret browsing hides its
+        // caret on pointer focus by default (`rune#9379`), so enabling it when assistive is active
+        // keeps mouse clicks visually unchanged while exposing a document for browse mode.
+        .selection_group(true);
+    if assistive {
         // `caret_browsing(true)` marks this `selection_group` focusable during commit flatten;
         // `role("document")` enables UIA `TextPattern` / `TextPattern2` over descendant text runs,
-        // and `landmark_entry()` lets F6 / Shift+F6 land here from the labelled `region` shell.
+        // and `landmark_entry()` lets F6 / Shift+F6 land here from the enclosing `main` landmark
+        // when `scope_memory` has no prior remembered focus in the region.
+        // On `wasm32` keep `tab_index(-1)` so Tab skips it for pointer users while F6 and browse
+        // mode still reach it; `focus_inset` paints only under keyboard focus modality.
+        let fallback = opencode_i18n::t!("settings.timeline.title");
+        let untitled = opencode_i18n::t!("rune.session.untitled");
+        let base = match title.map(str::trim).filter(|t| !t.is_empty() && *t != untitled) {
+            Some(title) => base.label(format!("{title} \u{2014} {fallback}")),
+            None => base.label_static(fallback),
+        };
         base.caret_browsing(true)
             .role("document")
-            .label_static(opencode_i18n::t!("ui.scrollView.ariaLabel"))
+            .busy(busy)
             .landmark_entry()
-            .tab_index(0)
+            .focus_inset(p)
+            .tab_index(if cfg!(not(target_arch = "wasm32")) { 0 } else { -1 })
     } else {
-        base.tab_index(-1)
+        base.no_focus_ring().tab_index(-1)
     }
 }
 
@@ -242,8 +239,6 @@ pub(super) fn timeline_viewport_shell(
         // opencode#65758), with no ring: the rows inside show focus (opencode#65690).
         .focusable(true)
         .tab_index(-1)
-        .role("region")
-        .label_static(opencode_i18n::t!("ui.scrollView.ariaLabel"))
         .no_focus_ring()
         // Either a legacy inline header or the non-sticky `HEADER_H` spacer preserving scroll
         // coordinates while the stationary overlay header sits outside `scroll-{id}` (`rune#6503`).

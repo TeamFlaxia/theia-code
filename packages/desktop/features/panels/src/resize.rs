@@ -118,6 +118,15 @@ impl SideState {
         self.chat_resize.dragging() || self.split_resize.dragging() || self.bottom_resize.dragging()
     }
 
+    /// Whether the side-region width slot is arming or flying on `SIDE_SPRING`.
+    #[inline]
+    pub fn is_side_flying(&self) -> bool {
+        matches!(
+            self.live_size.side_motion.phase.get(),
+            SlotPhase::Arming(_) | SlotPhase::Flying(_)
+        )
+    }
+
     /// Total single-borrow resize-only mutations recorded on this `SideState`.
     /// Subtracting from `slots.version(&SIDE)` yields a structural version unchanged across pure resize drags.
     #[inline]
@@ -375,6 +384,13 @@ pub(crate) fn step_resize_drag(
             let ev = if cancelled { SplitDragEvent::Cancel } else { SplitDragEvent::Release };
             let effect = resize.step_inner(ev, &Resize::config(DragDirection::Forward)).effect;
             let pending = host.side().live_drag.take(axis);
+            // Only a released chat divider with a live value changes the window default.
+            // A click, cancelled drag or programmatic resize leaves it alone.
+            if matches!(axis, DragAxis::Chat) && !cancelled
+                && let Some((_, Some(width))) = &pending
+            {
+                host.side_mut().default_session_width = Some(*width);
+            }
             let commit = match effect {
                 Some(SplitDragEffect::Cancel { .. }) => (stored.map(f32::to_bits) != was.map(f32::to_bits))
                     .then(|| {

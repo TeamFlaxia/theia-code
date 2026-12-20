@@ -6,13 +6,12 @@ use std::rc::Rc;
 use opencode_ui::palette::Pal;
 use opencode_ui::panel_chrome as chrome;
 use opencode_ui::style::{UI_MED, UI_SMALL};
-use rune::{Anim, Color, Direction, El, GrowthSpec, Span, Tx, col, icon, rich, row, text};
+use rune::{Color, Direction, El, GrowthSpec, Span, Tx, col, icon, rich, row, text};
 use rune_theme_opencode::tree_icons;
 
 use super::{attach_open_in_context, kind_status};
 use crate::{FilesHost, ops};
 
-const INSTANT: Anim = Anim::INSTANT;
 const LIST_ROW_H: f32 = 28.0;
 // Calibrated Inter 530 medium on an even 20 pt line height.
 const LIST_LABEL: rune::TextStyle = UI_MED.lh(20.0);
@@ -26,6 +25,19 @@ pub fn filtered_files_view<H: FilesHost + 'static>(
     active_path: Option<&str>,
     query: &str,
     kinds: Option<Rc<HashMap<String, String>>>,
+) -> El {
+    filtered_files_view_with_pick(s, p, session_id, active_path, query, kinds, None)
+}
+
+/// Like [`filtered_files_view`], replacing row press handlers with `pick` when provided.
+pub fn filtered_files_view_with_pick<H: FilesHost + 'static>(
+    s: &H,
+    p: &Pal,
+    session_id: &str,
+    active_path: Option<&str>,
+    query: &str,
+    kinds: Option<Rc<HashMap<String, String>>>,
+    pick: Option<Rc<dyn Fn(El, String) -> El>>,
 ) -> El {
     let Some((filtered, version)) = s
         .files()
@@ -109,13 +121,16 @@ pub fn filtered_files_view<H: FilesHost + 'static>(
                     .radius(6.0)
                     .fill(if on { pal.pressed } else { Color::TRANSPARENT })
                     .hover(if on { pal.pressed } else { pal.hover })
-                    .hover_motion(INSTANT, INSTANT)
                     .role("option")
                     .checked(highlighted)
-                    .on_press(move |s: &mut H, tx: &mut Tx| ops::open_workspace_file_or_page(s, &click_p, true, tx))
-                    .on_double_press(move |s: &mut H, tx: &mut Tx| ops::open_workspace_file_or_page(s, &dbl_p, false, tx))
                     .child(icon(t.icon(), 16.0).color(if on { t.color(pal.dark) } else { pal.icon_muted }))
                     .child(label);
+                let r = if let Some(attach) = &pick {
+                    attach(r, click_p.to_string())
+                } else {
+                    r.on_press(move |s: &mut H, tx: &mut Tx| ops::open_workspace_file_or_page(s, &click_p, true, tx))
+                        .on_double_press(move |s: &mut H, tx: &mut Tx| ops::open_workspace_file_or_page(s, &dbl_p, false, tx))
+                };
                 let status = kinds.as_ref().and_then(|k| k.get(path.as_str())).and_then(|k| kind_status(k));
                 let r = r.children(status.map(|st| chrome::change_letter(&pal, st)));
                 attach_open_in_context::<H>(r, id)
