@@ -1650,6 +1650,7 @@ export type UsageLimitsCommandCode = {
   credits?: UsageLimitsCommandCodeCredits
   fiveHour?: UsageLimitsCommandCodeWindow
   weekly?: UsageLimitsCommandCodeWindow
+  monthly?: UsageLimitsCommandCodeWindow
   limited?: boolean
 }
 

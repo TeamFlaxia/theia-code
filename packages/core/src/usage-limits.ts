@@ -344,6 +344,7 @@ const CommandCodeWhoami = Schema.Struct({
 const CommandCodeSubscription = Schema.Struct({
   planId: Schema.String,
   status: Schema.optional(Schema.NullOr(Schema.String)),
+  currentPeriodStart: CommandCodeResetAt,
   currentPeriodEnd: CommandCodeResetAt,
   cancelAtPeriodEnd: Schema.optional(Schema.Boolean),
 })
@@ -351,14 +352,27 @@ const CommandCodeSubscriptions = Schema.Struct({
   success: Schema.optional(Schema.Boolean),
   data: Schema.NullOr(CommandCodeSubscription),
 })
+const CommandCodeUsageSummaryBody = Schema.Struct({
+  totalMonthlyCredits: Schema.optional(Schema.NullOr(Schema.Finite)),
+  totalCost: Schema.optional(Schema.NullOr(Schema.Finite)),
+  periodBasis: Schema.optional(Schema.NullOr(Schema.String)),
+})
+const CommandCodeUsageSummary = Schema.Struct({
+  totalMonthlyCredits: Schema.optional(Schema.NullOr(Schema.Finite)),
+  totalCost: Schema.optional(Schema.NullOr(Schema.Finite)),
+  periodBasis: Schema.optional(Schema.NullOr(Schema.String)),
+  data: Schema.optional(Schema.NullOr(CommandCodeUsageSummaryBody)),
+  summary: Schema.optional(Schema.NullOr(CommandCodeUsageSummaryBody)),
+})
 
 function commandCodeBase() {
   return process.env.COMMANDCODE_API_URL?.trim() || "https://api.commandcode.ai"
 }
 
-function commandCodeURL(base: string, path: string, orgID?: string) {
+function commandCodeURL(base: string, path: string, orgID?: string, since?: string) {
   const url = new URL(`${base}${path}`)
   if (orgID !== undefined) url.searchParams.set("orgId", orgID)
+  if (since !== undefined) url.searchParams.set("since", since)
   return url.toString()
 }
 
@@ -506,11 +520,50 @@ function readCommandCodePlan(http: HttpClient.HttpClient, base: string, apiKey: 
           const data = body.data
           if (data === null) return undefined
           const renewsAt = resetAt(data.currentPeriodEnd)
+          const periodStart = resetAt(data.currentPeriodStart)
           return {
-            id: data.planId,
-            ...(typeof data.status === "string" && data.status !== "" ? { status: data.status } : {}),
-            ...(renewsAt === undefined ? {} : { renewsAt }),
-            ...(data.cancelAtPeriodEnd === undefined ? {} : { cancelAtPeriodEnd: data.cancelAtPeriodEnd }),
+            plan: {
+              id: data.planId,
+              ...(typeof data.status === "string" && data.status !== "" ? { status: data.status } : {}),
+              ...(renewsAt === undefined ? {} : { renewsAt }),
+              ...(data.cancelAtPeriodEnd === undefined ? {} : { cancelAtPeriodEnd: data.cancelAtPeriodEnd }),
+            },
+            ...(periodStart === undefined ? {} : { periodStart }),
+          }
+        }),
+      )
+    }),
+    Effect.scoped,
+    Effect.orElseSucceed(() => undefined),
+  )
+}
+
+function readCommandCodeMonthly(
+  http: HttpClient.HttpClient,
+  base: string,
+  apiKey: string,
+  orgID: string | undefined,
+  periodStart: number | undefined,
+  remaining: number,
+  resetsAt: number | undefined,
+) {
+  const sinceDate = periodStart === undefined ? undefined : new Date(periodStart)
+  const since = sinceDate === undefined || Number.isNaN(sinceDate.getTime()) ? undefined : sinceDate.toISOString()
+  return commandCodeRequest(http, commandCodeURL(base, "/alpha/usage/summary", orgID, since), apiKey).pipe(
+    Effect.flatMap((response) => {
+      if (response.status < 200 || response.status >= 300) return Effect.succeed(undefined)
+      return HttpClientResponse.schemaBodyJson(CommandCodeUsageSummary)(response).pipe(
+        Effect.map((body) => {
+          const source = body.data ?? body.summary ?? body
+          const used = source.totalMonthlyCredits ?? source.totalCost
+          if (used === undefined || used === null) return undefined
+          const cap = used + remaining
+          if (!(cap > 0)) return undefined
+          return {
+            used: Money.USD.make(used),
+            cap: Money.USD.make(cap),
+            percent: percent(used, cap),
+            ...(resetsAt === undefined ? {} : { resetsAt }),
           }
         }),
       )
@@ -537,10 +590,23 @@ function readCommandCode(http: HttpClient.HttpClient, apiKey: string) {
     const orgID = yield* readCommandCodeOrg(http, root, apiKey).pipe(
       Effect.catch((error) => (error.rejected ? Effect.fail(error) : Effect.succeed(undefined))),
     )
-    const [credits, plan] = yield* Effect.all(
+    const [credits, subscription] = yield* Effect.all(
       [readCommandCodeCredits(http, root, apiKey, orgID), readCommandCodePlan(http, root, apiKey, orgID)],
       { concurrency: 2 },
     )
-    return { ...(plan === undefined ? {} : { plan }), ...credits }
+    const monthly = yield* readCommandCodeMonthly(
+      http,
+      root,
+      apiKey,
+      orgID,
+      subscription?.periodStart,
+      credits.credits.monthly,
+      subscription?.plan.renewsAt,
+    )
+    return {
+      ...(subscription === undefined ? {} : { plan: subscription.plan }),
+      ...credits,
+      ...(monthly === undefined ? {} : { monthly }),
+    }
   })
 }

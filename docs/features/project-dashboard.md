@@ -44,7 +44,7 @@ separate line, or middle-truncated on narrow terminals.
 | --------------- | -------------------------------------------------------------------------------- |
 | Overview        | Tokens, cost, sessions, prompts, and steps for the selected range.                |
 | Budget guard    | Project and global session token/cost budgets and current session usage.           |
-| Plans & usage   | OpenCode Go meters, Console workspace budgets, and Command Code plan, credits, 5-hour/weekly windows, and errors. |
+| Plans & usage   | OpenCode Go meters, Console workspace budgets, and Command Code plan, credits, 5-hour/weekly/monthly windows, and errors. |
 | Activity        | Calendar of daily activity.                                                      |
 | Metrics         | Subagents, prompts, steps, active days, streak, and tool calls.                  |
 | Top models      | Most-used models, with readable provider / model names.                          |
@@ -87,9 +87,11 @@ project/global budgets, and recent sessions for 7d/30d/90d/all ranges. See
 - `experimental.usage.limits` (`usage.limits` in the client data layer) for the
   **Plans & usage** card: OpenCode Go rolling/weekly/monthly meters, Console
   workspace and budgets, and the configured Command Code provider's plan,
-  credits, 5-hour/weekly windows, and sanitized errors. The dashboard syncs it
-  on mount and invalidates/reloads it with `r`; `null` means neither OpenCode
-  Console nor Command Code is configured.
+  credits, 5-hour/weekly/monthly windows, and sanitized errors. The monthly
+  window is derived from `/alpha/usage/summary`, fetched with a billing-period
+  `since`: consumed usage plus the remaining monthly credits give the monthly
+  meter. The dashboard syncs it on mount and invalidates/reloads it with `r`;
+  `null` means neither OpenCode Console nor Command Code is configured.
 
 ## Storybook
 

@@ -424,6 +424,7 @@ function UsageLimitsCard(props: {
     return [
       { kind: "fiveHour" as const, meter: value.fiveHour },
       { kind: "weekly" as const, meter: value.weekly },
+      { kind: "monthly" as const, meter: value.monthly },
     ].flatMap((item) => (item.meter ? [{ kind: item.kind, meter: item.meter }] : []))
   }
 
@@ -592,7 +593,7 @@ function UsageLimitsCard(props: {
                       )
                     }}
                   </Show>
-                  <Show when={value().limited || value().fiveHour?.exceeded || value().weekly?.exceeded}>
+                  <Show when={value().limited || value().fiveHour?.exceeded || value().weekly?.exceeded || value().monthly?.exceeded}>
                     <text fg={props.theme.text.feedback.error.base} wrapMode="word">
                       {t("Usage limited")}
                     </text>
@@ -890,15 +891,6 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                     theme={props.theme}
                   />
                 </Card>
-                <Card title={t("Plans & usage")} theme={props.theme}>
-                  <UsageLimitsCard
-                    usage={props.usage}
-                    error={props.usageError}
-                    width={budgetBarWidth()}
-                    theme={props.theme}
-                    onRefresh={props.onRefreshUsage ?? props.onRefresh}
-                  />
-                </Card>
                 <box flexDirection={panelDirection()} gap={1}>
                   <SessionStatusPanel
                     title={t("Active sessions")}
@@ -928,6 +920,15 @@ export function ProjectDashboardView(props: ProjectDashboardViewProps) {
                     onClick={() => props.onOpenSessionList?.("closed")}
                   />
                 </box>
+                <Card title={t("Plans & usage")} theme={props.theme}>
+                  <UsageLimitsCard
+                    usage={props.usage}
+                    error={props.usageError}
+                    width={budgetBarWidth()}
+                    theme={props.theme}
+                    onRefresh={props.onRefreshUsage ?? props.onRefresh}
+                  />
+                </Card>
                 <Card title={t("Activity")} theme={props.theme}>
                   <ActivityChart stats={stats} width={props.width} wide={wide()} theme={props.theme} />
                 </Card>

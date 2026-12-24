@@ -188,6 +188,7 @@ const FIXTURE_USAGE: UsageLimitsInfo = {
     credits: { monthly: 8.5, purchased: 2, free: 1.5, remaining: 12 },
     fiveHour: { used: 3.25, cap: 5, percent: 65, resetsAt: NOW + 2 * 3_600_000 },
     weekly: { used: 8, cap: 10, percent: 80, resetsAt: NOW + 3 * DAY, exceeded: false },
+    monthly: { used: 4.5, cap: 10, percent: 45, resetsAt: NOW + 12 * DAY },
     limited: false,
   },
 }

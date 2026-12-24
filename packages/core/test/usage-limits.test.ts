@@ -371,8 +371,16 @@ it.effect("reads Command Code plan, credits and usage windows when an API key is
         if (path === "/alpha/billing/subscriptions")
           return Response.json({
             success: true,
-            data: { planId: "pro", status: "active", currentPeriodEnd: 1790000000000, cancelAtPeriodEnd: true },
+            data: {
+              planId: "pro",
+              status: "active",
+              currentPeriodStart: "2026-10-01T00:00:00.000Z",
+              currentPeriodEnd: 1790000000000,
+              cancelAtPeriodEnd: true,
+            },
           })
+        if (path === "/alpha/usage/summary")
+          return Response.json({ totalMonthlyCredits: 30, totalCost: 999, periodBasis: "billingPeriod" })
         return new Response(null, { status: 404 })
       },
       requests,
@@ -398,6 +406,12 @@ it.effect("reads Command Code plan, credits and usage windows when an API key is
           resetsAt: Date.parse("2026-10-24T17:00:00.000Z"),
           exceeded: true,
         },
+        monthly: {
+          used: Money.USD.make(30),
+          cap: Money.USD.make(40),
+          percent: 75,
+          resetsAt: 1790000000000,
+        },
         limited: false,
       },
     })
@@ -414,8 +428,94 @@ it.effect("reads Command Code plan, credits and usage windows when an API key is
         url: "https://api.commandcode.ai/alpha/billing/subscriptions?orgId=org_cc",
         authorization: "Bearer cc-secret",
       },
+      {
+        url: "https://api.commandcode.ai/alpha/usage/summary?orgId=org_cc&since=2026-10-01T00%3A00%3A00.000Z",
+        authorization: "Bearer cc-secret",
+      },
       { url: "https://api.commandcode.ai/alpha/whoami", authorization: "Bearer cc-secret" },
     ])
+  }),
+)
+
+it.effect("omits Command Code monthly when the usage summary fails", () =>
+  Effect.gen(function* () {
+    const requests: HttpClientRequest.HttpClientRequest[] = []
+    const limits = yield* read(
+      undefined,
+      (url) => {
+        const path = new URL(url).pathname
+        if (path === "/alpha/whoami") return Response.json({ org: { id: "org_cc" } })
+        if (path === "/alpha/billing/credits")
+          return Response.json({ credits: { monthlyCredits: 10 }, windowLimits: { limited: false } })
+        if (path === "/alpha/billing/subscriptions")
+          return Response.json({
+            success: true,
+            data: {
+              planId: "pro",
+              status: "active",
+              currentPeriodStart: "2026-10-01T00:00:00.000Z",
+              currentPeriodEnd: 1790000000000,
+            },
+          })
+        if (path === "/alpha/usage/summary") return Response.json({ error: "unauthorized" }, { status: 401 })
+        return new Response(null, { status: 404 })
+      },
+      requests,
+      [],
+      { env: { CMD_API_KEY: "cc-secret" } },
+    )
+
+    expect(limits).toEqual({
+      budgets: [],
+      commandcode: {
+        plan: { id: "pro", status: "active", renewsAt: 1790000000000 },
+        credits: {
+          monthly: Money.USD.make(10),
+          purchased: Money.USD.make(0),
+          free: Money.USD.make(0),
+          remaining: Money.USD.make(10),
+        },
+        limited: false,
+      },
+    })
+    const summary = requests.find((request) => new URL(request.url).pathname === "/alpha/usage/summary")
+    expect(summary?.url).toBe(
+      "https://api.commandcode.ai/alpha/usage/summary?orgId=org_cc&since=2026-10-01T00%3A00%3A00.000Z",
+    )
+  }),
+)
+
+it.effect("falls back to totalCost for Command Code monthly and omits since without a period start", () =>
+  Effect.gen(function* () {
+    const requests: HttpClientRequest.HttpClientRequest[] = []
+    const limits = yield* read(
+      undefined,
+      (url) => {
+        const path = new URL(url).pathname
+        if (path === "/alpha/whoami") return Response.json({ org: { id: "org_cc" } })
+        if (path === "/alpha/billing/credits")
+          return Response.json({ credits: { monthlyCredits: 5 }, windowLimits: { limited: false } })
+        if (path === "/alpha/billing/subscriptions")
+          return Response.json({
+            success: true,
+            data: { planId: "pro", status: "active", currentPeriodEnd: 1790000000000 },
+          })
+        if (path === "/alpha/usage/summary") return Response.json({ totalCost: 5 })
+        return new Response(null, { status: 404 })
+      },
+      requests,
+      [],
+      { env: { CMD_API_KEY: "cc-secret" } },
+    )
+
+    expect(limits?.commandcode?.monthly).toEqual({
+      used: Money.USD.make(5),
+      cap: Money.USD.make(10),
+      percent: 50,
+      resetsAt: 1790000000000,
+    })
+    const summary = requests.find((request) => new URL(request.url).pathname === "/alpha/usage/summary")
+    expect(summary?.url).toBe("https://api.commandcode.ai/alpha/usage/summary?orgId=org_cc")
   }),
 )
 

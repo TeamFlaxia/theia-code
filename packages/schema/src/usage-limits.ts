@@ -97,6 +97,7 @@ export const CommandCode = Schema.Struct({
   credits: CommandCodeCredits.pipe(optional),
   fiveHour: CommandCodeWindow.pipe(optional),
   weekly: CommandCodeWindow.pipe(optional),
+  monthly: CommandCodeWindow.pipe(optional),
   limited: Schema.Boolean.pipe(optional),
 }).annotate({ identifier: "UsageLimits.CommandCode" })
 

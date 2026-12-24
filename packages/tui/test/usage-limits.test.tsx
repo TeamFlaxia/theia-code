@@ -253,6 +253,7 @@ test("/usage shows Command Code plan, credits, windows and errors without a work
       credits: { monthly: 5, purchased: 2, free: 1, remaining: 8 },
       fiveHour: { used: 3, cap: 5, percent: 60, resetsAt },
       weekly: { used: 10, cap: 10, percent: 100, resetsAt, exceeded: true },
+      monthly: { used: 4, cap: 10, percent: 40, resetsAt },
       limited: true,
     },
   }
@@ -295,6 +296,9 @@ test("/usage shows Command Code plan, credits, windows and errors without a work
       frame.includes("$8 credits") &&
       frame.includes("60% used") &&
       frame.includes("100% used") &&
+      frame.includes("Monthly") &&
+      frame.includes("$4 / $10") &&
+      frame.includes("40% used") &&
       frame.includes("exceeded"),
   )
   const frame = setup.captureCharFrame()
@@ -305,6 +309,9 @@ test("/usage shows Command Code plan, credits, windows and errors without a work
   expect(frame).toContain("$3 / $5")
   expect(frame).toContain("Weekly")
   expect(frame).toContain("$10 / $10")
+  expect(frame).toContain("Monthly")
+  expect(frame).toContain("$4 / $10")
+  expect(frame).toContain("40% used")
   expect(frame).toContain("limited")
   expect(frame).not.toContain("Workspace:")
 

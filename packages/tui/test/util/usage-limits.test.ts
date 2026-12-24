@@ -123,7 +123,11 @@ describe("util.usage-limits", () => {
       61.6, 0, 100, 0,
     ])
     expect([61.6, 100, 140, -5].map(formatUsagePercent)).toEqual(["62%", "100%", "100%", "0%"])
-    expect([commandCodeWindowName("fiveHour"), commandCodeWindowName("weekly")]).toEqual(["5-hour", "Weekly"])
+    expect([
+      commandCodeWindowName("fiveHour"),
+      commandCodeWindowName("weekly"),
+      commandCodeWindowName("monthly"),
+    ]).toEqual(["5-hour", "Weekly", "Monthly"])
 
     setSystemTime(new Date(2026, 9, 24, 9))
     expect(commandCodeWindowReset({})).toBeUndefined()

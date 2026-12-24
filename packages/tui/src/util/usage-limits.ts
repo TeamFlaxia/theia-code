@@ -147,11 +147,11 @@ export function commandCodePlanStatusLabel(status: string | undefined) {
   return cleaned[0].toUpperCase() + cleaned.slice(1)
 }
 
-export type CommandCodeWindowKind = "fiveHour" | "weekly"
+export type CommandCodeWindowKind = "fiveHour" | "weekly" | "monthly"
 
-/** One of a Command Code plan's usage windows as people say it: 5-hour or Weekly. */
+/** One of a Command Code plan's usage windows as people say it: 5-hour, Weekly or Monthly. */
 export function commandCodeWindowName(kind: CommandCodeWindowKind) {
-  return kind === "fiveHour" ? "5-hour" : "Weekly"
+  return kind === "fiveHour" ? "5-hour" : kind === "weekly" ? "Weekly" : "Monthly"
 }
 
 /** A usage percentage clamped to the 0–100 range the schema promises. */

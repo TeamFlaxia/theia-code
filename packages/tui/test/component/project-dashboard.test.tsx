@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import type { SessionStatsInfo, UsageLimitsInfo } from "@opencode/client"
+import type { SessionInfo, SessionStatsInfo, UsageLimitsInfo } from "@opencode/client"
 import type { AbsolutePath } from "@opencode/schema"
 import type { Project } from "@opencode/schema/project"
 import { testRender } from "@opentui/solid"
@@ -114,6 +114,7 @@ const usage: UsageLimitsInfo = {
     credits: { monthly: 5, purchased: 2, free: 1, remaining: 8 },
     fiveHour: { used: 3, cap: 5, percent: 60, resetsAt: NOW },
     weekly: { used: 10, cap: 10, percent: 100, resetsAt: NOW, exceeded: true },
+    monthly: { used: 15, cap: 20, percent: 75, resetsAt: NOW },
     limited: true,
   },
 }
@@ -216,7 +217,7 @@ test("shows project and global budget guard bars", async () => {
 })
 
 test("shows OpenCode Go, Console budgets and Command Code plan usage", async () => {
-  const app = await renderView({ stats, usage }, 70)
+  const app = await renderView({ stats, usage }, 120)
 
   try {
     app.renderer.start()
@@ -243,6 +244,61 @@ test("shows OpenCode Go, Console budgets and Command Code plan usage", async () 
     expect(frame).toContain("Weekly")
     expect(frame).toContain("$10 / $10")
     expect(frame).toContain("exceeded")
+    expect(frame).toContain("Monthly")
+    expect(frame).toContain("$15 / $20")
+    expect(frame).toContain("75% used")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("shows session collection panels between Budget guard and Plans & usage", async () => {
+  const fake = (id: string) => ({ id }) as unknown as SessionInfo
+  const active = [fake("active-1")]
+  const idle = [fake("idle-1")]
+  const closed = [fake("closed-1")]
+  const app = await renderView(
+    {
+      stats,
+      usage,
+      sessions: [...active, ...idle, ...closed],
+      activeSessions: active,
+      idleSessions: idle,
+      closedSessions: closed,
+      budgets: [
+        {
+          scope: "project",
+          session: { tokens: 1000, costMicrocents: 500_000_000, onExceed: "ask" },
+        },
+      ],
+      budgetUsage: { tokens: 500, cost: 2.5 },
+    },
+    90,
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame(
+      (frame) =>
+        frame.includes("BUDGET GUARD") &&
+        frame.includes("ACTIVE SESSIONS") &&
+        frame.includes("IDLE SESSIONS") &&
+        frame.includes("CLOSED SESSIONS") &&
+        frame.includes("PLANS & USAGE"),
+    )
+    const frame = app.captureCharFrame()
+    const budget = locate(frame, "BUDGET GUARD")
+    const activePanel = locate(frame, "ACTIVE SESSIONS")
+    const idlePanel = locate(frame, "IDLE SESSIONS")
+    const closedPanel = locate(frame, "CLOSED SESSIONS")
+    const plans = locate(frame, "PLANS & USAGE")
+    expect(budget.row).toBeGreaterThanOrEqual(0)
+    expect(activePanel.row).toBeGreaterThan(budget.row)
+    expect(plans.row).toBeGreaterThan(activePanel.row)
+    expect(idlePanel.row).toBeGreaterThan(budget.row)
+    expect(idlePanel.row).toBeLessThanOrEqual(plans.row)
+    expect(closedPanel.row).toBeGreaterThan(budget.row)
+    expect(closedPanel.row).toBeLessThanOrEqual(plans.row)
   } finally {
     app.renderer.destroy()
   }
@@ -251,7 +307,7 @@ test("shows OpenCode Go, Console budgets and Command Code plan usage", async () 
 test("shows Command Code without a workspace and surfaces Command Code errors", async () => {
   const codeOnly = await renderView(
     { stats, usage: { budgets: [usage.budgets[0]!], commandcode: usage.commandcode } },
-    70,
+    120,
   )
 
   try {
@@ -275,7 +331,7 @@ test("shows Command Code without a workspace and surfaces Command Code errors", 
 
   const errored = await renderView(
     { stats, usage: { budgets: [], commandcodeError: "Command Code API key was rejected" } },
-    70,
+    120,
   )
 
   try {

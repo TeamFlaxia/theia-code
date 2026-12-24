@@ -14110,6 +14110,8 @@ pub struct UsageLimitsCommandCode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weekly: Option<UsageLimitsCommandCodeWindow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monthly: Option<UsageLimitsCommandCodeWindow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limited: Option<bool>,
 }
 

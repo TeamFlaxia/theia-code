@@ -152,7 +152,7 @@ export function DialogUsage() {
         footerColor: credits.remaining <= 0 ? theme.text.feedback.error.base : undefined,
       })
     }
-    for (const kind of ["fiveHour", "weekly"] as const) {
+    for (const kind of ["fiveHour", "weekly", "monthly"] as const) {
       const meter = value[kind]
       if (!meter) continue
       const danger = value.limited === true || meter.exceeded === true || meter.percent >= 100
