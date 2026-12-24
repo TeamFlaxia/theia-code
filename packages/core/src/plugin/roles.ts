@@ -57,7 +57,8 @@ export const Plugin = define({
         if (event.kind !== "primary") return
         const presetsEnabled = yield* flags.enabled("presets")
         const rosterEnabled = yield* flags.enabled("agent_roster")
-        if (!presetsEnabled && !rosterEnabled) return
+        // Configured agent model/tier settings apply even when orchestration flags are off; only preset
+        // selection (presets) and the cheap-role small default (agent_roster) stay flag-gated below.
         const agent = yield* agents.get(event.agent)
         const candidateList = agent?.models === undefined ? undefined : ModelSelection.candidates(agent)
         const requested =

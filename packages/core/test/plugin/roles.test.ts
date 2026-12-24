@@ -309,11 +309,13 @@ it.effect("enables hooks and /preset after a config update without rebuilding th
       const { hooks } = yield* mount({ tierInfo: info("strong"), commands, synthetic })
       const before = resolve("explore")
       yield* hooks.trigger("session", "experimental.model.resolve", before)
-      expect(before.model).toEqual(selected)
+      // The agent's configured tier applies even with all flags off; the preset model below is distinct
+      // from that heuristic result, so the after assertion still proves preset activation.
+      expect(before.model).toEqual(strong)
       expect(commands).toHaveLength(1)
       const document = Config.parseInline(
         JSON.stringify({
-          presets: { deep: { explore: { tier: "strong" } } },
+          presets: { deep: { explore: { model: "test/preset" } } },
           experimental: { presets: true, agent_roster: true },
         }),
       )
@@ -324,9 +326,52 @@ it.effect("enables hooks and /preset after a config update without rebuilding th
       expect(synthetic.at(-1)).toContain("active: deep")
       const after = resolve("explore")
       yield* hooks.trigger("session", "experimental.model.resolve", after)
-      expect(after.model).toEqual(strong)
+      expect(after.model).toEqual(Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("preset") }))
     }),
   ),
+)
+
+it.effect("applies configured agent tier and orchestration tiers with all flags off", () =>
+  Effect.gen(function* () {
+    const { hooks } = yield* setup({
+      overrides: "",
+      config: {
+        preset: "deep",
+        presets: { deep: { explore: { model: "test/preset" } } },
+        orchestration: { tiers: { small: "test/strong" } },
+      },
+      tierInfo: info("small"),
+      available: [info("small"), info("strong")],
+    })
+    const event = resolve("explore")
+    yield* hooks.trigger("session", "experimental.model.resolve", event)
+    // The mount fixture sets explore's tier to small; orchestration.tiers.small wins over the heuristic,
+    // and the active preset is ignored while the presets flag is off.
+    expect(event.model).toEqual(strong)
+  }),
+)
+
+it.effect("resolves configured candidate models with all flags off", () =>
+  Effect.gen(function* () {
+    const { hooks } = yield* setup({ overrides: "", tierInfo: info("small") })
+    const agents = yield* Agent.Service
+    yield* agents.transform((editor) => {
+      editor.update(Agent.ID.make("reviewer"), (agent) => {
+        agent.selection = "primary"
+        agent.models = [
+          Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("first") }),
+          Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("second") }),
+        ]
+      })
+    })
+    const fallback = resolve("reviewer")
+    yield* hooks.trigger("session", "experimental.model.resolve", fallback)
+    expect(fallback.model).toEqual(Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("first") }))
+    const explicit = resolve("reviewer")
+    explicit.model = Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("second") })
+    yield* hooks.trigger("session", "experimental.model.resolve", explicit)
+    expect(explicit.model).toEqual(Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("second") }))
+  }),
 )
 
 it.effect("the preset command lists, applies and clears", () =>
