@@ -1672,7 +1672,6 @@ export const ja: Record<string, string> = {
   Plan: "プラン",
   "ends {{time}}": "{{time}} に終了",
   "renews {{time}}": "{{time}} に更新",
-  "{{amount}} credits": "クレジット {{amount}}",
   "{{percent}} used": "{{percent}} 使用",
   "5-hour": "5時間",
   Weekly: "週間",

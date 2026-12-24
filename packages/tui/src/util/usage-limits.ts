@@ -1,6 +1,5 @@
 import type {
   UsageLimitsBudget,
-  UsageLimitsCommandCodeCredits,
   UsageLimitsCommandCodeWindow,
   UsageLimitsInfo,
 } from "@opencode/client"
@@ -168,15 +167,6 @@ export function formatUsagePercent(percent: number) {
 /** When a Command Code window resets, formatted like other limit resets. */
 export function commandCodeWindowReset(window: Pick<UsageLimitsCommandCodeWindow, "resetsAt">) {
   return window.resetsAt === undefined ? undefined : formatReset(window.resetsAt)
-}
-
-/** The monthly, purchased and free parts of a Command Code credit balance. */
-export function commandCodeCreditsDetail(credits: UsageLimitsCommandCodeCredits) {
-  return [
-    `${formatDollars(credits.monthly)} monthly`,
-    `${formatDollars(credits.purchased)} purchased`,
-    `${formatDollars(credits.free)} free`,
-  ].join(" · ")
 }
 
 /** The label for a next step OpenCode Console offers on a Go refusal, naming `plan` where it renews or resumes. */

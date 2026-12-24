@@ -44,7 +44,7 @@ separate line, or middle-truncated on narrow terminals.
 | --------------- | -------------------------------------------------------------------------------- |
 | Overview        | Tokens, cost, sessions, prompts, and steps for the selected range.                |
 | Budget guard    | Project and global session token/cost budgets and current session usage.           |
-| Plans & usage   | OpenCode Go meters, Console workspace budgets, and Command Code plan, credits, 5-hour/weekly/monthly windows, and errors. |
+| Plans & usage   | OpenCode Go percentage meters, Console workspace budgets (dollar amounts), and Command Code plan and 5-hour/weekly/monthly percentage windows, and errors. |
 | Activity        | Calendar of daily activity.                                                      |
 | Metrics         | Subagents, prompts, steps, active days, streak, and tool calls.                  |
 | Top models      | Most-used models, with readable provider / model names.                          |
@@ -85,13 +85,15 @@ project/global budgets, and recent sessions for 7d/30d/90d/all ranges. See
 - `session.list` for recent sessions, unfiltered for **All projects** and
   scoped to the selected project's directory otherwise.
 - `experimental.usage.limits` (`usage.limits` in the client data layer) for the
-  **Plans & usage** card: OpenCode Go rolling/weekly/monthly meters, Console
-  workspace and budgets, and the configured Command Code provider's plan,
-  credits, 5-hour/weekly/monthly windows, and sanitized errors. The monthly
-  window is derived from `/alpha/usage/summary`, fetched with a billing-period
-  `since`: consumed usage plus the remaining monthly credits give the monthly
-  meter. The dashboard syncs it on mount and invalidates/reloads it with `r`;
-  `null` means neither OpenCode Console nor Command Code is configured.
+  **Plans & usage** card: OpenCode Go rolling/weekly/monthly percentage
+  meters, Console workspace and budgets, and the configured Command Code
+  provider's plan and 5-hour/weekly/monthly percentage windows, and sanitized
+  errors. OpenCode Go and Command Code windows show only the percentage (with
+  reset and limit state); Console budgets keep their dollar amounts. The
+  monthly window is derived from `/alpha/usage/summary`, fetched with a
+  billing-period `since`. The dashboard syncs it on mount and
+  invalidates/reloads it with `r`; `null` means neither OpenCode Console nor
+  Command Code is configured.
 
 ## Storybook
 

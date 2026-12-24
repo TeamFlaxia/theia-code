@@ -293,30 +293,28 @@ test("/usage shows Command Code plan, credits, windows and errors without a work
     (frame) =>
       frame.includes("Command Code") &&
       frame.includes("Pro") &&
-      frame.includes("$8 credits") &&
       frame.includes("60% used") &&
       frame.includes("100% used") &&
       frame.includes("Monthly") &&
-      frame.includes("$4 / $10") &&
       frame.includes("40% used") &&
       frame.includes("exceeded"),
   )
   const frame = setup.captureCharFrame()
   expect(frame).toContain("Active")
-  expect(frame).toContain("$8 credits")
-  expect(frame).toContain("$5 monthly · $2 purchased · $1 free")
   expect(frame).toContain("5-hour")
-  expect(frame).toContain("$3 / $5")
   expect(frame).toContain("Weekly")
-  expect(frame).toContain("$10 / $10")
   expect(frame).toContain("Monthly")
-  expect(frame).toContain("$4 / $10")
+  expect(frame).toContain("60% used")
+  expect(frame).toContain("100% used")
   expect(frame).toContain("40% used")
   expect(frame).toContain("limited")
+  expect(frame).toContain("exceeded")
   expect(frame).not.toContain("Workspace:")
+  expect(frame).not.toContain("$")
+  expect(frame).not.toContain("credits")
 
   setup.mockInput.pressEscape()
-  await setup.waitForFrame((frame) => !frame.includes("$8 credits"))
+  await setup.waitForFrame((frame) => !frame.includes("5-hour"))
   limitsData = { budgets: [], commandcodeError: "Command Code API key was rejected" }
   await setup.mockInput.typeText("/usage")
   setup.mockInput.pressEnter()

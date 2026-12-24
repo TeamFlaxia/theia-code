@@ -15,7 +15,6 @@ import { useToast } from "../ui/toast"
 import { useI18n } from "../i18n"
 import { errorMessage } from "../util/error"
 import {
-  commandCodeCreditsDetail,
   commandCodePlanLabel,
   commandCodePlanStatusLabel,
   commandCodeWindowName,
@@ -142,16 +141,6 @@ export function DialogUsage() {
         footer: t("Plan"),
       })
     }
-    if (value.credits) {
-      const credits = value.credits
-      rows.push({
-        title: t("{{amount}} credits", { amount: formatDollars(credits.remaining) }),
-        value: "commandcode:credits",
-        category,
-        description: commandCodeCreditsDetail(credits),
-        footerColor: credits.remaining <= 0 ? theme.text.feedback.error.base : undefined,
-      })
-    }
     for (const kind of ["fiveHour", "weekly", "monthly"] as const) {
       const meter = value[kind]
       if (!meter) continue
@@ -163,7 +152,6 @@ export function DialogUsage() {
         value: `commandcode:${kind}`,
         category,
         description: [
-          `${formatDollars(meter.used)} / ${formatDollars(meter.cap)}`,
           resets ? t("resets {{time}}", { time: resets }) : undefined,
           meter.exceeded ? t("exceeded") : undefined,
         ]

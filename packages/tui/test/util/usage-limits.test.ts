@@ -2,7 +2,6 @@ import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import type { UsageLimitsBudget, UsageLimitsInfo } from "@opencode/client"
 import {
   clampPercent,
-  commandCodeCreditsDetail,
   commandCodePlanLabel,
   commandCodePlanStatusLabel,
   commandCodeWindowName,
@@ -98,7 +97,7 @@ describe("util.usage-limits", () => {
     expect(formatReset(new Date(2026, 9, 31, 19).getTime())).toBe("Oct 31, 7:00 PM")
   })
 
-  test("formats Command Code plans, credits and usage windows", () => {
+  test("formats Command Code plans and usage windows", () => {
     expect(
       [
         "individual-go",
@@ -132,10 +131,6 @@ describe("util.usage-limits", () => {
     setSystemTime(new Date(2026, 9, 24, 9))
     expect(commandCodeWindowReset({})).toBeUndefined()
     expect(commandCodeWindowReset({ resetsAt: RESET })).toBe("Nov 1")
-
-    expect(
-      commandCodeCreditsDetail({ monthly: 5, purchased: 2, free: 1.5, remaining: 8.5 }),
-    ).toBe("$5 monthly · $2 purchased · $1.50 free")
   })
 
   test("says who spends from a limit and which models it pools", () => {

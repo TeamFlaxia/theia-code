@@ -37,7 +37,6 @@ import { Locale } from "../util/locale"
 import { errorMessage } from "../util/error"
 import {
   clampPercent,
-  commandCodeCreditsDetail,
   commandCodePlanLabel,
   commandCodePlanStatusLabel,
   commandCodeWindowName,
@@ -598,23 +597,6 @@ function UsageLimitsCard(props: {
                       {t("Usage limited")}
                     </text>
                   </Show>
-                  <Show when={value().credits}>
-                    {(credits) => (
-                      <box flexDirection="column">
-                        <text
-                          fg={
-                            credits().remaining <= 0 ? props.theme.text.feedback.error.base : props.theme.text.base
-                          }
-                          wrapMode="word"
-                        >
-                          {t("{{amount}} remaining", { amount: formatDollars(credits().remaining) })}
-                        </text>
-                        <text fg={props.theme.text.muted} wrapMode="word">
-                          {commandCodeCreditsDetail(credits())}
-                        </text>
-                      </box>
-                    )}
-                  </Show>
                   <Show when={commandCodeWindows().length > 0}>
                     <box flexDirection="column" gap={1}>
                       <For each={commandCodeWindows()}>
@@ -629,7 +611,6 @@ function UsageLimitsCard(props: {
                               label={t(commandCodeWindowName(window.kind))}
                               percent={window.meter.percent}
                               detail={[
-                                `${formatDollars(window.meter.used)} / ${formatDollars(window.meter.cap)}`,
                                 t("{{percent}} used", {
                                   percent: formatUsagePercent(window.meter.percent),
                                 }),
