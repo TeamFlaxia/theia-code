@@ -8,16 +8,17 @@ import { Agent } from "../agent.js"
 import { Flag } from "../flag.js"
 import { OrchestrationPrompt } from "./orchestration-prompt.js"
 
-const POLICY = `<delegation>
+const policy = (roster: boolean) => `<delegation>
 Deciding to delegate:
 - Read 1 file or make 1 lookup yourself: starting a child session costs more than the call.
 - Read 3 or more files, or search widely, through explore: the child's reading stays out of your context.
 - Delegate when the work needs more than 4 tool calls. Below that, do it yourself.
 - Split implementation into parallel children only when the units touch disjoint files. Dependent work costs more in handoffs.
-- Always delegate review. Do not grade work you wrote yourself.
+- Use librarian for external documentation, upstream sources, and issue research when the answer is not in the repository.
+${roster ? "- Always delegate review. Do not grade work you wrote yourself." : "- Review your own changes critically before calling work done."}
 
 Choosing an agent:
-- Use the most specific available subagent, not general by default: explore for read-only code search, librarian for external docs and upstream code, reviewer for review, security for dependency, permission, or secret audits, designer for UI work, observer for images and screenshots, and translator for translation.
+- Use the most specific available subagent, not general by default: explore for read-only code search, librarian for external docs and upstream code${roster ? ", reviewer for review, security for dependency, permission, or secret audits, designer for UI work, observer for images and screenshots, and translator for translation" : ""}.
 - Reserve general for multi-step implementation that edits files and runs tests; split independent units across parallel general children.
 - Choose the agent first, then its model. Use the agent's default model unless the task clearly needs a stronger listed candidate; when you pass a candidate model, explain why in modelReason.
 
@@ -39,12 +40,10 @@ export const Plugin = define({
     yield* ctx.session.hook("context", (event: SessionHooks["context"]) =>
       Effect.gen(function* () {
         const roster = yield* flags.enabled("agent_roster")
-        const scheduler = yield* flags.enabled("task_scheduler")
-        if (!roster && !scheduler) return
         const agent = yield* agents.get(event.agent)
         // An agent we cannot resolve is not known to be primary, so leave its prompt alone.
         if (!agent || agent.mode === "subagent") return
-        if (roster) event.system.push(SystemPart.make(POLICY))
+        event.system.push(SystemPart.make(policy(roster)))
         const candidates = OrchestrationPrompt.candidateModels(yield* agents.list())
         if (candidates !== undefined) event.system.push(SystemPart.make(candidates))
       }),

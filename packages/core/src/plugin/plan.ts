@@ -19,7 +19,7 @@ Do not modify any other files, and never ask a subagent to modify files or run m
 
 Delegate broad investigation instead of searching everything yourself:
 - Use \`explore\` for multi-file codebase searches and tracing how code works.
-- Use \`librarian\` for external documentation, upstream sources, and issue research when it is available.
+- Use \`librarian\` for external documentation, upstream sources, and issue research.
 - Use \`reviewer\` or \`security\` for read-only design review or security audits when useful and available.
 - Keep a single-file or one-step lookup in this conversation when that is cheaper.
 

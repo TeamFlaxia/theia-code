@@ -6,13 +6,13 @@
 
 | 仕組み | 何をするか | フラグ |
 |---|---|---|
-| 役割ごとのエージェント | `agents` で定義し、`model` を固定する | `agent_roster`（既定3役のみ） |
+| 役割ごとのエージェント | `agents` で定義し、`model` を固定する | `agent_roster`（専門役割の追加のみ） |
 | ティアマッピング | `orchestration.tiers` に `small` / `medium` / `strong` のモデルを設定し、`tier` 指定の役割から解決する | なし |
-| 候補モデル選択 | `agents.<id>.models` に候補を並べ、`selection` で `ordered`（先頭の利用可能候補）または `primary`（プライマリエージェントが選択）を指定する。事前に `model` やプリセットで明示されていないときに使う | なし（プロンプト注入は `agent_roster` / `task_scheduler` 連動） |
+| 候補モデル選択 | `agents.<id>.models` に候補を並べ、`selection` で `ordered`（先頭の利用可能候補）または `primary`（プライマリエージェントが選択）を指定する。事前に `model` やプリセットで明示されていないときに使う | なし（設定があれば常に主プロンプトへ注入） |
 | 実行時のモデル指定 | `subagent` の `model` 引数で1回だけ上書きする | なし |
 | サブエージェントの rank 制約 | `agents.<id>.rank` / `orchestration.tasks.<profile>.rank` でネストした子のモデル強度の上限を設ける（`experimental.subagent_depth` とは独立） | なし |
 | モデル系統別プロンプト | モデルIDから系統を判定し、専用の system prompt を使う | なし（既存） |
-| 委譲方針 | プライマリエージェントに短い判断基準を注入する | `agent_roster` |
+| 委譲方針 | プライマリエージェントに短い判断基準を注入する | なし（基本方針は常時、`agent_roster` で専門役割を追加） |
 | 検証 | `/verify` でテストと型チェックをまとめて確認する | `verify_command` |
 | Council | 同じ質問を複数モデルに並列で投げ、回答を並べる（ツールと `/council`） | `council` |
 | 昇格チェーン | 失敗が続いたリクエストだけ次のモデルで再試行する | `model_fallback` |
@@ -143,12 +143,13 @@
 
 `tier` は `orchestration.tiers` の設定値を優先し、未設定・利用不可・無効化されたプロバイダの場合は既存のプロバイダ相対ヒューリスティック（`Model.tier` / `TIER_FAMILIES`、コスト順）へフォールバックします。それでも解決できない場合は現在のモデルを変更せず、次の順位へ進みます。設定が原因でリクエストが失敗することはありません（候補外の明示指定は除きます）。
 
+> `agents.<id>.model` / `models` / `tier` および `orchestration.tiers` は `agent_roster` / `presets` フラグが無効でも適用されます（`explore` / `librarian` など常に登録されるエージェントもモデル設定を解決するためです）。プリセット（`preset`/`presets`）は `presets` フラグが有効なときだけ適用され、cheap-role 既定（`explore`/`librarian`/`observer` の `small`）は `agent_roster` 有効時のみ適用されます。
+
 ### プライマリへの候補モデル注入
 
 候補が1つでも設定されていると、プライマリエージェント（`mode !== "subagent"` かつ非表示でないもの）のコンテキストに `<model-candidates>` ブロックが注入されます。各行は `- <agent-id>: <候補...>` と `(selection: ordered|primary)` で、上限は最大10エージェント・各エージェント最大8参照です（残りは `+N` / `… N more agents` で省略）。
 
-- `agent_roster` または `task_scheduler` が有効なときは `delegation` プラグインが注入します。委譲方針自体は `agent_roster` 有効時だけ追加されます
-- どちらも無効な場合は、キーワード起動ターンのコンテキストに `orchestration` プラグインがフォールバック注入します
+- `delegation` プラグインが、候補が設定されているプライマリエージェントのコンテキストに常に注入します（フラグ不要）
 - ブロックは「まずタスク種別でエージェントを選び、候補はそのエージェントの任意のモデル上書き」と案内します。候補 `models` を持たないエージェントも既定モデルで有効です。候補内の `model` と任意の `modelReason` を指定でき、候補外のモデルは拒否されます。候補を省略すれば既定の ordered 候補が使われます
 - 候補が設定されていなければ何も注入せず、プロンプトは変わりません
 

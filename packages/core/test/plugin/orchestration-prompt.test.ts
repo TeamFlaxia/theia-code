@@ -21,6 +21,9 @@ describe("OrchestrationPrompt.divide", () => {
     expect(text).toContain("Execute in dependency order")
     expect(text).toContain("send one subagent call each")
     expect(text).toContain("Never run two children that edit the same files")
+    expect(text).toContain("explore for read-only codebase investigation")
+    expect(text).toContain("librarian for external documentation and upstream sources")
+    expect(text).toContain("general for implementation that edits files")
   })
 
   test("states the evidence and failure rules", () => {

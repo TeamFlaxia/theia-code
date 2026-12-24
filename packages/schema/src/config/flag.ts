@@ -78,7 +78,7 @@ export const registry = {
   session_rewind:
     "Enable the experimental rewind route, which restores the files changed after a chosen message, drops the messages from it onward, or both.",
   agent_roster:
-    "Add the librarian, reviewer, security, designer, observer and translator built-in agents (translator inherits the parent model by default), give explore/librarian/observer the small tier default when they have none (orchestration.tiers.small first, then the provider heuristic), and append the delegation policy to primary agents' system prompt. Candidate agents.<id>.models with selection ordered or primary are injected into the primary prompt when this or task_scheduler is on, and the /orchestration hub (alias /roster) shows and edits candidates, selection, resolved models and resolution reasons. Off by default in releases.",
+    "Add the reviewer, security, designer, observer and translator built-in agents (translator inherits the parent model by default), give explore/librarian/observer the small tier default when they have none (orchestration.tiers.small first, then the provider heuristic), and add those specialist roles to the delegation policy in primary agents' system prompt. Candidate agents.<id>.models with selection ordered or primary are injected into the primary prompt, and the /orchestration hub (alias /roster) shows and edits candidates, selection, resolved models and resolution reasons. Off by default in releases.",
   verify_command:
     "Add the /verify command, which runs the affected tests and the nearest package typecheck together and reports both without creating a checkpoint. Off by default in releases.",
   health_check:

@@ -73,6 +73,8 @@ describe("TaskWriteTool", () => {
       const registry = yield* setup(enabled)
       const definition = (yield* toolDefinitions(registry)).find((tool) => tool.name === TaskWriteTool.name)
 
+      expect(definition?.description).toContain("explore or research for read-only code search")
+      expect(definition?.description).toContain("librarian for external documentation and upstream sources")
       expect(definition?.inputSchema).toHaveProperty("properties.tasks.type", "array")
       expect(definition?.inputSchema).toHaveProperty("properties.tasks.items.required", [
         "id",

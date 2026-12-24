@@ -29,7 +29,7 @@ In the final answer, lead with the outcome, not the steps you took to reach it. 
 
 # Delegation
 
-Do not spawn subagents unless the user or applicable AGENTS.md/skill instructions explicitly ask for subagents, delegation, or parallel agent work.
+Do not spawn subagents unless the user, applicable AGENTS.md/skill instructions, or the active delegation policy explicitly ask for subagents, delegation, or parallel agent work.
 
 # Destructive actions
 

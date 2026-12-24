@@ -12,7 +12,7 @@ TUI で `/flags` を開き、次のフラグを確認してください。
 
 | フラグ | 有効にすると |
 |---|---|
-| `agent_roster` | `librarian` / `reviewer` / `security` / `designer` / `observer` / `translator` が増え、委譲の方針と探索系の安い既定（`small` ティア）が入る |
+| `agent_roster` | `reviewer` / `security` / `designer` / `observer` / `translator` が増え、委譲の方針に専門役割が加わる。探索系の安い既定（`small` ティア）が入る（`explore` と `librarian` は常に利用可能） |
 | `verify_command` | `/verify` が使える |
 | `council` | `council` ツールと `/council` が使える |
 | `presets` | `presets` 設定、トップレベル `preset`、`/preset` が使える |
@@ -344,9 +344,9 @@ Agents では `tier`、`model` ハードピン、候補 `models`、`selection` �
 
 ### 見分け方の目安
 
-- **`explore`** — コードベースを探す。読み取り中心なので `small` が既定
+- **`explore`** — コードベースを探す。常に利用可能で、`agent_roster` 有効時は `small` が既定
 - **`general`** — 独立した実装作業を並列で。既定モデルで
-- **`librarian`** — リポジトリの外（公式ドキュメント、上流ソース）を調べる。`small` が既定
+- **`librarian`** — リポジトリの外（公式ドキュメント、上流ソース）を調べる。常に利用可能で、`agent_roster` 有効時は `small` が既定
 - **`reviewer`** — 差分や設計のレビュー。読み取り専用。shell は**実行のたびに承認**が必要
 - **`security`** — 依存関係・権限・秘密情報の漏えいを監査する。読み取り専用で、ファイルは変更しない
 - **`designer`** — UI の実装と画面検証。編集はできるが、shell は承認制で子エージェントは使えない
@@ -556,8 +556,8 @@ ultrawork 認証のリファクタをして
 
 まず `/check` を実行してください。設定の問題には `Fix:` の修正案が付き、`N references, M problems, K hints` で要約されます。
 
-**`/roster` に3役が出ない**
-`agent_roster` が無効です。`/flags` で有効にしてください。コマンドとフックは実行時にフラグを評価しますが、組み込みロスターの登録はプラグイン構築時に決まるため、新たに有効にした場合は再起動が必要になることがあります（`/setup apply` はその旨を表示します）。
+**`/roster` に専門役割（`reviewer` / `security` / `designer` / `observer` / `translator`）が出ない**
+`agent_roster` が無効です。`/flags` で有効にしてください。コマンドとフックは実行時にフラグを評価しますが、組み込みロスターの登録はプラグイン構築時に決まるため、新たに有効にした場合は再起動が必要になることがあります（`/setup apply` はその旨を表示します）。`explore` と `librarian` は常に登録されています。
 
 **`/setup` や `/check` が案内だけを返す**
 それぞれ `setup_command` / `health_check` が無効です。案内に従って `/flags` または `experimental.<key>: true` で有効にしてください。`/setup` は生成設定に必要なフラグも一緒に有効化します。

@@ -64,7 +64,7 @@ Above all, be thorough in producing high-quality, correct code that completely f
 
 # Delegation
 
-Do not spawn subagents unless the user or applicable AGENTS.md/skill instructions explicitly ask for subagents, delegation, or parallel agent work.
+Do not spawn subagents unless the user, applicable AGENTS.md/skill instructions, or the active delegation policy explicitly ask for subagents, delegation, or parallel agent work.
 
 # Destructive actions
 

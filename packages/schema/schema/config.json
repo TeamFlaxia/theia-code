@@ -919,15 +919,15 @@
         },
         "task-graph": {
           "type": "boolean",
-          "description": "Enable the experimental task graph: /divide splits an instruction into a task graph the session works through, and the taskwrite tool lets it record the graph. Defaults to on in local and dev builds and off in releases."
+          "description": "Enable the experimental task graph: /divide and /ulw split an instruction into a task graph the session works through, and the taskwrite tool lets it record the graph. Defaults to on in local and dev builds and off in releases."
         },
         "task_scheduler": {
           "type": "boolean",
-          "description": "Let Core schedule ready tasks in an orchestrated goal's task graph as subagent children, verify completed tasks, and retry or block failed tasks. Defaults to on in local and dev builds and off in releases."
+          "description": "Let Core schedule ready tasks in an active task run's graph as subagent children, verify completed tasks, and retry or block failed tasks. Defaults to on in local and dev builds and off in releases."
         },
         "completion_review": {
           "type": "boolean",
-          "description": "Run optional reviewer and security audits after an orchestrated goal's work is otherwise complete, before accepting completion. Configure with orchestration.completion or enable per run with /divide --reviewer --security; blocked audits send findings back for fixes and pause after the round limit. Defaults to on in local and dev builds and off in releases."
+          "description": "Run optional reviewer and security audits after a goal's work is otherwise complete, before accepting completion. Configure with orchestration.completion or enable per run with /divide --reviewer --security; blocked audits send findings back for fixes and pause after the round limit. Defaults to on in local and dev builds and off in releases."
         },
         "budget_guard": {
           "type": "boolean",
@@ -971,7 +971,7 @@
         },
         "agent_roster": {
           "type": "boolean",
-          "description": "Add the librarian, reviewer, security, designer, observer and translator built-in agents (translator inherits the parent model by default), give explore/librarian/observer the small tier default when they have none (orchestration.tiers.small first, then the provider heuristic), and append the delegation policy to primary agents' system prompt. Candidate agents.<id>.models with selection ordered or primary are injected into the primary prompt when this or task_scheduler is on, and the /orchestration hub (alias /roster) shows and edits candidates, selection, resolved models and resolution reasons. Off by default in releases. Defaults to on in local and dev builds and off in releases."
+          "description": "Add the reviewer, security, designer, observer and translator built-in agents (translator inherits the parent model by default), give explore/librarian/observer the small tier default when they have none (orchestration.tiers.small first, then the provider heuristic), and add those specialist roles to the delegation policy in primary agents' system prompt. Candidate agents.<id>.models with selection ordered or primary are injected into the primary prompt, and the /orchestration hub (alias /roster) shows and edits candidates, selection, resolved models and resolution reasons. Off by default in releases. Defaults to on in local and dev builds and off in releases."
         },
         "verify_command": {
           "type": "boolean",
@@ -991,7 +991,7 @@
         },
         "orchestration_keyword": {
           "type": "boolean",
-          "description": "Recognize an orchestration keyword at the start of a prompt and prepend a plan-delegate-verify directive for that turn. Off by default in releases. Defaults to on in local and dev builds and off in releases."
+          "description": "Recognize ultrawork or ulw at the start of a prompt and start a task run (task graph and scheduler, without a goal reviewer), stripping the keyword and writing the orchestration contract once into durable history. Enables /ulw with its pause, resume and clear controls. Off by default in releases. Defaults to on in local and dev builds and off in releases."
         },
         "model_fallback": {
           "type": "boolean",

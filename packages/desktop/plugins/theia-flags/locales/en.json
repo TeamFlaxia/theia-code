@@ -7,7 +7,7 @@
   "group.workspace.title": "Workspace and session",
   "group.tools.title": "Editor and tooling",
   "flag.agent_roster.title": "Agent roster",
-  "flag.agent_roster.description": "Adds the librarian, reviewer, security, designer, observer, and translator built-in agents, plus the /orchestration hub for candidates and model selection.",
+  "flag.agent_roster.description": "Adds the reviewer, security, designer, observer, and translator built-in agents, gives explore/librarian/observer the small tier default, adds specialist roles to the delegation policy, and enables the /orchestration hub for candidates and model selection.",
   "flag.task_scheduler.title": "Task scheduler",
   "flag.task_scheduler.description": "Schedules ready tasks from an active task run or legacy orchestrated goal task graph as subagent children, verifies finished tasks, and retries or blocks failures.",
   "flag.completion_review.title": "Completion review",

@@ -53,6 +53,7 @@ const PLAIN = `Plan first, in a few lines, before the first substantive step. Li
 produces, and which units can run at the same time.`
 
 const DISPATCH = `Execute in dependency order.
+- Pick the agent by the task's work instead of defaulting to general: explore for read-only codebase investigation, librarian for external documentation and upstream sources, general for implementation that edits files.
 - Start every task whose dependencies are done in one step: mark them active, then send one subagent call each in
   the same message so they run concurrently.
 - Never run two children that edit the same files. Serialize those, and keep integration work, shared files and

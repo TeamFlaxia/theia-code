@@ -196,6 +196,8 @@ JSON と Markdown のどちらでも `variant:` を独立して書けますが�
 
 `tier` を解決できないときや候補が利用できないときは次の順位へ進むため、設定が原因でリクエストが失敗することはありません（候補外の明示指定は除きます）。
 
+> `agents.<id>.model` / `models` / `tier` および `orchestration.tiers` は、`agent_roster` / `presets` フラグが無効でも適用されます（`explore` / `librarian` など常に登録されるエージェントもモデル設定を解決するためです）。プリセット（`preset`/`presets`）は `presets` フラグが有効なときだけ適用され、cheap-role 既定（`explore`/`librarian`/`observer` の `small`）は `agent_roster` 有効時のみ適用されます。
+
 ## ネストしたサブエージェントの rank 制約
 
 `rank` は、ネストしたサブエージェントが親より強いモデルへ勝手に切り替えないための任意の非負整数です。値が大きいほど強く、`agents.<id>.rank` または `orchestration.tasks.<profile>.rank` で設定します。省略時は既存の `tier` から導出します（`small`=0 / `medium`=1 / `strong`=2）。
@@ -227,7 +229,7 @@ JSON と Markdown のどちらでも `variant:` を独立して書けますが�
 
 ## 既定のロスター
 
-> 実装状況: `build` / `plan` / `general` / `explore` / `title` / `summary` / `compaction` は常に登録されます。`librarian` / `reviewer` / `security` / `designer` / `observer` / `translator` は `agent_roster` フラグが有効なときに追加されます。
+> 実装状況: `build` / `plan` / `general` / `explore` / `librarian` / `title` / `summary` / `compaction` は常に登録されます。`reviewer` / `security` / `designer` / `observer` / `translator` は `agent_roster` フラグが有効なときに追加されます。
 
 | エージェント | mode | モデル | 権限 | 用途 |
 |---|---|---|---|---|
@@ -263,7 +265,7 @@ JSON と Markdown のどちらでも `variant:` を独立して書けますが�
 
 ## 委譲の方針
 
-ロスターだけ増やしても、選ぶ側が「いつ・どう」任せるかを知らなければ機能しません。そこで次の方針を、プライマリエージェントの system prompt の末尾に注入します（`opencode.delegation`、`agent_roster` フラグで gate）。
+ロスターだけ増やしても、選ぶ側が「いつ・どう」任せるかを知らなければ機能しません。そこで次の方針を、プライマリエージェントの system prompt の末尾に常に注入します（`opencode.delegation`）。`agent_roster` が有効なときは専門役割の案内と `Always delegate review` を追加します。
 
 ```
 <delegation>
@@ -288,9 +290,9 @@ Delegating well:
 </delegation>
 ```
 
-注入は `mode !== "subagent"` のエージェントだけです。子エージェント（`explore` など）には入りません。
+注入は `mode !== "subagent"` のエージェントだけです。子エージェント（`explore` など）には入りません。`agent_roster` が無効なときは `explore` / `librarian` と自己レビューの短い基本方針を注入します。
 
-候補 `models` を設定したエージェントがあると、`<model-candidates>` ブロックも同じプライマリ文脈に注入されます（`agent_roster` または `task_scheduler` 有効時は `delegation` プラグイン、どちらも無効ならキーワード起動ターン向けに `orchestration` プラグインがフォールバック）。最大10エージェント・各行最大8候補で、残りは `+N` / `… N more agents` と省略されます。ブロックは「まずタスクでエージェントを選び、候補はそのエージェントの任意のモデル上書き」と案内します。候補を持たないサブエージェントも既定モデルで有効であり、候補内の `model` と任意の `modelReason` を指定できます。候補が無ければ何も注入されません。
+候補 `models` を設定したエージェントがあると、`<model-candidates>` ブロックも同じプライマリ文脈に注入されます（フラグに関係なく `delegation` プラグインが注入します）。最大10エージェント・各行最大8候補で、残りは `+N` / `… N more agents` と省略されます。ブロックは「まずタスクでエージェントを選び、候補はそのエージェントの任意のモデル上書き」と案内します。候補を持たないサブエージェントも既定モデルで有効であり、候補内の `model` と任意の `modelReason` を指定できます。候補が無ければ何も注入されません。
 
 **エージェント一覧はここに書きません。** `subagent` ツールの説明文に、呼び出し可能なエージェントが利用可能なものだけ毎回列挙されます。ロスターを増やせば自動で追従するため、二重に管理する必要はありません。
 
@@ -321,8 +323,8 @@ TUI の `/orchestration`（別名 `/roster` / `/router` / `/model-router`）は�
 
 | 段階 | 内容 | 状態 |
 |---|---|---|
-| 1 | ロスターに `librarian` / `reviewer` を追加 | 実装済み（`agent_roster`） |
-| 2 | 委譲の方針を注入するプラグイン | 実装済み（`agent_roster`） |
+| 1 | ロスターに `librarian` を常設し、`reviewer` を `agent_roster` で追加 | 実装済み（`librarian` は常時、`reviewer` は `agent_roster`） |
+| 2 | 委譲の方針を注入するプラグイン（基本方針は常時、`agent_roster` で専門役割を追加） | 実装済み |
 | 3 | テストとビルドを確認する `/verify` | 実装済み（`verify_command`） |
 | 4 | 未知キーの検出（JSON / Markdown で同じ警告と旧キー移行） | 実装済み（警告して無視。拒否はしない） |
 | 5 | 未知キーを拒否する設定スキーマの厳格化 | 未着手 |

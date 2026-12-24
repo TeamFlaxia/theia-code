@@ -64,4 +64,4 @@ Compaction does not end the task. Continue from the summarized state, and do not
 
 # Delegation
 
-Do not spawn subagents unless the user or applicable AGENTS.md/skill instructions explicitly ask for subagents, delegation, or parallel agent work.
+Do not spawn subagents unless the user, applicable AGENTS.md/skill instructions, or the active delegation policy explicitly ask for subagents, delegation, or parallel agent work.

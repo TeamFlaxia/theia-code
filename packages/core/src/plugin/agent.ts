@@ -123,8 +123,9 @@ export const Plugin = define({
 
       editor.update(Agent.ID.make("general"), (item) => {
         item.name = Agent.Name.make("General")
-        item.description =
-          "General-purpose implementation agent for multi-step work that edits files: features, refactors, bug fixes, and tests, including parallel units. Use explore for read-only code search, librarian for external docs, reviewer for review, designer for UI work, observer for images, and translator for translation."
+        item.description = roster
+          ? "General-purpose implementation agent for multi-step work that edits files: features, refactors, bug fixes, and tests, including parallel units. Use explore for read-only code search, librarian for external docs, reviewer for review, designer for UI work, observer for images, and translator for translation."
+          : "General-purpose implementation agent for multi-step work that edits files: features, refactors, bug fixes, and tests, including parallel units. Use explore for read-only code search and librarian for external docs and upstream sources."
         item.mode = "subagent"
         item.permissions.push({ action: "question", resource: "*", effect: "deny" })
       })
@@ -155,27 +156,27 @@ export const Plugin = define({
           item.permissions.push({ action: "execute", resource: "*", effect: "allow" })
       })
 
-      if (roster) {
-        editor.update(Agent.ID.make("librarian"), (item) => {
-          item.name = Agent.Name.make("Librarian")
-          item.description =
-            "External documentation and upstream source lookup. Use instead of general when the answer is not in this repository."
-          item.system = PROMPT_LIBRARIAN
-          item.mode = "subagent"
-          item.steps = 20
-          item.permissions.push(
-            { action: "*", resource: "*", effect: "deny" },
-            { action: "read", resource: "*", effect: "allow" },
-            { action: "grep", resource: "*", effect: "allow" },
-            { action: "glob", resource: "*", effect: "allow" },
-            { action: "webfetch", resource: "*", effect: "allow" },
-            { action: "websearch", resource: "*", effect: "allow" },
-            { action: "read", resource: "*.env", effect: "ask" },
-            { action: "read", resource: "*.env.*", effect: "ask" },
-            { action: "read", resource: "*.env.example", effect: "allow" },
-          )
-        })
+      editor.update(Agent.ID.make("librarian"), (item) => {
+        item.name = Agent.Name.make("Librarian")
+        item.description =
+          "External documentation and upstream source lookup. Use instead of general when the answer is not in this repository."
+        item.system = PROMPT_LIBRARIAN
+        item.mode = "subagent"
+        item.steps = 20
+        item.permissions.push(
+          { action: "*", resource: "*", effect: "deny" },
+          { action: "read", resource: "*", effect: "allow" },
+          { action: "grep", resource: "*", effect: "allow" },
+          { action: "glob", resource: "*", effect: "allow" },
+          { action: "webfetch", resource: "*", effect: "allow" },
+          { action: "websearch", resource: "*", effect: "allow" },
+          { action: "read", resource: "*.env", effect: "ask" },
+          { action: "read", resource: "*.env.*", effect: "ask" },
+          { action: "read", resource: "*.env.example", effect: "allow" },
+        )
+      })
 
+      if (roster) {
         editor.update(Agent.ID.make("reviewer"), (item) => {
           item.name = Agent.Name.make("Reviewer")
           item.description = "Read-only review of a diff or design. Use before calling work done; prefer it over general for review."

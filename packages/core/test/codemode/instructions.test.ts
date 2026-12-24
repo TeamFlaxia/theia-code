@@ -120,6 +120,10 @@ describe("CodeModeInstructions", () => {
     Effect.gen(function* () {
       const guide = (enabled: boolean, spawn: boolean) => CodeModeAgents.instructions(enabled, spawn)
       const full = yield* readInitial(guide(true, true))
+      expect(full.text).toContain('"explore"')
+      expect(full.text).toContain("read-only codebase search")
+      expect(full.text).toContain('"librarian"')
+      expect(full.text).toContain("external documentation and upstream sources")
       const dropped = yield* readUpdate(guide(true, false), full)
       expect(dropped.text).toStartWith(
         "agent() and agent.start() are no longer available in Code Mode scripts; llm() still is.\n\n## llm() in Code Mode",

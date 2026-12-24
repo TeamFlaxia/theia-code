@@ -182,6 +182,7 @@ describe("Agent", () => {
         "compaction",
         "explore",
         "general",
+        "librarian",
         "summary",
         "title",
       ])
@@ -233,6 +234,8 @@ describe("Agent", () => {
       expect(general?.mode).toBe("subagent")
       expect(general?.description).toContain("edits files")
       expect(general?.description).toContain("Use explore for read-only code search")
+      expect(general?.description).toContain("librarian for external docs")
+      expect(general?.description).toContain("upstream sources")
       expect(explore?.mode).toBe("subagent")
       expect(explore?.description).toContain("instead of general")
       expect(Permission.evaluate("subagent", "*", general?.permissions ?? []).effect).not.toBe("deny")
@@ -326,7 +329,7 @@ describe("Agent", () => {
     }),
   )
 
-  it.effect("does not register the agent roster when agent_roster is disabled", () =>
+  it.effect("does not register the agent roster when agent_roster is disabled, but registers librarian", () =>
     Effect.gen(function* () {
       const agent = yield* Agent.Service
       yield* AgentPlugin.Plugin.effect(
@@ -335,7 +338,17 @@ describe("Agent", () => {
         }),
       )
 
-      for (const id of ["librarian", "reviewer", "translator", "architect"])
+      const librarian = yield* agent.get(Agent.ID.make("librarian"))
+      if (!librarian) throw new Error("expected librarian to be registered")
+      expect(librarian.mode).toBe("subagent")
+      expect(librarian.steps).toBe(20)
+      expect(Permission.evaluate("read", "src/index.ts", librarian.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("websearch", "*", librarian.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("webfetch", "https://example.com", librarian.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("edit", "src/index.ts", librarian.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("shell", "git diff", librarian.permissions).effect).toBe("deny")
+
+      for (const id of ["reviewer", "translator", "architect"])
         expect(yield* agent.get(Agent.ID.make(id))).toBeUndefined()
     }),
   )

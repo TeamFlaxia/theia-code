@@ -64,12 +64,45 @@ it.effect("does not inject the delegation policy for a subagent", () =>
   }),
 )
 
-it.effect("does not inject the delegation policy when agent_roster is off", () =>
+it.effect("injects the base delegation policy when agent_roster is off", () =>
   Effect.gen(function* () {
     const hooks = yield* setup("-agent_roster")
     const event = context("primary")
     yield* hooks.trigger("session", "context", event)
-    expect(event.system).toEqual([SystemPart.make("Agent prompt")])
+    const policy = event.system.map((part) => part.text).join("\n")
+    expect(policy).toContain("<delegation>")
+    expect(policy).toContain("explore")
+    expect(policy).toContain("librarian")
+    expect(policy).toContain("Review your own changes critically before calling work done.")
+    expect(policy).not.toContain("Always delegate review")
+    for (const role of ["reviewer", "security", "designer", "observer", "translator"]) expect(policy).not.toContain(role)
+  }),
+)
+
+it.effect("injects candidate models for a primary agent when all flags are off", () =>
+  Effect.gen(function* () {
+    const agents = yield* Agent.Service
+    const hooks = yield* PluginHooks.Service
+    const plugins = yield* Plugin.Service
+    yield* agents.transform((editor) => {
+      editor.update(Agent.ID.make("primary"), (agent) => {
+        agent.mode = "primary"
+      })
+      editor.update(Agent.ID.make("explore"), (agent) => {
+        agent.mode = "subagent"
+        agent.models = [Model.Ref.make({ providerID: Provider.ID.make("openai"), id: Model.ID.make("gpt-5") })]
+        agent.selection = "ordered"
+      })
+    })
+    yield* DelegationPlugin.Plugin.effect(yield* PluginHost.make(plugins, "test")).pipe(
+      Effect.provide(Flag.testLayer([], { overrides: "-agent_roster,-task_scheduler" })),
+    )
+    const event = context("primary")
+    yield* hooks.trigger("session", "context", event)
+    const policy = event.system.map((part) => part.text).join("\n")
+    expect(policy).toContain("<delegation>")
+    expect(policy).toContain("<model-candidates>")
+    expect(policy).toContain("- explore: openai/gpt-5 (selection: ordered)")
   }),
 )
 
@@ -87,12 +120,20 @@ it.effect("enables the delegation policy after a config update without rebuildin
       yield* DelegationPlugin.Plugin.effect(yield* PluginHost.make(plugins, "test"))
       const before = context("primary")
       yield* hooks.trigger("session", "context", before)
-      expect(before.system).toEqual([SystemPart.make("Agent prompt")])
+      const beforePolicy = before.system.map((part) => part.text).join("\n")
+      expect(beforePolicy).toContain("<delegation>")
+      expect(beforePolicy).toContain("explore")
+      expect(beforePolicy).toContain("librarian")
+      expect(beforePolicy).not.toContain("reviewer")
+      expect(beforePolicy).toContain("Review your own changes critically before calling work done.")
       const document = Config.parseInline(JSON.stringify({ experimental: { agent_roster: true } }))
       yield* setEntries([Option.getOrThrow(document)])
       const after = context("primary")
       yield* hooks.trigger("session", "context", after)
       expect(after.system.map((part) => part.text).filter((text) => text.includes("<delegation>"))).toHaveLength(1)
+      const afterPolicy = after.system.map((part) => part.text).join("\n")
+      expect(afterPolicy).toContain("reviewer")
+      expect(afterPolicy).toContain("Always delegate review. Do not grade work you wrote yourself.")
     }),
   ),
 )
@@ -122,6 +163,7 @@ it.effect("routes each task to the most specific subagent before general", () =>
     expect(policy).toContain("most specific available subagent")
     expect(policy).toContain("Reserve general for multi-step implementation")
     expect(policy).toContain("Choose the agent first, then its model")
+    expect(policy).toContain("Always delegate review. Do not grade work you wrote yourself.")
     for (const role of [
       "explore",
       "librarian",
