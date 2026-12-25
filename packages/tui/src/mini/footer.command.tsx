@@ -644,7 +644,7 @@ export function RunAgentSelectBody(props: {
       .filter((agent) => agent.mode !== "subagent" && !agent.hidden)
       .map((agent) => ({
         category: "",
-        display: agent.id,
+        display: agent.name || agent.id,
         description: agent.description,
         footer: props.current() === agent.id ? "current" : undefined,
         footerTone: "selection" as const,

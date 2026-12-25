@@ -2545,12 +2545,13 @@ test("direct permission buttons use secondary text over the native V2 light pane
 test("direct agent panel shows eligible agents and marks the current agent", async () => {
   const theme = await nativeLightTheme()
   const [agents] = createSignal<RunAgent[]>([
-    { id: "build", name: "Build", description: "Build software", mode: "all", hidden: false },
-    { id: "review", name: "Review", description: "Review changes", mode: "primary", hidden: false },
+    { id: "build", name: "Conductor", description: "Owns the task graph", mode: "all", hidden: false },
+    { id: "plan", name: "Planner", description: "Review changes", mode: "primary", hidden: false },
+    { id: "legacy", name: "", mode: "all", hidden: false },
     { id: "explore", name: "Explore", mode: "subagent", hidden: false },
     { id: "secret", name: "Secret", mode: "all", hidden: true },
   ])
-  const [current] = createSignal("review")
+  const [current] = createSignal("plan")
   let selected: string | undefined
 
   const app = await testRender(
@@ -2576,20 +2577,34 @@ test("direct agent panel shows eligible agents and marks the current agent", asy
     const frame = app.captureCharFrame()
 
     expect(frame).toContain("Select agent")
-    expect(frame).toContain("build")
-    expect(frame).toContain("review")
+    expect(frame).toContain("Conductor")
+    expect(frame).toContain("Planner")
+    expect(frame).toContain("legacy")
     expect(frame).toContain("Review changes")
     expect(frame).toContain("current")
+    expect(frame).not.toContain("build")
     expect(frame).not.toContain("explore")
     expect(frame).not.toContain("secret")
 
     app.mockInput.pressEnter()
-    expect(selected).toBe("review")
-    await app.mockInput.typeText("review")
+    expect(selected).toBe("plan")
+
+    await app.mockInput.typeText("build")
     await app.renderOnce()
+    const byID = app.captureCharFrame()
+    expect(byID).toContain("Conductor")
+    expect(byID).not.toContain("Planner")
+
+    app.mockInput.pressKey("u", { ctrl: true })
+    await app.renderOnce()
+    await app.mockInput.typeText("Planner")
+    await app.renderOnce()
+    const byName = app.captureCharFrame()
+    expect(byName).toContain("Planner")
+    expect(byName).not.toContain("Conductor")
     const query = app
       .captureSpans()
-      .lines[app.renderer.currentFocusedRenderable!.y].spans.find((span) => span.text.includes("review"))!
+      .lines[app.renderer.currentFocusedRenderable!.y].spans.find((span) => span.text.includes("Planner"))!
     expect(query.fg.toInts()).toEqual((theme.footer.formfieldFocusedText as RGBA).toInts())
     expect(query.bg.toInts()).toEqual((theme.footer.formfieldFocusedBg as RGBA).toInts())
     expect(app.renderer.getCursorState().color.toInts()).toEqual(query.fg.toInts())

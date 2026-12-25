@@ -13,7 +13,8 @@ export function DialogAgent() {
     local.agent.list().map((item) => {
       return {
         value: item.id,
-        title: item.id,
+        title: item.name || item.id,
+        searchText: `${item.id} ${item.name ?? ""}`,
         description: item.description,
       }
     }),

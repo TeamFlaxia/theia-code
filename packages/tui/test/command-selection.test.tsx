@@ -34,7 +34,10 @@ test("custom commands commit the captured agent, model and variant before execut
       if (url.pathname === "/api/agent")
         return json({
           location,
-          data: ["build", "plan"].map((id) => ({ id, mode: "primary", hidden: false, permissions: [] })),
+          data: [
+            { id: "build", name: "Conductor", mode: "primary", hidden: false, permissions: [] },
+            { id: "plan", name: "Planner", mode: "primary", hidden: false, permissions: [] },
+          ],
         })
       if (url.pathname === "/api/provider") return json({ location, data: [{ id: "demo", name: "Demo" }] })
       if (url.pathname === "/api/model")
@@ -64,9 +67,9 @@ test("custom commands commit the captured agent, model and variant before execut
   })
   try {
     await setup.ready
-    await setup.waitForFrame((frame) => frame.includes("Build · first model"))
+    await setup.waitForFrame((frame) => frame.includes("Conductor · first model"))
     setup.mockInput.pressKey("F6")
-    await setup.waitForFrame((frame) => frame.includes("Plan ·"))
+    await setup.waitForFrame((frame) => frame.includes("Planner ·"))
     setup.mockInput.pressKey("F8")
     await setup.waitForFrame(
       (frame) => frame.includes("Search models") && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
@@ -81,7 +84,7 @@ test("custom commands commit the captured agent, model and variant before execut
     setup.mockInput.pressEnter()
     await setup.waitForFrame(
       (frame) =>
-        frame.includes("Plan · second model Demo · low") &&
+        frame.includes("Planner · second model Demo · low") &&
         setup.renderer.currentFocusedRenderable instanceof TextareaRenderable,
     )
     await setup.mockInput.typeText("/review selected input")
@@ -91,7 +94,7 @@ test("custom commands commit the captured agent, model and variant before execut
     expect(mutations).toEqual([{ type: "agent", body: { agent: "plan" } }])
 
     // A later local edit must not change the in-flight command's selection.
-    await waitForFrame(setup, (frame) => frame.includes("Plan · second model Demo · low"))
+    await waitForFrame(setup, (frame) => frame.includes("Planner · second model Demo · low"))
     setup.mockInput.pressKey("F7")
     await waitForFrame(setup, (frame) => frame.includes("high"))
     agent.resolve(new Response(null, { status: 204 }))

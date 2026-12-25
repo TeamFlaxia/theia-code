@@ -278,7 +278,7 @@ export class RunFooter implements FooterApi {
     this.setCurrentAgentID = setCurrentAgentID
     this.currentAgent = () => {
       const agent = currentAgent()
-      if (agent) return agent.name
+      if (agent) return agent.name || agent.id
       const selected = selectedAgentID()
       return selected ? Locale.titlecase(selected) : "Default"
     }
