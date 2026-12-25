@@ -2,7 +2,6 @@
 
 /// Every feature flag, in registry order.
 pub const FLAGS: &[&str] = &[
-    "todo",
     "media_blob",
     "session_asset",
     "artifacts",
@@ -27,7 +26,7 @@ pub const FLAGS: &[&str] = &[
     "identity_status",
     "browser_stream_tunnel",
     "task-graph",
-    "task_scheduler",
+    "orchestration_agents",
     "completion_review",
     "budget_guard",
     "test_loop",
@@ -44,7 +43,6 @@ pub const FLAGS: &[&str] = &[
     "health_check",
     "council",
     "presets",
-    "orchestration_keyword",
     "model_fallback",
     "setup_command",
     "spec_command",
@@ -62,7 +60,6 @@ pub const FLAGS: &[&str] = &[
 
 /// Flags only their own name turns on: `all`, `all_flags` and the build default leave them off.
 pub const OPT_IN_ONLY: &[&str] = &[
-    "todo",
     "test_loop",
     "agent_workspaces",
     "integration_review",
@@ -70,6 +67,7 @@ pub const OPT_IN_ONLY: &[&str] = &[
     "env_secrets",
     "model_speeds",
     "idle_compaction",
+    "orchestration_agents",
 ];
 
 /// Flags that stay off outside local and dev builds, whatever turns them on.

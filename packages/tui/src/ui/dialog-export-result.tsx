@@ -1,5 +1,5 @@
 import { createSignal, Show } from "solid-js"
-import { useNewDesigns } from "../config"
+import {  } from "../config"
 import { useClipboard } from "../context/clipboard"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
@@ -11,7 +11,6 @@ export function DialogExportResult(props: { path: string; onClose?: () => void }
   const theme = useTheme().surface("dialog")
   const clipboard = useClipboard()
   const toast = useToast()
-  const newDesigns = useNewDesigns()
   const [copied, setCopied] = createSignal(false)
 
   const close = () => {
@@ -40,7 +39,7 @@ export function DialogExportResult(props: { path: string; onClose?: () => void }
 
   Keymap.createLayer(() => ({
     mode: "modal",
-    enabled: newDesigns(),
+    enabled: true,
     commands: [{ bind: "c", title: "Copy export path", group: "Dialog", run: copy }],
   }))
 
@@ -56,20 +55,8 @@ export function DialogExportResult(props: { path: string; onClose?: () => void }
           ],
         },
       }}
-      legacyFooter={
-        <box flexDirection="row" justifyContent="flex-end" gap={1}>
-          <box
-            paddingLeft={3}
-            paddingRight={3}
-            backgroundColor={theme.background.action.primary.focused}
-            onMouseUp={close}
-          >
-            <text fg={theme.text.action.primary.focused}>Close</text>
-          </box>
-        </box>
-      }
     >
-      <Show when={newDesigns()} fallback={<text fg={theme.text.base}>{props.path}</text>}>
+      <Show when={true} fallback={<text fg={theme.text.base}>{props.path}</text>}>
         <text fg={theme.text.base}>
           Saved to <span style={{ fg: theme.text.muted, underline: true }}>{props.path}</span>
         </text>

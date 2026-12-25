@@ -84,12 +84,11 @@ test.each([
     try {
       await app.renderOnce()
       const top = app.captureCharFrame()
-      expect(top).toContain("Goal")
+      expect(top).toContain("Orchestration")
       expect(top).toContain("Step 1:")
       expect(top).toContain("pause p")
       expect(top).toContain("clear x")
       expect(top).not.toContain("ENDMARKER")
-      expect(top).not.toContain("◎ Active")
 
       app.mockInput.pressArrow("down")
       await app.renderOnce()
@@ -98,9 +97,9 @@ test.each([
       app.mockInput.pressKey("END")
       await app.renderOnce()
       const bottom = app.captureCharFrame()
-      expect(bottom).toContain("Goal")
+      expect(bottom).toContain("Orchestration")
       expect(bottom).toContain("ENDMARKER")
-      expect(bottom).toContain("◎ Active")
+      expect(bottom).toContain("◎ Goal Active")
       expect(bottom).toContain("Waiting on test run")
       expect(bottom).toContain("pause p")
       expect(bottom).toContain("clear x")
@@ -114,11 +113,19 @@ test.each([
 
       app.mockInput.pressKey("p")
       await app.renderOnce()
-      expect(commands).toEqual([{ sessionID: "ses_1", name: "goal", text: "pause" }])
+      expect(commands).toEqual([{ sessionID: "ses_1", name: "ulw", text: "pause" }])
 
-      app.mockInput.pressEscape()
+      app.mockInput.pressKey("x")
       await app.renderOnce()
-      expect(app.captureCharFrame()).not.toContain("Goal")
+      expect(commands).toHaveLength(1)
+      expect(app.captureCharFrame()).toContain("confirm clear x")
+      app.mockInput.pressKey("x")
+      await app.renderOnce()
+      expect(commands).toEqual([
+        { sessionID: "ses_1", name: "ulw", text: "pause" },
+        { sessionID: "ses_1", name: "ulw", text: "clear" },
+      ])
+      expect(app.captureCharFrame()).not.toContain("Orchestration")
     } finally {
       app.renderer.destroy()
     }

@@ -20,8 +20,8 @@ export const features: Feature[] = [
     keywords: ["vcs", "git", "jj", "mercurial", "bookmarks", "dock"],
   },
   {
-    id: "task-graph",
-    title: "Task graph",
+    id: "task-graph-dock",
+    title: "Task graph dock",
     description: "Show the agent's tasks, dependencies, and live execution as a chart",
     keywords: ["tasks", "graph", "dependencies", "goal", "plan", "chart"],
   },
@@ -36,11 +36,5 @@ export const features: Feature[] = [
     title: "TUI tools",
     description: "Let the agent open terminals in this TUI (requires server support)",
     keywords: ["mcp", "tools", "terminal", "client"],
-  },
-  {
-    id: "new-designs",
-    title: "New designs",
-    description: "Preview the new TUI designs",
-    keywords: ["design", "preview", "ui"],
   },
 ]

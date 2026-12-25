@@ -95,7 +95,7 @@ it.effect("injects candidate models for a primary agent when all flags are off",
       })
     })
     yield* DelegationPlugin.Plugin.effect(yield* PluginHost.make(plugins, "test")).pipe(
-      Effect.provide(Flag.testLayer([], { overrides: "-agent_roster,-task_scheduler" })),
+      Effect.provide(Flag.testLayer([], { overrides: "-agent_roster" })),
     )
     const event = context("primary")
     yield* hooks.trigger("session", "context", event)

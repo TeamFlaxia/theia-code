@@ -69,19 +69,14 @@ test("custom commands commit the captured agent, model and variant before execut
     await setup.waitForFrame((frame) => frame.includes("Plan ·"))
     setup.mockInput.pressKey("F8")
     await setup.waitForFrame(
-      (frame) => frame.includes("Select model") && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+      (frame) => frame.includes("Search models") && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
     )
     await setup.mockInput.typeText("second")
     await setup.renderOnce()
     setup.mockInput.pressEnter()
     // DialogSelect focuses its filter on a timer; typing earlier is dropped and Enter picks "Default".
-    await setup.waitForFrame(
-      (frame) =>
-        frame.includes("Select variant") &&
-        frame.includes("low") &&
-        setup.renderer.currentFocusedRenderable instanceof InputRenderable,
-    )
-    await setup.mockInput.typeText("low")
+    await setup.waitForFrame((frame) => frame.includes("Select variant") && frame.includes("low"))
+    setup.mockInput.pressArrow("down")
     await setup.renderOnce()
     setup.mockInput.pressEnter()
     await setup.waitForFrame(

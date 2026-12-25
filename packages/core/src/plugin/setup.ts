@@ -29,7 +29,6 @@ export type ApplyOutcome =
 const ref = (model: Available) => `${model.providerID}/${model.id}`
 
 const restartLabel = (key: Flag.Key) => {
-  if (key === "task_scheduler") return "task scheduler"
   if (key === "agent_roster") return "agent roster"
   return key
 }

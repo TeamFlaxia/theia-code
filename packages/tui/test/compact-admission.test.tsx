@@ -77,7 +77,6 @@ test.each([70])(
           get: async () => ({
             animations: false,
             language: "en",
-            experimental: { "new-designs": false },
             theme: { name: "opencode-classic" },
           }),
           update: async () => ({}),
@@ -210,12 +209,9 @@ test.each(["first", "second"])(
         app: { name: "test", version: "test", channel: "test" },
         server: { endpoint: { url: server.url.toString() } },
         config: {
-          // Pin the pre-fork experiment defaults: the new-designs picker only lists free models unless a
-          // provider is connected, while this test needs the demo models from a bare fixture.
           get: async () => ({
             animations: false,
             language: "en",
-            experimental: { "new-designs": false },
             theme: { name: "opencode-classic" },
           }),
           update: async () => ({}),
@@ -230,12 +226,12 @@ test.each(["first", "second"])(
       await setup.mockInput.typeText("/models")
       setup.mockInput.pressEnter()
       await setup.waitForFrame(
-        (frame) => frame.includes("Select model") && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+        (frame) => frame.includes("Search models") && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
       )
       await setup.mockInput.typeText(id)
       await setup.renderOnce()
       setup.mockInput.pressEnter()
-      await setup.waitForFrame((frame) => frame.includes(`${id} model`) && !frame.includes("Select model"))
+      await setup.waitForFrame((frame) => frame.includes(`${id} model`) && !frame.includes("Search models"))
     }
     try {
       await ready.promise

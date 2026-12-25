@@ -82,7 +82,7 @@ async function setup(width: number, output = "", newDesigns = false) {
       >
         <TuiAppProvider value={{ name: "test", version: "test", channel: "test" }}>
           <StorageProvider>
-            <ConfigProvider config={createTuiResolvedConfig({ experimental: { "new-designs": newDesigns } })}>
+            <ConfigProvider config={createTuiResolvedConfig({ experimental: {} })}>
               <RouteProvider initialRoute={{ type: "session", sessionID: "ses_fixture" }}>
                 <ClientProvider api={api}>
                   <DataProvider directory={temporary.path}>

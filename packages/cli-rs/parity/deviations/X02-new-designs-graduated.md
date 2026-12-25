@@ -1,4 +1,4 @@
-# X02: the Experiments dialog does not list "New designs"
+# X02: "New designs" graduated (resolved)
 
 ## TypeScript
 
@@ -23,3 +23,8 @@ also names a theme, since TS's test fixtures now default to `opencode-classic` w
 `parity/component/E.18a-settings.tsx` records the Experiments dialog with the same registry as Rust, without the
 `new-designs` entry. `parity/scenarios/D131/designs.pty.ts` runs with the config a release starts with and is
 equal.
+
+
+## Resolution
+
+TypeScript now graduates `new-designs` as well: the registry entry, config gate, `useNewDesigns`, and legacy footer branches are removed.

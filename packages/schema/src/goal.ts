@@ -44,8 +44,12 @@ export const State = Schema.Struct({
   stalls: optional(Schema.Number),
   /** The server process that armed the goal. */
   boot: Schema.String,
-  /** True when a leading ultrawork/ulw keyword armed the goal, so the orchestration contract and task graph gate apply. */
+  /** True for task-graph orchestration goals that require the contract and task graph gate. */
   orchestration: optional(Schema.Boolean),
+  /** Legacy: true when an older /divide run activated the hidden conductor agent for this goal. */
+  conductor: optional(Schema.Boolean),
+  /** Legacy: agent selected before an older /divide run switched the session to the conductor. */
+  previousAgent: optional(Schema.String),
   /** Optional reviewer/security audit run after the goal's work is otherwise complete. */
   completion: optional(Completion),
   updatedAt: Schema.Number,

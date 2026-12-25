@@ -109,9 +109,9 @@ async function openDialogThenResync(target: string, dialog: string) {
 }
 
 test("message actions dialog survives a resync that drops its message", async () => {
-  const frame = await openDialogThenResync("Turn 00 prompt", "Message Actions")
+  const frame = await openDialogThenResync("Turn 00 prompt", "Search actions")
   expect(frame).not.toContain("Stale read")
-  expect(frame).toContain("Message Actions")
+  expect(frame).toContain("Search actions")
 }, 20000)
 
 test("execute dialog keeps its last state after a resync drops its message", async () => {

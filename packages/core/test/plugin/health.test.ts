@@ -629,8 +629,8 @@ test("reports each flag prerequisite with an enable instruction", () => {
   }> = [
     {
       config: { orchestration: { tasks: { research: { agent: "explore" } } } },
-      disabled: ["task_scheduler"],
-      expected: ["task_scheduler"],
+      disabled: ["task-graph"],
+      expected: ["task-graph"],
     },
     {
       config: { orchestration: { tasks: { research: { agent: "explore" } } } },
@@ -857,8 +857,8 @@ it.effect("prints lint findings and fixes through the /check command", () =>
       const text = synthetic.at(-1) ?? ""
       expect(metadata.at(-1)).toEqual({ source: "command" })
       expect(text).toContain("## Check")
-      expect(text).toContain("- flags.task_scheduler = off: disabled")
-      expect(text).toContain("Fix: Orchestration tasks require the `task_scheduler` flag.")
+      expect(text).toContain("- flags.task-graph = off: disabled")
+      expect(text).toContain("Fix: Orchestration tasks require the `task-graph` flag.")
       expect(text).toContain("- flags.task-graph = off: disabled")
       expect(text).toContain("- flags.verify_command = off: disabled")
       expect(text).toContain("- orchestration.tasks.research.tier = @small: unresolved tier")

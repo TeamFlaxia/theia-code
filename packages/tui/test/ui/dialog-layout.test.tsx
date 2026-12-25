@@ -27,7 +27,7 @@ test.each([
   const app = await testRender(
     () => (
       <TestTuiContexts directory={temporary.path} paths={{ state: temporary.path }}>
-        <ConfigProvider config={createTuiResolvedConfig({ experimental: { "new-designs": true } })}>
+        <ConfigProvider config={createTuiResolvedConfig({ experimental: {} })}>
           <ThemeProvider mode="dark" source={emptyThemeSource}>
             <Keymap.Provider>
               <ToastProvider>

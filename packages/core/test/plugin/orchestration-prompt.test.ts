@@ -60,6 +60,19 @@ describe("OrchestrationPrompt.divide", () => {
     expect(text).not.toContain("Do not sleep, poll")
   })
 
+  test("routes dispatch through the scheduler and research through explore/librarian when the scheduler is on", () => {
+    const text = OrchestrationPrompt.divide({ ...all, scheduler: true })
+    expect(text).toContain("The task scheduler owns dispatching implementation tasks")
+    expect(text).toContain("Do not duplicate those dispatches")
+    expect(text).toContain("explore")
+    expect(text).toContain("librarian")
+    expect(text).toContain("Reuse the same child session")
+    expect(text).not.toContain("send one subagent call each")
+    const directive = OrchestrationPrompt.directive({ ...all, scheduler: true })
+    expect(directive).toContain("The task scheduler owns dispatching implementation tasks")
+    expect(directive).not.toContain("send one subagent call each")
+  })
+
   test("falls back to a plain plan when the task-graph flag is off", () => {
     const text = OrchestrationPrompt.divide({ taskGraph: false, workspaces: false, verify: false })
     expect(text).not.toContain("taskwrite")

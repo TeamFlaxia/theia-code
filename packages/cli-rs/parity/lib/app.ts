@@ -123,14 +123,13 @@ export function defineApp(scenario: AppScenario) {
   return scenario
 }
 
-// The Rust client implements the TUI with the `new-designs` experiment on, and only that, so every recording
-// turns it on. TS's test fixtures (`createAppFixture`, `createTuiResolvedConfig`) default to new designs off and the
-// `opencode-classic` theme since #64988, so recordings also name a theme: the product's default, `opencode`, unless
-// the caller names another. A config that sets the experiment or a theme itself keeps its value.
+// The Rust and TS clients both use the graduated new designs; recordings only supply the product theme
+// (`opencode`) unless the caller names another theme in the scenario config.
 export function withNewDesigns(config: Record<string, unknown>) {
-  const experimental = (config.experimental ?? {}) as Record<string, unknown>
+  // SAFETY: parity scenario configs supply `experimental` as boolean flag overrides.
+  const experimental = (config.experimental ?? {}) as Record<string, boolean>
   const theme = (config.theme ?? {}) as Record<string, unknown>
-  return { ...config, experimental: { "new-designs": true, ...experimental }, theme: { name: "opencode", ...theme } }
+  return { ...config, experimental, theme: { name: "opencode", ...theme } }
 }
 
 // Wire objects with fixed times, as the server sends them.

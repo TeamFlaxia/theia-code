@@ -60,7 +60,7 @@ test("shows what the workspace's limits leave and why a refused turn stopped", a
     height: 36,
     state: state.path,
     args: { sessionID: session.id },
-    config: { animations: false, tabs: { mode: "off" }, experimental: { "new-designs": true } },
+    config: { animations: false, tabs: { mode: "off" }, experimental: {} },
     fetch: (url) => {
       if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
@@ -179,7 +179,7 @@ test("a Go-active refusal points at the model picker", async () => {
     height: 30,
     state: state.path,
     args: { sessionID: session.id },
-    config: { animations: false, tabs: { mode: "off" }, experimental: { "new-designs": true } },
+    config: { animations: false, tabs: { mode: "off" }, experimental: {} },
     fetch: (url) => {
       if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
@@ -262,7 +262,7 @@ test("/usage shows Command Code plan, credits, windows and errors without a work
     height: 30,
     state: state.path,
     args: { sessionID: session.id },
-    config: { animations: false, tabs: { mode: "off" }, experimental: { "new-designs": true } },
+    config: { animations: false, tabs: { mode: "off" }, experimental: {} },
     fetch: (url) => {
       if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
@@ -351,7 +351,7 @@ test("/usage lists the Go allowance above the Console limits once the workspace 
       height: 30,
       state: state.path,
       args: { sessionID: session.id },
-      config: { animations: false, tabs: { mode: "off" }, experimental: { "new-designs": true } },
+      config: { animations: false, tabs: { mode: "off" }, experimental: {} },
       fetch: (url) => {
         if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
         if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
@@ -422,7 +422,7 @@ test("/usage shows a refresh error instead of the signed-out state while info is
     height: 30,
     state: state.path,
     args: { sessionID: session.id },
-    config: { animations: false, tabs: { mode: "off" }, experimental: { "new-designs": true } },
+    config: { animations: false, tabs: { mode: "off" }, experimental: {} },
     fetch: (url) => {
       if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })

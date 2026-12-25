@@ -5,7 +5,7 @@ export type Setting = {
   title: string
   category: string
   path: string[]
-  /** Shown below the list while the setting is selected, under the "new-designs" experiment. */
+  /** Shown below the list while the setting is selected. */
   description: string
   default: unknown
   /** The default under the `rich_media` flag, when it differs. */
@@ -17,9 +17,9 @@ export type Setting = {
   max?: number
   format?: (value: unknown) => string
   keywords?: readonly string[]
-  /** Under the "new-designs" experiment, enter opens this picker instead of cycling. ←/→ still cycle. */
+  /** enter opens this picker instead of cycling. ←/→ still cycle. */
   open?: (dialog: DialogContext) => void
-  /** Enter always opens this action, whatever the "new-designs" experiment says. */
+  /** Enter always opens this action. */
   action?: (dialog: DialogContext) => void
 }
 

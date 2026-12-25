@@ -5,12 +5,11 @@ import { useConfig } from "../config"
 import { Keymap } from "../context/keymap"
 import type { TuiHighlight } from "../context/runtime"
 import { useTheme } from "../context/theme"
-import { DIALOG_INSET, DialogBleed, DialogFooter, DialogHeader, DialogLayout, useDialog } from "../ui/dialog"
+import { DIALOG_INSET, DialogBleed, DialogHeader, DialogLayout, useDialog } from "../ui/dialog"
 import { getScrollAcceleration } from "../util/scroll"
 
 export function DialogHighlights(props: { version: string; items: ReadonlyArray<TuiHighlight> }) {
   const dialog = useDialog()
-  const theme = useTheme().surface("dialog")
   const overlay = useTheme()
   const config = useConfig().data
   const dimensions = useTerminalDimensions()
@@ -36,19 +35,6 @@ export function DialogHighlights(props: { version: string; items: ReadonlyArray<
     <DialogLayout
       header={<DialogHeader title={`What's new in ${props.version}`} />}
       footer={{ actions: { primary: [{ title: "ok", key: "enter", onTrigger: () => dialog.clear() }] } }}
-      legacyFooter={
-        <box flexDirection="row" justifyContent="space-between" alignItems="center">
-          <DialogFooter actions={{ secondary: [{ title: "scroll", key: "↑/↓" }] }} />
-          <box
-            paddingLeft={3}
-            paddingRight={3}
-            backgroundColor={theme.background.action.primary.focused}
-            onMouseUp={() => dialog.clear()}
-          >
-            <text fg={theme.text.action.primary.focused}>ok</text>
-          </box>
-        </box>
-      }
     >
       {/* The band owns the vertical padding so it stays visible while the highlights scroll. */}
       <DialogBleed>

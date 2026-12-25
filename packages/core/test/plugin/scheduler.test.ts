@@ -6,7 +6,7 @@ import { Flag } from "@opencode/core/flag"
 import { Model } from "@opencode/core/model"
 import { Provider } from "@opencode/core/provider"
 import { Scheduler } from "@opencode/core/scheduler"
-import { GoalPlugin } from "@opencode/core/plugin/goal"
+import { boot, GoalPlugin } from "@opencode/core/plugin/goal"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { KV } from "@opencode/core/kv"
 import { SchedulerPlugin } from "@opencode/core/plugin/scheduler"
@@ -17,7 +17,6 @@ import { SessionContext } from "@opencode/core/session/context"
 import { AbsolutePath } from "@opencode/core/schema"
 import { ConfigOrchestration } from "@opencode/schema/config/orchestration"
 import { Goal } from "@opencode/schema/goal"
-import { TaskRun } from "@opencode/schema/task-run"
 import { TaskGraph } from "@opencode/schema/task-graph"
 import { TaskScheduler } from "@opencode/schema/task-scheduler"
 import { it } from "../lib/effect"
@@ -405,25 +404,6 @@ describe("SchedulerPlugin.tick", () => {
     }),
   )
 
-  it.effect("does not activate scheduler behavior when task_scheduler is off", () =>
-    Effect.gen(function* () {
-      // SAFETY: the flag check returns before the effect accesses the host's internal services.
-      const activate = SchedulerPlugin.Plugin.effect as unknown as (context: Plugin.Context) => Effect.Effect<void>
-      yield* activate(
-        host({
-          storage: {
-            get: () => Effect.die("storage must not be read while the flag is off"),
-            set: () => Effect.die("storage must not be written while the flag is off"),
-            remove: () => Effect.die("storage must not be removed while the flag is off"),
-            scan: () => Effect.die("storage must not be scanned while the flag is off"),
-          },
-        }),
-      ).pipe(Effect.provide(Flag.testLayer([], { overrides: "-task_scheduler" })))
-    }),
-  )
-})
-
-describe("Scheduler configuration and execution", () => {
   it.effect("merges orchestration config over schema defaults and resolves task verification modes", () =>
     Effect.gen(function* () {
       const defaults = SchedulerPlugin.resolveSettings(undefined)
@@ -1929,28 +1909,9 @@ describe("Goal scheduler integration", () => {
     )
     yield* Effect.yieldNow
     const goal = () => Option.getOrUndefined(decodeGoal(goalStored.get(`session:${parentID}`)))
-    const promptEvent = {
-      sessionID: parentID,
-      messageID: "msg_prompt",
-      prompt: { text: "ultrawork Ship the feature" },
-      delivery: "steer",
-      metadata: {} as Record<string, unknown>,
-    }
-    yield* hooks.get("prompt")!(promptEvent)
-    messages.push({
-      id: "msg_prompt",
-      sessionID: parentID,
-      type: "user",
-      text: promptEvent.prompt.text,
-      metadata: promptEvent.metadata,
-    })
     const setScheduler = (state: TaskScheduler.State) =>
       PluginHost.storage(kv, SchedulerPlugin.PLUGIN_ID).set(Scheduler.key(parentID), Scheduler.encodeState(state))
     if (options.schedulerState !== undefined) yield* setScheduler(options.schedulerState)
-    // These integration tests exercise a goal-orchestrated (divide-compatible) Goal, so replace the
-    // keyword's TaskRun-only state with a Goal that has orchestration enabled.
-    const seededRun = goalStored.get(`taskrun:${parentID}`) as TaskRun.State | undefined
-    goalStored.delete(`taskrun:${parentID}`)
     goalStored.set(
       `session:${parentID}`,
       Goal.State.make({
@@ -1959,12 +1920,18 @@ describe("Goal scheduler integration", () => {
         status: "active",
         rounds: 0,
         maxRounds: 20,
-        boot: seededRun?.boot ?? "",
+        boot: boot(),
         orchestration: true,
         updatedAt: 1,
       }),
     )
-    messages.at(-1)!.metadata = { ...(messages.at(-1)!.metadata as Record<string, unknown>), goalID: "goal_1", keywordGoal: true }
+    messages.push({
+      id: "msg_prompt",
+      sessionID: parentID,
+      type: "user",
+      text: "Ship the feature",
+      metadata: { goalID: "goal_1" },
+    })
     return {
       goal,
       judged,
@@ -1985,7 +1952,7 @@ describe("Goal scheduler integration", () => {
       const started = Scheduler.start(activeState, "a", Session.ID.make("ses_goal_child"), 2, 100)
       if (!started.ok) throw new Error(started.reason)
       const run = yield* runGoal({
-        overrides: "task_scheduler,task-graph,orchestration_keyword",
+        overrides: "task-graph",
         schedulerState: started.state,
       })
       expect(run.goal()).toMatchObject({ status: "active", orchestration: true })
@@ -2014,7 +1981,7 @@ describe("Goal scheduler integration", () => {
   it.effect("honors blocked and cancelled tasks and keeps a non-ready pending task open", () =>
     Effect.gen(function* () {
       const blockedRun = yield* runGoal({
-        overrides: "task_scheduler,task-graph,orchestration_keyword",
+        overrides: "task-graph",
         schedulerState: {
           tasks: [
             {
@@ -2036,7 +2003,7 @@ describe("Goal scheduler integration", () => {
       expect(blockedRun.judged).toEqual([])
 
       const pendingRun = yield* runGoal({
-        overrides: "task_scheduler,task-graph,orchestration_keyword",
+        overrides: "task-graph",
         schedulerState: {
           tasks: [
             { ...graphTask("a", "blocked"), attempts: 2 },
@@ -2049,22 +2016,6 @@ describe("Goal scheduler integration", () => {
       expect(pendingRun.judged).toHaveLength(1)
       expect(pendingRun.goal()).toMatchObject({ status: "active", rounds: 1 })
       expect(pendingRun.synthetic.some((message) => message.text.includes("b (pending)"))).toBe(true)
-    }),
-  )
-
-  it.effect("ignores scheduler state when task_scheduler is off", () =>
-    Effect.gen(function* () {
-      const run = yield* runGoal({
-        overrides: "-task_scheduler,task-graph,orchestration_keyword",
-        schedulerState: {
-          tasks: [{ ...graphTask("a", "done"), attempts: 1, verification: { status: "passed", at: 1 } }],
-          updatedAt: 1,
-        },
-      })
-      yield* run.idle()
-      expect(run.judged).toHaveLength(1)
-      expect(run.goal()).toMatchObject({ status: "active", rounds: 1 })
-      expect(run.synthetic.some((message) => message.text.includes("No task graph has been declared yet"))).toBe(true)
     }),
   )
 
@@ -2081,7 +2032,7 @@ describe("Goal scheduler integration", () => {
         updatedAt: 6,
       }
       const run = yield* runGoal({
-        overrides: "task_scheduler,task-graph,orchestration_keyword,verify_command",
+        overrides: "task-graph,verify_command",
         schedulerState: {
           ...base,
           integration: { status: "failed", at: 6, detail: "integration failed", attempts: 1 },
@@ -2105,7 +2056,7 @@ describe("Goal scheduler integration", () => {
   it.effect("waits while a task's verification is pending without calling the judge", () =>
     Effect.gen(function* () {
       const run = yield* runGoal({
-        overrides: "task_scheduler,task-graph,orchestration_keyword",
+        overrides: "task-graph",
         schedulerState: {
           tasks: [
             {
@@ -2138,7 +2089,7 @@ describe("Goal scheduler integration", () => {
         ...extra,
       })
       const verified = yield* runGoal({
-        overrides: "task_scheduler,task-graph,orchestration_keyword",
+        overrides: "task-graph",
         schedulerState: {
           tasks: [
             {
@@ -2156,7 +2107,7 @@ describe("Goal scheduler integration", () => {
       expect(verified.goal()).toMatchObject({ status: "active" })
 
       const conflict = yield* runGoal({
-        overrides: "task_scheduler,task-graph,orchestration_keyword",
+        overrides: "task-graph",
         schedulerState: {
           tasks: [
             {
@@ -2175,7 +2126,7 @@ describe("Goal scheduler integration", () => {
       expect(conflict.goal()).toMatchObject({ status: "active" })
 
       const failed = yield* runGoal({
-        overrides: "task_scheduler,task-graph,orchestration_keyword",
+        overrides: "task-graph",
         schedulerState: {
           tasks: [
             {
@@ -2194,7 +2145,7 @@ describe("Goal scheduler integration", () => {
       expect(failed.goal()).toMatchObject({ status: "active" })
 
       const integrated = yield* runGoal({
-        overrides: "task_scheduler,task-graph,orchestration_keyword",
+        overrides: "task-graph",
         schedulerState: {
           tasks: [
             {
@@ -2219,7 +2170,7 @@ describe("Goal scheduler integration", () => {
   it.effect("falls back to the judge for unverified done tasks and empty scheduler graphs", () =>
     Effect.gen(function* () {
       const unverified = yield* runGoal({
-        overrides: "task_scheduler,task-graph,orchestration_keyword",
+        overrides: "task-graph",
         schedulerState: {
           tasks: [{ ...graphTask("a", "done"), attempts: 1 }],
           updatedAt: 1,
@@ -2230,7 +2181,7 @@ describe("Goal scheduler integration", () => {
       expect(unverified.goal()).toMatchObject({ status: "complete", reason: "All tasks are done." })
 
       const empty = yield* runGoal({
-        overrides: "task_scheduler,task-graph,orchestration_keyword",
+        overrides: "task-graph",
         schedulerState: { tasks: [], updatedAt: 1 },
       })
       yield* empty.idle()

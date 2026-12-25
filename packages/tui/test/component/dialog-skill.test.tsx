@@ -22,7 +22,7 @@ const shortSkill = {
 
 async function openSkills(list: (typeof longSkill)[]) {
   const setup = await renderLocal({
-    config: { experimental: { "new-designs": true } },
+    config: { experimental: {} },
     fetch: (url) => (url.pathname === "/api/skill" ? json({ location: { directory }, data: list }) : undefined),
   })
   setup.dialog.replace(() => <DialogSkill onSelect={() => {}} />)

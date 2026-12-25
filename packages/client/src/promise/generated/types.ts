@@ -3389,11 +3389,7 @@ export type ConfigEntry =
             | { type: "command"; name: string; command: Array<string> }
         }
         experimental?: {
-          portable_shell_scanner?: boolean
-          codemode_vm?: boolean
-          session_tools?: boolean
           all_flags?: boolean
-          todo?: boolean
           media_blob?: boolean
           session_asset?: boolean
           artifacts?: boolean
@@ -3418,7 +3414,7 @@ export type ConfigEntry =
           identity_status?: boolean
           browser_stream_tunnel?: boolean
           "task-graph"?: boolean
-          task_scheduler?: boolean
+          orchestration_agents?: boolean
           completion_review?: boolean
           budget_guard?: boolean
           test_loop?: boolean
@@ -3435,7 +3431,6 @@ export type ConfigEntry =
           health_check?: boolean
           council?: boolean
           presets?: boolean
-          orchestration_keyword?: boolean
           model_fallback?: boolean
           setup_command?: boolean
           spec_command?: boolean

@@ -630,8 +630,6 @@ describe("ConfigNormalize", () => {
         disabled_providers: ["openai"],
         policies: [{ action: "provider.use", resource: "native", effect: "deny" }],
         experimental: {
-          portable_shell_scanner: true,
-          todo: true,
           "task-graph": true,
           media_blob: true,
           part_rows: true,
@@ -643,8 +641,6 @@ describe("ConfigNormalize", () => {
       }).encoded,
     ).toMatchObject({
       experimental: {
-        portable_shell_scanner: true,
-        todo: true,
         "task-graph": true,
         media_blob: true,
         part_rows: true,
@@ -685,7 +681,6 @@ describe("ConfigNormalize", () => {
     const result = normalized({
       automations: false,
       experimental: {
-        todo: true,
         media_blob: false,
         artifacts: "yes",
         full_codemode: true,
@@ -694,7 +689,7 @@ describe("ConfigNormalize", () => {
       },
     })
     expect(result.encoded.automations).toBe(false)
-    expect(result.encoded.experimental).toEqual({ todo: true, media_blob: false, full_codemode: true })
+    expect(result.encoded.experimental).toEqual({ media_blob: false, full_codemode: true })
     expect(result.diagnostics.map((item) => [item.kind, item.path])).toEqual([
       ["removed", ["experimental", "automations"]],
       ["removed", ["experimental", "schedules"]],
@@ -703,9 +698,9 @@ describe("ConfigNormalize", () => {
     expect(normalized({ experimental: { automations: false, schedules: false } }).encoded).toEqual({})
   })
 
-  test("accepts deprecated codemode_vm and ignores retired codemodeVm without diagnostics", () => {
-    const result = normalized({ experimental: { codemode_vm: true, codemodeVm: false } })
-    expect(result.encoded.experimental).toEqual({ codemode_vm: true })
+  test("drops removed experimental keys without diagnostics for retired aliases", () => {
+    const result = normalized({ experimental: { portable_shell_scanner: true, codemode_vm: true, session_tools: true } })
+    expect(result.encoded.experimental).toBeUndefined()
     expect(result.diagnostics).toEqual([])
   })
 

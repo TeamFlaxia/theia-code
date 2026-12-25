@@ -29,9 +29,31 @@ module.exports = plugin.defineWindow((ctx) => {
     let loadGeneration = 0;
     let loadScheduled = false;
     let diffMode = "working";
+    let disposed = false;
+    let activated = false;
+    let reloadTimer = null;
+
+    function cancelReloadTimer() {
+        if (reloadTimer != null) {
+            task.cancel(reloadTimer);
+            reloadTimer = null;
+        }
+    }
+
+    function scheduleReload(seconds) {
+        if (disposed || !activated) return;
+        cancelReloadTimer();
+        reloadTimer = task.delay(seconds, () => {
+            reloadTimer = null;
+            if (disposed || !activated) return;
+            loadState();
+        });
+    }
 
     ctx.Disposing.Connect(() => {
+        disposed = true;
         loadGeneration += 1;
+        cancelReloadTimer();
     });
 
     searchEditor.Changed.Connect(() => {
@@ -172,6 +194,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     function ensureLoaded() {
+        activated = true;
         if (loading || loadScheduled) {
             return;
         }
@@ -204,6 +227,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     function openDialog() {
+        activated = true;
         Dialog.Open("main");
         loadState();
     }
@@ -293,4 +317,20 @@ module.exports = plugin.defineWindow((ctx) => {
         changed.Fire();
         ensureLoaded();
     });
+
+    for (const eventName of [
+        "session.tool.success",
+        "session.execution.succeeded",
+        "session.execution.failed",
+        "session.execution.interrupted",
+        "session.revert.committed",
+        "session.revert.cleared",
+        "vcs.branch.updated",
+        "filesystem.changed",
+    ]) {
+        Server.OnEvent(eventName, { server: "*" }).Connect(() => {
+            if (disposed || !activated) return;
+            scheduleReload(0.25);
+        });
+    }
 });

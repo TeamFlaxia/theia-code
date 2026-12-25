@@ -51,10 +51,10 @@ test("a wrapped URL in a user message opens in full from any row without the mes
   await setup.mockMouse.click(tailX, tail)
   await setup.waitForVisualIdle({ quietFrames: 3 })
   expect(openSpy.mock.calls).toEqual([[url]])
-  expect(setup.captureCharFrame()).not.toContain("Message Actions")
+  expect(setup.captureCharFrame()).not.toContain("Search actions")
 
   setup.renderer.clearSelection()
   await setup.mockMouse.click(rows[tail]!.indexOf("Then reply") + 2, tail)
-  await setup.waitForFrame((frame) => frame.includes("Message Actions"))
+  await setup.waitForFrame((frame) => frame.includes("Search actions"))
   expect(openSpy).toHaveBeenCalledTimes(1)
 })

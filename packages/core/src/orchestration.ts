@@ -14,7 +14,7 @@ import { TaskProfiles } from "./task-profiles.js"
 import { TierResolver } from "./tier.js"
 
 export const SCHEMA_URL = "https://opencode.ai/config.json"
-export const RESTART_FLAGS = ["task_scheduler", "agent_roster"] as const
+export const RESTART_FLAGS = ["agent_roster"] as const
 export const TIERS = ["small", "medium", "strong"] as const
 export type TierName = (typeof TIERS)[number]
 
@@ -24,10 +24,8 @@ export const STARTER_FLAGS = {
   presets: true,
   council: true,
   model_fallback: true,
-  orchestration_keyword: true,
   verify_command: true,
   health_check: true,
-  task_scheduler: true,
   completion_review: true,
   "task-graph": true,
 } as const
@@ -41,8 +39,6 @@ export const STATE_FLAGS = [
   "presets",
   "agent_roster",
   "model_fallback",
-  "orchestration_keyword",
-  "task_scheduler",
   "completion_review",
   "task-graph",
   "agent_workspaces",
@@ -601,16 +597,6 @@ export const snapshot = Effect.fn("Orchestration.snapshot")(function* (input: Sn
             : { synthesizer: formatSelection(councilConfig.synthesizer) }),
         }
 
-  const completionConfig = orchestration?.completion
-  const completionAgents = [...new Set(completionConfig?.agents ?? [])]
-  const completion: CompletionState | undefined =
-    completionAgents.length === 0
-      ? undefined
-      : {
-          agents: completionAgents,
-          max_rounds: completionConfig?.max_rounds ?? ConfigOrchestration.CompletionDefaults.max_rounds,
-        }
-
   const configuredTierSummary = {
     ...(tiersConfig?.small === undefined ? {} : { small: formatSelection(tiersConfig.small) }),
     ...(tiersConfig?.medium === undefined ? {} : { medium: formatSelection(tiersConfig.medium) }),
@@ -634,7 +620,6 @@ export const snapshot = Effect.fn("Orchestration.snapshot")(function* (input: Sn
     scheduler,
     fallback: (Config.latest(entries, "fallback") ?? []).map(formatSelection),
     ...(council === undefined ? {} : { council }),
-    ...(completion === undefined ? {} : { completion }),
     orchestration: { tiers: configuredTierSummary },
     flags,
     configPaths,

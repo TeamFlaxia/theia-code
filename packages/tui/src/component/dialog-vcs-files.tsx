@@ -123,11 +123,6 @@ export function DialogVcsFiles(props: {
           secondary: [{ title: t("cancel"), key: "esc", onTrigger: props.onCancel }],
         },
       }}
-      legacyFooter={
-        <box flexDirection="row" justifyContent="flex-end" gap={1}>
-          <text fg={theme.text.muted}>{t("space toggle · a all · enter confirm · esc cancel")}</text>
-        </box>
-      }
     >
       <box gap={1}>
         <text fg={theme.text.muted} wrapMode="word">

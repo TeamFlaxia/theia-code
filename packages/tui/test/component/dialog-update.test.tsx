@@ -68,7 +68,7 @@ test.each([false, true])("update choices are keyboard-navigable buttons with new
   const app = await testRender(
     () => (
       <TestTuiContexts directory={temporary.path} paths={{ state: temporary.path }}>
-        <ConfigProvider config={createTuiResolvedConfig({ experimental: { "new-designs": newDesigns } })}>
+        <ConfigProvider config={createTuiResolvedConfig({ experimental: {} })}>
           <ThemeProvider mode="dark" source={emptyThemeSource}>
             <Keymap.Provider>
               <ToastProvider>

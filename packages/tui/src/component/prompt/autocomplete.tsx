@@ -25,7 +25,7 @@ import { useClient } from "../../context/client"
 import { useData } from "../../context/data"
 import { getScrollAcceleration } from "../../util/scroll"
 import { useTuiPaths } from "../../context/runtime"
-import { useConfig, useNewDesigns } from "../../config"
+import { useConfig } from "../../config"
 import { useLocation } from "../../context/location"
 import { useTheme } from "../../context/theme"
 import { useI18n } from "../../i18n"
@@ -118,7 +118,6 @@ export function Autocomplete(props: {
   const dimensions = useTerminalDimensions()
   const frecency = useFrecency()
   const config = useConfig().data
-  const newDesigns = useNewDesigns()
   const paths = useTuiPaths()
   const location = useLocation()
   const [store, setStore] = createStore({
@@ -1058,7 +1057,7 @@ export function Autocomplete(props: {
   })
   const emptyError = createMemo(() => store.visible === "reference" && !files.loading && visibleFiles().failed)
   // The scrollbox paints this under the classic design; new designs paint it per row.
-  const rowBackground = () => (newDesigns() ? theme.background.raised.high : undefined)
+  const rowBackground = () => (true ? theme.background.raised.high : undefined)
   const labels = {
     skill: "skill",
     agent: "agent",
@@ -1075,7 +1074,7 @@ export function Autocomplete(props: {
       zIndex={100}
       {...SplitBorder}
       // Under new designs each row draws its own left rail so the selected row can show the selection bar.
-      border={newDesigns() ? ["right"] : SplitBorder.border}
+      border={true ? ["right"] : SplitBorder.border}
       borderColor={theme.border.base}
     >
       <scrollbox
@@ -1085,7 +1084,7 @@ export function Autocomplete(props: {
           scroll.verticalScrollBar.on("change", syncSelectionWindow)
         }}
         // Under new designs rows paint the background themselves so the rail cell stays transparent like the border.
-        backgroundColor={newDesigns() ? undefined : theme.background.raised.high}
+        backgroundColor={true ? undefined : theme.background.raised.high}
         height={height()}
         scrollbarOptions={{ visible: false }}
         scrollAcceleration={scrollAcceleration()}
@@ -1093,19 +1092,19 @@ export function Autocomplete(props: {
         <Index
           each={store.visible ? options() : []}
           fallback={
-            <AutocompleteRail enabled={newDesigns()}>
+            <AutocompleteRail enabled={true}>
               <box
                 paddingLeft={1}
                 paddingRight={1}
-                flexGrow={newDesigns() ? 1 : undefined}
+                flexGrow={true ? 1 : undefined}
                 backgroundColor={rowBackground()}
               >
                 {/* Under new designs the 1-row popup keeps the message on one line, so it never scrolls past the rail. */}
                 <text
                   fg={emptyError() ? theme.text.feedback.error.base : theme.text.muted}
-                  wrapMode={newDesigns() ? "none" : undefined}
+                  wrapMode={true ? "none" : undefined}
                 >
-                  {newDesigns() ? Locale.truncate(emptyMessage(), Math.max(1, position().width - 4)) : emptyMessage()}
+                  {true ? Locale.truncate(emptyMessage(), Math.max(1, position().width - 4)) : emptyMessage()}
                 </text>
               </box>
             </AutocompleteRail>
@@ -1127,7 +1126,7 @@ export function Autocomplete(props: {
             }
             return (
               <AutocompleteRail
-                enabled={newDesigns()}
+                enabled={true}
                 color={
                   confirmingAction()
                     ? theme.text.feedback.error.base
@@ -1139,7 +1138,7 @@ export function Autocomplete(props: {
                 <box
                   paddingLeft={1}
                   paddingRight={1}
-                  flexGrow={newDesigns() ? 1 : undefined}
+                  flexGrow={true ? 1 : undefined}
                   backgroundColor={
                     confirmingAction()
                       ? theme.background.action.destructive.focused

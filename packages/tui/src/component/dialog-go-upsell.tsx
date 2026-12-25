@@ -4,7 +4,7 @@ import type { FormAnswer, IntegrationOauthConnectOutput, IntegrationOAuthMethod 
 import * as Open from "@opencode/util/open"
 import { firstAllowedGoModel } from "@opencode/util/go-models"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
-import { useConfig, useNewDesigns } from "../config"
+import { useConfig } from "../config"
 import { useClient } from "../context/client"
 import { useClipboard } from "../context/clipboard"
 import { useData } from "../context/data"
@@ -13,7 +13,7 @@ import { useLocal } from "../context/local"
 import { useLocation } from "../context/location"
 import { useTheme } from "../context/theme"
 import { tint } from "../theme/color"
-import { DialogFooter, DialogHeader, DialogLayout, useDialog } from "../ui/dialog"
+import { DialogHeader, DialogLayout, useDialog } from "../ui/dialog"
 import { Link } from "../ui/link"
 import { useToast } from "../ui/toast"
 import { errorMessage } from "../util/error"
@@ -214,7 +214,6 @@ function DialogGoUpsellConnect(props: { canContinue?: () => boolean; onSubscribe
   const toast = useToast()
   const clipboard = useClipboard()
   const local = useLocal()
-  const newDesigns = useNewDesigns()
   const theme = useTheme().surface("dialog")
   const [attempt, setAttempt] = createSignal<IntegrationAttempt>()
   const integration = createMemo(() => data.location.integration.list(location)?.find((item) => item.id === "opencode"))
@@ -408,7 +407,7 @@ function DialogGoUpsellConnect(props: { canContinue?: () => boolean; onSubscribe
     mode: "modal",
     enabled: () => Boolean(attempt()),
     commands: [
-      { bind: newDesigns() ? "return" : "o", title: "Open authorization URL", group: "Dialog", run: open },
+      { bind: true ? "return" : "o", title: "Open authorization URL", group: "Dialog", run: open },
       { bind: "c", title: "Copy authorization details", group: "Dialog", run: copy },
     ],
   }))
@@ -432,18 +431,6 @@ function DialogGoUpsellConnect(props: { canContinue?: () => boolean; onSubscribe
             : [],
         },
       }}
-      legacyFooter={
-        <DialogFooter
-          actions={{
-            secondary: attempt()
-              ? [
-                  { title: "open", key: "o" },
-                  { title: "copy", key: "c" },
-                ]
-              : [],
-          }}
-        />
-      }
     >
       <box gap={1}>
         <Show when={attempt()}>

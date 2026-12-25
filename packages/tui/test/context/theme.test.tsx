@@ -102,7 +102,7 @@ test("names the new theme opencode and the previous one opencode-classic", async
 
     // The names do not depend on the new designs experiment.
     await config.update((draft) => {
-      draft.experimental = { "new-designs": false }
+      draft.experimental = {}
     })
     expect(theme.background.base.equals(newTheme)).toBeTrue()
     expect(themes.has("opencode-classic")).toBeTrue()

@@ -124,12 +124,12 @@ describe("goal plugin", () => {
 
       expect(yield* goal(session.id)).toMatchObject({
         objective: "Add a parser and tests",
-        status: "complete",
+        orchestration: true,
       })
     }),
   )
 
-  it.live("runs reviewer and security completion audits from /divide flags before completing", () =>
+  it.live("runs reviewer and security completion audits from /goal flags before completing", () =>
     Effect.gen(function* () {
       const session = yield* project()
       const sessions = yield* Session.Service
@@ -146,7 +146,7 @@ describe("goal plugin", () => {
 
       yield* sessions.command({
         sessionID: session.id,
-        command: "divide",
+        command: "goal",
         text: "--reviewer --security Add a parser and tests",
       })
       const state = yield* eventually(goal(session.id), (value) => value?.status === "complete")
@@ -188,7 +188,7 @@ describe("goal plugin", () => {
 
       yield* sessions.command({
         sessionID: session.id,
-        command: "divide",
+        command: "goal",
         text: "--reviewer --security Fix the parser",
       })
       const state = yield* eventually(goal(session.id), (value) => value?.status === "complete")
@@ -222,16 +222,16 @@ describe("goal plugin", () => {
       yield* serve(verdicts.respond)
 
       yield* sessions.command({ sessionID: session.id, command: "divide", text: "Add a parser and tests" })
-      yield* sessions.wait(session.id)
+      const messages = yield* eventually(sessions.messages({ sessionID: session.id, order: "asc" }), (msgs) =>
+        msgs.some((message) => message.type === "synthetic"),
+      )
 
       expect(yield* goal(session.id)).toMatchObject({
         objective: "Add a parser and tests",
-        status: "complete",
-        reason: "The instruction is implemented.",
+        orchestration: true,
       })
-      const notices = (yield* sessions.messages({ sessionID: session.id, order: "asc" })).filter(
-        (message) => message.type === "synthetic",
-      )
+      expect(yield* run(session.id)).toMatchObject({ status: "active", source: "divide" })
+      const notices = messages.filter((message) => message.type === "synthetic")
       expect(notices[0]).toMatchObject({
         metadata: { source: "divide", goalID: expect.any(String) },
         description: "Divide: Add a parser and tests",
@@ -241,98 +241,86 @@ describe("goal plugin", () => {
       expect(kickoff).toContain("Record the work with taskwrite")
       expect(kickoff).toContain("one task is one independently verifiable unit")
       expect(kickoff).toContain("Add a dependency only when a task needs another task's output")
-      expect(kickoff).toContain("send one subagent call each")
-      expect(kickoff).toContain("so they run concurrently")
+      expect(kickoff).toContain("The task scheduler owns dispatching implementation tasks")
+      expect(kickoff).toContain("Do not duplicate those dispatches")
       expect(kickoff).toContain("Done means verified, not reported")
-      expect(kickoff).toContain("After two failures, do it yourself")
     }),
   )
 
-  it.live("accepts ulw with /divide, stripping the keyword and adding the orchestration directive", () =>
+  it.live("starts a full goal and task run by default with /ulw and accepts --reviewer", () =>
     Effect.gen(function* () {
       const session = yield* project()
       const sessions = yield* Session.Service
-      const verdicts = reviewer('{"verdict":"done","reason":"Done."}')
-      yield* serve(verdicts.respond)
-
-      yield* sessions.command({ sessionID: session.id, command: "divide", text: "ulw Add a parser and tests" })
-      yield* sessions.wait(session.id)
+      yield* sessions.command({ sessionID: session.id, command: "ulw", text: "--reviewer Ship the feature" })
 
       expect(yield* goal(session.id)).toMatchObject({
-        objective: "Add a parser and tests",
-        status: "complete",
+        objective: "Ship the feature",
+        orchestration: true,
+        completion: { agents: ["reviewer"] },
       })
-      const notices = (yield* sessions.messages({ sessionID: session.id, order: "asc" })).filter(
-        (message) => message.type === "synthetic",
+      expect(yield* run(session.id)).toMatchObject({ objective: "Ship the feature", source: "ulw", status: "active" })
+      const notices = yield* eventually(sessions.messages({ sessionID: session.id, order: "asc" }), (msgs) =>
+        msgs.some((message) => message.type === "synthetic"),
       )
+      const kickoff = notices.find((message) => message.type === "synthetic")
+      expect(kickoff?.type === "synthetic" && kickoff.metadata).toMatchObject({ source: "goal" })
+      expect(kickoff?.type === "synthetic" && kickoff.text).toContain("The task scheduler owns dispatching implementation tasks")
+    }),
+  )
+
+  it.live("rejects completion audits with --task-only", () =>
+    Effect.gen(function* () {
+      const session = yield* project()
+      const sessions = yield* Session.Service
+      const result = yield* sessions
+        .command({ sessionID: session.id, command: "ulw", text: "--task-only --reviewer Ship the feature" })
+        .pipe(Effect.exit)
+      expect(result._tag).toBe("Failure")
+      expect(yield* goal(session.id)).toBeUndefined()
+      expect(yield* run(session.id)).toBeUndefined()
+    }),
+  )
+
+  it.live("does not strip a leading ulw keyword from a /divide instruction", () =>
+    Effect.gen(function* () {
+      const session = yield* project()
+      const sessions = yield* Session.Service
+      yield* sessions.command({ sessionID: session.id, command: "divide", text: "ulw Add a parser and tests" })
+      const messages = yield* eventually(sessions.messages({ sessionID: session.id, order: "asc" }), (msgs) =>
+        msgs.some((message) => message.type === "synthetic"),
+      )
+
+      expect(yield* goal(session.id)).toMatchObject({
+        objective: "ulw Add a parser and tests",
+      })
+      const notices = messages.filter((message) => message.type === "synthetic")
       const kickoff = notices[0]?.type === "synthetic" ? notices[0].text : ""
       expect(kickoff).toContain("Record the work with taskwrite")
       expect(kickoff).toContain("A divide task is now active")
-      expect(kickoff).not.toContain("ulw Add")
+      expect(kickoff).toContain("The task scheduler owns dispatching implementation tasks")
       expect(kickoff).not.toContain("<orchestration>")
     }),
   )
 
-  it.live("starts a task run for a leading ulw keyword without a Goal and completes on a verified graph", () =>
-    Effect.gen(function* () {
-      const session = yield* project()
-      const sessions = yield* Session.Service
-      let calls = 0
-      yield* serve(() =>
-        calls++ === 0
-          ? TestLLM.toolCall("call-taskwrite-1", "taskwrite", {
-              tasks: [
-                {
-                  id: "parser",
-                  title: "Fix the parser",
-                  status: "done",
-                  dependsOn: [],
-                },
-              ],
-            })
-          : TestLLM.text("Done.", "work"),
-      )
-
-      yield* sessions.prompt({ sessionID: session.id, text: "ulw Fix the parser" })
-      yield* sessions.wait(session.id)
-      yield* eventually(run(session.id), (current) => current?.status === "complete")
-
-      expect(yield* goal(session.id)).toBeUndefined()
-      expect(yield* run(session.id)).toMatchObject({
-        objective: "Fix the parser",
-        source: "ulw",
-        status: "complete",
-      })
-      const messages = yield* sessions.messages({ sessionID: session.id, order: "asc" })
-      expect(messages.find((message) => message.type === "user")).toMatchObject({ text: "Fix the parser" })
-      const contracts = messages.filter(
-        (message) => message.type === "synthetic" && message.metadata?.source === "taskrun",
-      )
-      expect(contracts).toHaveLength(1)
-      expect(contracts[0]?.type === "synthetic" && contracts[0].text).toContain("Record the work with taskwrite")
-      const reviews = yield* TestLLM.Test.use((llm) => llm.requests())
-      expect(reviews.some(isReview)).toBe(false)
-    }),
-  )
-
-  it.live("leaves an ordinary prompt without the keyword as a normal turn", () =>
+  it.live("does not start orchestration from a leading ulw keyword", () =>
     Effect.gen(function* () {
       const session = yield* project()
       const sessions = yield* Session.Service
       const verdicts = reviewer('{"verdict":"done","reason":"Should not run."}')
       yield* serve(verdicts.respond)
 
-      yield* sessions.prompt({ sessionID: session.id, text: "Fix the parser" })
+      yield* sessions.prompt({ sessionID: session.id, text: "ulw Fix the parser" })
       yield* sessions.wait(session.id)
 
       expect(verdicts.asked()).toBe(0)
       expect(yield* goal(session.id)).toBeUndefined()
+      expect(yield* run(session.id)).toBeUndefined()
       const messages = yield* sessions.messages({ sessionID: session.id, order: "asc" })
-      expect(messages.find((message) => message.type === "user")).toMatchObject({ text: "Fix the parser" })
+      expect(messages.find((message) => message.type === "user")).toMatchObject({ text: "ulw Fix the parser" })
     }),
   )
 
-  it.live("keeps a task run active when no task graph is declared and never asks a reviewer", () =>
+  it.live("keeps a task-only task run active when no task graph is declared and never asks a reviewer", () =>
     Effect.gen(function* () {
       const session = yield* project()
       const sessions = yield* Session.Service
@@ -341,9 +329,7 @@ describe("goal plugin", () => {
         isReview(request) ? verdicts.respond(request) : TestLLM.text("Working.", "work"),
       )
 
-      yield* sessions.prompt({ sessionID: session.id, text: "ultrawork Ship the feature" })
-      yield* sessions.wait(session.id)
-
+      yield* sessions.command({ sessionID: session.id, command: "ulw", text: "--task-only Ship the feature" })
       expect(verdicts.asked()).toBe(0)
       expect(yield* goal(session.id)).toBeUndefined()
       expect(yield* run(session.id)).toMatchObject({
@@ -363,8 +349,7 @@ describe("goal plugin", () => {
         isReview(request) ? verdicts.respond(request) : TestLLM.text("Working.", "work"),
       )
 
-      yield* sessions.command({ sessionID: session.id, command: "ulw", text: "  Do the work  " })
-      yield* sessions.wait(session.id)
+      yield* sessions.command({ sessionID: session.id, command: "ulw", text: "--task-only   Do the work  " })
       expect(yield* goal(session.id)).toBeUndefined()
       expect(yield* run(session.id)).toMatchObject({
         objective: "Do the work",
@@ -379,39 +364,6 @@ describe("goal plugin", () => {
       yield* sessions.command({ sessionID: session.id, command: "ulw", text: "clear" })
       expect(yield* run(session.id)).toBeUndefined()
       expect(verdicts.asked()).toBe(0)
-    }),
-  )
-
-  it.live("asks a divide continuation to run ready tasks in parallel", () =>
-    Effect.gen(function* () {
-      const session = yield* project()
-      const sessions = yield* Session.Service
-      const verdicts = reviewer(
-        '{"verdict":"continue","reason":"Independent tasks remain."}',
-        '{"verdict":"done","reason":"All tasks are done."}',
-      )
-      yield* serve((request) => {
-        if (isReview(request)) return verdicts.respond(request)
-        const last = JSON.stringify(request.messages.at(-1))
-        if (!last.includes("A divide task is now active")) return TestLLM.text("Working on it", "work")
-        return TestLLM.toolCall("call-taskwrite", "taskwrite", {
-          tasks: [
-            { id: "first", title: "First", status: "pending", dependsOn: [] },
-            { id: "second", title: "Second", status: "pending", dependsOn: [] },
-            { id: "third", title: "Third", status: "pending", dependsOn: ["first"] },
-          ],
-        })
-      })
-
-      yield* sessions.command({ sessionID: session.id, command: "divide", text: "Do three things" })
-      yield* sessions.wait(session.id)
-
-      const continuations = (yield* sessions.messages({ sessionID: session.id, order: "asc" })).flatMap((message) =>
-        message.type === "synthetic" && message.metadata?.source === "goal" ? [message.text] : [],
-      )
-      expect(continuations).toHaveLength(1)
-      expect(continuations[0]).toContain("Current task graph")
-      expect(continuations[0]).toContain("dispatch one `subagent` call per independent task")
     }),
   )
 
@@ -1250,6 +1202,26 @@ describe("goal plugin", () => {
       expect(yield* goal(session.id)).toBeUndefined()
     }),
   )
+
+  it.live("treats resuming an already active goal as an idempotent refresh", () =>
+    Effect.gen(function* () {
+      const session = yield* project()
+      const sessions = yield* Session.Service
+      yield* startGoal(session.id)
+      const before = (yield* sessions.messages({ sessionID: session.id, order: "asc" })).filter(
+        (message) => message.type === "synthetic",
+      ).length
+      const result = yield* sessions
+        .command({ sessionID: session.id, command: "goal", text: "resume" })
+        .pipe(Effect.exit)
+      expect(result._tag).toBe("Success")
+      expect(yield* goal(session.id)).toMatchObject({ status: "active", rounds: 0 })
+      const after = (yield* sessions.messages({ sessionID: session.id, order: "asc" })).filter(
+        (message) => message.type === "synthetic",
+      ).length
+      expect(after).toBe(before)
+    }),
+  )
 })
 
 const REVIEW_MARKER = "You are now the reviewer for the session's goal"
@@ -1401,7 +1373,6 @@ function configEntry(): Entry {
     info: new Info({
       experimental: new ConfigExperimental.Info({
         "task-graph": true,
-        orchestration_keyword: true,
         completion_review: true,
         agent_roster: true,
       }),

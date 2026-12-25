@@ -5,7 +5,7 @@ import { useTerminalDimensions } from "../../util/terminal-dimensions"
 import { TextAttributes } from "@opentui/core"
 import { useInteractivity } from "../../context/interactivity"
 import { stringWidth } from "../../util/string-width"
-import { createGoal, GoalStatus } from "./goal"
+import { createOrchestration, GoalStatus } from "./goal"
 import { useI18n } from "../../i18n"
 import { busyCounts, busyTab } from "../../routes/session/composer/tabs"
 import { useConfig } from "../../config"
@@ -80,7 +80,7 @@ export function PromptFooter(props: {
       (item): item is string => Boolean(item),
     ),
   )
-  const goal = createGoal(props.context, () => props.sessionID)
+  const orchestration = createOrchestration(props.context, () => props.sessionID)
   // Prompt hints read as disabled while the session does not own input, e.g. while a side panel is focused.
   const interactive = useInteractivity()
   const shortcut = (id: string) => props.context.keymap.shortcuts(id)[0]
@@ -102,7 +102,7 @@ export function PromptFooter(props: {
     <Switch>
       <Match when={props.mode === "normal"}>
         <Switch>
-          <Match when={goal() || live().length > 0 || status().core.length > 0 || status().extras.length > 0}>
+          <Match when={orchestration.goal() || orchestration.run() || live().length > 0 || status().core.length > 0 || status().extras.length > 0}>
             <box flexDirection="row" flexShrink={props.showDetails && layout().usage.length > 0 ? 0 : 1} minWidth={0}>
               <Show when={live().length > 0}>
                 <box
@@ -129,17 +129,17 @@ export function PromptFooter(props: {
                   </text>
                 </box>
               </Show>
-              <Show when={props.sessionID && goal()}>
+              <Show when={props.sessionID && (orchestration.goal() || orchestration.run())}>
                 <Show when={live().length > 0}>
                   <text fg={props.context.theme.text.muted} wrapMode="none" flexShrink={0}>
                     {" · "}
                   </text>
                 </Show>
-                <GoalStatus context={props.context} sessionID={props.sessionID ?? ""} goal={goal} />
+                <GoalStatus context={props.context} sessionID={props.sessionID ?? ""} goal={orchestration.goal} run={orchestration.run} />
               </Show>
               <Show when={props.showDetails && layout().usage.length > 0}>
                 <text fg={props.context.theme.text.muted} wrapMode="none" flexShrink={0}>
-                  <Show when={live().length > 0 || goal()}> · </Show>
+                  <Show when={live().length > 0 || orchestration.goal() || orchestration.run()}> · </Show>
                   {layout().usage.join(" · ")}
                 </text>
               </Show>

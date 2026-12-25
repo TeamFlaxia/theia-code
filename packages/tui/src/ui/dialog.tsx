@@ -16,11 +16,11 @@ import {
 } from "solid-js"
 import { Keymap } from "../context/keymap"
 import { ThemeContextProvider, useTheme } from "../context/theme"
-import { BoxRenderable, CliRenderEvents, InputRenderable, MouseButton, Renderable, RGBA, TextAttributes } from "@opentui/core"
+import { BoxRenderable, CliRenderEvents, InputRenderable, MouseButton, Renderable, RGBA } from "@opentui/core"
 import { createStore } from "solid-js/store"
 import { useToast } from "./toast"
 import { useClipboard } from "../context/clipboard"
-import { useConfig, useNewDesigns } from "../config"
+import { useConfig } from "../config"
 import { useI18n } from "../i18n"
 import { copy, copyOnSelectRelease } from "../util/selection"
 
@@ -134,20 +134,19 @@ export function DialogHeader(
     closeLabel?: string
     onClose?: () => void
     gap?: number
-    /** Muted line below the title. Shown only under the "new-designs" experiment. */
+    /** Muted line below the title. */
     description?: string
   }>,
 ) {
   const dialog = useDialog()
   const { t } = useI18n()
   const theme = useTheme().surface("dialog")
-  const newDesigns = useNewDesigns()
   const title = () => (typeof props.title === "string" ? t(props.title) : props.title)
   const description = () => (props.description ? t(props.description) : undefined)
   const row = () => (
     <box flexDirection="row" justifyContent="space-between" gap={props.gap}>
       {props.titleView ?? (
-        <text attributes={newDesigns() ? undefined : TextAttributes.BOLD} fg={theme.text.base}>
+        <text fg={theme.text.base}>
           {title()}
         </text>
       )}
@@ -158,7 +157,7 @@ export function DialogHeader(
     </box>
   )
   return (
-    <Show when={newDesigns() && description()} fallback={row()}>
+    <Show when={description()} fallback={row()}>
       <box>
         {row()}
         <text fg={theme.text.muted} wrapMode="word">
@@ -180,14 +179,12 @@ export function DialogLayout(
     header: JSX.Element
     /** Rendered as a `DialogFooter`. */
     footer?: DialogFooterProps
-    /** Footer shown while the "new-designs" experiment is off. Remove when the experiment graduates. */
-    legacyFooter?: JSX.Element
     /** A `DialogButtons` row, shown in place of the footer in both designs. */
     buttons?: JSX.Element
     /** Side padding in cells. Defaults to DIALOG_INSET. */
     inset?: number
     /**
-     * Blank rows between the body and the footer under the "new-designs" experiment. Defaults to 1.
+     * Blank rows between the body and the footer. Defaults to 1.
      * 0 lets a raised `DialogBleed` body meet the footer band.
      */
     footerGap?: number
@@ -197,10 +194,9 @@ export function DialogLayout(
 ) {
   const dialog = useDialog()
   const inset = () => props.inset ?? DIALOG_INSET
-  const newDesigns = useNewDesigns()
   // A tightly spaced dialog drops its own padding and inter-block gaps; every other dialog keeps them.
   const tight = () => dialog.tight
-  const footerGap = () => (newDesigns() && props.footer && props.buttons === undefined ? (props.footerGap ?? 1) : 1)
+  const footerGap = () => (props.footer && props.buttons === undefined ? (props.footerGap ?? 1) : 1)
   return (
     <box
       id={props.id}
@@ -219,14 +215,12 @@ export function DialogLayout(
         {props.children}
       </box>
       <Show when={props.buttons === undefined} fallback={props.buttons}>
-        <Show when={newDesigns() || props.legacyFooter === undefined} fallback={props.legacyFooter}>
-          <Show when={props.footer}>
-            {(footer) => (
-              <DialogFooter actions={footer().actions} inset={footer().inset}>
-                {footer().children}
-              </DialogFooter>
-            )}
-          </Show>
+        <Show when={props.footer}>
+          {(footer) => (
+            <DialogFooter actions={footer().actions} inset={footer().inset}>
+              {footer().children}
+            </DialogFooter>
+          )}
         </Show>
       </Show>
     </box>
@@ -322,7 +316,6 @@ export function DialogFooter(props: DialogFooterProps) {
   const dimensions = useTerminalDimensions()
   const shortcuts = Keymap.useShortcuts()
   const theme = useTheme().surface("dialog")
-  const newDesigns = useNewDesigns()
   const narrow = () => dimensions().width < 60
   const resolve = (actions: DialogFooterAction[] = []) =>
     actions.flatMap((action) => {
@@ -335,7 +328,7 @@ export function DialogFooter(props: DialogFooterProps) {
   const content = children(() => props.children)
   // The raised band bleeds across the parent's DIALOG_INSET padding and the layout's bottom row,
   // so it spans the dialog edge to edge and sits flush with its bottom.
-  const band = () => newDesigns() && (secondary().length > 0 || primary().length > 0 || content.toArray().length > 0)
+  const band = () => secondary().length > 0 || primary().length > 0 || content.toArray().length > 0
   // Hoverable actions carry one cell of padding on each side; the band gives that cell back so labels keep their column.
   const bandInset = () => DIALOG_INSET + (props.inset ?? 0) - 1
   return (
@@ -350,22 +343,22 @@ export function DialogFooter(props: DialogFooterProps) {
       backgroundColor={band() ? theme.background.raised.high : undefined}
       flexDirection="row"
       justifyContent="space-between"
-      gap={newDesigns() ? 2 : undefined}
+      gap={true ? 2 : undefined}
       flexShrink={0}
     >
       <box
         flexDirection={narrow() ? "column" : "row"}
-        gap={narrow() || newDesigns() ? 0 : 2}
-        columnGap={newDesigns() && !narrow() ? 1 : undefined}
+        gap={narrow() || true ? 0 : 2}
+        columnGap={true && !narrow() ? 1 : undefined}
         // Under new designs the primary group keeps its width and the secondary group wraps instead of overlapping.
-        flexWrap={newDesigns() ? "wrap" : undefined}
-        flexShrink={newDesigns() ? 1 : undefined}
-        minWidth={newDesigns() ? 0 : undefined}
+        flexWrap={true ? "wrap" : undefined}
+        flexShrink={true ? 1 : undefined}
+        minWidth={true ? 0 : undefined}
       >
         {content()}
         <For each={secondary()}>{(action) => <DialogFooterItem action={action} variant="secondary" />}</For>
       </box>
-      <box flexDirection="row" gap={newDesigns() ? 1 : 2} flexShrink={newDesigns() ? 0 : undefined}>
+      <box flexDirection="row" gap={true ? 1 : 2} flexShrink={true ? 0 : undefined}>
         <For each={primary()}>{(action) => <DialogFooterItem action={action} variant="primary" />}</For>
       </box>
     </box>
@@ -374,7 +367,6 @@ export function DialogFooter(props: DialogFooterProps) {
 
 function DialogFooterItem(props: { action: DialogFooterAction; variant: "primary" | "secondary" }) {
   const theme = useTheme().surface("dialog")
-  const newDesigns = useNewDesigns()
   const [hovered, setHovered] = createSignal(false)
   const trigger = () => {
     if (props.action.disabled) return
@@ -397,7 +389,7 @@ function DialogFooterItem(props: { action: DialogFooterAction; variant: "primary
     </>
   )
   return (
-    <Show when={newDesigns()} fallback={<text onMouseUp={trigger}>{label(theme.text.muted)}</text>}>
+    <Show when={true} fallback={<text onMouseUp={trigger}>{label(theme.text.muted)}</text>}>
       <box
         paddingLeft={1}
         paddingRight={1}

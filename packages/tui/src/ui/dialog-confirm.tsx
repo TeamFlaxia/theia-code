@@ -1,6 +1,6 @@
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
-import { useNewDesigns } from "../config"
+import {  } from "../config"
 import { DialogButtons, DialogHeader, DialogLayout, useDialog } from "./dialog"
 import { createStore } from "solid-js/store"
 import { Locale } from "../util/locale"
@@ -21,7 +21,6 @@ const keys = ["cancel", "confirm"] as const
 export function DialogConfirm(props: DialogConfirmProps) {
   const dialog = useDialog()
   const theme = useTheme().surface("dialog")
-  const newDesigns = useNewDesigns()
   const [store, setStore] = createStore({
     active: "confirm" as "confirm" | "cancel",
   })
@@ -42,7 +41,7 @@ export function DialogConfirm(props: DialogConfirmProps) {
       { bind: "right", title: "Next dialog option", group: "Dialog", run: toggle },
       { bind: "tab", title: "Next dialog option", group: "Dialog", run: toggle },
       { bind: "shift+tab", title: "Previous dialog option", group: "Dialog", run: toggle },
-      ...(newDesigns() ? [{ bind: "escape", title: "Cancel", group: "Dialog", run: () => choose("cancel") }] : []),
+      ...(true ? [{ bind: "escape", title: "Cancel", group: "Dialog", run: () => choose("cancel") }] : []),
     ],
   }))
   return (

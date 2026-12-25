@@ -13,7 +13,7 @@ import { TestTuiContexts } from "../fixture/tui-environment"
 import { emptyThemeSource } from "../fixture/fixture"
 
 test("help dialog shows current grouped shortcuts and searches them", async () => {
-  const current: Info = { experimental: { "new-designs": false }, keybinds: { "help.show": "f9" } }
+  const current: Info = { experimental: {}, keybinds: { "help.show": "f9" } }
   const service: Interface = {
     get: async () => current,
     update: async () => current,

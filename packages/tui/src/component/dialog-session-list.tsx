@@ -20,7 +20,7 @@ import { errorMessage } from "../util/error"
 import { useSessionTabs } from "../context/session-tabs"
 import { useI18n } from "../i18n"
 import { useStorage } from "../context/storage"
-import { useConfig, useNewDesigns } from "../config"
+import { useConfig } from "../config"
 import { parseSessionID } from "@opencode/util/session-mention"
 import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
 import { projectName } from "../util/project"
@@ -36,7 +36,6 @@ export function DialogSessionList() {
   const local = useLocal()
   const sessionTabs = useSessionTabs()
   const config = useConfig().data
-  const newDesigns = useNewDesigns()
   const toast = useToast()
   const activeLocation = useLocation()
   const [filter, setFilter] = createSignal("")
@@ -371,7 +370,7 @@ export function DialogSessionList() {
         },
       ]}
       footerHints={[
-        ...(newDesigns() ? [] : quickSwitchFooterHints()),
+        ...(true ? [] : quickSwitchFooterHints()),
         { title: allProjects() ? "current directory" : "all projects", label: "ctrl+a", side: "right" },
       ]}
     />

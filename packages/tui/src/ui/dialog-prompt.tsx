@@ -1,10 +1,10 @@
 import { TextareaRenderable } from "@opentui/core"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
-import { DialogButtons, DialogFooter, DialogHeader, DialogLayout, useDialog, type DialogSize } from "./dialog"
+import { DialogButtons, DialogHeader, DialogLayout, useDialog, type DialogSize } from "./dialog"
 import { Show, createEffect, createSignal, onMount, type JSX } from "solid-js"
 import { Spinner } from "../component/spinner"
-import { useCursorStyle, useNewDesigns } from "../config"
+import { useCursorStyle } from "../config"
 import { useRenderer } from "@opentui/solid"
 
 export type DialogPromptAction = {
@@ -19,7 +19,7 @@ export type DialogPromptAction = {
 export type DialogPromptProps = {
   title: string
   size?: DialogSize
-  /** Muted line below the title, under the "new-designs" experiment. */
+  /** Muted line below the title. */
   subtitle?: string
   description?: () => JSX.Element
   placeholder?: string
@@ -36,7 +36,6 @@ export function DialogPrompt(props: DialogPromptProps) {
   const renderer = useRenderer()
   const theme = useTheme().surface("dialog")
   const cursorStyle = useCursorStyle()
-  const newDesigns = useNewDesigns()
   const [textareaTarget, setTextareaTarget] = createSignal<TextareaRenderable>()
   let textarea: TextareaRenderable
 
@@ -140,18 +139,9 @@ export function DialogPrompt(props: DialogPromptProps) {
         />
       }
       buttons={
-        newDesigns() ? (
+        true ? (
           <DialogButtons buttons={[{ label: "Submit", run: confirm }]} active={0} hints={extraActions()} />
         ) : undefined
-      }
-      legacyFooter={
-        <Show when={!props.busy} fallback={<text fg={theme.text.muted}>processing…</text>}>
-          <DialogFooter
-            actions={{
-              secondary: [{ title: "submit", command: "dialog.prompt.submit", onTrigger: confirm }, ...extraActions()],
-            }}
-          />
-        </Show>
       }
     >
       <box gap={1}>

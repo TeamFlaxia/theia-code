@@ -2,7 +2,7 @@ Create and update the current session's task graph. The user sees it as a live c
 
 Use it when work has dependencies or when a goal must be split into several units. Skip it for a single simple task.
 
-- Send the full graph on every call; it replaces the previous one.
+- Send the full graph on every call; it replaces the pending declarations. Active tasks owned by the task scheduler stay active if a partial update omits them; cancel them explicitly with status `cancelled` to stop them.
 - Give every task a stable `id`, a short `title`, a `status`, and its `dependsOn` IDs.
 - Use `pending` before work starts, `active` while it runs, `done` when it is verified, and `blocked` with a `reason` when something outside the agent stops it.
 - Keep dependencies acyclic. A task may only depend on IDs in the same graph.

@@ -52,9 +52,9 @@ export function TaskGraphDock(props: {
   const detail = () => {
     if (error()) return t("retry")
     if (current()) return t(statusLabel(current()!.status))
-    if (model().goal?.status === "paused") return t("paused")
+    if (model().goal?.status === "paused") return model().goal!.reason ?? t("paused")
     if (model().goal?.status === "complete") return t("complete")
-    if (model().run?.status === "paused") return t("paused")
+    if (model().run?.status === "paused") return model().run!.reason ?? t("paused")
     if (model().run?.status === "complete") return t("complete")
     return summarizeGraph(model(), t)
   }

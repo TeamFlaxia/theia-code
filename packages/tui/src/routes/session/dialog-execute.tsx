@@ -10,7 +10,6 @@ import { useTheme, useThemes } from "../../context/theme"
 import {
   DIALOG_INSET,
   DialogBleed,
-  DialogFooter,
   DialogHeader,
   DialogLayout,
   dialogWidth,
@@ -122,17 +121,6 @@ export function DialogExecute(props: { part: SessionMessageAssistantTool }) {
       }
       footer={{ actions: { primary: copyActions() } }}
       footerGap={0}
-      legacyFooter={
-        <DialogFooter
-          actions={{
-            secondary: [
-              { title: "scroll", key: "↑/↓" },
-              ...copyActions(),
-              { title: "back", key: "esc", onTrigger: () => dialog.clear() },
-            ],
-          }}
-        />
-      }
     >
       <DialogBleed>
         <scrollbox

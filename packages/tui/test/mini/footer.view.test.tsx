@@ -2472,7 +2472,7 @@ test("direct model panel keeps native V2 light search and options readable on a 
     const frame = app.captureCharFrame()
     const list = panelMenu(app.renderer.root)
 
-    expect(frame).toContain("Select model")
+    expect(frame).toContain("Search models")
     expect(frame).toContain("Search")
     expect(frame).toContain("opencode")
     expect(frame).toContain("GPT-5")

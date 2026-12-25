@@ -410,7 +410,7 @@ test("uses the base text color for the search cursor under new designs", async (
     () => {},
     () => {},
     undefined,
-    { experimental: { "new-designs": true } },
+    { experimental: {} },
   )
 
   try {

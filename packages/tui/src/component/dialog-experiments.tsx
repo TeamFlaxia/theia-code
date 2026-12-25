@@ -1,5 +1,5 @@
 import { createMemo, createSignal } from "solid-js"
-import { useConfig, useNewDesigns } from "../config"
+import { useConfig } from "../config"
 import { flagEnabled, flagState } from "../config/flag"
 import { useTuiApp } from "../context/runtime"
 import { DIALOG_LIST_INSET } from "../ui/dialog"
@@ -42,7 +42,6 @@ export function DialogExperiments() {
   const config = useConfig()
   const app = useTuiApp()
   const { t } = useI18n()
-  const newDesigns = useNewDesigns()
   const theme = useTheme()
   const toast = useToast()
   const [selected, setSelected] = createSignal<Feature>()
@@ -95,7 +94,7 @@ export function DialogExperiments() {
           <text fg={theme.text.muted}>{t("No experiments available")}</text>
         </box>
       }
-      footerHints={experiments.length > 0 && !newDesigns() ? [{ title: t("change"), label: "←/→" }] : []}
+      footerHints={experiments.length > 0 && !true ? [{ title: t("change"), label: "←/→" }] : []}
       bindings={
         experiments.length > 0
           ? [

@@ -89,7 +89,7 @@ async function setupTimeline(options: { failPaged?: boolean } = {}) {
   }
   const open = async () => {
     app.mockInput.pressKey("F5")
-    await app.waitForFrame((frame) => frame.includes("Timeline") && frame.includes("Loading session history…"))
+    await app.waitForFrame((frame) => frame.includes("Search timeline") && frame.includes("Loading session history…"))
     await app.waitFor(() => app.renderer.currentFocusedRenderable instanceof InputRenderable)
     await awaitSignal(pagedRequested.promise, "paged timeline request")
   }
@@ -117,7 +117,7 @@ test("timeline loads paginated history, preserves scrolled window, and jumps to 
   expect(fixture.app.captureCharFrame()).toContain("History prompt 259")
   expect(fixture.app.captureCharFrame()).not.toContain("History prompt 000")
   fixture.release.resolve()
-  await fixture.app.waitForFrame((frame) => frame.includes("Timeline") && !frame.includes("Loading session history…"))
+  await fixture.app.waitForFrame((frame) => frame.includes("Search timeline") && !frame.includes("Loading session history…"))
   await fixture.app.waitForVisualIdle({ quietFrames: 3 })
   expect(fixture.pages.filter((page) => page.cursor !== null).length).toBeGreaterThanOrEqual(2)
   expect(fixture.anchor()).toEqual(before)
@@ -126,9 +126,9 @@ test("timeline loads paginated history, preserves scrolled window, and jumps to 
   await fixture.app.mockInput.typeText("History prompt 000")
   await fixture.app.waitForFrame((frame) => frame.includes("History prompt 000"))
   fixture.app.mockInput.pressEnter()
-  await fixture.app.waitForFrame((frame) => frame.includes("Message Actions"))
+  await fixture.app.waitForFrame((frame) => frame.includes("Search actions"))
   fixture.app.mockInput.pressEnter()
-  await fixture.app.waitForFrame((frame) => !frame.includes("Message Actions") && frame.includes("History prompt 000"))
+  await fixture.app.waitForFrame((frame) => !frame.includes("Search actions") && frame.includes("History prompt 000"))
 }, 30000)
 
 test("timeline aborts in-flight pagination on close and restores focus", async () => {
@@ -137,7 +137,7 @@ test("timeline aborts in-flight pagination on close and restores focus", async (
   fixture.app.mockInput.pressEscape()
   await awaitSignal(fixture.aborted.promise, "aborted timeline request")
   fixture.release.resolve()
-  await fixture.app.waitForFrame((frame) => !frame.includes("Timeline"))
+  await fixture.app.waitForFrame((frame) => !frame.includes("Search timeline"))
   await fixture.app.waitFor(() => fixture.app.renderer.currentFocusedEditor instanceof TextareaRenderable)
   expect(fixture.pages.filter((page) => page.cursor !== null)).toHaveLength(1)
 }, 30000)
@@ -147,7 +147,7 @@ test("timeline reports load errors without retrying and stays usable", async () 
   await fixture.open()
   fixture.release.resolve()
   await fixture.app.waitForFrame(
-    (frame) => frame.includes("Timeline") && !frame.includes("Loading session history…") && frame.includes("503"),
+    (frame) => frame.includes("Search timeline") && !frame.includes("Loading session history…") && frame.includes("503"),
   )
   await fixture.app.waitForVisualIdle({ quietFrames: 3 })
   expect(fixture.app.renderer.currentFocusedRenderable instanceof InputRenderable).toBe(true)

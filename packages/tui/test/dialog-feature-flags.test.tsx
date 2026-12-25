@@ -20,7 +20,7 @@ const flagList = (channel: string) => ({
   data: {
     channel,
     flags: {
-      todo: { enabled: false, source: "default" },
+      codemode_wait: { enabled: false, source: "default" },
       sqlite_fts: { enabled: true, source: "default" },
       opencode_api: { enabled: false, source: "default" },
     },
@@ -64,10 +64,12 @@ test("toggling an opt-in flag confirms, then patches the global config", async (
   await setup.waitForFrame((frame) => frame.includes("Feature flags (dev)"))
   await setup.waitForVisualIdle({ quietFrames: 3 })
 
-  // Fork flags sort first, so narrow the list to the opt-in "todo" flag.
-  await setup.mockInput.typeText("todo")
+  // Fork flags sort first, so narrow the list to the opt-in "codemode_wait" flag.
+  await setup.mockInput.typeText("codemode_wait")
   await setup.waitForFrame(
-    (frame) => frame.includes("todo") && frame.includes("Enable the experimental todowrite tool"),
+    (frame) =>
+      frame.includes("codemode_wait") &&
+      frame.includes(ConfigFlag.registry.codemode_wait.split("\n")[0]!.slice(0, 40)),
   )
   await setup.waitForVisualIdle({ quietFrames: 3 })
   await setup.mockInput.pressEnter()
@@ -75,7 +77,7 @@ test("toggling an opt-in flag confirms, then patches the global config", async (
   await setup.mockInput.pressEnter()
   await setup.waitFor(() => requests.length === 1)
 
-  expect(requests).toEqual([{ experimental: { todo: true } }])
+  expect(requests).toEqual([{ experimental: { codemode_wait: true } }])
 })
 
 test("renders Theia Code flags above upstream OpenCode flags", async () => {
@@ -120,11 +122,11 @@ test("renders the dialog, state, and flag description in Japanese", async () => 
   await setup.mockInput.pressEnter()
   await setup.waitForFrame((frame) => frame.includes("機能フラグ (dev)"))
   await setup.waitForVisualIdle({ quietFrames: 3 })
-  await setup.mockInput.typeText("todo")
+  await setup.mockInput.typeText("codemode_wait")
   await setup.waitForFrame(
     (frame) =>
       frame.includes("オフ · デフォルト") &&
-      frame.includes("ツールを有効にします"),
+      frame.includes("codemode_wait"),
   )
 })
 

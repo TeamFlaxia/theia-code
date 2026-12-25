@@ -4,6 +4,7 @@ import { Effect, Option, Types } from "effect"
 import type { ToolHooks } from "@opencode/plugin/effect/tool"
 import { Agent } from "@opencode/core/agent"
 import { Environment } from "@opencode/core/environment/index"
+import { Flag } from "@opencode/core/flag"
 import { PlanPlugin } from "@opencode/core/plugin/plan"
 import { Permission } from "@opencode/core/permission"
 import { Session } from "@opencode/core/session"
@@ -20,7 +21,7 @@ const home = "/home/plan-test"
 const planDirectory = path.join(home, ".opencode", "plan")
 
 /** Runs the plan plugin against stubbed domains, capturing the plan agent and the tool hook. */
-const run = Effect.fnUntraced(function* () {
+const run = Effect.fnUntraced(function* (overrides?: string) {
   let toolHook: ((input: ToolHooks["execute.after"]) => Effect.Effect<void>) | undefined
   const defaults = Agent.Info.default(plan)
   const planAgent: Types.DeepMutable<Agent.Info> = {
@@ -64,6 +65,7 @@ const run = Effect.fnUntraced(function* () {
   ).pipe(
     Effect.provideService(Global.Service, Global.Service.of({ ...Global.make(), home })),
     Effect.provideService(Environment.Service, Environment.make(Environment.localID, driver)),
+    Effect.provide(Flag.testLayer([], overrides === undefined ? undefined : { overrides })),
   )
   if (!toolHook) return yield* Effect.die("plan plugin did not register a tool hook")
   return { toolHook, files: Environment.makeFiles(driver), planAgent }
@@ -151,6 +153,22 @@ describe("plan plugin mutations", () => {
       expect(instructions.selected).toContain("Use `librarian`")
       expect(instructions.selected).toContain("never ask a subagent to modify files")
       expect(instructions.selected).toContain("single-file or one-step lookup")
+    }),
+  )
+
+  it.effect("turns Plan into Planner and asks for an execution-ready task graph when orchestration_agents is on", () =>
+    Effect.gen(function* () {
+      const { planAgent } = yield* run("orchestration_agents")
+      expect(planAgent.name).toBe(Agent.Name.make("Planner"))
+      const instructions = planAgent.instructions
+      if (typeof instructions !== "object") return yield* Effect.die("expected selected and unselected instructions")
+      expect(instructions.selected).toContain("execution-ready task graph")
+      expect(instructions.selected).toContain("Use `explore`")
+      expect(instructions.selected).toContain("Use `librarian`")
+      expect(instructions.selected).toContain("never ask a subagent to modify files")
+      for (const id of ["general", "designer", "architect"]) {
+        expect(Permission.evaluate("subagent", id, planAgent.permissions).effect).toBe("deny")
+      }
     }),
   )
 

@@ -171,7 +171,7 @@ function DialogOrchestrationPreview(props: {
             {t("Patch preview")}: {patchPreview()}
           </text>
           <text fg={theme.text.muted}>
-            {t("Newly enabling task_scheduler or agent_roster may require a restart")}
+            {t("Newly enabling agent_roster may require a restart")}
           </text>
         </box>
       }

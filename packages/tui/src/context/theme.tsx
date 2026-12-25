@@ -31,7 +31,7 @@ import {
 } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import { createSimpleContext } from "./helper"
-import { useConfig, useNewDesigns } from "../config"
+import { useConfig } from "../config"
 import { useStorageOptional } from "./storage"
 import { DevTools } from "../devtools"
 import { configDirectories } from "../util/config-directories"
@@ -133,7 +133,6 @@ const themeContext = createSimpleContext({
   init: (props: { mode: "dark" | "light"; source: ThemeSource }): ThemeContextValue => {
     const renderer = useRenderer()
     const configState = useConfig()
-    const newDesigns = useNewDesigns()
     const config = configState.data
     const themes = props.source
     const cache = useStorageOptional()?.store<{ colors?: TerminalColors }>("system-theme", { initial: {} })
@@ -317,12 +316,12 @@ const themeContext = createSimpleContext({
       const active = alias(store.active)
       const name = sources[active] ? active : "opencode"
       try {
-        return loadTheme(sources[name], name, store.mode, newDesigns())
+        return loadTheme(sources[name], name, store.mode, true)
       } catch (error) {
         if (name === "opencode") throw error
         themeErrors.emit(name, error)
         setStore("active", "opencode")
-        return loadTheme(sources.opencode, "opencode", store.mode, newDesigns())
+        return loadTheme(sources.opencode, "opencode", store.mode, true)
       }
     })
     const modes = () => selected().modes

@@ -31,6 +31,17 @@ const it = testEffect(
   ),
 )
 
+const orchestration = testEffect(
+  Layer.merge(
+    AppNodeBuilder.build(LayerNode.group([Agent.node, Bus.node, Location.node, Flag.node]), [
+      Global.node.replace(globalLayer),
+      Location.node.replace(locationLayer),
+      Flag.node.replace(Flag.testLayer([], { overrides: "orchestration_agents" })),
+    ]) as unknown as Layer.Layer<unknown, never>,
+    Flag.testLayer([], { overrides: "orchestration_agents" }),
+  ),
+)
+
 const roster = testEffect(
   Layer.merge(
     AppNodeBuilder.build(LayerNode.group([Agent.node, Bus.node, Location.node, Flag.node]), [
@@ -43,6 +54,32 @@ const roster = testEffect(
 )
 
 describe("Agent", () => {
+  it.effect("resolves legacy conductor sessions to Build without registering a conductor agent", () =>
+    Effect.gen(function* () {
+      const agent = yield* Agent.Service
+      yield* AgentPlugin.Plugin.effect(host({ agent: agentHost(agent) }))
+      const build = yield* agent.resolve(Agent.defaultID)
+      expect(build?.name).toBe(Agent.Name.make("Build"))
+      expect((yield* agent.list()).some((item) => item.id === Agent.ID.make("conductor"))).toBe(false)
+      expect((yield* agent.resolve(Agent.ID.make("conductor")))?.id).toBe(Agent.defaultID)
+      expect(Permission.evaluate("edit", "src/index.ts", build?.permissions ?? []).effect).toBe("allow")
+    }),
+  )
+
+  orchestration.effect("replaces Build with Conductor and denies direct edits when orchestration_agents is on", () =>
+    Effect.gen(function* () {
+      const agent = yield* Agent.Service
+      yield* AgentPlugin.Plugin.effect(host({ agent: agentHost(agent) }))
+      const build = yield* agent.resolve(Agent.defaultID)
+      expect(build?.name).toBe(Agent.Name.make("Conductor"))
+      expect(build?.instructions).toMatchObject({ selected: expect.stringContaining("Conductor") })
+      expect(Permission.evaluate("edit", "src/index.ts", build?.permissions ?? []).effect).toBe("deny")
+      expect(Permission.evaluate("shell", "ls", build?.permissions ?? []).effect).toBe("ask")
+      expect((yield* agent.list()).some((item) => item.id === Agent.ID.make("conductor"))).toBe(false)
+      expect((yield* agent.resolve(Agent.ID.make("conductor")))?.id).toBe(Agent.defaultID)
+    }),
+  )
+
   it.effect("publishes an updated event after agent changes", () =>
     Effect.gen(function* () {
       const agent = yield* Agent.Service

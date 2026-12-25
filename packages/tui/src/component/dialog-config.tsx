@@ -1,5 +1,5 @@
 import { createMemo, createSignal } from "solid-js"
-import { useConfig, useNewDesigns } from "../config"
+import { useConfig } from "../config"
 import { useRichMedia } from "../config/flag"
 import { useThemes } from "../context/theme"
 import { useDialog } from "../ui/dialog"
@@ -13,7 +13,6 @@ export { settingID, settings, type Setting } from "./dialog-config-settings"
 export function DialogConfig(props: { current?: string }) {
   const config = useConfig()
   const { t } = useI18n()
-  const newDesigns = useNewDesigns()
   const richMedia = useRichMedia()
   const dialog = useDialog()
   const toast = useToast()
@@ -49,13 +48,13 @@ export function DialogConfig(props: { current?: string }) {
       title: t(setting.title),
       category: t(setting.category),
       searchText: setting.keywords?.join(" "),
-      footer: newDesigns() ? (
+      footer: true ? (
         <DialogSelectChoice value={display(setting)} active={selected() === index} open={setting.open !== undefined} />
       ) : (
         display(setting)
       ),
-      footerOverhang: newDesigns() ? 2 : undefined,
-      detail: newDesigns() ? t(setting.description) : undefined,
+      footerOverhang: true ? 2 : undefined,
+      detail: true ? t(setting.description) : undefined,
       value: index,
     })),
   )
@@ -91,18 +90,17 @@ export function DialogConfig(props: { current?: string }) {
       options={options()}
       // Under new designs the opening setting is focused without the current-item marker; changing a value keeps the
       // selection where it is.
-      current={newDesigns() ? undefined : current}
-      focusTarget={newDesigns() ? current : undefined}
-      preserveSelection={newDesigns()}
+      current={current}
+      preserveSelection={true}
       filterThreshold={0.7}
       onMove={(option) => setSelected(option.value)}
       onSelect={(option) => {
         const setting = settings[option.value]
         if (setting.action) return setting.action(dialog)
-        if (newDesigns() && setting.open) return setting.open(dialog)
+        if (true && setting.open) return setting.open(dialog)
         void change(1, option.value)
       }}
-      footerHints={newDesigns() ? [] : [{ title: t("change"), label: "←/→" }]}
+      footerHints={true ? [] : [{ title: t("change"), label: "←/→" }]}
       bindings={[
         {
           bind: "left",

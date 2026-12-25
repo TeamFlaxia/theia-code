@@ -8,7 +8,6 @@ export const wildcard = "all"
  * named explicitly in `experimental.<key>` or `OPENCODE_FLAGS`. Read a flag with Core's `Flag.enabled("<key>")`.
  */
 export const registry = {
-  todo: "Enable the experimental todowrite tool. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=todo or experimental.todo: true.",
   media_blob: "Store new session media once in a deduplicated blob table instead of inline in every message row.",
   session_asset:
     "List the images, videos, audio and documents a session shows at GET /api/experimental/session/:sessionID/asset, from a server-side index that session.asset.* events keep current.",
@@ -52,11 +51,11 @@ export const registry = {
   browser_stream_tunnel:
     "Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.",
   "task-graph":
-    "Enable the experimental task graph: /divide and /ulw split an instruction into a task graph the session works through, and the taskwrite tool lets it record the graph.",
-  task_scheduler:
-    "Let Core schedule ready tasks in an active task run's graph as subagent children, verify completed tasks, and retry or block failed tasks.",
+    "Enable the experimental task graph: /ulw orchestrates a parallel task graph with a goal, --task-only runs the graph without one, /divide remains a compatibility alias, and the task scheduler is always active with this flag.",
+  orchestration_agents:
+    "Replace Build with Conductor and Plan with Planner: Build becomes a conductor that owns task graphs, never edits files directly and delegates work to subagents, while Plan produces execution-ready task graphs under the usual read-only plan rules. /ulw and /goal use the conductor when orchestration starts. Off by default in every build; opt in with OPENCODE_FLAGS=orchestration_agents or experimental.orchestration_agents: true.",
   completion_review:
-    "Run optional reviewer and security audits after a goal's work is otherwise complete, before accepting completion. Configure with orchestration.completion or enable per run with /divide --reviewer --security; blocked audits send findings back for fixes and pause after the round limit.",
+    "Run optional reviewer and security audits after a goal's work is otherwise complete, before accepting completion. Enable them per run with --reviewer and/or --security on /goal or /ulw; blocked audits send findings back for fixes and pause after the round limit.",
   budget_guard:
     "Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.",
   test_loop:
@@ -87,8 +86,6 @@ export const registry = {
     "Add the council tool, which asks several models the same question in parallel and returns each answer for the caller to compare. Explicit only: it runs once per call and never on its own. Off by default in releases.",
   presets:
     "Switch the models named in a configured preset with /preset. The active preset is stored persistently in the top-level preset config key; Off by default in releases.",
-  orchestration_keyword:
-    "Recognize ultrawork or ulw at the start of a prompt and start a task run (task graph and scheduler, without a goal reviewer), stripping the keyword and writing the orchestration contract once into durable history. Enables /ulw with its pause, resume and clear controls. Off by default in releases.",
   model_fallback:
     "Switch to the next model in the configured fallback chain when a request keeps failing, then retry. Off by default in releases.",
   setup_command:
@@ -122,7 +119,6 @@ export type Key = keyof typeof registry
 export const ui: readonly Key[] = ["full_codemode", "sqlite_fts", "mcp_apps", "env_secrets", "sidebar_multi_select", "no_project"]
 
 export const optInOnly: ReadonlySet<Key> = new Set([
-  "todo",
   "test_loop",
   "agent_workspaces",
   "integration_review",
@@ -130,6 +126,7 @@ export const optInOnly: ReadonlySet<Key> = new Set([
   "env_secrets",
   "model_speeds",
   "idle_compaction",
+  "orchestration_agents",
 ])
 
 /** Flags that stay off outside local and dev builds, whatever `OPENCODE_FLAGS` or config say. */
@@ -138,7 +135,7 @@ export const localOnly: ReadonlySet<Key> = new Set(["opencode_api"])
 /** Flags that exist only in Theia Code, so clients can tell them apart from upstream OpenCode flags. */
 export const forkOnly: ReadonlySet<Key> = new Set([
   "task-graph",
-  "task_scheduler",
+  "orchestration_agents",
   "completion_review",
   "budget_guard",
   "test_loop",
@@ -155,7 +152,6 @@ export const forkOnly: ReadonlySet<Key> = new Set([
   "health_check",
   "council",
   "presets",
-  "orchestration_keyword",
   "model_fallback",
   "setup_command",
   "spec_command",

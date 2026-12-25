@@ -61,7 +61,7 @@ function state(overrides: Partial<OrchestrationState> = {}): OrchestrationState 
     },
     fallback: [],
     orchestration: { tiers: {} },
-    flags: { task_scheduler: true, agent_roster: true, verify_command: true },
+    flags: { agent_roster: true, verify_command: true },
     configPaths: ["/tmp/opencode/opencode.json"],
     ...overrides,
   }
@@ -76,10 +76,8 @@ const defaultPlan = (): OrchestrationPlan => ({
       presets: true,
       council: true,
       model_fallback: true,
-      orchestration_keyword: true,
       verify_command: true,
       health_check: true,
-      task_scheduler: true,
       "task-graph": true,
     },
   },
@@ -119,7 +117,7 @@ async function renderRoster(input: {
     },
   })
   setup.dialog.replace(() => <DialogRoster />)
-  await setup.waitForFrame((frame) => frame.includes("Orchestration") && frame.includes("Configure models"))
+  await setup.waitForFrame((frame) => frame.includes("Search orchestration sections") && frame.includes("Configure models"))
   return {
     setup,
     posted,
@@ -131,6 +129,7 @@ async function renderRoster(input: {
 }
 
 async function move(setup: Awaited<ReturnType<typeof renderLocal>>, notches: number, direction: "down" | "up" = "down") {
+  await setup.renderOnce()
   for (let index = 0; index < notches; index++) setup.mockInput.pressArrow(direction)
   await setup.renderOnce()
 }
@@ -194,7 +193,7 @@ test("overview shows tier resolution, active preset, flags, and configuration pa
   const frame = await frameContaining(harness.setup, "Active preset: cheap")
   expect(frame).toContain("Tiers:")
   expect(frame).toContain("small → provider/first (heuristic)")
-  expect(frame).toContain("Flags: 3/3")
+  expect(frame).toContain("Flags: 2/2")
   expect(frame).toContain("/tmp/opencode/opencode.json")
   expect(frame).toContain("Run /check for configuration diagnostics")
 })
@@ -204,7 +203,7 @@ test("editing an agent tier posts the merge patch", async () => {
   await using harness = await renderRoster({ posted })
   const { setup } = harness
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Agents") && frame.includes("build"))
+  await setup.waitForFrame((frame) => frame.includes("Search agents") && frame.includes("build"))
   setup.mockInput.pressEnter()
   await setup.waitForFrame((frame) => frame.includes("Agent · build") && frame.includes("Model tier"))
   setup.mockInput.pressEnter()
@@ -220,12 +219,12 @@ test("editing an agent model pin posts the selected model ref", async () => {
   await using harness = await renderRoster({ posted })
   const { setup } = harness
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Agents") && frame.includes("build"))
+  await setup.waitForFrame((frame) => frame.includes("Search agents") && frame.includes("build"))
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Agent · build") && frame.includes("Model pin"))
+  await setup.waitForFrame((frame) => frame.includes("Model pin") && frame.includes("Candidate models"))
   await move(setup, 1)
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Model pin · build") && frame.includes("provider/second"))
+  await setup.waitForFrame((frame) => frame.includes("provider/second") && frame.includes("provider/first"))
   setup.mockInput.pressEnter()
   await setup.waitFor(() => posted.length > 0)
   expect(posted[0]).toEqual({ agents: { build: { model: "provider/first" } } })
@@ -236,14 +235,14 @@ test("adding a candidate model posts models and ordered selection", async () => 
   await using harness = await renderRoster({ posted })
   const { setup } = harness
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Agents") && frame.includes("build"))
+  await setup.waitForFrame((frame) => frame.includes("Search agents") && frame.includes("build"))
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Agent · build") && frame.includes("Candidate models"))
+  await setup.waitForFrame((frame) => frame.includes("Candidate models") && frame.includes("Model pin"))
   await move(setup, 2)
   setup.mockInput.pressEnter()
   await setup.waitForFrame((frame) => frame.includes("Candidate models · build") && frame.includes("Add candidate model"))
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Add candidate model") && frame.includes("provider/second"))
+  await setup.waitForFrame((frame) => frame.includes("provider/second") && frame.includes("provider/first"))
   setup.mockInput.pressEnter()
   await setup.waitFor(() => posted.length > 0)
   expect(posted[0]).toEqual({ agents: { build: { models: ["provider/first"], selection: "ordered" } } })
@@ -258,9 +257,9 @@ test("activating and deactivating a preset persists the active preset", async ()
   const { setup } = harness
   await move(setup, 1)
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Presets") && frame.includes("cheap"))
+  await setup.waitForFrame((frame) => frame.includes("Search presets") && frame.includes("cheap"))
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Preset · cheap") && frame.includes("Set active"))
+  await setup.waitForFrame((frame) => frame.includes("Set active") && frame.includes("Preset · cheap"))
   setup.mockInput.pressEnter()
   await setup.waitFor(() => posted.length > 0)
   expect(posted[0]).toEqual({ preset: "cheap" })
@@ -272,7 +271,7 @@ test("creating a preset prompts for a name and posts an empty preset", async () 
   const { setup } = harness
   await move(setup, 1)
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Presets") && frame.includes("Create preset"))
+  await setup.waitForFrame((frame) => frame.includes("Search presets") && frame.includes("Create preset"))
   await move(setup, 1)
   setup.mockInput.pressEnter()
   await setup.waitForFrame(
@@ -299,12 +298,12 @@ test("overriding a built-in task tier posts a task profile patch", async () => {
   const { setup } = harness
   await move(setup, 2)
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Tasks & Scheduler") && frame.includes("research"))
+  await setup.waitForFrame((frame) => frame.includes("Search tasks") && frame.includes("research"))
   setup.mockInput.pressEnter()
   await setup.waitForFrame((frame) => frame.includes("Task · research") && frame.includes("Model tier"))
   await move(setup, 1)
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Model tier · research") && frame.includes("medium"))
+  await setup.waitForFrame((frame) => frame.includes("medium") && frame.includes("strong"))
   await move(setup, 1)
   setup.mockInput.pressEnter()
   await setup.waitFor(() => posted.length > 0)
@@ -325,10 +324,10 @@ test("resetting an overridden task deletes the override", async () => {
   const { setup } = harness
   await move(setup, 2)
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Tasks & Scheduler") && frame.includes("review"))
+  await setup.waitForFrame((frame) => frame.includes("Search tasks") && frame.includes("review"))
   await move(setup, 1)
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Task · review") && frame.includes("Reset to built-in"))
+  await setup.waitForFrame((frame) => frame.includes("Reset to built-in") && frame.includes("Model tier"))
   await move(setup, 4)
   setup.mockInput.pressEnter()
   await setup.waitFor(() => posted.length > 0)
@@ -341,12 +340,12 @@ test("changing scheduler isolation posts a scheduler patch", async () => {
   const { setup } = harness
   await move(setup, 2)
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Tasks & Scheduler") && frame.includes("Scheduler settings"))
+  await setup.waitForFrame((frame) => frame.includes("Search tasks") && frame.includes("Scheduler settings"))
   await move(setup, 1)
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Scheduler settings") && frame.includes("Isolation"))
+  await setup.waitForFrame((frame) => frame.includes("Isolation") && frame.includes("Max concurrent tasks"))
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Isolation") && frame.includes("worktree"))
+  await setup.waitForFrame((frame) => frame.includes("worktree") && frame.includes("auto"))
   await move(setup, 1)
   setup.mockInput.pressEnter()
   await setup.waitFor(() => posted.length > 0)

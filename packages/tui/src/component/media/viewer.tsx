@@ -10,7 +10,7 @@ import {
 import { useRenderer } from "@opentui/solid"
 import { useTerminalDimensions } from "../../util/terminal-dimensions"
 import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from "solid-js"
-import { useNewDesigns } from "../../config"
+import {  } from "../../config"
 import { Keymap } from "../../context/keymap"
 import { MEDIA_VIEWER_Z_INDEX, useMedia, type MediaViewerRequest } from "../../context/media"
 import { useTuiTerminalEnvironment } from "../../context/runtime"
@@ -74,7 +74,6 @@ export function MediaViewer(props: { request: MediaViewerRequest }) {
   const renderer = useRenderer()
   const dimensions = useTerminalDimensions()
   const theme = useTheme()
-  const newDesigns = useNewDesigns()
   const closeClick = createMediaClick(media.closeViewer)
   // The name opens a menu to copy the file's path, and to open its folder when the file is on this machine.
   const localServer = useTuiTerminalEnvironment().localServer === true
@@ -429,7 +428,7 @@ export function MediaViewer(props: { request: MediaViewerRequest }) {
       <box marginTop={roomy() ? 1 : 0} paddingX={2} flexDirection="row" justifyContent="space-between" gap={2}>
         <text
           attributes={
-            (newDesigns() ? TextAttributes.NONE : TextAttributes.BOLD) |
+            (true ? TextAttributes.NONE : TextAttributes.BOLD) |
             (fileActions.hovered() && mediaPath(current()) ? TextAttributes.UNDERLINE : TextAttributes.NONE)
           }
           fg={theme.text.base}

@@ -10,10 +10,8 @@ const groups = [
         title: "group.orchestration.title",
         flags: [
             flag("agent_roster"),
-            flag("task_scheduler"),
             flag("completion_review"),
             flag("task-graph"),
-            flag("orchestration_keyword"),
             flag("model_fallback"),
             flag("presets"),
             flag("council"),

@@ -19,7 +19,7 @@ import { emptyThemeSource } from "../../fixture/fixture"
 import { createTuiResolvedConfig } from "../../fixture/tui-runtime"
 
 test("searches settings globally and opens the matching setting", async () => {
-  let current: Info = { experimental: { "new-designs": false }, keybinds: { "session.new": "f5" } }
+  let current: Info = { experimental: {}, keybinds: { "session.new": "f5" } }
   const service: Interface = {
     get: async () => current,
     update: async (update) => {
@@ -88,7 +88,7 @@ test("searches settings globally and opens the matching setting", async () => {
     app.mockInput.pressArrow("down")
     for (const key of "image preview") app.mockInput.pressKey(key)
     app.mockInput.pressEnter()
-    await app.waitForFrame((frame) => frame.includes("Settings") && frame.includes("Image previews"))
+    await app.waitForFrame((frame) => frame.includes("Search settings") && frame.includes("Image previews"))
     app.mockInput.pressEnter()
     await app.waitFor(() => current.prompt?.image_preview === true)
   } finally {

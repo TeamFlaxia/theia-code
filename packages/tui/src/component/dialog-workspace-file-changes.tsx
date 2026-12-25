@@ -5,7 +5,7 @@ import { createMemo, For } from "solid-js"
 import { createStore } from "solid-js/store"
 import { FilePath } from "../ui/file-path"
 import { useTheme } from "../context/theme"
-import { useConfig, useNewDesigns } from "../config"
+import { useConfig } from "../config"
 import {
   DIALOG_INSET,
   DialogBleed,
@@ -37,7 +37,7 @@ export function DialogWorkspaceFileChanges(props: {
   onSelect: (choice: WorkspaceFileChangesChoice) => void
   title?: string
   message?: string
-  /** Footer action for the "yes" choice under the "new-designs" experiment, e.g. `{ title: "delete", key: "d" }`. */
+  /** Footer action for the "yes" choice, e.g. `{ title: "delete", key: "d" }`. */
   confirm?: { title: string; key: string }
 }) {
   const dialog = useDialog()
@@ -46,7 +46,6 @@ export function DialogWorkspaceFileChanges(props: {
   const config = useConfig().data
   const dimensions = useTerminalDimensions()
   const scrollAcceleration = createMemo(() => getScrollAcceleration(config))
-  const newDesigns = useNewDesigns()
   const [store, setStore] = createStore({ active: "yes" as WorkspaceFileChangesChoice })
   const height = createMemo(() => Math.min(props.files.length, 8))
   const fileNameWidth = createMemo(() =>
@@ -68,7 +67,7 @@ export function DialogWorkspaceFileChanges(props: {
 
   useKeyboard((evt) => {
     // Escape needs no handling here: the dialog closes on escape, which resolves as a cancel.
-    if (newDesigns()) {
+    if (true) {
       if (evt.name !== (confirmAction().key === "enter" ? "return" : confirmAction().key)) return
       evt.preventDefault()
       evt.stopPropagation()
@@ -107,26 +106,6 @@ export function DialogWorkspaceFileChanges(props: {
           ],
         },
       }}
-      legacyFooter={
-        <box flexDirection="row" justifyContent="flex-end">
-          <For each={options}>
-            {(item) => (
-              <box
-                paddingLeft={2}
-                paddingRight={2}
-                backgroundColor={item === store.active ? theme.background.action.primary.focused : undefined}
-                onMouseUp={() => {
-                  setStore("active", item)
-                  props.onSelect(item)
-                  dialog.clear()
-                }}
-              >
-                <text fg={item === store.active ? theme.text.action.primary.focused : theme.text.muted}>{item}</text>
-              </box>
-            )}
-          </For>
-        </box>
-      }
     >
       <box gap={1}>
         <text fg={theme.text.muted} wrapMode="word">

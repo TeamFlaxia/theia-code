@@ -25,10 +25,9 @@ test("exposes theia-code features as settings toggles", () => {
   expect(features.map((setting) => setting.path.join("."))).toEqual([
     "experimental.subagent_depth",
     "experimental.vcs-dock",
-    "experimental.task-graph",
+    "experimental.task-graph-dock",
     "experimental.project-dashboard",
     "experimental.client-mcp",
-    "experimental.new-designs",
   ])
   expect(features.find((setting) => setting.path.join(".") === "experimental.subagent_depth")?.default).toBe(2)
   for (const feature of features.filter((setting) => setting.values !== undefined)) {
@@ -159,9 +158,8 @@ test("uses the current maintainer configuration as defaults", () => {
   expect(config.session.scrollbar).toBe(true)
   expect(config.experimental).toMatchObject({
     "vcs-dock": true,
-    "task-graph": true,
+    "task-graph-dock": true,
     "client-mcp": true,
-    "new-designs": true,
   })
 })
 

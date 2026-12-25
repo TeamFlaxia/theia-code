@@ -41,6 +41,8 @@ export interface Options {
   readonly workspaces: boolean
   /** Whether the `verify_command` flag is on, so the final check can point at `/verify`. */
   readonly verify: boolean
+  /** Whether the task scheduler owns implementation dispatch, so the parent must not duplicate it. */
+  readonly scheduler?: boolean
 }
 
 const GRAPH = `Plan first. Record the work with taskwrite before the first substantive step, and keep it current.
@@ -51,6 +53,12 @@ const GRAPH = `Plan first. Record the work with taskwrite before the first subst
 
 const PLAIN = `Plan first, in a few lines, before the first substantive step. List the units of work, what each one
 produces, and which units can run at the same time.`
+
+const RESEARCH = `Delegate research actively:
+- Use the resident read-only specialist \`explore\` for broad codebase investigation and multi-file tracing instead of searching everything yourself.
+- Use \`librarian\` for external documentation, upstream source, specifications, and issue research.
+- Reuse the same child session with its sessionID for follow-up questions in the same investigation instead of starting a new one.
+- Ask each specialist for concise structured findings with paths or citations, and verify important claims before acting on them.`
 
 const DISPATCH = `Execute in dependency order.
 - Pick the agent by the task's work instead of defaulting to general: explore for read-only codebase investigation, librarian for external documentation and upstream sources, general for implementation that edits files.
@@ -64,6 +72,12 @@ const DISPATCH = `Execute in dependency order.
 - While children run, continue with non-overlapping ready work. Do not poll them or repeat their work.
 - When a child returns, check its claim yourself, then finish the task or send it back.`
 
+const DISPATCH_SCHEDULER = `Execute through the task scheduler.
+- The task scheduler owns dispatching implementation tasks from taskwrite. Do not duplicate those dispatches with your own implementation subagent calls; keep the graph accurate and let ready tasks start.
+- You remain the conductor: review returned evidence, verify claims yourself, and update the graph to retry, split, cancel or mark work blocked.
+- Never run two tasks that edit the same files without dependency ordering.
+- Keep implementation and file changes in dispatched tasks; do not edit shared files directly while conducting.`
+
 const EVIDENCE = `Done means verified, not reported.
 - Verify each task with its command, a test, a typecheck, or the diff, and keep the output you relied on.
 - A child saying it finished is a claim, not evidence.
@@ -73,6 +87,11 @@ const FAILURE = `When something fails:
 - NEED MORE: supply the missing context and continue the same child.
 - ESCALATE: hand the task to a different agent. After two failures, do it yourself.
 - If a dependency is blocked, mark the dependent task blocked with the reason instead of starting it.`
+
+const FAILURE_SCHEDULER = `When something fails:
+- Retry the task or send missing context to the same worker; after two failed attempts mark it blocked with the reason.
+- If a dependency is blocked, mark dependent tasks blocked with the reason instead of starting them.
+- Escalate to the user when a decision, credential or manual step is the only way forward.`
 
 const STOP = `Stop only when every task is done or blocked, and do not repeat finished work. If a decision, credential or
 manual step is the only way forward, ask for it and say exactly what you need.`
@@ -94,9 +113,15 @@ function extras(options: Options, short: boolean) {
 
 /** The contract for `/divide`: plan, dispatch, evidence, failure and stop rules. */
 export function divide(options: Options) {
-  return [options.taskGraph ? GRAPH : PLAIN, DISPATCH, EVIDENCE, ...extras(options, false), FAILURE, STOP].join(
-    "\n\n",
-  )
+  return [
+    options.taskGraph ? GRAPH : PLAIN,
+    RESEARCH,
+    options.scheduler ? DISPATCH_SCHEDULER : DISPATCH,
+    EVIDENCE,
+    ...extras(options, false),
+    options.scheduler ? FAILURE_SCHEDULER : FAILURE,
+    STOP,
+  ].join("\n\n")
 }
 
 /** The contract injected for a `ulw` turn on an ordinary prompt. */
@@ -105,11 +130,13 @@ export function directive(options: Options) {
     "<orchestration>",
     options.taskGraph ? GRAPH : PLAIN,
     "",
-    DISPATCH,
+    RESEARCH,
+    "",
+    options.scheduler ? DISPATCH_SCHEDULER : DISPATCH,
     "",
     EVIDENCE,
     ...extras(options, true),
-    FAILURE,
+    options.scheduler ? FAILURE_SCHEDULER : FAILURE,
     STOP,
     "</orchestration>",
   ].join("\n")

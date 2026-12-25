@@ -59,7 +59,7 @@ test("shows the task graph dock from the session transcript", async () => {
     width: 110,
     height: 32,
     args: { sessionID: session.id },
-    config: { animations: false, tabs: { mode: "on" }, experimental: { "task-graph": true } },
+    config: { animations: false, tabs: { mode: "on" }, experimental: { "task-graph-dock": true } },
     fetch: (url) => {
       if (url.pathname === "/api/location") return json(location)
       if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
@@ -109,7 +109,7 @@ test("clicking the task dock leaves the VCS view", async () => {
     config: {
       animations: false,
       tabs: { mode: "on" },
-      experimental: { "task-graph": true, "vcs-dock": true },
+      experimental: { "task-graph-dock": true, "vcs-dock": true },
     },
     fetch: (url) => {
       if (url.pathname === "/api/location") return json(location)
@@ -145,7 +145,7 @@ test("keeps the dock visible before the session declares tasks", async () => {
     width: 110,
     height: 32,
     args: { sessionID: session.id },
-    config: { animations: false, tabs: { mode: "on" }, experimental: { "task-graph": true } },
+    config: { animations: false, tabs: { mode: "on" }, experimental: { "task-graph-dock": true } },
     fetch: (url) => {
       if (url.pathname === "/api/location") return json(location)
       if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })

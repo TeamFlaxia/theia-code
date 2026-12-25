@@ -168,13 +168,19 @@ export function summarize(tasks: ReadonlyArray<Task>) {
   ].join(", ")
   const active = tasks.filter((task) => task.status === "active").map((task) => JSON.stringify(task.title))
   const blocked = tasks.filter((task) => task.status === "blocked").map((task) => JSON.stringify(task.title))
-  return [
+  const lines = [
     `Task graph updated: ${counts}`,
     active.length ? `Active: ${active.join(", ")}` : undefined,
     blocked.length ? `Blocked: ${blocked.join(", ")}` : undefined,
+    "Tasks:",
+    ...tasks.map((task) => {
+      const dependencies = task.dependsOn.length > 0 ? ` <- ${task.dependsOn.join(", ")}` : ""
+      const agent = task.agent === undefined ? "" : ` @${task.agent}`
+      const reason = task.reason === undefined ? "" : ` — ${task.reason}`
+      return `- ${task.id} [${task.status}] ${task.title}${agent}${dependencies}${reason}`
+    }),
   ]
-    .filter(Boolean)
-    .join(". ")
+  return lines.filter((line): line is string => line !== undefined).join("\n")
 }
 
 /** Normalizes a relative write-scope hint, or returns undefined when it is empty, absolute, or escapes the repository. */

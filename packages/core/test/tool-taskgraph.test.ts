@@ -94,7 +94,13 @@ describe("TaskWriteTool", () => {
         content: [
           {
             type: "text",
-            text: 'Task graph updated: 1/2 done, 1 active. Active: "Build"',
+            text: [
+          "Task graph updated: 1/2 done, 1 active",
+          'Active: "Build"',
+          "Tasks:",
+          "- design [done] Design",
+          "- build [active] Build <- design",
+        ].join("\n"),
           },
         ],
         metadata: { tasks },

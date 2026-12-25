@@ -32,18 +32,6 @@ export function DialogAlert(props: DialogAlertProps) {
     <DialogLayout
       header={<DialogHeader title={props.title} />}
       footer={{ actions: { primary: [{ title: "ok", key: "enter", onTrigger: confirm }] } }}
-      legacyFooter={
-        <box flexDirection="row" justifyContent="flex-end">
-          <box
-            paddingLeft={3}
-            paddingRight={3}
-            backgroundColor={theme.background.action.primary.focused}
-            onMouseUp={confirm}
-          >
-            <text fg={theme.text.action.primary.focused}>ok</text>
-          </box>
-        </box>
-      }
     >
       <text fg={theme.text.muted}>{props.message}</text>
     </DialogLayout>

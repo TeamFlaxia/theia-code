@@ -127,7 +127,7 @@ export const CompletionDefaults = {
 
 export class Completion extends Schema.Class<Completion>("Config.Orchestration.Completion")({
   agents: Schema.Array(CompletionAgent).pipe(optional).annotate({
-    description: 'Read-only agents run after the goal is otherwise complete: "reviewer", "security", or both. Empty or omitted disables the completion audit.',
+    description: 'Deprecated and ignored. Use per-run --reviewer/--security flags on /goal and /ulw instead.',
   }),
   max_rounds: PositiveInt.pipe(optional).annotate({
     description: "Maximum number of blocked completion-audit rounds before the goal pauses. (default: 2)",

@@ -43,16 +43,13 @@ export async function createAppFixture(
   let config: Config.Info = structuredClone({
     language: "en",
     ...(provided ?? { animations: false }),
-    // Keep app fixtures on the pre-fork defaults even though the product defaults now
-    // mirror the maintainer's current configuration.
     theme: { mode: "system", name: "opencode-classic", ...provided?.theme },
     session: { sidebar: "auto", scrollbar: false, ...provided?.session },
     tabs: { mode: "auto", layout: "horizontal", ...provided?.tabs },
     experimental: {
       "vcs-dock": false,
-      "task-graph": false,
+      "task-graph-dock": false,
       "client-mcp": false,
-      "new-designs": false,
       ...provided?.experimental,
     },
   })

@@ -12,7 +12,6 @@ import {
   DIALOG_INSET,
   DIALOG_LIST_INSET,
   DialogBleed,
-  DialogFooter,
   DialogHeader,
   DialogLayout,
   dialogTopGap,
@@ -23,16 +22,16 @@ import {
 import { Locale } from "../util/locale"
 import { stringWidth } from "../util/string-width"
 import { getScrollAcceleration } from "../util/scroll"
-import { useConfig, useCursorStyle, useNewDesigns } from "../config"
+import { useConfig, useCursorStyle } from "../config"
 import { useI18n } from "../i18n"
 import { moveSelection, reconcileSelection } from "./select-controller"
 
 export interface DialogSelectProps<T> {
   title: string
   titleView?: JSX.Element
-  /** Muted line below the title, under the "new-designs" experiment. Not shown with `searchInTitle`. */
+  /** Muted line below the title. Not shown with `searchInTitle`. */
   description?: string
-  /** Blank rows above the footer under the "new-designs" experiment. Defaults to 1. */
+  /** Blank rows above the footer. Defaults to 1. */
   footerGap?: number
   /** Fill the parent's height, keeping the footer at the bottom. */
   grow?: boolean
@@ -57,9 +56,9 @@ export interface DialogSelectProps<T> {
   footerHints?: {
     title: string
     label: string
-    /** Footer placement while the "new-designs" experiment is off. */
+    /** Footer placement . */
     side?: "left" | "right"
-    /** Footer group under the "new-designs" experiment. Defaults to `secondary`. */
+    /** Footer group. Defaults to `secondary`. */
     group?: "primary" | "secondary"
   }[]
   bindings?: readonly KeymapCommand[]
@@ -67,11 +66,11 @@ export interface DialogSelectProps<T> {
   focusTarget?: T
   focusCurrent?: boolean
   sectionNavigation?: boolean
-  /** Under the "new-designs" experiment, puts the search input in the header row in place of the title. */
+  /** puts the search input in the header row in place of the title. */
   searchInTitle?: boolean
   /** Placeholder for the search input while it replaces the title, e.g. "Search models". */
   titlePlaceholder?: string
-  /** Under the "new-designs" experiment, show a selected row's description in the detail area when it clips on the row. */
+  /** show a selected row's description in the detail area when it clips on the row. */
   clippedDescriptionDetail?: boolean
 }
 
@@ -80,10 +79,10 @@ type DialogSelectActionBase<T> = {
   /** A function title follows the selected option, e.g. "favorite" / "unfavorite". */
   title: string | ((option: DialogSelectOption<T> | undefined) => string)
   bind?: string
-  /** Footer placement while the "new-designs" experiment is off. */
+  /** Footer placement . */
   side?: "left" | "right"
   /**
-   * Footer group under the "new-designs" experiment. Defaults to `primary` for actions on the selected
+   * Footer group. Defaults to `primary` for actions on the selected
    * option and `secondary` for dialog-level actions (`selection: "none"`).
    */
   group?: "primary" | "secondary"
@@ -158,7 +157,6 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   const theme = useTheme().surface("dialog")
   const config = useConfig().data
   const cursorStyle = useCursorStyle()
-  const newDesigns = useNewDesigns()
   const scrollAcceleration = createMemo(() => getScrollAcceleration(config))
   const renderer = useRenderer()
 
@@ -173,6 +171,11 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   function scrollAfterLayout(center: boolean, value: T) {
     if (pendingScroll) renderer.off(CliRenderEvents.FRAME, pendingScroll)
     pendingScroll = () => {
+      if (!scroll) {
+        renderer.once(CliRenderEvents.FRAME, pendingScroll!)
+        renderer.requestRender()
+        return
+      }
       pendingScroll = undefined
       if (!isDeepEqual(selected()?.value, value)) return
       scrollToSelection(center)
@@ -308,12 +311,12 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
         : undefined
   const optionFooter = (option: DialogSelectOption<T>) =>
     flatten() ? (option.searchFooter ?? option.category ?? option.footer) : option.footer
-  const searchInTitle = () => newDesigns() && props.searchInTitle === true && props.renderFilter !== false
+  const searchInTitle = () => true && props.searchInTitle === true && props.renderFilter !== false
   const detailMaxRows = createMemo(() => {
     const top = Math.ceil(dialogTopGap(dimensions().height, dialog.centered))
     const header = searchInTitle()
       ? 1
-      : 1 + (newDesigns() && props.description ? 1 : 0) + (props.renderFilter !== false ? 2 : 0)
+      : 1 + (true && props.description ? 1 : 0) + (props.renderFilter !== false ? 2 : 0)
     const footer = props.footer || visibleActions().length > 0 ? (dialog.tight ? 2 : (props.footerGap ?? 1) + 2) : 0
     const chrome = (dialog.tight ? 0 : 3) + header + footer + 1
     return dimensions().height - top - chrome - Math.max(0, height())
@@ -721,7 +724,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     return typeof item.disabled === "function" ? item.disabled(option) : item.disabled
   }
 
-  const searchCursorColor = () => (newDesigns() ? theme.text.base : theme.text.formfield.focused)
+  const searchCursorColor = () => (true ? theme.text.base : theme.text.formfield.focused)
 
   const searchInput = () => (
     <input
@@ -736,7 +739,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
       focusedBackgroundColor={theme.background.formfield.focused}
       cursorColor={searchCursorColor()}
       cursorStyle={cursorStyle()}
-      focusedTextColor={newDesigns() ? theme.text.formfield.base : theme.text.formfield.focused}
+      focusedTextColor={true ? theme.text.formfield.base : theme.text.formfield.focused}
       ref={(r) => {
         input = r
         input.traits = { status: "FILTER" }
@@ -793,19 +796,6 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
             }
           : undefined
       }
-      legacyFooter={
-        <Show when={props.footer || visibleActions().length} fallback={<box flexShrink={0} />}>
-          <DialogFooter
-            inset={DIALOG_LIST_INSET - DIALOG_INSET}
-            actions={{
-              secondary: footerGroup((item) => item.side !== "right"),
-              primary: footerGroup((item) => item.side === "right"),
-            }}
-          >
-            {props.footer}
-          </DialogFooter>
-        </Show>
-      }
     >
       <DialogBleed>
         <Show
@@ -832,8 +822,8 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
           {/* The 1-cell inset keeps the row highlight off the panel edge; rows add the rest of DIALOG_LIST_INSET. */}
           <scrollbox
             // Under new designs rows run edge to edge: a 1-cell gutter holds the selection bar on the left.
-            paddingLeft={newDesigns() ? 0 : 1}
-            paddingRight={newDesigns() ? 0 : 1}
+            paddingLeft={true ? 0 : 1}
+            paddingRight={true ? 0 : 1}
             scrollbarOptions={{ visible: false }}
             scrollAcceleration={scrollAcceleration()}
             ref={(r: ScrollBoxRenderable) => {
@@ -916,7 +906,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
 }
 
 /**
- * Trailing value of a row that can be changed, under the "new-designs" experiment. The selected row shows how:
+ * Trailing value of a row that can be changed. The selected row shows how:
  * `‹ dark ›` cycles with ←/→, `opencode ↵` opens a picker. Other rows pad the value to the same width so it does
  * not shift as the selection moves. Pass it with `footerOverhang: 2` so the value itself ends where plain footers do.
  */
@@ -932,10 +922,9 @@ export function DialogSelectChoice(props: { value: string; active: boolean; open
 function DialogSelectCategory(props: { title: string; first: boolean }) {
   const { t } = useI18n()
   const theme = useTheme().surface("dialog")
-  const newDesigns = useNewDesigns()
   return (
-    <box paddingTop={props.first ? 0 : 1} paddingLeft={DIALOG_LIST_INSET - (newDesigns() ? 0 : 1)}>
-      <text fg={newDesigns() ? theme.text.muted : theme.hue.accent[200]} attributes={TextAttributes.BOLD}>
+    <box paddingTop={props.first ? 0 : 1} paddingLeft={DIALOG_LIST_INSET - (true ? 0 : 1)}>
+      <text fg={true ? theme.text.muted : theme.hue.accent[200]} attributes={TextAttributes.BOLD}>
         {t(props.title)}
       </text>
     </box>
@@ -961,12 +950,11 @@ function DialogSelectRow(props: {
 }) {
   const { t } = useI18n()
   const theme = useTheme().surface("dialog")
-  const newDesigns = useNewDesigns()
   const text = createMemo(() => {
     // The selected foreground is opaque even when the theme background is transparent
     // (for example the system theme), so it stays readable on the accent highlight.
     if (props.active) return props.activeColor ?? theme.text.action.primary.focused
-    if (props.current && !newDesigns()) return theme.text.formfield.selected
+    if (props.current && !true) return theme.text.formfield.selected
     return theme.text.base
   })
   // Secondary text (description and footer).
@@ -981,9 +969,9 @@ function DialogSelectRow(props: {
     // so titles line up with unmarked rows: scroll pad (1) + marker (1) + gap (1).
     <box
       flexDirection="row"
-      flexGrow={newDesigns() ? 1 : undefined}
+      flexGrow={true ? 1 : undefined}
       paddingLeft={props.current || props.gutter ? DIALOG_LIST_INSET - 3 : DIALOG_LIST_INSET - 1}
-      paddingRight={DIALOG_LIST_INSET - (newDesigns() ? 0 : 1)}
+      paddingRight={DIALOG_LIST_INSET - (true ? 0 : 1)}
       gap={1}
       backgroundColor={
         props.active ? (props.activeBackground ?? theme.background.action.primary.focused) : RGBA.fromInts(0, 0, 0, 0)
@@ -995,8 +983,8 @@ function DialogSelectRow(props: {
         </box>
       </Show>
       <Show when={props.current && !props.gutter}>
-        <text flexShrink={0} fg={newDesigns() ? theme.text.formfield.selected : text()}>
-          {newDesigns() ? "▪" : "●"}
+        <text flexShrink={0} fg={true ? theme.text.formfield.selected : text()}>
+          {true ? "▪" : "●"}
         </text>
       </Show>
       <Show when={props.gutter}>
@@ -1008,7 +996,7 @@ function DialogSelectRow(props: {
       <text
         flexGrow={1}
         fg={text()}
-        attributes={props.active && !newDesigns() ? TextAttributes.BOLD : undefined}
+        attributes={props.active && !true ? TextAttributes.BOLD : undefined}
         overflow="hidden"
         wrapMode="none"
       >
@@ -1033,7 +1021,7 @@ function DialogSelectRow(props: {
   )
 
   return (
-    <Show when={newDesigns()} fallback={row()}>
+    <Show when={true} fallback={row()}>
       <box flexDirection="row">
         {/* A row with its own background, like a destructive confirmation, draws its bar in that color. */}
         <text width={1} flexShrink={0} fg={props.activeBackground ?? theme.text.formfield.focused}>
@@ -1070,13 +1058,12 @@ function clampDetail(text: string, width: number, maxLines: number) {
 
 function DialogSelectDetails(props: { details?: string[]; width: number }) {
   const theme = useTheme().surface("dialog")
-  const newDesigns = useNewDesigns()
   return (
     <For each={props.details}>
       {(detail) => (
         <box
-          paddingLeft={DIALOG_LIST_INSET - (newDesigns() ? 0 : 1)}
-          paddingRight={DIALOG_LIST_INSET - (newDesigns() ? 0 : 1)}
+          paddingLeft={DIALOG_LIST_INSET - (true ? 0 : 1)}
+          paddingRight={DIALOG_LIST_INSET - (true ? 0 : 1)}
         >
           <text fg={theme.text.muted} wrapMode="none">
             {Locale.truncateMiddle(detail, Math.max(1, props.width))}

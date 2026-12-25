@@ -11,7 +11,7 @@ import { useConnected } from "./use-connected"
 import { useData } from "../context/data"
 import { modelPreferenceKey } from "../model-preference"
 import { useLocation } from "../context/location"
-import { useNewDesigns } from "../config"
+import {  } from "../config"
 import { useI18n } from "../i18n"
 import { useTheme } from "../context/theme"
 import { DialogFreeModels } from "./dialog-model-free"
@@ -40,7 +40,6 @@ export function openAfterSignIn(
 export function DialogModel(props: { integrationID?: string }) {
   const local = useLocal()
   const dialog = useDialog()
-  const newDesigns = useNewDesigns()
   const connected = useConnected()
 
   function select(providerID: string, modelID: string) {
@@ -66,7 +65,7 @@ export function DialogModel(props: { integrationID?: string }) {
 
   return (
     <Show
-      when={newDesigns() && !connected() && !props.integrationID}
+      when={true && !connected() && !props.integrationID}
       fallback={<DialogConnectedModels integrationID={props.integrationID} onSelect={select} onConnect={connect} />}
     >
       <DialogFreeModels onSelect={select} onConnect={connect} />
@@ -81,7 +80,6 @@ function DialogConnectedModels(props: {
   onConnect: () => void
 }) {
   const local = useLocal()
-  const newDesigns = useNewDesigns()
   const data = useData()
   const location = useLocation()
   const { t } = useI18n()
@@ -94,12 +92,12 @@ function DialogConnectedModels(props: {
     local.model.favorite().some((item) => item.providerID === value.providerID && item.modelID === value.modelID)
   // Under new designs the detail row shows the price, so the trailing slot only marks favorites.
   const trailing = (model: ModelInfo, favorite: boolean) => {
-    if (newDesigns()) return favorite ? <FavoriteMarker /> : undefined
+    if (true) return favorite ? <FavoriteMarker /> : undefined
     return isFreeModel(model) ? "Free" : undefined
   }
   // OpenCode's own free models get their own group at the end of the list instead of joining "OpenCode".
   const freeGroup = (model: ModelInfo) =>
-    newDesigns() && !integrationID() && model.providerID === "opencode" && isFreeModel(model)
+    true && !integrationID() && model.providerID === "opencode" && isFreeModel(model)
 
   const connected = useConnected()
   const providers = createMemo(
@@ -148,7 +146,7 @@ function DialogConnectedModels(props: {
             providerName: provider?.name ?? model.providerID,
             title: model.name,
             releaseDate: model.time.released,
-            description: newDesigns() ? undefined : favorite ? "(Favorite)" : undefined,
+            description: true ? undefined : favorite ? "(Favorite)" : undefined,
             category: connected() ? (freeGroup(model) ? "Free" : (provider?.name ?? model.providerID)) : undefined,
             footer: trailing(model, favorite),
             detail: () => <ModelFacts model={model} />,
@@ -166,8 +164,8 @@ function DialogConnectedModels(props: {
               .join(" "),
             // Search results name the provider inline. The trailing slot keeps the favorite marker instead of
             // falling back to the provider name.
-            searchDescription: newDesigns() ? (provider?.name ?? model.providerID) : undefined,
-            searchFooter: newDesigns() ? (trailing(model, favorite) ?? "") : undefined,
+            searchDescription: true ? (provider?.name ?? model.providerID) : undefined,
+            searchFooter: true ? (trailing(model, favorite) ?? "") : undefined,
             free: isFreeModel(model),
             onSelect() {
               props.onSelect(model.providerID, model.id)
@@ -190,7 +188,7 @@ function DialogConnectedModels(props: {
       )
 
     const showSections = showExtra()
-    const favorites = connected() ? (newDesigns() ? favoritesAtOpen : local.model.favorite()) : []
+    const favorites = connected() ? (true ? favoritesAtOpen : local.model.favorite()) : []
     const recents = local.model.recent()
 
     function toOptions(items: typeof favorites, category: string) {
@@ -261,7 +259,7 @@ function DialogConnectedModels(props: {
       actions={[
         {
           command: "model.dialog.provider",
-          title: newDesigns()
+          title: true
             ? connected()
               ? t("connect integration")
               : t("view all integrations")
@@ -273,7 +271,7 @@ function DialogConnectedModels(props: {
         },
         {
           command: "model.dialog.favorite",
-          title: newDesigns()
+          title: true
             ? (option) => (isFavorite(option?.value) ? t("unfavorite") : t("favorite"))
             : t("Favorite"),
           onTrigger: (option) => {

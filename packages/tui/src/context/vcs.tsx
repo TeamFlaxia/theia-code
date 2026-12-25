@@ -195,19 +195,16 @@ export const { use: useVcs, provider: VcsProvider } = createSimpleContext({
       }
     }
 
-    const collectGit = async (target: LocationRef, directory: string): Promise<VcsSummary> => {
-      const [info, status] = await Promise.all([
-        client.api.vcs.get({ location: target }).then(
-          (result) => result.data,
-          () => undefined,
-        ),
+    const collectGit = async (_target: LocationRef, directory: string): Promise<VcsSummary> => {
+      const [branch, status] = await Promise.all([
+        run("git", ["branch", "--show-current"], directory),
         run("git", ["status", "--porcelain=v1", "-z"], directory),
       ])
       const files = parseGitStatus(status.stdout)
       const dirty = files.length
       return {
         kind: "git",
-        label: info?.branch.current ?? "detached",
+        label: branch.stdout.trim() || "detached",
         detail: dirty === 0 ? "clean" : `${dirty} changed file${dirty === 1 ? "" : "s"}`,
         dirty,
         conflict: files.some((file) => file.conflict),
@@ -245,6 +242,20 @@ export const { use: useVcs, provider: VcsProvider } = createSimpleContext({
       setSummary,
     })
     const refresh = refreshController.refresh
+    for (const type of [
+      "session.execution.succeeded",
+      "session.execution.failed",
+      "session.execution.interrupted",
+      "session.revert.committed",
+      "session.revert.cleared",
+      "session.step.ended",
+    ] as const) {
+      onCleanup(
+        data.on(type, () => {
+          void refresh()
+        }),
+      )
+    }
 
     const launch = async (title: string, command: string, args: string[] = []) => {
       const id = sessionID()

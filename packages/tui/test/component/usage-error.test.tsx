@@ -62,7 +62,7 @@ test("usage dialog surfaces sync failures and retries", async () => {
     height: 36,
     state: state.path,
     args: { sessionID: session.id },
-    config: { animations: false, tabs: { mode: "off" }, experimental: { "new-designs": true } },
+    config: { animations: false, tabs: { mode: "off" }, experimental: {} },
     fetch: (url) => {
       if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })

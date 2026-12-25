@@ -748,7 +748,7 @@ function App() {
   const verticalTabsVisible = () => tabsVisible() && tabsVertical()
   const vcsDockEnabled = () => config.data.experimental?.["vcs-dock"] === true
   const vcsDockVisible = () => vcsDockEnabled() && tabsAvailable() && vcs.visible() && !fullscreenPanel()
-  const taskGraphDockEnabled = () => config.data.experimental?.["task-graph"] === true
+  const taskGraphDockEnabled = () => config.data.experimental?.["task-graph-dock"] === true
   const taskGraphDockVisible = () =>
     taskGraphDockEnabled() && tabsAvailable() && taskGraph.visible() && !fullscreenPanel()
   const dashboardDockEnabled = () => config.data.experimental?.["project-dashboard"] === true

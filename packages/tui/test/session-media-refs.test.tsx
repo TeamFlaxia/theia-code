@@ -165,11 +165,13 @@ async function until(app: App, condition: () => boolean) {
 }
 
 // Settings join the palette's commands once its search applies.
-async function palette(app: App, command: string) {
+async function palette(app: App, command: string, setting = true) {
   app.mockInput.pressKey("p", { ctrl: true })
   await app.waitFor(() => app.renderer.currentFocusedRenderable instanceof InputRenderable)
   await app.mockInput.typeText(command)
-  return app.waitForFrame((frame) => frame.includes(command) && frame.includes("Settings ·"))
+  return app.waitForFrame((frame) =>
+    setting ? frame.split(command).length >= 3 : frame.includes(command),
+  )
 }
 
 async function undoLast(app: App) {
@@ -180,7 +182,7 @@ async function undoLast(app: App) {
 async function undoQueued(app: App) {
   app.mockInput.pressKey("x", { ctrl: true })
   app.mockInput.pressKey("q")
-  await app.waitForFrame((frame) => frame.includes("Queued prompts"))
+  await app.waitForFrame((frame) => /queued prompts/i.test(frame))
   app.mockInput.pressKey("u", { ctrl: true })
   await app.waitForFrame(() => true)
 }
@@ -189,7 +191,7 @@ async function undoQueued(app: App) {
 async function messageAction(app: App, action: string) {
   await app.mockInput.typeText("/timeline")
   app.mockInput.pressEnter()
-  await app.waitForFrame((frame) => frame.includes("Jump to message") || frame.includes("Timeline"))
+  await app.waitForFrame((frame) => frame.includes("Jump to message") || frame.includes("Search timeline"))
   app.mockInput.pressEnter()
   await app.waitForFrame((frame) => frame.includes(action))
   await app.mockInput.typeText(action)
@@ -390,7 +392,7 @@ async function leaveAndReturn(app: App) {
   await app.waitForFrame((frame) => !frame.includes("Looked at it"))
   await app.mockInput.typeText("/sessions")
   app.mockInput.pressEnter()
-  await app.waitForFrame((frame) => frame.includes("Sessions") && frame.includes("Media refs"))
+  await app.waitForFrame((frame) => /sessions/i.test(frame) && frame.includes("Media refs"))
   app.mockInput.pressEnter()
   await waitForHighlightedFrame(app, (frame) => frame.includes("Looked at it"))
 }
@@ -526,7 +528,7 @@ test("with rich media, each tile opens the viewer at its file in the session's m
 
 test("without rich media, the palette offers no View media, and a pasted video's path stays text", async () => {
   await using app = await openSession({ config: { session: { image_preview: true } } })
-  expect((await palette(app, "View media")).match(/View media/g)).toEqual(["View media"])
+  expect((await palette(app, "View media", false)).match(/View media/g)).toEqual(["View media"])
   app.mockInput.pressEscape()
   app.mockInput.pasteBracketedText(videoFixture)
   const composer = () => app.renderer.currentFocusedEditor?.plainText ?? ""

@@ -16,7 +16,6 @@ const required = [
   "opencode.delegation",
   "opencode.verify",
   "opencode.fallback",
-  "opencode.orchestration",
   "opencode.tool.council",
   "opencode.prompt.openai",
   "opencode.prompt.glm",

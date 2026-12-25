@@ -4,13 +4,13 @@ import { isShellNotFoundError, type LocationRef, type ShellInfo } from "@opencod
 import { createContext, createEffect, createMemo, createSignal, onCleanup, Show, untrack, useContext } from "solid-js"
 import stripAnsi from "strip-ansi"
 import { TextBoundary } from "@opencode/util/text-boundary"
-import { useNewDesigns } from "../config"
+import {  } from "../config"
 import { useClient } from "../context/client"
 import { useClipboard } from "../context/clipboard"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
 import { useI18n } from "../i18n"
-import { DialogFooter, DialogHeader, DialogLayout, useDialog } from "../ui/dialog"
+import { DialogHeader, DialogLayout, useDialog } from "../ui/dialog"
 import { useToast } from "../ui/toast"
 
 const PAGE_BYTES = 64 * 1024
@@ -31,7 +31,6 @@ export function DialogShellOutput(props: { shell: ShellInfo; location: LocationR
   const dimensions = useTerminalDimensions()
   const clipboard = useClipboard()
   const toast = useToast()
-  const newDesigns = useNewDesigns()
   const { t } = useI18n()
   const [copied, setCopied] = createSignal<"command" | "output">()
   const [info, setInfo] = createSignal(props.shell)
@@ -125,7 +124,7 @@ export function DialogShellOutput(props: { shell: ShellInfo; location: LocationR
   Keymap.createLayer(() => ({
     mode: "modal",
     commands: [
-      ...(newDesigns()
+      ...(true
         ? [
             { bind: "c", title: t("Copy command"), group: "Shell", run: () => copy("command") },
             { bind: "o", title: t("Copy output"), group: "Shell", run: () => copy("output") },
@@ -163,17 +162,6 @@ export function DialogShellOutput(props: { shell: ShellInfo; location: LocationR
           ],
         },
       }}
-      legacyFooter={
-        <DialogFooter
-          actions={{
-            secondary: [
-              { title: t("scroll"), key: "↑/↓" },
-              { title: t("follow"), key: "end" },
-              { title: t("back"), key: "esc" },
-            ],
-          }}
-        />
-      }
     >
       <box gap={1}>
         <text fg={theme.text.muted} maxHeight={3} wrapMode="word">

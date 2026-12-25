@@ -387,7 +387,7 @@ function graphForScheduler(
 ): ReadonlyArray<TaskGraph.Task> {
   if (previous === undefined) return graph
   const byID = new Map(previous.tasks.map((task) => [task.id, task]))
-  return graph.map((task) => {
+  const mapped = graph.map((task) => {
     const prior = byID.get(task.id)
     if (prior === undefined) return task
     if (prior.status === "done") return { ...task, status: "done" as const }
@@ -402,6 +402,10 @@ function graphForScheduler(
     }
     return task
   })
+  const present = new Set(graph.map((task) => task.id))
+  // Omitting an active task from a partial update must not silently abandon running work. Cancellation is explicit.
+  const retained = previous.tasks.filter((task) => !present.has(task.id) && task.status === "active")
+  return [...mapped, ...retained]
 }
 
 /**
@@ -2397,7 +2401,6 @@ const truncate = (text: string, max: number) =>
 export const Plugin = define({
   id: PLUGIN_ID,
   effect: Effect.fn("SchedulerPlugin")(function* (ctx) {
-    if (!(yield* Flag.enabled("task_scheduler"))) return
     const sessions = yield* Session.Service
     const agents = yield* Agent.Service
     const models = yield* Model.Service
@@ -2440,12 +2443,33 @@ export const Plugin = define({
         return goal?.status === "active" && goal.orchestration === true
       })
     const graphCache = yield* Ref.make(new Map<string, ReadonlyArray<TaskGraph.Task>>())
+    // `execute.after` fires before the tool result is durable, so remember completed taskwrite call IDs and only
+    // invalidate the cached graph once the matching tool success event has been projected into the transcript.
+    const pendingTaskwrites = yield* Ref.make(new Map<SessionSchema.ID, Set<string>>())
     const invalidateGraph = (sessionID: SessionSchema.ID) =>
       Ref.update(graphCache, (cache) => {
         if (!cache.has(sessionID)) return cache
         const next = new Map(cache)
         next.delete(sessionID)
         return next
+      })
+    const clearPendingTaskwrites = (sessionID: SessionSchema.ID) =>
+      Ref.modify(pendingTaskwrites, (pending) => {
+        if (!pending.has(sessionID)) return [false, pending] as const
+        const next = new Map(pending)
+        next.delete(sessionID)
+        return [true, next] as const
+      })
+    const consumePendingTaskwrite = (sessionID: SessionSchema.ID, callID: string) =>
+      Ref.modify(pendingTaskwrites, (pending) => {
+        const calls = pending.get(sessionID)
+        if (calls === undefined || !calls.delete(callID)) return [false, pending] as const
+        if (calls.size === 0) {
+          const next = new Map(pending)
+          next.delete(sessionID)
+          return [true, next] as const
+        }
+        return [true, pending] as const
       })
     const readGraph = (sessionID: SessionSchema.ID) =>
       Effect.gen(function* () {
@@ -3010,16 +3034,34 @@ export const Plugin = define({
         | { readonly type: "session.deleted"; readonly data: { readonly sessionID: SessionSchema.ID } }
         | { readonly type: "session.revert.committed"; readonly data: { readonly sessionID: SessionSchema.ID } }
         | { readonly type: "session.compaction.ended"; readonly data: { readonly sessionID: SessionSchema.ID } }
-        | { readonly type: "session.inbox.cancelled"; readonly data: { readonly sessionID: SessionSchema.ID } },
+        | { readonly type: "session.inbox.cancelled"; readonly data: { readonly sessionID: SessionSchema.ID } }
+        | {
+            readonly type: "session.tool.success"
+            readonly data: { readonly sessionID: SessionSchema.ID; readonly id: string }
+          }
+        | {
+            readonly type: "session.tool.failed"
+            readonly data: { readonly sessionID: SessionSchema.ID; readonly id: string }
+          },
     ) =>
       Effect.gen(function* () {
+        if (event.type === "session.tool.success" || event.type === "session.tool.failed") {
+          const sessionID = event.data.sessionID
+          yield* invalidateGraph(sessionID)
+          const matched = yield* consumePendingTaskwrite(sessionID, String(event.data.id))
+          if (matched && event.type === "session.tool.success")
+            yield* enqueueTick({ sessionID, trigger: "taskwrite" })
+          return
+        }
         if (event.type === "session.execution.started") {
+          yield* invalidateGraph(event.data.sessionID)
           const active = yield* orchestrationActive(event.data.sessionID)
           if (active) yield* enqueueTick({ sessionID: event.data.sessionID, trigger: "started" })
           return
         }
         if (event.type === "session.revert.committed" || event.type === "session.compaction.ended" || event.type === "session.inbox.cancelled") {
           yield* invalidateGraph(event.data.sessionID)
+          yield* clearPendingTaskwrites(event.data.sessionID)
           return
         }
         if (event.type === "session.deleted") {
@@ -3044,6 +3086,8 @@ export const Plugin = define({
           return
         }
         const changed = event.data.sessionID
+        if ((yield* clearPendingTaskwrites(changed)) || event.type === "session.execution.succeeded")
+          yield* invalidateGraph(changed)
         const parent = yield* parentOf(changed)
         if (parent === undefined) {
           yield* enqueueTick({ sessionID: changed, trigger: event.type === "session.execution.succeeded" ? "idle" : "parent" })
@@ -3083,6 +3127,8 @@ export const Plugin = define({
           "session.compaction.ended",
           "session.inbox.cancelled",
           "session.deleted",
+          "session.tool.success",
+          "session.tool.failed",
         ],
       })
       .pipe(
@@ -3093,9 +3139,14 @@ export const Plugin = define({
     yield* ctx.tool
       .hook("execute.after", (event) => {
         if (event.tool !== "taskwrite" || event.status !== "completed") return Effect.void
-        return invalidateGraph(event.sessionID).pipe(
-          Effect.andThen(enqueueTick({ sessionID: event.sessionID, trigger: "taskwrite" })),
-        )
+        const callID = String(event.id)
+        return Ref.update(pendingTaskwrites, (pending) => {
+          const next = new Map(pending)
+          const calls = new Set(next.get(event.sessionID))
+          calls.add(callID)
+          next.set(event.sessionID, calls)
+          return next
+        })
       })
       .pipe(
         Effect.catchCause((cause) =>

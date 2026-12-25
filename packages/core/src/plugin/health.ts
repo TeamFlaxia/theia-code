@@ -58,7 +58,6 @@ export interface ReportOptions {
 
 /** Flags the config lint checks or explains prerequisites for. */
 export const PREREQUISITE_FLAGS = [
-  "task_scheduler",
   "task-graph",
   "completion_review",
   "verify_command",
@@ -385,7 +384,6 @@ export function lint(input: LintInput): Finding[] {
   const tasks = orchestration === undefined ? {} : TaskProfiles.merge(configuredTasks)
   const scheduler = orchestration?.scheduler
   if (orchestration !== undefined) {
-    requireFlag("task_scheduler", "Orchestration tasks require the `task_scheduler` flag.")
     requireFlag("task-graph", "Orchestration tasks require the `task-graph` flag.")
     const verification = scheduler?.verification ?? ConfigOrchestration.SchedulerDefaults.verification
     if (Object.values(tasks).some((profile) => (profile.verify ?? verification) !== "off"))
@@ -394,27 +392,7 @@ export function lint(input: LintInput): Finding[] {
   if (scheduler?.isolation === "auto" || scheduler?.isolation === "worktree" || scheduler?.isolation === "jj")
     requireFlag("agent_workspaces", "Orchestrated task workspace isolation requires the `agent_workspaces` flag.")
 
-  const completion = orchestration?.completion
-  if (completion !== undefined && (completion.agents?.length ?? 0) > 0) {
-    requireFlag("completion_review", "Completion audits require the `completion_review` flag.")
-    for (const agentID of new Set(completion.agents ?? [])) {
-      const known = knownAgents.get(agentID)
-      if (known === undefined)
-        findings.push({
-          where: "orchestration.completion.agents",
-          value: agentID,
-          status: "unknown agent",
-          fix: `Enable the built-in agent "${agentID}" by turning on the \`agent_roster\` flag (${FlagGuidance.enableInstruction("agent_roster")}), or remove it from \`orchestration.completion.agents\`.`,
-        })
-      else if (known.mode === "primary")
-        findings.push({
-          where: "orchestration.completion.agents",
-          value: agentID,
-          status: "primary agent",
-          fix: `Agent "${agentID}" has mode "primary", which the completion audit rejects. Use the built-in reviewer or security agent, or choose a subagent/all agent.`,
-        })
-    }
-  }
+
 
   const presets = Config.latest(input.entries, "presets")
   if (presets !== undefined && Object.keys(presets).length > 0)

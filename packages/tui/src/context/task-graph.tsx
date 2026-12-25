@@ -75,7 +75,7 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
     const [schedulerError, setSchedulerError] = createSignal<string>()
     const [linksError, setLinksError] = createSignal<string>()
     const [refreshError, setRefreshError] = createSignal<string>()
-    const enabled = () => config.data.experimental?.["task-graph"] === true
+    const enabled = () => config.data.experimental?.["task-graph-dock"] === true
     const [selectedSession, setSelectedSession] = createSignal<string>()
     const derivedSessionID = createMemo(() => {
       if (route.data.type === "session") return route.data.sessionID
@@ -262,15 +262,21 @@ export const { use: useTaskGraph, provider: TaskGraphProvider } = createSimpleCo
     const head = createMemo(() => vcs.summary()?.change)
     createEffect(() => {
       const current = refs()
-      if (!enabled() || current.length === 0) {
+      const summary = vcs.summary()
+      if (!enabled() || !summary || current.length === 0) {
         setVcsLinks({})
         return
       }
       let cancelled = false
       onCleanup(() => (cancelled = true))
-      void vcs.resolveLinks(current).then((next) => {
-        if (!cancelled) setVcsLinks(next)
-      })
+      void vcs.resolveLinks(current).then(
+        (next) => {
+          if (!cancelled) setVcsLinks(next)
+        },
+        () => {
+          if (!cancelled) setVcsLinks({})
+        },
+      )
     })
 
     const sessions = createMemo<SessionSummary[]>(() => {

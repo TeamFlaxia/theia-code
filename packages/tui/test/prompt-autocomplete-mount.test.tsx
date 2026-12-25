@@ -51,7 +51,7 @@ test("the hidden autocomplete popup mounts no option rows", async () => {
   setup.mockInput.pressBackspace()
   await setup.waitForFrame((frame) => frame.includes("Switch theme"))
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Themes"))
+  await setup.waitForFrame((frame) => frame.includes("Search themes"))
 })
 
 test("slash autocomplete lists a command once and shows the alias the search names", async () => {
@@ -68,5 +68,5 @@ test("slash autocomplete lists a command once and shows the alias the search nam
   expect(setup.captureCharFrame()).not.toContain("/sessions")
 
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Sessions"))
+  await setup.waitForFrame((frame) => frame.includes("Search sessions"))
 })

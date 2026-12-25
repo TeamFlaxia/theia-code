@@ -14,7 +14,8 @@ Deciding to delegate:
 - Read 3 or more files, or search widely, through explore: the child's reading stays out of your context.
 - Delegate when the work needs more than 4 tool calls. Below that, do it yourself.
 - Split implementation into parallel children only when the units touch disjoint files. Dependent work costs more in handoffs.
-- Use librarian for external documentation, upstream sources, and issue research when the answer is not in the repository.
+- Actively use explore for broad codebase investigation and librarian for external documentation, upstream sources, and issue research when the answer is not in the repository.
+- Reuse the same explore or librarian child session with its sessionID for follow-up questions in the same investigation instead of starting a new one; send independent investigations in parallel.
 ${roster ? "- Always delegate review. Do not grade work you wrote yourself." : "- Review your own changes critically before calling work done."}
 
 Choosing an agent:

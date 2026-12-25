@@ -52,6 +52,15 @@ const layer = Layer.effect(
     const bus = yield* Bus.Service
     const selectable = (agent: Info | undefined) =>
       agent && agent.mode !== "subagent" && !agent.hidden ? agent : undefined
+    const legacyConductor = ID.make("conductor")
+    const find = (data: Data, id: ID | string) => {
+      const key = ID.make(id)
+      const direct = data.agents.get(key)
+      if (direct) return direct
+      // Sessions created before orchestration_agents replaced the hidden conductor with Build fall back to Build.
+      if (key === legacyConductor) return data.agents.get(defaultID)
+      return undefined
+    }
     const selectedDefault = (data: Data) => {
       const configured = data.default ? selectable(data.agents.get(data.default)) : undefined
       if (configured) return configured
@@ -97,11 +106,14 @@ const layer = Layer.effect(
         return state.get().agents.get(id)
       }),
       resolve: Effect.fnUntraced(function* (id) {
-        if (id !== undefined) return state.get().agents.get(ID.make(id))
+        if (id !== undefined) return find(state.get(), id)
         return selectedDefault(state.get())
       }),
       select: Effect.fn("Agent.select")(function* (id) {
-        if (id !== undefined) return { id, info: state.get().agents.get(id) }
+        if (id !== undefined) {
+          const info = find(state.get(), id)
+          return { id: info?.id ?? id, info }
+        }
         const info = selectedDefault(state.get())
         return { id: info?.id ?? defaultID, info }
       }),

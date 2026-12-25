@@ -28,8 +28,8 @@ test("renders account management with an uncategorized add row and marks the act
     expect(frame.indexOf("Add account")).toBeLessThan(frame.indexOf("Connected accounts"))
     expect(frame.indexOf("Connected accounts")).toBeLessThan(frame.indexOf("Personal"))
     expect(frame.indexOf("Personal")).toBeLessThan(frame.indexOf("Work"))
-    expect(lines.find((line) => line.includes("Personal"))).toContain("\u25cf")
-    expect(lines.find((line) => line.includes("Work"))).not.toContain("\u25cf")
+    expect(lines.find((line) => line.includes("Personal"))).toContain("\u25aa")
+    expect(lines.find((line) => line.includes("Work"))).not.toContain("\u25aa")
     expect(frame).not.toContain("OPENAI_API_KEY")
   } finally {
     fixture.app.renderer.destroy()
@@ -84,7 +84,7 @@ test("switches the selected account with enter and keeps the reactive account ma
 
     await fixture.app.waitForFrame((frame) => {
       const line = frame.split("\n").find((entry) => entry.includes("Work"))
-      return frame.includes("Connected accounts") && line?.includes("\u25cf") === true
+      return frame.includes("Connected accounts") && line?.includes("\u25aa") === true
     })
 
     expect(fixture.requests).toEqual([{ method: "POST", path: "/api/credential/cred_work/activate" }])
@@ -179,7 +179,7 @@ test("offers neither another account nor a rename for an identity's sign-in", as
     const frame = fixture.app.captureCharFrame()
     expect(frame).not.toContain("Add account")
     expect(frame).toContain("alice@acme.test · Acme SSO")
-    expect(frame).toContain("delete")
+    expect(frame).toContain("remove account")
     expect(frame).not.toContain("rename")
 
     fixture.app.mockInput.pressKey("r", { ctrl: true })
@@ -237,7 +237,7 @@ test("marks the remaining account active after deleting the active credential", 
 
     await fixture.app.waitForFrame((frame) => {
       const line = frame.split("\n").find((entry) => entry.includes("Work"))
-      return !frame.includes("Personal") && line?.includes("\u25cf") === true
+      return !frame.includes("Personal") && line?.includes("\u25aa") === true
     })
 
     expect(fixture.requests).toEqual([{ method: "DELETE", path: "/api/credential/cred_personal" }])
@@ -252,7 +252,7 @@ test("hides account rename and delete actions while the add account row is selec
 
   try {
     expect(fixture.app.captureCharFrame()).not.toContain("rename")
-    expect(fixture.app.captureCharFrame()).not.toContain("delete")
+    expect(fixture.app.captureCharFrame()).not.toContain("remove account")
 
     fixture.app.mockInput.pressKey("r", { ctrl: true })
     fixture.app.mockInput.pressKey("d", { ctrl: true })
@@ -263,10 +263,10 @@ test("hides account rename and delete actions while the add account row is selec
     expect(fixture.app.captureCharFrame()).toContain("Connected accounts")
 
     fixture.app.mockInput.pressArrow("down")
-    await fixture.app.waitForFrame((frame) => frame.includes("rename") && frame.includes("delete"))
+    await fixture.app.waitForFrame((frame) => frame.includes("rename") && frame.includes("remove account"))
 
     fixture.app.mockInput.pressArrow("up")
-    await fixture.app.waitForFrame((frame) => !frame.includes("rename") && !frame.includes("delete"))
+    await fixture.app.waitForFrame((frame) => !frame.includes("rename") && !frame.includes("remove account"))
   } finally {
     fixture.app.renderer.destroy()
   }
@@ -336,7 +336,7 @@ test("lists Claude Agent's account and sign-in under Anthropic", async () => {
   await fixture.app.waitForFrame((frame) => !frame.includes("OpenAI"))
   fixture.app.mockInput.pressEnter()
   const accounts = await fixture.app.waitForFrame((frame) => frame.includes("Connected accounts"))
-  expect(accounts.split("\n").find((line) => line.includes("Claude Agent"))).toContain("\u25cf")
+  expect(accounts.split("\n").find((line) => line.includes("Claude Agent"))).toContain("\u25aa")
 
   fixture.app.mockInput.pressEnter()
   const methods = await fixture.app.waitForFrame((frame) => frame.includes("Connect Anthropic"))
@@ -723,7 +723,7 @@ async function renderOAuth(input: {
   const app = await testRender(
     () => (
       <TestTuiContexts>
-        <ConfigProvider config={createTuiResolvedConfig({ experimental: { "new-designs": input.newDesigns } })}>
+        <ConfigProvider config={createTuiResolvedConfig()}>
           <Keymap.Provider>
             <ToastProvider>
               <ClientProvider api={createApi(calls.fetch)}>

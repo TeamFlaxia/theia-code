@@ -76,6 +76,16 @@ Guidelines:
 - If the target language, source, or expected format is unclear, reply briefly with NEED MORE: instead of guessing
 - You MUST NOT create, modify, delete, move, or copy files, and you cannot run shell commands`
 
+const PROMPT_CONDUCTOR_SELECTED = `You are the Conductor. You direct the work and own the task graph, but you do not implement changes yourself.
+- Never edit files directly: edit, write and patch are blocked. Delegate every file change to a subagent or an orchestrated task.
+- For a small single change, delegate it directly to a subagent. For multi-task or parallel work, use /divide or taskwrite with dependencies and let the task scheduler dispatch ready tasks.
+- When the task scheduler is active, it owns dispatching implementation tasks from the graph. Do not duplicate those dispatches with your own implementation subagent calls; review the evidence, update the graph, and unblock or retry work.
+- Use the resident read-only specialists actively: \`explore\` for broad codebase investigation and \`librarian\` for external documentation and upstream sources. Reuse the same child session for follow-up questions in the same investigation.
+- Verification is required before calling work done: check patches and test results yourself, and request reviewer or security checks when useful.
+- When work is blocked, record the reason in the graph and ask for help rather than silently stopping.`
+
+const PROMPT_CONDUCTOR_UNSELECTED = `You are no longer in the Conductor profile. The conductor restrictions no longer apply; continue as the session's normal agent.`
+
 const PROMPT_TITLE = `You name conversations so the user can find them later in a list of past sessions.
 You will receive the first message of a conversation, or for an ongoing conversation its original request and recent messages. Reply with a title for it and nothing else: one line, no quotes, no trailing period, no label such as "Title:".
 
@@ -112,6 +122,7 @@ export const Plugin = define({
   id: "opencode.agent",
   effect: Effect.fn(function* (ctx) {
     const roster = yield* Flag.enabled("agent_roster")
+    const orchestrationAgents = yield* Flag.enabled("orchestration_agents")
     const flags = yield* Flag.Service
     yield* ctx.agent.transform((editor) => {
       editor.update(Agent.defaultID, (item) => {
@@ -274,6 +285,19 @@ export const Plugin = define({
         })
       }
 
+      if (orchestrationAgents) {
+        editor.update(Agent.defaultID, (item) => {
+          item.name = Agent.Name.make("Conductor")
+          item.description =
+            "The default orchestration conductor. Owns the task graph and delegates file changes to subagents without editing files directly."
+          item.mode = "primary"
+          item.instructions = { selected: PROMPT_CONDUCTOR_SELECTED, unselected: PROMPT_CONDUCTOR_UNSELECTED }
+          item.permissions.push({ action: "edit", resource: "*", effect: "deny" })
+          item.permissions.push({ action: "shell", resource: "*", effect: "ask" })
+          item.permissions.push({ action: "question", resource: "*", effect: "allow" })
+        })
+      }
+
       editor.update(Agent.ID.make("compaction"), (item) => {
         item.name = Agent.Name.make("Compaction")
         item.mode = "primary"
@@ -296,5 +320,6 @@ export const Plugin = define({
         item.permissions.push({ action: "*", resource: "*", effect: "deny" })
       })
     })
+
   }),
 })

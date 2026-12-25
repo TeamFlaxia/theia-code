@@ -36,6 +36,7 @@ import { PlanPlugin } from "@opencode/core/plugin/plan"
 import { OpenAIPersistentRemindersPlugin } from "@opencode/core/plugin/provider/openai"
 import { Agent } from "@opencode/core/agent"
 import { Config } from "@opencode/core/config"
+import { Flag } from "@opencode/core/flag"
 import { Tool } from "@opencode/core/tool"
 import {
   InstructionBlobTable,
@@ -576,7 +577,10 @@ export class App {
           yield* IdentityPlugin.Plugin.effect(pluginHost)
           yield* OpenAIPersistentRemindersPlugin.effect(pluginHost)
         })
-        const plan = PlanPlugin.Plugin.effect(pluginHost).pipe(Effect.provideService(Global.Service, fixedGlobal))
+        const plan = PlanPlugin.Plugin.effect(pluginHost).pipe(
+          Effect.provideService(Global.Service, fixedGlobal),
+          Effect.provide(Flag.testLayer()),
+        )
         if (world.planFirst) {
           yield* plan
           yield* builtin

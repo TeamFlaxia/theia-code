@@ -793,7 +793,7 @@ export function TaskGraphView(props: {
             {model().goal
               ? `◎ ${model().goal!.objective}`
               : model().run
-                ? `▷ ${model().run!.objective} · ${t("ulw task run")}`
+                ? `▷ ${model().run!.objective} · ${t("task run")}`
                 : t("no goal")}
           </text>
           <box flexGrow={1} minWidth={0} />
@@ -802,20 +802,33 @@ export function TaskGraphView(props: {
           </text>
         </box>
         <text fg={theme.text.muted} wrapMode="none" truncate selectable={false}>
-          {model().goal
-            ? t("goal {{status}}{{reason}} · round {{round}}/{{max}}{{integration}}", {
-                status: t(model().goal!.status),
-                reason: model().goal!.reason ? ` · ${model().goal!.reason}` : "",
-                round: model().goal!.rounds,
-                max: model().goal!.maxRounds,
-                integration: model().integration ? ` · integration ${t(model().integration!.status)}` : "",
-              })
-            : model().run
-              ? t("task run {{status}}{{reason}}", {
-                  status: t(model().run!.status),
-                  reason: model().run!.reason ? ` · ${model().run!.reason}` : "",
-                })
-              : t("Ask the agent to split work, or start a goal with /goal <objective> or a task run with /ulw <instruction>.")}
+          {(() => {
+            const goal = model().goal
+            const run = model().run
+            if (!goal && !run)
+              return t(
+                "Start orchestration with /ulw <instruction> (or /ulw --task-only for a task graph without a goal), or run /goal <objective> without a task graph.",
+              )
+            const parts = [
+              goal
+                ? t("goal {{status}}{{reason}} · round {{round}}/{{max}}{{integration}}", {
+                    status: t(goal.status),
+                    reason: goal.reason ? ` · ${goal.reason}` : "",
+                    round: goal.rounds,
+                    max: goal.maxRounds,
+                    integration: model().integration ? ` · integration ${t(model().integration!.status)}` : "",
+                  })
+                : undefined,
+              run
+                ? t("task run {{status}}{{reason}}", {
+                    status: t(run.status),
+                    reason: run.reason ? ` · ${run.reason}` : "",
+                  })
+                : undefined,
+              goal?.status === "paused" || run?.status === "paused" ? "/ulw resume" : "/ulw pause|clear",
+            ].filter(Boolean)
+            return parts.join(" · ")
+          })()}
         </text>
       </box>
 
@@ -824,7 +837,7 @@ export function TaskGraphView(props: {
         fallback={
           <box flexGrow={1} paddingLeft={1} paddingTop={1}>
             <text fg={theme.text.muted} selectable={false}>
-              {t("No tasks yet. Start a goal with /goal <objective>, start a task run with /ulw <instruction>, or ask the agent to split the work.")}
+              {t("No tasks yet. Start orchestration with /ulw <instruction> (or /ulw --task-only for a task graph without a goal), or run /goal <objective> without a task graph.")}
             </text>
           </box>
         }

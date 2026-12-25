@@ -36,6 +36,7 @@ import {
 } from "@opentui/core"
 import { Prompt, type PromptRef } from "../../component/prompt"
 import {
+  isSessionBusyError,
   mediaHashFromUri,
   type PromptAttachment,
   type SessionMessageInfo,
@@ -99,7 +100,7 @@ import { PermissionPrompt } from "./permission"
 import { FormPrompt } from "./form"
 import { DialogExportOptions } from "../../ui/dialog-export-options"
 import { DialogExportResult } from "../../ui/dialog-export-result"
-import { useCompactionFoldExperiment, useConfig, useNewDesigns, useSessionFindExperiment } from "../../config"
+import { useCompactionFoldExperiment, useConfig, useSessionFindExperiment } from "../../config"
 import { useRichMedia } from "../../config/flag"
 import { useMedia } from "../../context/media"
 import { serverFileExists } from "../../component/media/file"
@@ -1445,9 +1446,20 @@ export function Session(props: {
           ? undoPending(message.id, message)
           : (async () => {
               const restored = await restorePrompt(message)
-              await client.api.session.interrupt({ sessionID })
-              await client.api.experimental.session.wait({ sessionID })
-              await client.api.session.revert.stage({ sessionID, messageID: message.id })
+              // Another wake can start a run while the previous one settles. Retry the settle before giving up.
+              for (let attempt = 0; ; attempt++) {
+                await client.api.session.interrupt({ sessionID })
+                await client.api.experimental.session.wait({ sessionID })
+                const error = await client.api.session
+                  .revert
+                  .stage({ sessionID, messageID: message.id })
+                  .then(
+                    () => undefined,
+                    (error) => error,
+                  )
+                if (!error) break
+                if (!isSessionBusyError(error) || attempt >= 2) throw error
+              }
               appendToSessionPrompt(sessionID, restored, renderer.widthMethod)
             })()
         void undo.catch((error) => toast.show({ message: errorMessage(error), variant: "error", duration: 5000 }))
@@ -2838,7 +2850,6 @@ function ShellMessage(props: { message: Extract<SessionMessageInfo, { type: "she
 
 function UserMessage(props: { message: SessionMessageUser }) {
   const ctx = use()
-  const newDesigns = useNewDesigns()
   const richMedia = useRichMedia()
   const data = useData()
   const local = useLocal()
@@ -2891,7 +2902,7 @@ function UserMessage(props: { message: SessionMessageUser }) {
               dialog.replace(() => (
                 <DialogSelect
                   title="Pending steer"
-                  renderFilter={!newDesigns()}
+                  renderFilter={!true}
                   options={[
                     { title: "Move to queue", value: "queue" as const },
                     { title: "Delete", value: "cancel" as const },

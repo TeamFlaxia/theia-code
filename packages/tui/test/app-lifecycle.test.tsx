@@ -2438,10 +2438,10 @@ test("free usage limit Subscribe handles mid-auth/mid-sync Escape, sync failure,
   needsAuth = false
   const oauthCallsBeforeCachedExpired = oauthConnectCalls
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Select model") && frame.includes("Big Pickle"))
+  await setup.waitForFrame((frame) => frame.includes("Search models") && frame.includes("Big Pickle"))
   expect(oauthConnectCalls).toBe(oauthCallsBeforeCachedExpired + 1)
   setup.mockInput.pressEscape()
-  await setup.waitForFrame((frame) => !frame.includes("Select model"))
+  await setup.waitForFrame((frame) => !frame.includes("Search models"))
 
   // 3c. Already-connected valid account with Go entitlement: skips device OAuth, refreshes catalog, selects Go, and resends the prompt.
   const oauthCallsBeforeAlreadyConnected = oauthConnectCalls

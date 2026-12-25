@@ -22,6 +22,8 @@ export const State = Schema.Struct({
   boot: Schema.String,
   /** Whether the orchestration contract has been written into durable session history. */
   contractInjected: optional(Schema.Boolean),
+  /** Agent selected before /ulw switched the session to the default Conductor agent. */
+  previousAgent: optional(Schema.String),
   updatedAt: Schema.Number,
 }).annotate({ identifier: "TaskRun.State" })
 

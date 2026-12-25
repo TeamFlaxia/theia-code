@@ -7,8 +7,8 @@ use opencode_api::generated::{
     ExperimentalMediaGetInput, ExperimentalSessionExportInput, ExperimentalSessionWaitInput, FileNotFoundError,
     MediaHash, MessageListInputType, ModelRef, PromptAgentAttachment, PromptFileAttachment, PromptFileSource,
     PromptMention, PromptSkillAttachment, ProviderID, SessionInboxCancelInput, SessionInboxInfo, SessionInfo,
-    SessionInterruptInput, SessionMessageAssistantContentItem, SessionMessageCompaction, SessionMessageID,
-    SessionMessageUser, SessionRevertClearInput, SessionRevertStageInput, SessionUpdateInput,
+    SessionBusyError, SessionInterruptInput, SessionMessageAssistantContentItem, SessionMessageCompaction,
+    SessionMessageID, SessionMessageUser, SessionRevertClearInput, SessionRevertStageInput, SessionUpdateInput,
 };
 use opencode_tui_ui::keymap::Slash;
 
@@ -396,11 +396,25 @@ fn take_back_resolved(tui: &Tui, session: SessionID, id: SessionMessageID, promp
     }
     tui.app.spawn(
         async move {
-            client.session_interrupt(&SessionInterruptInput { session_id: session.clone(), resume: None }).await?;
-            client.experimental_session_wait(&ExperimentalSessionWaitInput { session_id: session.clone() }).await?;
-            client
-                .session_revert_stage(&SessionRevertStageInput { session_id: session, message_id: id, files: None })
-                .await
+            let input = SessionRevertStageInput { session_id: session, message_id: id, files: None };
+            for attempt in 0..3 {
+                client
+                    .session_interrupt(&SessionInterruptInput { session_id: input.session_id.clone(), resume: None })
+                    .await?;
+                client
+                    .experimental_session_wait(&ExperimentalSessionWaitInput {
+                        session_id: input.session_id.clone(),
+                    })
+                    .await?;
+                match client.session_revert_stage(&input).await {
+                    Ok(()) => return Ok(()),
+                    Err(error)
+                        if attempt < 2
+                            && error.declared().is_some_and(|declared| declared.is::<SessionBusyError>()) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            unreachable!("session revert retry loop always returns")
         },
         bind!(tui, |tui, _, result| {
             match result {

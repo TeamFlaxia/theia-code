@@ -22,6 +22,19 @@ export const ja: Record<string, string> = {
   "Previous section": "前のセクション",
   "Next section": "次のセクション",
   Dialog: "ダイアログ",
+  "Task run": "タスクラン",
+  "Pause orchestration": "オーケストレーションを一時停止",
+  "Resume orchestration": "オーケストレーションを再開",
+  "Clear orchestration": "オーケストレーションをクリア",
+  "Confirm clear orchestration": "オーケストレーションのクリアを確認",
+  "confirm clear": "クリアを確認",
+  "Press x again to clear the orchestration and its task graph.":
+    "もう一度 x を押すと、オーケストレーションとタスクグラフをクリアします。",
+  "Controls: /ulw pause|resume|clear or /goal pause|resume|clear":
+    "操作: /ulw pause|resume|clear または /goal pause|resume|clear",
+  "Failed to update the orchestration": "オーケストレーションの更新に失敗しました",
+  "No orchestration is set. Start one with /ulw <instruction> or /goal <objective>.":
+    "オーケストレーションは設定されていません。/ulw <指示> または /goal <目的> で開始してください。",
   Close: "閉じる",
   Cancel: "キャンセル",
   Confirm: "確認",
@@ -1200,11 +1213,16 @@ export const ja: Record<string, string> = {
   step: "ステップ",
   tool: "ツール",
   subagent: "サブエージェント",
-  "no goal": "ゴールなし",
+  "no goal": "オーケストレーションなし",
   "Ask the agent to split work, or start a goal with /goal <objective> or a task run with /ulw <instruction>.":
-    "エージェントに作業を分割させるか、/goal <目的> でゴール、/ulw <指示> でタスクランを開始してください。",
+    "エージェントに作業を分割させるか、/goal <目的> でゴール、/ulw <指示> でオーケストレーションを開始してください。",
   "No tasks yet. Start a goal with /goal <objective>, start a task run with /ulw <instruction>, or ask the agent to split the work.":
-    "タスクはまだありません。/goal <目的> でゴール、/ulw <指示> でタスクランを開始するか、エージェントに作業分割を依頼してください。",
+    "タスクはまだありません。/ulw <指示> でオーケストレーションを開始するか、/goal <目的> でタスクグラフなしのゴールを開始してください。",
+  "Start orchestration with /ulw <instruction> (or /ulw --task-only for a task graph without a goal), or run /goal <objective> without a task graph.":
+    "/ulw <指示> でオーケストレーションを開始します（ゴールなしのタスクグラフだけなら /ulw --task-only）。タスクグラフなしのゴールは /goal <目的> です。",
+  "No tasks yet. Start orchestration with /ulw <instruction> (or /ulw --task-only for a task graph without a goal), or run /goal <objective> without a task graph.":
+    "タスクはまだありません。/ulw <指示> でオーケストレーションを開始します（/ulw --task-only でゴールなしのタスクグラフ）。タスクグラフなしのゴールは /goal <目的> です。",
+  "task run": "タスクラン",
   "ulw task run": "ulw タスクラン",
   "task run {{status}}{{reason}}": "タスクラン {{status}}{{reason}}",
   "Ask the agent to split work, or start a goal with /goal <objective>.":
@@ -1427,8 +1445,8 @@ export const ja: Record<string, string> = {
   Diagnostics: "診断",
   "Patch preview": "パッチのプレビュー",
   "Configuration applied": "設定を適用しました",
-  "Newly enabling task_scheduler or agent_roster may require a restart":
-    "task_scheduler または agent_roster を新たに有効にした場合、再起動が必要なことがあります",
+  "Newly enabling agent_roster may require a restart":
+    "agent_roster を新たに有効にした場合、再起動が必要なことがあります",
   "Pick a model for each tier, then preview before applying":
     "各ティアのモデルを選び、プレビューしてから適用してください",
   "Reading configuration…": "設定を読み込み中…",
@@ -1560,8 +1578,6 @@ export const ja: Record<string, string> = {
   "Fanout: {{children}} children · {{tokens}} tokens": "ファンアウト: 子 {{children}} · {{tokens}} トークン",
 
   // Feature flag descriptions
-  "Enable the experimental todowrite tool. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=todo or experimental.todo: true.":
-    "実験的な todowrite ツールを有効にします。local や dev を含むすべてのビルドで既定はオフです。OPENCODE_FLAGS=todo または experimental.todo: true で有効化します。",
   "Store new session media once in a deduplicated blob table instead of inline in every message row.":
     "新しいセッションのメディアを各メッセージ行に埋め込む代わりに、重複排除された blob テーブルへ一度だけ保存します。",
   "Enable experimental artifacts backed by pluggable providers.":
@@ -1623,12 +1639,14 @@ export const ja: Record<string, string> = {
     "Google AI プランで Gemini モデルを実行する「Google でサインイン（AI Ultra）」を提供します（API キーの代わり）。",
   "Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.":
     "リモートデスクトップブラウザの TCP トラフィックを、チャンクごとの RPC ではなく、ブラウザ接続ごとに事前ウォームされたチケット認証付きバイナリ WebSocket 経由でストリーミングします。",
-  "Enable the experimental task graph: /divide and /ulw split an instruction into a task graph the session works through, and the taskwrite tool lets it record the graph.":
-    "実験的なタスクグラフを有効にします。/divide と /ulw が指示をタスクグラフに分割し、セッションがそれを順に進めます。taskwrite ツールでグラフを記録できます。",
+  "Replace Build with Conductor and Plan with Planner: Build becomes a conductor that owns task graphs, never edits files directly and delegates work to subagents, while Plan produces execution-ready task graphs under the usual read-only plan rules. /ulw and /goal use the conductor when orchestration starts. Off by default in every build; opt in with OPENCODE_FLAGS=orchestration_agents or experimental.orchestration_agents: true.":
+    "Build を Conductor に、Plan を Planner に置き換えます。Build はタスクグラフを所有しファイルを直接編集せず subagent に委譲する指揮者になり、Plan は通常の read-only ルールの下で実行可能なタスクグラフを作る計画者になります。/ulw と /goal はオーケストレーション開始時に conductor を使います。全ビルドで既定オフ。OPENCODE_FLAGS=orchestration_agents または experimental.orchestration_agents: true で有効にします。",
+  "Enable the experimental task graph: /ulw orchestrates a parallel task graph with a goal, --task-only runs the graph without one, /divide remains a compatibility alias, and the task scheduler is always active with this flag.":
+    "実験的なタスクグラフを有効にします。/ulw はゴール付きの並列タスクグラフを実行し、--task-only はゴールなしで実行します。/divide は互換エイリアスです。このフラグが有効な間はタスクスケジューラーも常に有効になります。",
   "Let Core schedule ready tasks in an active task run's graph as subagent children, verify completed tasks, and retry or block failed tasks.":
     "アクティブなタスクランのグラフにある準備完了タスクを Core がサブエージェントとしてスケジュールし、完了タスクを検証し、失敗タスクを再試行またはブロックします。",
-  "Run optional reviewer and security audits after a goal's work is otherwise complete, before accepting completion. Configure with orchestration.completion or enable per run with /divide --reviewer --security; blocked audits send findings back for fixes and pause after the round limit.":
-    "ゴールの作業が完了した後、完了扱いにする前に任意の reviewer / security 監査を実行します。orchestration.completion で設定するか、実行ごとに /divide --reviewer --security で有効にします。ブロックされた監査は指摘を修正のため差し戻し、上限回数に達すると一時停止します。",
+  "Run optional reviewer and security audits after a goal's work is otherwise complete, before accepting completion. Enable them per run with --reviewer and/or --security on /goal or /ulw; blocked audits send findings back for fixes and pause after the round limit.":
+    "ゴールの作業が完了した後、完了扱いにする前に任意の reviewer / security 監査を実行します。/goal または /ulw の実行時に --reviewer / --security で明示的に有効にします。ブロックされた監査は指摘を修正のため差し戻し、上限回数に達すると一時停止します。",
   "Recognize ultrawork or ulw at the start of a prompt and start a task run (task graph and scheduler, without a goal reviewer), stripping the keyword and writing the orchestration contract once into durable history. Enables /ulw with its pause, resume and clear controls. Off by default in releases.":
     "プロンプト先頭の ultrawork / ulw を認識してタスクラン（ゴール reviewer なしのタスクグラフとスケジューラ）を開始し、キーワードを取り除いてオーケストレーション契約を履歴に一度だけ書き込みます。/ulw と pause / resume / clear 制御を有効にします。リリースでは既定で無効です。",
   "Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.":

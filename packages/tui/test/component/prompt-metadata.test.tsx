@@ -10,7 +10,7 @@ import { TestTuiContexts } from "../fixture/tui-environment"
 import { emptyThemeSource } from "../fixture/fixture"
 
 test("prompt metadata shows normal and shell mode indicators", async () => {
-  const current: Info = { experimental: { "new-designs": false } }
+  const current: Info = { experimental: {} }
   const service: Interface = {
     get: async () => current,
     update: async () => current,

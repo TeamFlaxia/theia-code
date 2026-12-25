@@ -1,11 +1,12 @@
 export * as GoalPlugin from "./goal.js"
 
-import { AIError } from "@opencode/ai/effect"
+import { AIError, ToolFailure } from "@opencode/ai/effect"
+import type { CommandInvocation } from "@opencode/plugin/effect/command"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionIdleBackground } from "@opencode/plugin/effect/session"
 import { Goal } from "@opencode/schema/goal"
-import { TaskGraph } from "@opencode/schema/task-graph"
 import { TaskRun } from "@opencode/schema/task-run"
+import { TaskGraph } from "@opencode/schema/task-graph"
 import { isExactRootFallback } from "@opencode/util/session-title-fallback"
 import { Cause, Clock, DateTime, Duration, Effect, FiberMap, Option, Schema, Stream } from "effect"
 import { Agent } from "../agent.js"
@@ -35,7 +36,6 @@ import ULW from "./goal/ulw.txt"
 import { PluginHost } from "./host.js"
 import { GOAL_PLUGIN_ID, GOAL_PREFIX, SCHEDULER_PLUGIN_ID, TASKRUN_PREFIX } from "./ids.js"
 import { OrchestrationPrompt } from "./orchestration-prompt.js"
-import { stripKeyword } from "./orchestration.js"
 import { SchedulerPlugin } from "./scheduler.js"
 
 export const MAX_OBJECTIVE = 4_000
@@ -46,7 +46,7 @@ export const WAIT_LIMIT = Duration.minutes(30)
 // Identifies this server process. A goal armed by an earlier process comes back paused instead of resuming on its own.
 // Created on first use: Workers forbid random values while a module loads.
 let processBoot: string | undefined
-const boot = () => (processBoot ??= crypto.randomUUID())
+export const boot = () => (processBoot ??= crypto.randomUUID())
 
 // A Session keeps its goal across Locations, each with its own plugin instance.
 const locks = KeyedMutex.makeUnsafe<Session.ID>()
@@ -57,6 +57,7 @@ const decodeRun = Schema.decodeUnknownOption(TaskRun.State)
 // Storage key prefix of a Session's goal. Plugin storage is the plugin's own, so children and forks start without one.
 const PREFIX = GOAL_PREFIX
 const RUN_PREFIX = TASKRUN_PREFIX
+const CONDUCTOR_ID = Agent.ID.make("conductor")
 const CONTRACT_MARKER = "Record the work with taskwrite"
 
 const Verdict = Schema.Struct({
@@ -67,9 +68,9 @@ const Verdict = Schema.Struct({
 type Verdict = typeof Verdict.Type
 const decodeVerdict = Schema.decodeUnknownOption(Schema.fromJsonString(Verdict))
 
-const USAGE = "Usage: /goal <objective> | pause | resume | clear"
-const DIVIDE_USAGE = "Usage: /divide [--reviewer] [--security] <instruction>"
-const ULW_USAGE = "Usage: /ulw <instruction> | pause | resume | clear"
+const USAGE = "Usage: /goal [--reviewer] [--security] [--] <objective> | pause | resume | clear"
+const ULW_USAGE = "Usage: /ulw [--task-only] [--reviewer] [--security] [--] <instruction> | pause | resume | clear"
+const DIVIDE_USAGE = "Usage: /divide [--task-only] [--reviewer] [--security] [--] <instruction> | pause | resume | clear"
 
 const CompletionVerdict = Schema.Struct({
   verdict: Schema.Literals(["pass", "block"]),
@@ -91,22 +92,36 @@ function parseVerdictJson(text: string): unknown {
   return undefined
 }
 
-interface DivideArguments {
+interface OrchestrationArguments {
   readonly agents: ReadonlyArray<Goal.CompletionAgent>
+  readonly taskOnly: boolean
   readonly explicit: boolean
+  readonly hasOptions: boolean
   readonly instruction: string
 }
 
-function parseDivideArguments(raw: string): DivideArguments {
+function parseOrchestrationArguments(
+  raw: string,
+  options: { readonly command: string; readonly allowTaskOnly: boolean; readonly usage: string },
+): OrchestrationArguments {
   let rest = raw.trim()
   const agents: Goal.CompletionAgent[] = []
+  let taskOnly = false
+  let hasOptions = false
   while (rest.startsWith("--")) {
     const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(rest)
     if (!match) break
     const token = match[1]!
     rest = (match[2] ?? "").trim()
+    hasOptions = true
     if (token === "--") {
-      return { agents: [...new Set(agents)], explicit: agents.length > 0, instruction: unquote(rest) }
+      return {
+        agents: [...new Set(agents)],
+        taskOnly,
+        explicit: agents.length > 0,
+        hasOptions,
+        instruction: unquote(rest),
+      }
     }
     if (token === "--reviewer") {
       agents.push("reviewer")
@@ -116,13 +131,28 @@ function parseDivideArguments(raw: string): DivideArguments {
       agents.push("security")
       continue
     }
-    throw new Error(`Unknown /divide option: ${token}\n${DIVIDE_USAGE}`)
+    if (options.allowTaskOnly && token === "--task-only") {
+      taskOnly = true
+      continue
+    }
+    throw new Error(`Unknown /${options.command} option: ${token}\n${options.usage}`)
   }
   return {
     agents: [...new Set(agents)],
+    taskOnly,
     explicit: agents.length > 0,
+    hasOptions,
     instruction: unquote(rest),
   }
+}
+
+function parseGoalArguments(raw: string) {
+  return parseOrchestrationArguments(raw, { command: "goal", allowTaskOnly: false, usage: USAGE })
+}
+
+function parseUlwArguments(raw: string, command = "ulw") {
+  const usage = command === "divide" ? DIVIDE_USAGE : ULW_USAGE
+  return parseOrchestrationArguments(raw, { command, allowTaskOnly: true, usage })
 }
 
 export const Plugin = define({
@@ -165,27 +195,19 @@ export const Plugin = define({
     })
     const readCompletion = Effect.fnUntraced(function* () {
       const orchestration = yield* loadOrchestration()
-      const completion = orchestration?.completion
-      return {
-        agents: [...new Set((completion?.agents ?? []) as ReadonlyArray<Goal.CompletionAgent>)],
-        maxRounds: completion?.max_rounds ?? 2,
-      }
+      return { maxRounds: orchestration?.completion?.max_rounds ?? 2 }
     })
-    const completionPlan = Effect.fnUntraced(function* (explicit?: ReadonlyArray<Goal.CompletionAgent>) {
-      if (!(yield* flags.enabled("completion_review"))) {
-        if (explicit !== undefined && explicit.length > 0)
-          return yield* Effect.fail(
-            new Error(
-              "Completion review requires the experimental completion_review flag. Enable completion_review or omit --reviewer/--security.",
-            ),
-          )
-        return undefined
-      }
+    const completionPlan = Effect.fnUntraced(function* (explicit: ReadonlyArray<Goal.CompletionAgent>) {
+      if (explicit.length === 0) return undefined
+      if (!(yield* flags.enabled("completion_review")))
+        return yield* Effect.fail(
+          new Error(
+            "Completion review requires the experimental completion_review flag. Enable completion_review or omit --reviewer/--security.",
+          ),
+        )
       const defaults = yield* readCompletion()
-      const agents = [...new Set(explicit !== undefined ? explicit : defaults.agents)]
-      if (agents.length === 0) return undefined
       return {
-        agents,
+        agents: [...new Set(explicit)],
         rounds: 0,
         maxRounds: defaults.maxRounds,
         runs: [] as ReadonlyArray<Goal.CompletionRun>,
@@ -196,7 +218,6 @@ export const Plugin = define({
       const taskGraph = yield* flags.enabled("task-graph")
       if (!taskGraph) return { taskGraph: false, tasks: [] as ReadonlyArray<TaskGraph.Task>, scheduler: undefined }
       const raw = TaskGraph.latest(yield* ctx.session.context({ sessionID }))
-      if (!(yield* flags.enabled("task_scheduler"))) return { taskGraph: true, tasks: raw, scheduler: undefined }
       const stored = yield* readScheduler(sessionID)
       if (stored === undefined) return { taskGraph: true, tasks: raw, scheduler: undefined }
       const scheduler =
@@ -233,6 +254,41 @@ export const Plugin = define({
       yield* runRpc.events
         .emit("changed", { sessionID, run: run ?? null })
         .pipe(Effect.catchCause((cause) => Effect.logWarning("failed to publish a task run change", { sessionID, cause })))
+    })
+
+    const restoreConductor = Effect.fn("GoalPlugin.restoreConductor")(function* (
+      sessionID: Session.ID,
+      owner: { previousAgent?: string; conductor?: boolean } | undefined,
+    ) {
+      if (owner === undefined) return
+      if (owner.conductor !== true && owner.previousAgent === undefined) return
+      const session = yield* ctx.session.get({ sessionID }).pipe(Effect.option)
+      if (Option.isNone(session)) return
+      const current = session.value.agent
+      if (owner.conductor === true) {
+        // Legacy hidden-conductor goals from before orchestration_agents replaced it with Build.
+        if (current !== CONDUCTOR_ID) return
+        yield* ctx.session
+          .switchAgent({ sessionID, agent: Agent.ID.make(owner.previousAgent ?? Agent.defaultID) })
+          .pipe(Effect.ignore)
+        return
+      }
+      if (owner.previousAgent === undefined || current !== Agent.defaultID) return
+      yield* ctx.session.switchAgent({ sessionID, agent: Agent.ID.make(owner.previousAgent) }).pipe(Effect.ignore)
+    })
+
+    const ensureConductor = Effect.fn("GoalPlugin.ensureConductor")(function* (
+      sessionID: Session.ID,
+      enabled: boolean,
+    ) {
+      if (!enabled) return undefined
+      const session = yield* ctx.session.get({ sessionID }).pipe(Effect.option)
+      if (Option.isNone(session)) return undefined
+      const current = session.value.agent
+      if (current === undefined || current === Agent.defaultID) return undefined
+      yield* ctx.session.switchAgent({ sessionID, agent: Agent.defaultID }).pipe(Effect.ignore)
+      if (current === CONDUCTOR_ID) return undefined
+      return current
     })
 
     // Admission may wake the runner or commit a staged revert. Both must see the state after the command.
@@ -282,7 +338,8 @@ export const Plugin = define({
       status: "paused" | "complete",
       reason: string,
     ) {
-      yield* replace(sessionID, goal, { ...goal, status, reason, updatedAt: yield* updatedAt(goal) })
+      const replaced = yield* replace(sessionID, goal, { ...goal, status, reason, updatedAt: yield* updatedAt(goal) })
+      if (replaced && status === "complete") yield* restoreConductor(sessionID, goal)
       const run = yield* readRun(sessionID)
       if (run === undefined || run.status === "complete") return
       if (status === "paused" && run.status !== "active") return
@@ -718,12 +775,13 @@ export const Plugin = define({
           : done === 1
             ? "The task is done and verified."
             : `All ${done} tasks are done and verified.`
-      yield* replaceRun(sessionID, run, {
+      const replaced = yield* replaceRun(sessionID, run, {
         ...run,
         status: "complete",
         reason,
         updatedAt: yield* runUpdatedAt(run),
       })
+      if (replaced) yield* restoreConductor(sessionID, run)
     })
 
     // Stop-hook style loop: the runner fires this only once the Session would go idle with nothing pending, and input
@@ -881,56 +939,14 @@ export const Plugin = define({
                 taskGraph,
                 workspaces: yield* flags.enabled("agent_workspaces"),
                 verify,
+                scheduler: taskGraph,
               })
             : "",
+          taskGraph,
         ),
         metadata: { source: "goal", goalID: next.id },
       })
     })
-
-    // A leading ultrawork/ulw keyword starts a TaskRun without a Goal. The keyword is stripped here; the
-    // orchestration contract is written into durable history by the step hook rather than switching the system prompt.
-    yield* ctx.session.hook("prompt", (event) =>
-      Effect.gen(function* () {
-        if (!(yield* flags.enabled("orchestration_keyword"))) return
-        const rest = stripKeyword(event.prompt.text)
-        if (rest === undefined) return
-        const objective = rest.length > MAX_OBJECTIVE ? `${rest.slice(0, MAX_OBJECTIVE - 1)}…` : rest
-        event.prompt.text = rest
-        if (!(yield* flags.enabled("task-graph"))) {
-          event.prompt.text = [
-            rest,
-            "",
-            OrchestrationPrompt.directive({
-              taskGraph: false,
-              workspaces: yield* flags.enabled("agent_workspaces"),
-              verify: yield* flags.enabled("verify_command"),
-            }),
-          ].join("\n")
-          return
-        }
-        const created: Run = {
-          id: crypto.randomUUID(),
-          objective,
-          status: "active",
-          source: "ulw",
-          boot: boot(),
-          contractInjected: false,
-          updatedAt: yield* Clock.currentTimeMillis,
-        }
-        yield* clearScheduler(event.sessionID)
-        const oldGoal = yield* read(event.sessionID)
-        if (oldGoal !== undefined) yield* write(event.sessionID, undefined)
-        yield* writeRun(event.sessionID, created)
-        event.metadata = { ...event.metadata, runID: created.id }
-      }).pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.interrupt
-            : Effect.logWarning("failed to arm a task run", { sessionID: event.sessionID, cause }),
-        ),
-      ),
-    )
 
     yield* ctx.session.hook("experimental.idle", (event) =>
       idle(event.sessionID, event.background).pipe(
@@ -1009,6 +1025,7 @@ export const Plugin = define({
           taskGraph: yield* flags.enabled("task-graph"),
           workspaces: yield* flags.enabled("agent_workspaces"),
           verify: yield* flags.enabled("verify_command"),
+          scheduler: true,
         })
         event.messages.push({
           text: `Task run contract (data):\n\n${contract}`,
@@ -1087,7 +1104,16 @@ export const Plugin = define({
               if (!goal || (yield* pending(sessionID, goal.id))) return
               // Cancelling a continuation or reverting only later work leaves the kickoff in history.
               if ((yield* round(sessionID, goal.id)).found) return
-              if (yield* replace(sessionID, goal, undefined)) yield* FiberMap.remove(timers, sessionID)
+              if (yield* replace(sessionID, goal, undefined)) {
+                yield* FiberMap.remove(timers, sessionID)
+                yield* clearScheduler(sessionID)
+                yield* restoreConductor(sessionID, goal)
+                const run = yield* readRun(sessionID)
+                if (run !== undefined) {
+                  yield* restoreConductor(sessionID, run)
+                  yield* writeRun(sessionID, undefined)
+                }
+              }
             }).pipe(Effect.catchCause((cause) => Effect.logWarning("failed to reconcile goal", { sessionID, cause })))
           if (event.type === "session.step.started" || event.type === "session.step.ended")
             return touch(sessionID).pipe(
@@ -1165,97 +1191,299 @@ export const Plugin = define({
     )
 
     yield* ctx.command.transform((editor) => {
-      editor.add({
-        name: "goal",
-        description: "keep working until an objective is met [pause|resume|clear]",
-        execute: (input) =>
-          Effect.gen(function* () {
-            const text = unquote(input.prompt.text.trim())
-            const control = text.toLowerCase()
-            const goal = yield* read(input.sessionID)
-            if (text === "") return yield* Effect.fail(new Error(goal ? `${describe(goal)}\n${USAGE}` : USAGE))
+      const controls = new Set(["pause", "resume", "clear"])
 
-            if (control === "pause") {
-              if (goal?.status !== "active") return yield* Effect.fail(new Error("No active goal to pause."))
-              // The user's command wins over the loop, so it writes without the loop's guard.
-              const run = yield* readRun(input.sessionID)
-              if (run?.status === "active")
-                yield* writeRun(input.sessionID, {
-                  ...run,
-                  status: "paused",
-                  reason: "Paused by the user",
-                  updatedAt: yield* runUpdatedAt(run),
-                })
-              return yield* write(input.sessionID, {
-                ...goal,
+      const control = (input: CommandInvocation, action: "pause" | "resume" | "clear") =>
+        Effect.gen(function* () {
+          const sessionID = input.sessionID
+          const goal = yield* read(sessionID)
+          const run = yield* readRun(sessionID)
+
+          if (action === "pause") {
+            const activeGoal = goal?.status === "active" ? goal : undefined
+            const activeRun = run?.status === "active" ? run : undefined
+            if (activeGoal === undefined && activeRun === undefined)
+              return yield* Effect.fail(new Error("No active orchestration to pause."))
+            if (activeRun !== undefined)
+              yield* writeRun(sessionID, {
+                ...activeRun,
                 status: "paused",
                 reason: "Paused by the user",
-                updatedAt: yield* updatedAt(goal),
+                updatedAt: yield* runUpdatedAt(activeRun),
               })
-            }
-            if (control === "resume") {
-              if (goal?.status !== "paused") return yield* Effect.fail(new Error("No paused goal to resume."))
-              const resumed: State = {
-                id: goal.id,
-                objective: goal.objective,
-                status: "active",
-                // The resume continuation is the first round of the new budget.
-                rounds: 1,
-                maxRounds: goal.maxRounds,
-                boot: boot(),
-                ...(goal.orchestration === undefined ? {} : { orchestration: goal.orchestration }),
-                ...(goal.completion === undefined
-                  ? {}
-                  : { completion: { ...goal.completion, rounds: 0, runs: [] } }),
-                updatedAt: yield* updatedAt(goal),
-              }
-              const run = yield* readRun(input.sessionID)
-              if (run !== undefined) {
-                if (run.status === "paused")
-                  yield* writeRun(input.sessionID, {
-                    ...run,
-                    status: "active",
-                    reason: "Resumed by the user",
-                    boot: boot(),
-                    updatedAt: yield* runUpdatedAt(run),
-                  })
-              }
-              const loaded = yield* loadTasks(input.sessionID)
-              const taskGraph = loaded.taskGraph
-              const tasks = loaded.tasks
-              yield* ctx.session.synthetic({
-                delivery: input.delivery,
-                sessionID: input.sessionID,
-                text: continuation(
-                  resumed,
-                  ["The user resumed the goal."],
-                  tasks,
-                  taskGraph,
-                  resumed.orchestration && run === undefined
-                    ? OrchestrationPrompt.directive({
-                        taskGraph,
-                        workspaces: yield* flags.enabled("agent_workspaces"),
-                        verify: yield* flags.enabled("verify_command"),
-                      })
-                    : "",
-                ),
-                metadata: { source: "goal", goalID: resumed.id },
+            if (activeGoal !== undefined)
+              yield* write(sessionID, {
+                ...activeGoal,
+                status: "paused",
+                reason: "Paused by the user",
+                updatedAt: yield* updatedAt(activeGoal),
               })
-              return yield* write(input.sessionID, resumed)
-            }
-            if (control === "clear") {
-              if (!goal) return yield* Effect.fail(new Error("No goal is set."))
-              yield* clearScheduler(input.sessionID)
-              const run = yield* readRun(input.sessionID)
-              if (run !== undefined) yield* writeRun(input.sessionID, undefined)
-              return yield* write(input.sessionID, undefined)
-            }
+            return
+          }
 
+          if (action === "resume") {
+            const pausedGoal = goal?.status === "paused" ? goal : undefined
+            const pausedRun = run?.status === "paused" ? run : undefined
+            if (pausedGoal === undefined && pausedRun === undefined) {
+              const active = goal?.status === "active" || run?.status === "active"
+              if (!active) return yield* Effect.fail(new Error("No paused orchestration to resume."))
+              if (goal !== undefined) yield* write(sessionID, goal)
+              if (run !== undefined) yield* writeRun(sessionID, run)
+              return
+            }
+            const resumedGoal: State | undefined =
+              pausedGoal === undefined
+                ? goal
+                : {
+                    id: pausedGoal.id,
+                    objective: pausedGoal.objective,
+                    status: "active",
+                    // The resume continuation is the first round of the new budget.
+                    rounds: 1,
+                    maxRounds: pausedGoal.maxRounds,
+                    boot: boot(),
+                    ...(pausedGoal.orchestration === undefined ? {} : { orchestration: pausedGoal.orchestration }),
+                    ...(pausedGoal.conductor === undefined ? {} : { conductor: pausedGoal.conductor }),
+                    ...(pausedGoal.previousAgent === undefined ? {} : { previousAgent: pausedGoal.previousAgent }),
+                    ...(pausedGoal.completion === undefined
+                      ? {}
+                      : { completion: { ...pausedGoal.completion, rounds: 0, runs: [] } }),
+                    updatedAt: yield* updatedAt(pausedGoal),
+                  }
+            if (pausedRun !== undefined)
+              yield* writeRun(sessionID, {
+                ...pausedRun,
+                status: "active",
+                reason: "Resumed by the user",
+                boot: boot(),
+                updatedAt: yield* runUpdatedAt(pausedRun),
+              })
+            const loaded = yield* loadTasks(sessionID)
+            const taskGraph = loaded.taskGraph
+            const goalActive = resumedGoal?.status === "active"
+            const text =
+              goalActive && resumedGoal !== undefined
+                ? continuation(
+                    resumedGoal,
+                    ["The user resumed the orchestration."],
+                    loaded.tasks,
+                    taskGraph,
+                    resumedGoal.orchestration && run === undefined
+                      ? OrchestrationPrompt.directive({
+                          taskGraph,
+                          workspaces: yield* flags.enabled("agent_workspaces"),
+                          verify: yield* flags.enabled("verify_command"),
+                          scheduler: taskGraph,
+                        })
+                      : "",
+                    taskGraph,
+                  )
+                : "The task run was resumed. Continue with the active task graph; do not repeat finished work."
+            yield* ctx.session.synthetic({
+              delivery: input.delivery,
+              sessionID,
+              text,
+              ...(goalActive && resumedGoal !== undefined
+                ? { metadata: { source: "goal" as const, goalID: resumedGoal.id } }
+                : { metadata: { source: "taskrun" as const, runID: run!.id } }),
+            })
+            if (resumedGoal !== undefined && goalActive) yield* write(sessionID, resumedGoal)
+            return
+          }
+
+          if (goal === undefined && run === undefined)
+            return yield* Effect.fail(new Error("No orchestration is set."))
+          yield* clearScheduler(sessionID)
+          yield* restoreConductor(sessionID, goal)
+          if (run !== undefined) {
+            yield* restoreConductor(sessionID, run)
+            yield* writeRun(sessionID, undefined)
+          }
+          if (goal !== undefined) yield* write(sessionID, undefined)
+        })
+
+      const ensureTitle = (sessionID: Session.ID, objective: string) =>
+        Effect.gen(function* () {
+          const session = yield* ctx.session.get({ sessionID })
+          // Titles come from the first user message, and a notice kickoff is not one, so name the Session here.
+          if (
+            isExactRootFallback({
+              title: session.title,
+              time: { created: DateTime.toEpochMillis(session.time.created) },
+            })
+          )
+            yield* ctx.session.update({ sessionID, title: truncate(objective, 60) })
+        })
+
+      const start = (input: CommandInvocation, commandName: "ulw" | "divide") =>
+        Effect.gen(function* () {
+          const parsed = yield* Effect.try({
+            try: () => parseUlwArguments(input.prompt.text.trim(), commandName),
+            catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+          })
+          const usage = commandName === "divide" ? DIVIDE_USAGE : ULW_USAGE
+          const objective = parsed.instruction
+          const controlName = objective.toLowerCase()
+          if (objective === "") {
+            const goal = yield* read(input.sessionID)
+            const run = yield* readRun(input.sessionID)
+            const status = [
+              goal ? describe(goal) : undefined,
+              run
+                ? `Task run ${run.status}: ${run.objective}${run.reason ? `\n${run.reason}` : ""}`
+                : undefined,
+              usage,
+            ]
+              .filter(Boolean)
+              .join("\n")
+            return yield* Effect.fail(new Error(status || usage))
+          }
+          if (!parsed.hasOptions && controls.has(controlName))
+            return yield* control(input, controlName as "pause" | "resume" | "clear")
+          if (!(yield* flags.enabled("task-graph")))
+            return yield* Effect.fail(
+              new Error(
+                `The task graph experiment is disabled. Enable experimental.task-graph to use /${commandName}.`,
+              ),
+            )
+          if (parsed.taskOnly && parsed.explicit)
+            return yield* Effect.fail(
+              new Error(`--task-only cannot be combined with --reviewer or --security.\n${usage}`),
+            )
+          if (objective.length > MAX_OBJECTIVE)
+            return yield* Effect.fail(
+              new Error(`A ${commandName} instruction is limited to ${MAX_OBJECTIVE} characters (got ${objective.length}).`),
+            )
+          const completion = parsed.taskOnly ? undefined : yield* completionPlan(parsed.agents)
+          const oldGoal = yield* read(input.sessionID)
+          const oldRun = yield* readRun(input.sessionID)
+          if (oldGoal !== undefined) yield* restoreConductor(input.sessionID, oldGoal)
+          if (oldRun !== undefined) yield* restoreConductor(input.sessionID, oldRun)
+          const previousAgent = yield* ensureConductor(
+            input.sessionID,
+            yield* flags.enabled("orchestration_agents"),
+          )
+          yield* clearScheduler(input.sessionID)
+          const attached = [input.prompt.files, input.prompt.agents, input.prompt.skills].some(
+            (items) => items !== undefined && items.length > 0,
+          )
+          const contract = OrchestrationPrompt.divide({
+            taskGraph: true,
+            workspaces: yield* flags.enabled("agent_workspaces"),
+            verify: yield* flags.enabled("verify_command"),
+            scheduler: true,
+          })
+
+          if (parsed.taskOnly) {
+            if (oldGoal !== undefined) yield* write(input.sessionID, undefined)
+            const createdRun: Run = {
+              id: crypto.randomUUID(),
+              objective,
+              status: "active",
+              source: commandName === "divide" ? "divide" : "ulw",
+              boot: boot(),
+              contractInjected: true,
+              ...(previousAgent === undefined ? {} : { previousAgent }),
+              updatedAt: yield* Clock.currentTimeMillis,
+            }
+            yield* writeRun(input.sessionID, createdRun)
+            yield* ensureTitle(input.sessionID, objective)
+            const message = render(ULW, { objective: escape(objective), contract })
+            const metadata = { source: "taskrun" as const, runID: createdRun.id }
+            if (attached)
+              return yield* ctx.session.prompt({
+                ...input.prompt,
+                sessionID: input.sessionID,
+                text: message,
+                metadata,
+                delivery: input.delivery,
+              })
+            yield* ctx.session.synthetic({
+              sessionID: input.sessionID,
+              text: message,
+              description: `Task run: ${truncate(objective, 120)}`,
+              metadata,
+              delivery: input.delivery,
+            })
+            return
+          }
+
+          const createdGoal: State = {
+            id: crypto.randomUUID(),
+            objective,
+            status: "active",
+            rounds: 0,
+            maxRounds: MAX_ROUNDS,
+            boot: boot(),
+            orchestration: true,
+            ...(previousAgent === undefined ? {} : { previousAgent }),
+            ...(completion === undefined ? {} : { completion }),
+            updatedAt: yield* Clock.currentTimeMillis,
+          }
+          const createdRun: Run = {
+            id: crypto.randomUUID(),
+            objective,
+            status: "active",
+            source: commandName === "divide" ? "divide" : "ulw",
+            boot: boot(),
+            contractInjected: true,
+            updatedAt: yield* Clock.currentTimeMillis,
+          }
+          yield* writeRun(input.sessionID, createdRun)
+          yield* write(input.sessionID, createdGoal)
+          yield* ensureTitle(input.sessionID, objective)
+          const message = render(DIVIDE, { objective: escape(objective), contract })
+          const metadata =
+            commandName === "divide"
+              ? { source: "divide" as const, goalID: createdGoal.id }
+              : { source: "goal" as const, goalID: createdGoal.id }
+          if (attached)
+            return yield* ctx.session.prompt({
+              ...input.prompt,
+              sessionID: input.sessionID,
+              text: message,
+              metadata,
+              delivery: input.delivery,
+            })
+          yield* ctx.session.synthetic({
+            sessionID: input.sessionID,
+            text: message,
+            description: commandName === "divide" ? `Divide: ${truncate(objective, 120)}` : `Goal: ${truncate(objective, 120)}`,
+            metadata,
+            delivery: input.delivery,
+          })
+        }).pipe(locks.withLock(input.sessionID), Effect.asVoid)
+
+      editor.add({
+        name: "goal",
+        description:
+          "keep working until an objective is met without a task graph [pause|resume|clear] [--reviewer] [--security]",
+        arguments: {
+          usage: "[--reviewer] [--security] [--] <objective> | pause | resume | clear",
+          options: [
+            { value: "--reviewer", description: "Run a reviewer audit before the goal completes" },
+            { value: "--security", description: "Run a security audit before the goal completes" },
+            { value: "--", description: "End option parsing and treat the rest as the objective" },
+          ],
+        },
+        execute: (input) =>
+          Effect.gen(function* () {
+            const parsed = yield* Effect.try({
+              try: () => parseGoalArguments(input.prompt.text.trim()),
+              catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+            })
+            const text = parsed.instruction
+            const controlName = text.toLowerCase()
+            const goal = yield* read(input.sessionID)
+            if (text === "")
+              return yield* Effect.fail(new Error(goal ? `${describe(goal)}\n${USAGE}` : USAGE))
+            if (!parsed.hasOptions && controls.has(controlName))
+              return yield* control(input, controlName as "pause" | "resume" | "clear")
             if (text.length > MAX_OBJECTIVE)
               return yield* Effect.fail(
                 new Error(`A goal objective is limited to ${MAX_OBJECTIVE} characters (got ${text.length}).`),
               )
-            const completion = yield* completionPlan()
+            const completion = yield* completionPlan(parsed.agents)
             const created: State = {
               id: crypto.randomUUID(),
               objective: text,
@@ -1267,17 +1495,13 @@ export const Plugin = define({
               updatedAt: yield* Clock.currentTimeMillis,
             }
             yield* clearScheduler(input.sessionID)
+            if (goal !== undefined) yield* restoreConductor(input.sessionID, goal)
             const oldRun = yield* readRun(input.sessionID)
-            if (oldRun !== undefined) yield* writeRun(input.sessionID, undefined)
-            const session = yield* ctx.session.get({ sessionID: input.sessionID })
-            // Titles come from the first user message, and a notice kickoff is not one, so name the Session here.
-            if (
-              isExactRootFallback({
-                title: session.title,
-                time: { created: DateTime.toEpochMillis(session.time.created) },
-              })
-            )
-              yield* ctx.session.update({ sessionID: input.sessionID, title: truncate(text, 60) })
+            if (oldRun !== undefined) {
+              yield* restoreConductor(input.sessionID, oldRun)
+              yield* writeRun(input.sessionID, undefined)
+            }
+            yield* ensureTitle(input.sessionID, text)
             const kickoff = render(KICKOFF, {
               objective: escape(text),
               taskGraph: (yield* flags.enabled("task-graph")) ? TASK_GRAPH_KICKOFF : "",
@@ -1295,216 +1519,56 @@ export const Plugin = define({
             yield* write(input.sessionID, created)
           }).pipe(locks.withLock(input.sessionID), Effect.asVoid),
       })
+
       editor.add({
-        name: "divide",
-        description: "split an instruction into a parallel task graph and work through it with subagents; [--reviewer] [--security] [--] <instruction>",
+        name: "ulw",
+        description:
+          "orchestrate a parallel task graph until the goal is met [pause|resume|clear] [--task-only] [--reviewer] [--security] [--] <instruction>",
         arguments: {
-          usage: "[--reviewer] [--security] [--] <instruction>",
+          usage: "[--task-only] [--reviewer] [--security] [--] <instruction> | pause | resume | clear",
           options: [
+            { value: "--task-only", description: "Run the parallel task graph without a goal loop or completion audits" },
             { value: "--reviewer", description: "Run a reviewer audit before the goal completes" },
             { value: "--security", description: "Run a security audit before the goal completes" },
             { value: "--", description: "End option parsing and treat the rest as the instruction" },
           ],
         },
-        execute: (input) =>
-          Effect.gen(function* () {
-            const parsed = yield* Effect.try({
-              try: () => parseDivideArguments(input.prompt.text.trim()),
-              catch: (error) => (error instanceof Error ? error : new Error(String(error))),
-            })
-            const text = parsed.instruction
-            const control = text.toLowerCase()
-            if (text === "") return yield* Effect.fail(new Error(`Usage: /divide [--reviewer] [--security] <instruction>`))
-            if (!parsed.explicit && (control === "pause" || control === "resume" || control === "clear"))
-              return yield* Effect.fail(new Error("Use /goal pause|resume|clear to control the active goal."))
-            if (!(yield* flags.enabled("task-graph")))
-              return yield* Effect.fail(
-                new Error("The task graph experiment is disabled. Enable experimental.task-graph to use /divide."),
-              )
-            // `/divide` always carries the orchestration directive when that experiment is on, so a divide run is
-            // also an ultrawork run. A leading `ulw`/`ultrawork` is still stripped so it never reaches the objective.
-            const orchestration = yield* flags.enabled("orchestration_keyword")
-            const objective = orchestration ? (stripKeyword(text) ?? text) : text
-            if (objective.length > MAX_OBJECTIVE)
-              return yield* Effect.fail(
-                new Error(`A divide instruction is limited to ${MAX_OBJECTIVE} characters (got ${objective.length}).`),
-              )
-            const completion = yield* completionPlan(parsed.explicit ? parsed.agents : undefined)
-            const created: State = {
-              id: crypto.randomUUID(),
-              objective,
-              status: "active",
-              rounds: 0,
-              maxRounds: MAX_ROUNDS,
-              boot: boot(),
-              ...(completion === undefined ? {} : { completion }),
-              updatedAt: yield* Clock.currentTimeMillis,
-            }
-            const run: Run = {
-              id: crypto.randomUUID(),
-              objective,
-              status: "active",
-              source: "divide",
-              boot: boot(),
-              contractInjected: orchestration,
-              updatedAt: yield* Clock.currentTimeMillis,
-            }
-            yield* clearScheduler(input.sessionID)
-            yield* writeRun(input.sessionID, run)
-            yield* write(input.sessionID, created)
-            const session = yield* ctx.session.get({ sessionID: input.sessionID })
-            if (
-              isExactRootFallback({
-                title: session.title,
-                time: { created: DateTime.toEpochMillis(session.time.created) },
-              })
-            )
-              yield* ctx.session.update({ sessionID: input.sessionID, title: truncate(objective, 60) })
-            const contract = orchestration
-              ? OrchestrationPrompt.divide({
-                  taskGraph: true,
-                  workspaces: yield* flags.enabled("agent_workspaces"),
-                  verify: yield* flags.enabled("verify_command"),
-                })
-              : DIVIDE_TASK_GRAPH_KICKOFF
-            const message = render(DIVIDE, { objective: escape(objective), contract })
-            const metadata = { source: "divide", goalID: created.id }
-            const attached = [input.prompt.files, input.prompt.agents, input.prompt.skills].some(
-              (items) => items !== undefined && items.length > 0,
-            )
-            if (attached)
-              return yield* ctx.session.prompt({
-                ...input.prompt,
-                sessionID: input.sessionID,
-                text: message,
-                metadata,
-                delivery: input.delivery,
-              })
-            yield* ctx.session.synthetic({
-              sessionID: input.sessionID,
-              text: message,
-              description: `Divide: ${truncate(objective, 120)}`,
-              metadata,
-              delivery: input.delivery,
-            })
-          }).pipe(Effect.asVoid),
+        execute: (input) => start(input, "ulw"),
       })
+
       editor.add({
-        name: "ulw",
-        description: "split an instruction into a parallel task graph and orchestrate it without a goal reviewer [pause|resume|clear]",
-        execute: (input) =>
-          Effect.gen(function* () {
-            const raw = unquote(input.prompt.text.trim())
-            const control = raw.toLowerCase()
-            const current = yield* readRun(input.sessionID)
-            if (raw === "")
-              return yield* Effect.fail(
-                new Error(
-                  current
-                    ? `Task run ${current.status}: ${current.objective}${current.reason ? `\n${current.reason}` : ""}\n${ULW_USAGE}`
-                    : ULW_USAGE,
-                ),
-              )
-            if (control === "pause") {
-              if (current?.status !== "active")
-                return yield* Effect.fail(new Error("No active task run to pause."))
-              yield* writeRun(input.sessionID, {
-                ...current,
-                status: "paused",
-                reason: "Paused by the user",
-                updatedAt: yield* runUpdatedAt(current),
-              })
-              return
-            }
-            if (control === "resume") {
-              if (current?.status !== "paused")
-                return yield* Effect.fail(new Error("No paused task run to resume."))
-              const resumed: Run = {
-                ...current,
-                status: "active",
-                reason: "Resumed by the user",
-                boot: boot(),
-                updatedAt: yield* runUpdatedAt(current),
-              }
-              yield* writeRun(input.sessionID, resumed)
-              yield* ctx.session.synthetic({
-                delivery: input.delivery,
-                sessionID: input.sessionID,
-                text: "The task run was resumed. Continue with the active task graph; do not repeat finished work.",
-                metadata: { source: "taskrun", runID: resumed.id },
-              })
-              return
-            }
-            if (control === "clear") {
-              if (!current) return yield* Effect.fail(new Error("No task run is set."))
-              yield* clearScheduler(input.sessionID)
-              yield* writeRun(input.sessionID, undefined)
-              return
-            }
-            if (!(yield* flags.enabled("task-graph")))
-              return yield* Effect.fail(
-                new Error("The task graph experiment is disabled. Enable experimental.task-graph to use /ulw."),
-              )
-            const objective = stripKeyword(raw) ?? raw
-            if (objective.length > MAX_OBJECTIVE)
-              return yield* Effect.fail(
-                new Error(`A ulw instruction is limited to ${MAX_OBJECTIVE} characters (got ${objective.length}).`),
-              )
-            const created: Run = {
-              id: crypto.randomUUID(),
-              objective,
-              status: "active",
-              source: "ulw",
-              boot: boot(),
-              contractInjected: true,
-              updatedAt: yield* Clock.currentTimeMillis,
-            }
-            yield* clearScheduler(input.sessionID)
-            const oldGoal = yield* read(input.sessionID)
-            if (oldGoal !== undefined) yield* write(input.sessionID, undefined)
-            yield* writeRun(input.sessionID, created)
-            const session = yield* ctx.session.get({ sessionID: input.sessionID })
-            if (
-              isExactRootFallback({
-                title: session.title,
-                time: { created: DateTime.toEpochMillis(session.time.created) },
-              })
-            )
-              yield* ctx.session.update({ sessionID: input.sessionID, title: truncate(objective, 60) })
-            const contract = OrchestrationPrompt.divide({
-              taskGraph: true,
-              workspaces: yield* flags.enabled("agent_workspaces"),
-              verify: yield* flags.enabled("verify_command"),
-            })
-            const message = render(ULW, { objective: escape(objective), contract })
-            const metadata = { source: "taskrun", runID: created.id }
-            const attached = [input.prompt.files, input.prompt.agents, input.prompt.skills].some(
-              (items) => items !== undefined && items.length > 0,
-            )
-            if (attached)
-              return yield* ctx.session.prompt({
-                ...input.prompt,
-                sessionID: input.sessionID,
-                text: message,
-                metadata,
-                delivery: input.delivery,
-              })
-            yield* ctx.session.synthetic({
-              sessionID: input.sessionID,
-              text: message,
-              description: `Task run: ${truncate(objective, 120)}`,
-              metadata,
-              delivery: input.delivery,
-            })
-          }).pipe(locks.withLock(input.sessionID), Effect.asVoid),
+        name: "divide",
+        description:
+          "[deprecated alias for /ulw] orchestrate a parallel task graph until the goal is met [--task-only] [--reviewer] [--security] [--] <instruction>",
+        arguments: {
+          usage: "[--task-only] [--reviewer] [--security] [--] <instruction> | pause | resume | clear",
+          options: [
+            { value: "--task-only", description: "Run the parallel task graph without a goal loop or completion audits" },
+            { value: "--reviewer", description: "Run a reviewer audit before the goal completes" },
+            { value: "--security", description: "Run a security audit before the goal completes" },
+            { value: "--", description: "End option parsing and treat the rest as the instruction" },
+          ],
+        },
+        execute: (input) => start(input, "divide"),
       })
     })
+
+    if (yield* flags.enabled("orchestration_agents")) {
+      yield* ctx.tool.hook("execute.after", (event) => {
+        if (event.agent !== Agent.defaultID) return Effect.void
+        if (event.status !== "error") return Effect.void
+        if (event.tool !== "edit" && event.tool !== "write" && event.tool !== "patch") return Effect.void
+        if (!(event.error.error instanceof Permission.BlockedError)) return Effect.void
+        event.error = new ToolFailure({
+          message: `Conductor must delegate ${event.tool} to a subagent or an active task; it cannot modify files directly.`,
+        })
+        return Effect.void
+      })
+    }
   }),
 })
 
 const TASK_GRAPH_KICKOFF = `Before the first substantive step, split the objective into a small task graph with the \`taskwrite\` tool: 2 to 8 tasks with stable IDs, statuses, and \`dependsOn\` links. Keep that graph current as the work moves: mark a task \`active\` when it starts, \`done\` only when it is verified, and \`blocked\` with a reason when something outside the agent stops it. If this repository uses jj, create a bookmark \`task/<id>\` when you start each task and include its \`bookmark\` and \`change\` in taskwrite.`
-
-const DIVIDE_TASK_GRAPH_KICKOFF = `Before the first substantive step, split the objective into a task graph with the \`taskwrite\` tool: 2 to 8 tasks with stable IDs, statuses, and \`dependsOn\` links. Shape the graph for parallelism: add a dependency only when a task needs another task's output or edits the same files, so unrelated tasks land in the same layer and can start together. Keep that graph current as the work moves: mark a task \`active\` when it starts, \`done\` only when it is verified, and \`blocked\` with a reason when something outside the agent stops it. If this repository uses jj, create a bookmark \`task/<id>\` when you start each task and include its \`bookmark\` and \`change\` in taskwrite.`
 
 // A coordinated goal may only finish when its declared task graph has no open work. When the task-graph experiment is
 // off, or the goal is an ordinary `/goal`, the reviewer's verdict stands. A missing graph is also incomplete, and the
@@ -1553,6 +1617,7 @@ function continuation(
   tasks: ReadonlyArray<TaskGraph.Task>,
   taskGraph: boolean,
   contract: string,
+  scheduler: boolean,
 ) {
   const graph = taskGraph
     ? [
@@ -1571,7 +1636,9 @@ function continuation(
         "Update the graph with `taskwrite` when a task starts, finishes, or becomes blocked.",
         ...(tasks.some((task) => task.status === "pending")
           ? [
-              "When several tasks have all dependencies done, mark them `active` and dispatch one `subagent` call per independent task in the same message so they run concurrently. Never let two subagents edit the same files at once.",
+              scheduler
+                ? "The task scheduler dispatches ready pending tasks. Keep the graph accurate and do not duplicate those dispatches with your own implementation subagent calls; use explore and librarian for research and record blocked or cancelled work explicitly."
+                : "When several tasks have all dependencies done, mark them `active` and dispatch one `subagent` call per independent task in the same message so they run concurrently. Never let two subagents edit the same files at once.",
             ]
           : []),
       ].join("\n")

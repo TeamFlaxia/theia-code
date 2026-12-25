@@ -57,19 +57,6 @@ export function DialogImagePreview(props: { images: readonly ImagePreviewItem[];
           )
         },
       }}
-      legacyFooter={
-        <box flexDirection="row" justifyContent="space-between">
-          <text fg={theme.text.muted} onMouseUp={() => move(-1)}>
-            {props.images.length > 1 ? "← previous" : ""}
-          </text>
-          <text fg={media.failed() ? theme.text.feedback.error.base : theme.text.muted} wrapMode="none" truncate>
-            {media.failed() ? "No preview" : (current().mention?.text ?? `Image ${index() + 1}`)}
-          </text>
-          <text fg={theme.text.muted} onMouseUp={() => move(1)}>
-            {props.images.length > 1 ? "next →" : ""}
-          </text>
-        </box>
-      }
     >
       <image
         id="prompt-image-viewer-image"

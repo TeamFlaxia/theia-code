@@ -8,9 +8,9 @@ import { StoryFooter } from "./footer"
 import type { Story } from "./index"
 
 const profiles = {
-  default: { experimental: { "new-designs": true } },
+  default: { experimental: {} },
   custom: {
-    experimental: { "new-designs": true },
+    experimental: {},
     keybinds: {
       leader: "space",
       "help.show": "f2",

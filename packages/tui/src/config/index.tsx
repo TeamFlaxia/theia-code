@@ -340,9 +340,8 @@ export function resolve(
     animations: input.animations ?? true,
     experimental: {
       "vcs-dock": true,
-      "task-graph": true,
+      "task-graph-dock": true,
       "client-mcp": true,
-      "new-designs": true,
       "project-dashboard": true,
       ...input.experimental,
     },
@@ -457,12 +456,6 @@ export function useConfig() {
 export function useCursorStyle() {
   const config = useConfig()
   return createMemo(() => ({ style: config.data.cursor.style, blinking: config.data.cursor.blinking }))
-}
-
-/** Reactive accessor for the temporary "new-designs" experiment. On unless the config turns it off. */
-export function useNewDesigns() {
-  const config = useConfig()
-  return () => config.data.experimental?.["new-designs"] !== false
 }
 
 /** Reactive accessor for the temporary "session-find" experiment. */

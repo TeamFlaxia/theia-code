@@ -9,7 +9,7 @@ import { until } from "../fixture/turn"
 
 test("lists models of a provider declared only in config", async () => {
   await using setup = await renderLocal({
-    config: { experimental: { "new-designs": true } },
+    config: { experimental: {} },
     models: [
       {
         ...model("free"),
@@ -61,7 +61,7 @@ test("lists models of a provider declared only in config", async () => {
 
 test("opens the free models list without a connection or a configured provider", async () => {
   await using setup = await renderLocal({
-    config: { experimental: { "new-designs": true } },
+    config: { experimental: {} },
     models: [
       {
         ...model("free"),
@@ -93,7 +93,7 @@ test("opens the free models list without a connection or a configured provider",
 test("checks the connection in the session location instead of the launch directory", async () => {
   const sessionDirectory = `${directory}/session`
   await using setup = await renderLocal({
-    config: { experimental: { "new-designs": true } },
+    config: { experimental: {} },
     fetch: (url) => {
       const location = { directory: url.searchParams.get("location[directory]") ?? directory }
       const inSession = location.directory === sessionDirectory
@@ -150,7 +150,7 @@ test("checks the connection in the session location instead of the launch direct
 
 test("lists every provider of the integration just connected", async () => {
   await using setup = await renderLocal({
-    config: { experimental: { "new-designs": true } },
+    config: { experimental: {} },
     models: [
       { ...model("zen"), providerID: "opencode", name: "Zen Model" },
       { ...model("go"), providerID: "opencode-go", name: "Go Model" },
@@ -205,7 +205,7 @@ test.each([true, false])(
   async (newDesigns) => {
     const discovered = { value: false }
     await using setup = await renderLocal({
-      config: { experimental: { "new-designs": newDesigns } },
+      config: { experimental: {} },
       fetch: (url) => {
         if (url.pathname === "/api/model")
           return json({
@@ -259,7 +259,7 @@ test.each([true, false])(
     const clock = new ManualClock()
     await using setup = await renderLocal({
       clock,
-      config: { experimental: { "new-designs": newDesigns } },
+      config: { experimental: {} },
       fetch: async (url, request) => {
         if (request.method === "POST" && url.pathname === "/api/integration/litellm/connect/key") {
           state.connected = true
@@ -304,7 +304,6 @@ test.each([true, false])(
     await renderUntil(setup, () => /favorite/i.test(setup.captureCharFrame()))
     expect(setup.captureCharFrame()).toContain("Loading models…")
     expect(setup.captureCharFrame()).not.toContain("Local Model")
-    if (!newDesigns) expect(setup.captureCharFrame()).toContain("LiteLLM")
 
     state.discovered = true
     setup.events.emit({ id: "evt_provider", created: 0, type: "provider.updated", data: {}, location: { directory } })
@@ -319,7 +318,7 @@ test("lists every model once an integration that serves none has had time to dis
   const clock = new ManualClock()
   await using setup = await renderLocal({
     clock,
-    config: { experimental: { "new-designs": false } },
+    config: { experimental: {} },
     models: [{ ...model("local"), providerID: "ollama", name: "Local Model" }],
     fetch: (url) => {
       if (url.pathname === "/api/integration")
@@ -340,7 +339,7 @@ test("lists every model once an integration that serves none has had time to dis
   clock.advance(10_000)
   await setup.renderOnce()
   expect(setup.captureCharFrame()).toContain("Local Model")
-  expect(setup.captureCharFrame()).toContain("Select model")
+  expect(setup.captureCharFrame()).toContain("Search models")
 })
 
 // The renderer isn't started, so each check draws a frame. The polling lets real timers outside the renderer's clock
@@ -378,7 +377,7 @@ const freeCost = {
 
 test("shows selected model cost, context, and capability details", async () => {
   await using setup = await renderLocal({
-    config: { experimental: { "new-designs": true } },
+    config: { experimental: {} },
     models: [
       {
         ...model("meta", ["high"]),
@@ -415,7 +414,7 @@ test("shows selected model cost, context, and capability details", async () => {
 
 test("filters models by capability metadata", async () => {
   await using setup = await renderLocal({
-    config: { experimental: { "new-designs": true } },
+    config: { experimental: {} },
     models: [
       {
         ...model("meta", ["high"]),

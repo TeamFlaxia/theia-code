@@ -16,7 +16,7 @@ import {
 import { openUrl } from "@opencode/util/open"
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
-import { useNewDesigns } from "../config"
+import {  } from "../config"
 import { useClipboard } from "../context/clipboard"
 import { useData } from "../context/data"
 import { useClient } from "../context/client"
@@ -28,7 +28,6 @@ import {
   DIALOG_LIST_INSET,
   dialogWidth,
   DialogBleed,
-  DialogFooter,
   DialogHeader,
   DialogLayout,
   useDialog,
@@ -219,7 +218,6 @@ function manageConnections(
     const toast = useToast()
     const theme = useTheme().surface("dialog")
     const shortcuts = Keymap.useShortcuts()
-    const newDesigns = useNewDesigns()
     const [deleting, setDeleting] = createSignal<string>()
     const integration = members[0]
     const current = createMemo(() => {
@@ -328,7 +326,7 @@ function manageConnections(
           },
           {
             command: "dialog.integration.delete",
-            title: newDesigns() ? "remove account" : "delete",
+            title: true ? "remove account" : "delete",
             hidden: selected() === "add",
             disabled: (option) => !option || option.value === "add",
             onTrigger: (option) => {
@@ -367,11 +365,10 @@ function selectMethod(
 ) {
   if (choices.length === 1) return openMethod(choices[0].integration, choices[0].method, location, dialog, onConnected)
   dialog.replace(() => {
-    const newDesigns = useNewDesigns()
     return (
       <DialogSelect
         title={`Connect ${integration.name}`}
-        renderFilter={!newDesigns()}
+        renderFilter={!true}
         options={choices.map((choice) => ({
           title: choice.method.type === "key" ? (choice.method.label ?? "API key") : choice.method.label,
           value: choice.method.type === "key" ? "key" : choice.method.id,
@@ -784,7 +781,6 @@ function OAuthAuto(props: {
   const client = useClient()
   const toast = useToast()
   const clipboard = useClipboard()
-  const newDesigns = useNewDesigns()
   const theme = useTheme().surface("dialog")
   let timer: ReturnType<typeof setTimeout> | undefined
   let settled = false
@@ -826,7 +822,7 @@ function OAuthAuto(props: {
     // The paste prompt owns typing and Enter.
     enabled: !props.attempt.paste,
     commands: [
-      { bind: newDesigns() ? "return" : "o", title: "Open authorization URL", group: "Dialog", run: open },
+      { bind: true ? "return" : "o", title: "Open authorization URL", group: "Dialog", run: open },
       { bind: "c", title: "Copy authorization details", group: "Dialog", run: copy },
     ],
   }))
@@ -1012,16 +1008,6 @@ function OAuthView(props: {
           ],
         },
       }}
-      legacyFooter={
-        <DialogFooter
-          actions={{
-            secondary: [
-              ...(props.onOpen ? [{ title: "open", key: "o" }] : []),
-              ...(props.onCopy ? [{ title: "copy", key: "c" }] : []),
-            ],
-          }}
-        />
-      }
     >
       <box gap={1}>
         <Show when={props.url}>

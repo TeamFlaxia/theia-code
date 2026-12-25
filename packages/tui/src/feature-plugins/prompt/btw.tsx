@@ -10,7 +10,7 @@ import { Keymap } from "../../context/keymap"
 import { useTheme, useThemes } from "../../context/theme"
 import { usePlugin } from "../../plugin/context"
 import { useI18n } from "../../i18n"
-import { DIALOG_INSET, DialogBleed, DialogFooter, DialogHeader, DialogLayout } from "../../ui/dialog"
+import { DIALOG_INSET, DialogBleed, DialogHeader, DialogLayout } from "../../ui/dialog"
 import { useSessionLinks } from "../../ui/session-link"
 import { useToast } from "../../ui/toast"
 import { getScrollAcceleration } from "../../util/scroll"
@@ -152,18 +152,6 @@ export function Answer(props: {
           ],
         },
       }}
-      legacyFooter={
-        <DialogFooter
-          actions={{
-            secondary: [
-              copied()
-                ? { title: "✓ copied", color: theme.text.feedback.success.base, onTrigger: copy }
-                : { title: "copy", key: "c", onTrigger: copy },
-              { title: "scroll", key: "j/k ↑/↓" },
-            ],
-          }}
-        />
-      }
     >
       <DialogBleed>
         <scrollbox

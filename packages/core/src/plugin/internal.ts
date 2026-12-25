@@ -112,7 +112,6 @@ import { CodeModeAgents } from "../codemode/agents.js"
 import { TaskWriteTool } from "../tool/plugin/taskgraph.js"
 import { TestRunAffectedTool } from "../tool/plugin/test-run-affected.js"
 import { CodeModeRepl } from "../codemode/repl.js"
-import { TodoTool } from "../tool/plugin/todo.js"
 import { Tool } from "../tool.js"
 import { ToolOutput } from "../tool-output.js"
 import { WebFetchTool } from "../tool/plugin/webfetch.js"
@@ -154,7 +153,6 @@ import { McpSkillPlugin } from "./mcp-skill.js"
 import { VcsHgPlugin } from "./vcs/hg.js"
 import { ToolInputRepairPlugin } from "./tool-input-repair.js"
 import { OptimizePlugin } from "./optimize.js"
-import { OrchestrationPlugin } from "./orchestration.js"
 import { VcsGitPlugin } from "./vcs/git.js"
 import { VerbosityPlugin } from "./verbosity.js"
 import { VerifyPlugin } from "./verify.js"
@@ -277,7 +275,6 @@ const pre = [
   FallbackPlugin.Plugin,
   // Tiered runs before presets so an explicit preset for explore/librarian/observer wins over the small-model default.
   RolesPlugin.Plugin,
-  OrchestrationPlugin.Plugin,
   VerifyPlugin.Plugin,
   EditTool.Plugin,
   EnvSecretTool.Plugin,
@@ -307,7 +304,6 @@ const pre = [
   AstTool.Plugin,
   LSPTool.Plugin,
   CodeModeAgentsPlugin.Plugin,
-  TodoTool.Plugin,
   TaskWriteTool.Plugin,
   WebFetchTool.Plugin,
   WebSearchTool.Plugin,

@@ -8,7 +8,7 @@ import { modelPreferenceKey } from "../model-preference"
 import { DialogSelect } from "../ui/dialog-select"
 import { FavoriteMarker, ModelDetail, isFreeModel, prioritizeFavorites } from "./model-options"
 
-/** Model picker for users without a connected provider, under the "new-designs" experiment. */
+/** Model picker for users without a connected provider. */
 export function DialogFreeModels(props: {
   onSelect: (providerID: string, modelID: string) => void
   onConnect: () => void

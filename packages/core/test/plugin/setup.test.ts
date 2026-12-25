@@ -268,17 +268,15 @@ describe("SetupPlugin.starterConfig", () => {
     expect(patch.orchestration?.scheduler).toBeUndefined()
   })
 
-  test("enables the ten starter flags and leaves agent_workspaces opt-in", () => {
+  test("enables the eight starter flags and leaves agent_workspaces opt-in", () => {
     const patch = SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai"))
     expect(patch.experimental).toEqual({
       agent_roster: true,
       presets: true,
       council: true,
       model_fallback: true,
-      orchestration_keyword: true,
       verify_command: true,
       health_check: true,
-      task_scheduler: true,
       completion_review: true,
       "task-graph": true,
     })
@@ -304,7 +302,7 @@ describe("SetupPlugin.starterConfig", () => {
     const patch = SetupPlugin.starterConfig(SetupPlugin.plan([], undefined, true))
     expect(patch.orchestration).toBeUndefined()
     expect(patch.agents).toBeUndefined()
-    expect(patch.experimental?.task_scheduler).toBe(true)
+    expect(patch.experimental?.["task-graph"]).toBe(true)
   })
 
   test("generated configuration resolves through Config decoding", () => {
@@ -433,7 +431,6 @@ describe("SetupPlugin.render", () => {
     expect(text).not.toContain('"implement"')
     expect(text).not.toContain('"max_concurrent"')
     expect(text).not.toContain('"isolation": "none"')
-    expect(text).toContain('"task_scheduler": true')
     expect(text).toContain('"task-graph": true')
     expect(text).toContain("Workspace isolation is opt-in")
     expect(text).toContain("agent_workspaces")
@@ -470,10 +467,10 @@ describe("SetupPlugin.render", () => {
     const text = SetupPlugin.render(SetupPlugin.plan(models, "openai"), models, {
       kind: "applied",
       scope: "global",
-      restart: ["task_scheduler", "agent_roster"],
+      restart: ["agent_roster"],
     })
     expect(text).toContain(
-      "Restart theiacode to activate the task scheduler/agent roster for newly enabled flags: task_scheduler, agent_roster.",
+      "Restart theiacode to activate the agent roster for newly enabled flags: agent_roster.",
     )
   })
 
@@ -481,9 +478,9 @@ describe("SetupPlugin.render", () => {
     const text = SetupPlugin.render(SetupPlugin.plan(models, "openai"), models, {
       kind: "applied",
       scope: "global",
-      restart: ["task_scheduler"],
+      restart: ["verify_command"],
     })
-    expect(text).toContain("Restart theiacode to activate the task scheduler for newly enabled flags: task_scheduler.")
+    expect(text).toContain("Restart theiacode to activate the verify_command for newly enabled flags: verify_command.")
     expect(text).not.toContain("agent roster")
   })
 

@@ -9,7 +9,7 @@ import { useClipboard } from "../context/clipboard"
 import { useToast } from "../ui/toast"
 import { describeOS, describeTerminal } from "../util/system"
 import { useTuiApp } from "../context/runtime"
-import { useNewDesigns } from "../config"
+import {  } from "../config"
 
 export function DialogDebug() {
   const theme = useTheme()
@@ -19,7 +19,6 @@ export function DialogDebug() {
   const clipboard = useClipboard()
   const toast = useToast()
   const app = useTuiApp()
-  const newDesigns = useNewDesigns()
   const { t } = useI18n()
   const [copied, setCopied] = createSignal(false)
 
@@ -52,12 +51,12 @@ export function DialogDebug() {
 
   Keymap.createLayer(() => ({
     mode: "modal",
-    commands: [{ bind: newDesigns() ? "c" : "return", title: t("Copy debug info"), group: "Dialog", run: copy }],
+    commands: [{ bind: true ? "c" : "return", title: t("Copy debug info"), group: "Dialog", run: copy }],
   }))
 
   const copyAction = () => ({
     title: copied() ? t("✓ copied") : t("copy"),
-    key: newDesigns() ? "c" : "enter",
+    key: true ? "c" : "enter",
     color: copied() ? theme.text.feedback.success.base : undefined,
     onTrigger: copy,
   })
@@ -68,7 +67,7 @@ export function DialogDebug() {
       footer={{
         actions: { primary: [copyAction()] },
         get children() {
-          if (newDesigns()) return undefined
+          if (true) return undefined
           return <text fg={theme.text.muted}>{t("Share this when reporting an issue.")}</text>
         },
       }}

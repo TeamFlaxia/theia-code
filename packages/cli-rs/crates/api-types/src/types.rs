@@ -15417,15 +15417,7 @@ impl ConfigEntryDocumentInfoExperimentalMachineRelays {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ConfigEntryDocumentInfoExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub portable_shell_scanner: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub codemode_vm: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_tools: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub all_flags: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub todo: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_blob: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -15475,7 +15467,7 @@ pub struct ConfigEntryDocumentInfoExperimental {
     #[serde(rename = "task-graph", default, skip_serializing_if = "Option::is_none")]
     pub task_graph: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task_scheduler: Option<bool>,
+    pub orchestration_agents: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completion_review: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -15508,8 +15500,6 @@ pub struct ConfigEntryDocumentInfoExperimental {
     pub council: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub presets: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub orchestration_keyword: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_fallback: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
