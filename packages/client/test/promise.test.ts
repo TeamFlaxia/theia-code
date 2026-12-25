@@ -75,7 +75,6 @@ test("exposes every standard HTTP API group", () => {
     "migration",
     "usage",
     "checkpoint",
-    "rewind",
     "flag",
     "config",
     "orchestration",

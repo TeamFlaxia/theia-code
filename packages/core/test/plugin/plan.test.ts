@@ -131,6 +131,13 @@ describe("plan plugin mutations", () => {
       for (const id of ["general", "designer", "architect"]) {
         expect(Permission.evaluate("subagent", id, planAgent.permissions).effect).toBe("deny")
       }
+      const withoutRoster = yield* run("-agent_roster")
+      for (const id of ["explore", "librarian", "reviewer", "security", "observer", "translator"]) {
+        expect(Permission.evaluate("subagent", id, withoutRoster.planAgent.permissions).effect).toBe("allow")
+      }
+      for (const id of ["general", "designer", "architect"]) {
+        expect(Permission.evaluate("subagent", id, withoutRoster.planAgent.permissions).effect).toBe("deny")
+      }
     }),
   )
 

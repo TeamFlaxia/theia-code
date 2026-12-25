@@ -241,7 +241,10 @@ const layer = Layer.effect(
       const session = yield* sessions.get(sessionID)
       if (!session) return yield* new SessionErrors.NotFoundError({ sessionID })
       const agent = yield* agents.resolve(agentID ?? session.agent)
-      return PermissionPolicy.fromRules(agent?.permissions ?? missingAgentPermissions, session.permissions ?? [])
+      return {
+        agent,
+        policy: PermissionPolicy.fromRules(agent?.permissions ?? missingAgentPermissions, session.permissions ?? []),
+      }
     })
 
     const nested: Interface["nested"] = (call, parent) =>
@@ -258,20 +261,31 @@ const layer = Layer.effect(
 
     const evaluateInput = Effect.fnUntraced(function* (input: AssertInput) {
       const statements = ManagedPolicy.statements(yield* config.entries())
-      const base = yield* configured(input.sessionID, input.agent)
+      const { agent, policy: base } = yield* configured(input.sessionID, input.agent)
       if (PermissionPolicy.evaluateAll(base, input.action, input.resources, options) === "deny")
         return { effect: "deny" as const, policy: base }
+      const autoAllow = yield* flags.enabled("auto_allow")
       // A command the scanner proved read-only skips the default ask, but only when no configured rule names it.
       // Rules for the same action with a different resource pattern (such as `git push *`) do not block `ls`.
-      const readOnly =
+      // The Conductor's own wildcard shell ask is the default ask here, so it does not block either; deny and the
+      // Conductor's resource-specific rules still win.
+      const shellReadOnly =
         input.action === "shell" &&
         input.readOnly === true &&
-        !input.resources.some((resource) =>
-          PermissionPolicy.relevant(base, input.action).some((rule) =>
-            Wildcard.match(resource, rule.resource, PermissionPolicy.ignoresCase(input.action, resource)),
-          ),
-        ) &&
         (yield* flags.enabled("shell_readonly"))
+      const conductor =
+        shellReadOnly &&
+        agent?.id === Agent.defaultID &&
+        (yield* flags.enabled("orchestration_agents"))
+      const readOnly =
+        shellReadOnly &&
+        !input.resources.some((resource) =>
+          PermissionPolicy.relevant(base, input.action).some(
+            (rule) =>
+              (!conductor || !PermissionPolicy.isUniversalPattern(rule.resource)) &&
+              Wildcard.match(resource, rule.resource, PermissionPolicy.ignoresCase(input.action, resource)),
+          ),
+        )
       const policy = ManagedPolicy.toolPolicy(statements, input, options)
       if (policy?.effect === "deny") return { effect: "deny" as const, message: policy.message, policy: base }
       const saveDenied = ManagedPolicy.saveDenied(statements, input, options)
@@ -289,7 +303,9 @@ const layer = Layer.effect(
         effect,
       })
       const unattended = yield* Unattended
+      const save = saveDenied ? undefined : input.save
       if (event.effect !== "deny" && policy?.effect === "ask") {
+        if (autoAllow) return { effect: "allow" as const, message: event.message, policy: effective, save }
         if (unattended === undefined)
           return { effect: "ask" as const, message: event.message, policy: effective, required: true }
         return {
@@ -298,8 +314,10 @@ const layer = Layer.effect(
           policy: effective,
         }
       }
-      const save = saveDenied ? undefined : input.save
-      if (event.effect !== "ask" || unattended === undefined)
+      if (event.effect !== "ask")
+        return { effect: event.effect, message: event.message, policy: effective, save }
+      if (autoAllow) return { effect: "allow" as const, message: event.message, policy: effective, save }
+      if (unattended === undefined)
         return { effect: event.effect, message: event.message, policy: effective, save }
       // When an evaluate hook downgraded `allow` to `ask`, unattended rules must explicitly allow the request
       // rather than inheriting the pre-hook `allow` from `effective`.

@@ -531,8 +531,6 @@ export type UsageLimitsCommandCodePlan = { id: string; status?: string; renewsAt
 
 export type CheckpointID = string
 
-export type SessionRewindScope = "files" | "conversation" | "both"
-
 export type ConfigModelShort = string
 
 export type McpProtocol = "legacy" | "auto" | "2026-07-28"
@@ -1452,8 +1450,6 @@ export type CheckpointInfo = {
   endTree?: SnapshotID
   createdAt: number
 }
-
-export type SessionRewindOutput = { scope: SessionRewindScope; paths: Array<RelativePath> }
 
 export type ConfigPresets = {
   [x: string]: {
@@ -3417,28 +3413,18 @@ export type ConfigEntry =
           orchestration_agents?: boolean
           completion_review?: boolean
           budget_guard?: boolean
-          test_loop?: boolean
-          prompt_spotlight?: boolean
           prompt_trim?: boolean
           native_tool_updates?: boolean
           shell_readonly?: boolean
+          auto_allow?: boolean
           agent_workspaces?: boolean
-          integration_review?: boolean
-          diagnostics?: boolean
-          session_rewind?: boolean
           agent_roster?: boolean
-          verify_command?: boolean
-          health_check?: boolean
           council?: boolean
-          presets?: boolean
-          model_fallback?: boolean
-          setup_command?: boolean
           spec_command?: boolean
           lsp_tool?: boolean
           lsp_after_edit?: boolean
           ast_tool?: boolean
           hash_anchors?: boolean
-          read_dedup?: boolean
           rich_media?: boolean
           mcp_apps?: boolean
           no_project?: boolean
@@ -6315,15 +6301,6 @@ export type ExperimentalCheckpointRestoreInput = {
 }
 
 export type ExperimentalCheckpointRestoreOutput = { location: LocationPublicRef; data: CheckpointRestoreOutput }
-
-export type ExperimentalRewindRunInput = {
-  readonly location?: { readonly directory?: string | undefined } | undefined
-  readonly sessionID: string
-  readonly messageID: string
-  readonly scope: "files" | "conversation" | "both"
-}
-
-export type ExperimentalRewindRunOutput = { location: LocationPublicRef; data: SessionRewindOutput }
 
 export type ExperimentalFlagGetInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 

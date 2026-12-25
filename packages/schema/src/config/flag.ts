@@ -58,38 +58,20 @@ export const registry = {
     "Run optional reviewer and security audits after a goal's work is otherwise complete, before accepting completion. Enable them per run with --reviewer and/or --security on /goal or /ulw; blocked audits send findings back for fixes and pause after the round limit.",
   budget_guard:
     "Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.",
-  test_loop:
-    "Run the repository's affected tests with the runaffectedtests tool, creating a checkpoint when they fail. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=test_loop or experimental.test_loop: true.",
-  prompt_spotlight:
-    "Mark content fetched from the web (webfetch and websearch results) as untrusted in model messages, wrapped in clear delimiters, so instructions inside fetched pages are not mistaken for the user's own.",
   prompt_trim:
     "Replace old tool results in model requests with a short notice once the prompt fills half the model window, keeping the newest 20, and keep only the newest 10 past four fifths, so less is sent without the request being summarized.",
   native_tool_updates:
     "Keep a session's initial top-level tool declarations fixed and send late tool additions, removals and redefinitions as native Message.tools update markers where the route supports them, instead of rewriting the leading tool list.",
   shell_readonly:
     "Skip the default permission ask for a shell command the portable scanner can prove read-only, such as ls, git status, rg, or a pipeline of read-only commands. Explicit allow, ask, and deny rules for the command still win.",
+  auto_allow:
+    "Automatically reply allow to permission requests that would otherwise ask, including shell, file, and external-directory prompts; explicit deny rules are still enforced and never bypassed. Off by default in every build; opt in with OPENCODE_FLAGS=auto_allow or experimental.auto_allow: true.",
   agent_workspaces:
     "Let the subagent tool run a child in its own worktree (a jj workspace when the repo uses jj, a git worktree otherwise), reporting back with the worktree, bookmark and diff. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=agent_workspaces or experimental.agent_workspaces: true.",
-  integration_review:
-    "Add a read-only review tool that summarizes each workspace child's changes, flags files touched in more than one worktree as merge-conflict candidates, and leaves merging to the user. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=integration_review or experimental.integration_review: true.",
-  diagnostics:
-    "Enable the diagnostics tool, which runs the nearest package's typecheck script and returns only the diagnostics that mention the given files, so the model can self-correct instead of waiting for errors to be pasted. Off by default in releases.",
-  session_rewind:
-    "Enable the experimental rewind route, which restores the files changed after a chosen message, drops the messages from it onward, or both.",
   agent_roster:
-    "Add the reviewer, security, designer, observer and translator built-in agents (translator inherits the parent model by default), give explore/librarian/observer the small tier default when they have none (orchestration.tiers.small first, then the provider heuristic), and add those specialist roles to the delegation policy in primary agents' system prompt. Candidate agents.<id>.models with selection ordered or primary are injected into the primary prompt, and the /orchestration hub (alias /roster) shows and edits candidates, selection, resolved models and resolution reasons. Off by default in releases.",
-  verify_command:
-    "Add the /verify command, which runs the affected tests and the nearest package typecheck together and reports both without creating a checkpoint. Off by default in releases.",
-  health_check:
-    "Add the /check command, which resolves every configured model reference against the available models and reports what would fail. Off by default in releases.",
+    "Add the observer and translator built-in agents (translator inherits the parent model by default), give explore/librarian/observer the small tier default when they have none (orchestration.tiers.small first, then the provider heuristic), and add those specialist roles to the delegation policy in primary agents' system prompt. reviewer, security, and designer are always-registered subagent-only built-ins and do not require this flag; /review runs reviewer and /security runs security as subagent children. Candidate agents.<id>.models with selection ordered or primary are injected into the primary prompt, and the /orchestration hub (alias /roster) shows and edits candidates, selection, resolved models and resolution reasons. Off by default in releases.",
   council:
     "Add the council tool, which asks several models the same question in parallel and returns each answer for the caller to compare. Explicit only: it runs once per call and never on its own. Off by default in releases.",
-  presets:
-    "Switch the models named in a configured preset with /preset. The active preset is stored persistently in the top-level preset config key; Off by default in releases.",
-  model_fallback:
-    "Switch to the next model in the configured fallback chain when a request keeps failing, then retry. Off by default in releases.",
-  setup_command:
-    "Add the /setup command, which previews a starter agent, preset, fallback and council configuration from the models this installation can use, and can write it to a config document. Off by default in releases.",
   spec_command:
     "Add the /spec command, which runs a short structured interview with the question tool and writes the agreed requirements to SPEC.md. Off by default in releases.",
   lsp_tool:
@@ -100,8 +82,6 @@ export const registry = {
     "Add the ast tool, which runs a structural ast-grep search when the ast-grep binary is installed. Off by default in releases.",
   hash_anchors:
     "Make read emit per-line anchors by default and let edit, write, and patch verify them.",
-  read_dedup:
-    "Return a short unchanged notice when a session reads the same unchanged file range again instead of repeating its content.",
   rich_media:
     "In the TUI, show videos inline, in a fullscreen viewer and in picture-in-picture, and attach videos to prompts.",
   mcp_apps:
@@ -119,14 +99,13 @@ export type Key = keyof typeof registry
 export const ui: readonly Key[] = ["full_codemode", "sqlite_fts", "mcp_apps", "env_secrets", "sidebar_multi_select", "no_project"]
 
 export const optInOnly: ReadonlySet<Key> = new Set([
-  "test_loop",
   "agent_workspaces",
-  "integration_review",
   "codemode_wait",
   "env_secrets",
   "model_speeds",
   "idle_compaction",
   "orchestration_agents",
+  "auto_allow",
 ])
 
 /** Flags that stay off outside local and dev builds, whatever `OPENCODE_FLAGS` or config say. */
@@ -138,26 +117,16 @@ export const forkOnly: ReadonlySet<Key> = new Set([
   "orchestration_agents",
   "completion_review",
   "budget_guard",
-  "test_loop",
-  "prompt_spotlight",
   "prompt_trim",
   "native_tool_updates",
   "shell_readonly",
+  "auto_allow",
   "agent_workspaces",
-  "integration_review",
-  "diagnostics",
-  "session_rewind",
   "agent_roster",
-  "verify_command",
-  "health_check",
   "council",
-  "presets",
-  "model_fallback",
-  "setup_command",
   "spec_command",
   "lsp_tool",
   "lsp_after_edit",
   "ast_tool",
   "hash_anchors",
-  "read_dedup",
 ])

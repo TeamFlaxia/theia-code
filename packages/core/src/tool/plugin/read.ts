@@ -196,12 +196,7 @@ export const Plugin = {
                   // Only deduplicate text reads made directly by the model within one message. That result is in
                   // the newest step, which prompt trimming always keeps, and compaction only runs between steps.
                   // Code Mode scripts and automations need exact content, and media is never compacted.
-                  if (
-                    page &&
-                    !context.codemode &&
-                    context.automation === undefined &&
-                    (yield* flags.enabled("read_dedup"))
-                  ) {
+                  if (page && !context.codemode && context.automation === undefined) {
                     const target = result.target
                     const identity = [
                       target ? `${target.environment.id}\u0000${target.absolute}` : `virtual\u0000${result.path}`,

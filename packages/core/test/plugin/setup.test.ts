@@ -9,6 +9,7 @@ import { Flag } from "@opencode/core/flag"
 import { Watcher } from "@opencode/core/filesystem/watcher"
 import { Location } from "@opencode/core/location"
 import { Model } from "@opencode/core/model"
+import { Orchestration } from "@opencode/core/orchestration"
 import { Provider } from "@opencode/core/provider"
 import { Session } from "@opencode/core/session"
 import { SetupPlugin } from "@opencode/core/plugin/setup"
@@ -17,14 +18,13 @@ import { WellKnown } from "@opencode/core/wellknown"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
 import type { CommandDefinition } from "@opencode/plugin/effect/command"
-import { Effect, Layer, Option } from "effect"
+import { Effect, Layer, Option, Stream } from "effect"
 import { emptyCredentialNode, emptyWellknownNode } from "../fixture/config-nodes"
 import { location } from "../fixture/location"
 import { withTempDir } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
 import { makePluginTestLayer, PluginTestLayer } from "./fixture"
 import { host } from "./host"
-import { withLiveFlags } from "./live-flags"
 
 const models = [
   { providerID: "openai", id: "big", name: "Big", cost: 30 },
@@ -52,6 +52,133 @@ const refOf = (entry: string | { providerID: string; model: string; variant?: st
   typeof entry === "string"
     ? entry
     : `${entry.providerID}/${entry.model}${entry.variant === undefined ? "" : `#${entry.variant}`}`
+
+describe("SetupPlugin.parseArguments", () => {
+  test("defaults to preview and the global scope with no options", () => {
+    expect(SetupPlugin.parseArguments("")).toEqual({
+      mode: "preview",
+      scope: "global",
+      candidates: false,
+      pinned: false,
+      overwrite: false,
+      fallbackHeuristic: false,
+      roles: {},
+      tasks: {},
+    })
+  })
+
+  test("parses structured options and inline values", () => {
+    expect(
+      SetupPlugin.parseArguments(
+        "apply --project --overwrite --candidates --pinned --fallback-heuristic --provider anthropic --small anthropic/claude-haiku --medium=anthropic/claude-sonnet#high --strong anthropic/claude-opus --role reviewer=anthropic/claude-opus#high --role explore=small --role planner=@medium --task implement=general --task review=strong --task docs=anthropic/claude#high:verify=off --council anthropic/claude-sonnet,openai/gpt-5 --council-synthesizer anthropic/claude-opus --fallback anthropic/claude-sonnet,openai/gpt-5",
+      ),
+    ).toEqual({
+      mode: "apply",
+      scope: "project",
+      candidates: true,
+      pinned: true,
+      overwrite: true,
+      fallbackHeuristic: true,
+      provider: "anthropic",
+      small: "anthropic/claude-haiku",
+      medium: "anthropic/claude-sonnet#high",
+      strong: "anthropic/claude-opus",
+      roles: {
+        reviewer: { model: "anthropic/claude-opus#high" },
+        explore: { tier: "small" },
+        planner: { tier: "medium" },
+      },
+      tasks: {
+        implement: { agent: "general" },
+        review: { tier: "strong" },
+        docs: { model: "anthropic/claude#high", verify: "off" },
+      },
+      council: ["anthropic/claude-sonnet", "openai/gpt-5"],
+      councilSynthesizer: "anthropic/claude-opus",
+      fallback: ["anthropic/claude-sonnet", "openai/gpt-5"],
+    })
+  })
+
+  test("parses explicit task field segments and accepts equivalent repeated values", () => {
+    const parsed = SetupPlugin.parseArguments(
+      "--task a=ref=openai/big:verify=typecheck --task b=tier=medium:agent=general --task c=model=openai/small --task docs=general:verify=off --task docs=verify=off:general",
+    )
+    expect(parsed.tasks).toEqual({
+      a: { model: "openai/big", verify: "typecheck" },
+      b: { tier: "medium", agent: "general" },
+      c: { model: "openai/small" },
+      docs: { agent: "general", verify: "off" },
+    })
+  })
+
+  test("accepts legacy apply, project, candidates, and pinned words", () => {
+    expect(SetupPlugin.parseArguments("apply project candidates")).toMatchObject({
+      mode: "apply",
+      scope: "project",
+      candidates: true,
+    })
+    expect(SetupPlugin.parseArguments("candidates pinned --pinned --candidates")).toMatchObject({
+      mode: "preview",
+      scope: "global",
+      candidates: true,
+      pinned: true,
+    })
+    expect(SetupPlugin.parseArguments("preview --global")).toMatchObject({
+      mode: "preview",
+      scope: "global",
+    })
+  })
+
+  test("rejects unknown options, unknown arguments, and missing values", () => {
+    const error = (text: string) =>
+      expect(() => SetupPlugin.parseArguments(text)).toThrow(/Usage: \/setup/)
+    error("--unknown")
+    error("bogus")
+    error("--small")
+    error("--role reviewer")
+    error("--task review")
+    error("--candidates=yes")
+    error("--overwrite=true")
+
+    expect(() => SetupPlugin.parseArguments("--provider")).toThrow(/Missing value for --provider/)
+    expect(() => SetupPlugin.parseArguments("--provider=")).toThrow(/Missing value for --provider/)
+    expect(() => SetupPlugin.parseArguments("--council a,,b")).toThrow(/Invalid value for --council/)
+    expect(() => SetupPlugin.parseArguments("--fallback a,")).toThrow(/Invalid value for --fallback/)
+  })
+
+  test("rejects conflicting and malformed option values", () => {
+    expect(() => SetupPlugin.parseArguments("--global --project")).toThrow(
+      /--global and --project cannot be combined/,
+    )
+    expect(() => SetupPlugin.parseArguments("apply preview")).toThrow(/Conflicting modes/)
+    expect(() => SetupPlugin.parseArguments("--provider openai --provider anthropic")).toThrow(
+      /Conflicting values for --provider/,
+    )
+    expect(() => SetupPlugin.parseArguments("--small a/b --small c/d")).toThrow(
+      /Conflicting values for --small/,
+    )
+    expect(() =>
+      SetupPlugin.parseArguments("--council a/b,c/d --council e/f,g/h"),
+    ).toThrow(/Conflicting values for --council/)
+    expect(() => SetupPlugin.parseArguments("--role reviewer")).toThrow(/Invalid --role value/)
+    expect(() => SetupPlugin.parseArguments("--role reviewer=a/b --role reviewer=c/d")).toThrow(
+      /Conflicting --role values/,
+    )
+    expect(() => SetupPlugin.parseArguments("--task review")).toThrow(/Invalid --task value/)
+    expect(() => SetupPlugin.parseArguments("--task review=verify=bogus")).toThrow(
+      /Invalid --task verification/,
+    )
+    expect(() => SetupPlugin.parseArguments("--task review=strong --task review=small")).toThrow(
+      /Conflicting --task values/,
+    )
+    expect(() =>
+      SetupPlugin.parseArguments("--task docs=general:verify=off --task docs=verify=typecheck:general"),
+    ).toThrow(/Conflicting --task values/)
+    expect(() => SetupPlugin.parseArguments("--role reviewer=a/b --role reviewer=small")).toThrow(
+      /Conflicting --role values/,
+    )
+  })
+})
 
 describe("SetupPlugin.plan", () => {
   test("picks the cheapest available model for the small tier", () => {
@@ -268,17 +395,14 @@ describe("SetupPlugin.starterConfig", () => {
     expect(patch.orchestration?.scheduler).toBeUndefined()
   })
 
-  test("enables the eight starter flags and leaves agent_workspaces opt-in", () => {
+  test("enables the five starter flags and leaves agent_workspaces opt-in", () => {
     const patch = SetupPlugin.starterConfig(SetupPlugin.plan(models, "openai"))
     expect(patch.experimental).toEqual({
       agent_roster: true,
-      presets: true,
       council: true,
-      model_fallback: true,
-      verify_command: true,
-      health_check: true,
       completion_review: true,
       "task-graph": true,
+      orchestration_agents: true,
     })
     expect(patch.experimental).not.toHaveProperty("agent_workspaces")
   })
@@ -474,14 +598,40 @@ describe("SetupPlugin.render", () => {
     )
   })
 
-  test("only notes restart for construction-time flags", () => {
+  test("only notes a restart for newly enabled agent_roster", () => {
     const text = SetupPlugin.render(SetupPlugin.plan(models, "openai"), models, {
       kind: "applied",
       scope: "global",
-      restart: ["verify_command"],
+      restart: ["council"],
     })
-    expect(text).toContain("Restart theiacode to activate the verify_command for newly enabled flags: verify_command.")
+    expect(text).toContain("Merged into the global configuration document.")
+    expect(text).not.toContain("Restart theiacode")
     expect(text).not.toContain("agent roster")
+  })
+
+  test("filters restart notes to agent_roster", () => {
+    const text = SetupPlugin.render(SetupPlugin.plan(models, "openai"), models, {
+      kind: "applied",
+      scope: "global",
+      restart: ["agent_roster", "council"],
+    })
+    expect(text).toContain(
+      "Restart theiacode to activate the agent roster for newly enabled flags: agent_roster.",
+    )
+    expect(text).not.toContain("flags: agent_roster, council")
+  })
+
+  test("omits the council flag and warns when fewer than two distinct models are available", () => {
+    const plan = SetupPlugin.plan([chat({ id: "only", cost: 1 })], "openai")
+    const patch = SetupPlugin.starterConfig(plan)
+    expect(patch.experimental?.council).toBeUndefined()
+    expect(patch.experimental?.agent_roster).toBe(true)
+    expect(patch.experimental?.completion_review).toBe(true)
+    expect(patch.experimental?.["task-graph"]).toBe(true)
+    expect(patch.experimental?.orchestration_agents).toBe(true)
+    const text = SetupPlugin.render(plan, [chat({ id: "only", cost: 1 })], preview)
+    expect(text).toContain("Skipped council configuration")
+    expect(text).not.toContain('"council": true')
   })
 
   test("reports nothing applied when no usable model was found", () => {
@@ -521,6 +671,133 @@ describe("SetupPlugin.render", () => {
     expect(text).toContain('"selection": "primary"')
     expect(text).toContain("--candidates")
   })
+
+  test("renders target path, key diff, effective maps, validation, and next steps", () => {
+    const planModels = [
+      Model.Info.default(Provider.ID.make("openai"), Model.ID.make("small")),
+      Model.Info.default(Provider.ID.make("openai"), Model.ID.make("mid")),
+      Model.Info.default(Provider.ID.make("openai"), Model.ID.make("big")),
+    ]
+    const result = Orchestration.planPatch({
+      entries: [],
+      models: planModels,
+      providerID: "openai",
+      roles: { reviewer: "openai/big" },
+      tasks: { docs: { agent: "general", verify: "off" } },
+      council: ["openai/small", "openai/mid"],
+      councilSynthesizer: "openai/big",
+      fallback: ["openai/mid"],
+    })
+    const text = SetupPlugin.render(SetupPlugin.plan(models, "openai"), models, {
+      kind: "preview",
+      report: { scope: "project", path: "/tmp/project/theiacode.jsonc", result },
+    })
+    expect(text).toContain("Target scope: project")
+    expect(text).toContain("Configuration file: /tmp/project/theiacode.jsonc")
+    expect(text).toContain("Added keys:")
+    expect(text).toContain("agents.reviewer.model")
+    expect(text).toContain("orchestration.tasks.docs.verify")
+    expect(text).toContain("council.models")
+    expect(text).toContain("council.synthesizer")
+    expect(text).toContain("fallback")
+    expect(text).toContain("experimental.agent_roster")
+    expect(text).toContain("Changed keys: (none)")
+    expect(text).toContain("Preserved keys: (none)")
+    expect(text).toContain("Effective tiers:")
+    expect(text).toContain("`small` → `openai/small`")
+    expect(text).toContain("Effective agents:")
+    expect(text).toContain("`reviewer`: model `openai/big`")
+    expect(text).toContain("Effective task profiles:")
+    expect(text).toContain("`docs`: agent `general`")
+    expect(text).toContain("verify `off`")
+    expect(text).toContain("Effective council:")
+    expect(text).toContain("models: `openai/small`, `openai/mid`")
+    expect(text).toContain("synthesizer: `openai/big`")
+    expect(text).toContain("Effective fallback:")
+    expect(text).toContain("- `openai/mid`")
+    expect(text).toContain("Validation: passed")
+    expect(text).toContain("All configured selections are valid and available.")
+    expect(text).toContain("Next steps:")
+    expect(text).toContain("Run `/check`")
+    expect(text).toContain("Run `/check --live`")
+    expect(text).toContain("Run `/ulw <instruction>`")
+    expect(text).toContain("Run `/orchestration`")
+    expect(text).toContain("Preview only.")
+    expect(text).not.toContain("Restart theiacode")
+    expect(text).not.toContain('"setup_command": true')
+  })
+
+  test("renders preserved and changed keys from an existing document", () => {
+    const planModels = [
+      Model.Info.default(Provider.ID.make("openai"), Model.ID.make("small")),
+      Model.Info.default(Provider.ID.make("openai"), Model.ID.make("mid")),
+      Model.Info.default(Provider.ID.make("openai"), Model.ID.make("big")),
+    ]
+    const document = Option.getOrThrow(
+      Config.parseInline(JSON.stringify({ orchestration: { tiers: { small: "openai/big" } }, presets: { cheap: { build: { model: "openai/small" } } } })),
+    )
+    const result = Orchestration.planPatch({
+      entries: [{ type: "document", path: AbsolutePath.make("/tmp/opencode.json"), info: document.info }],
+      models: planModels,
+      providerID: "openai",
+      overwrite: true,
+      selections: { small: "openai/mid" },
+    })
+    const text = SetupPlugin.render(SetupPlugin.plan(models, "openai"), models, {
+      kind: "applied",
+      scope: "global",
+      path: "/tmp/opencode.json",
+      restart: [],
+      report: { scope: "global", path: "/tmp/opencode.json", result },
+    })
+    expect(text).toContain("Merged into the global configuration document at /tmp/opencode.json.")
+    expect(text).toContain("Changed keys: orchestration.tiers.small")
+    expect(text).toContain("Preserved keys:")
+    expect(text).toContain("presets.cheap.build.model")
+    expect(text).toContain("Validation: passed")
+    expect(text).not.toContain("Restart theiacode")
+  })
+
+  test("renders council warnings and validation failures from the plan result", () => {
+    const oneModel = [Model.Info.default(Provider.ID.make("openai"), Model.ID.make("only"))]
+    const warningResult = Orchestration.planPatch({ entries: [], models: oneModel, providerID: "openai" })
+    const warningText = SetupPlugin.render(SetupPlugin.plan([chat({ id: "only", cost: 1 })], "openai"), [
+      chat({ id: "only", cost: 1 }),
+    ], {
+      kind: "preview",
+      report: { scope: "global", path: "/tmp/global/theiacode.jsonc", result: warningResult },
+    })
+    expect(warningText).toContain("Warnings:")
+    expect(warningText).toContain("Skipped council configuration")
+    expect(warningText).toContain("Effective council:")
+    expect(warningText).toContain("- not configured")
+    expect(warningText).not.toContain('"council": true')
+
+    const planModels = [
+      Model.Info.default(Provider.ID.make("openai"), Model.ID.make("small")),
+      Model.Info.default(Provider.ID.make("openai"), Model.ID.make("mid")),
+      Model.Info.default(Provider.ID.make("openai"), Model.ID.make("big")),
+    ]
+    const failedResult = Orchestration.planPatch({
+      entries: [],
+      models: planModels,
+      providerID: "openai",
+      selections: { small: "openai/missing" },
+    })
+    const failedText = SetupPlugin.render(SetupPlugin.plan(models, "openai"), models, {
+      kind: "failed",
+      reason: "validation",
+      message: "Setup was not applied because validation failed: small model is unavailable.",
+      diagnostics: failedResult.diagnostics,
+      report: { scope: "global", path: "/tmp/global/theiacode.jsonc", result: failedResult },
+    })
+    expect(failedText).toContain("Setup was not applied because validation failed")
+    expect(failedText).toContain("Diagnostics:")
+    expect(failedText).toContain("small model")
+    expect(failedText).toContain("Validation: failed")
+    expect(failedText).not.toContain("Preview only")
+    expect(failedText).not.toContain("Merged into")
+  })
 })
 
 const mount = Effect.gen(function* () {
@@ -559,32 +836,13 @@ const mount = Effect.gen(function* () {
 describe("SetupPlugin command", () => {
   const it = testEffect(PluginTestLayer)
 
-  it.effect("registers /setup and posts guidance when setup_command is off", () =>
+  it.effect("registers /setup without a feature flag gate", () =>
     Effect.gen(function* () {
-      const { definitions, synthetic, run } = yield* mount.pipe(
-        Effect.provide(Flag.testLayer([], { overrides: "-setup_command" })),
-      )
+      const { definitions, synthetic, run } = yield* mount
       expect(definitions.map((definition) => definition.name)).toEqual(["setup"])
       yield* run()
-      expect(synthetic.at(-1)).toContain("setup_command")
-      expect(synthetic.at(-1)).toContain("experimental.setup_command: true")
-      expect(synthetic.at(-1)).toContain("OPENCODE_FLAGS=setup_command")
+      expect(synthetic.at(-1)).toContain("## Setup")
     }),
-  )
-
-  it.effect("enables /setup after a config update without rebuilding the plugin", () =>
-    withLiveFlags([], {}, ({ setEntries }) =>
-      Effect.gen(function* () {
-        const { definitions, synthetic, run } = yield* mount
-        expect(definitions.map((definition) => definition.name)).toEqual(["setup"])
-        yield* run()
-        expect(synthetic.at(-1)).toContain("setup_command")
-        const document = Config.parseInline(JSON.stringify({ experimental: { setup_command: true } }))
-        yield* setEntries([Option.getOrThrow(document)])
-        yield* run()
-        expect(synthetic.at(-1)).toContain("## Setup")
-      }),
-    ),
   )
 })
 
@@ -599,7 +857,7 @@ describe("SetupPlugin command apply outcomes", () => {
       const { synthetic, run } = yield* mount
       yield* run("apply")
       return synthetic.at(-1) ?? ""
-    }).pipe(Effect.provide(Flag.testLayer([], { overrides: "setup_command" })))
+    }).pipe(Effect.provide(Flag.testLayer([])))
 
   const withoutModels = testEffect(modelLayer([]))
   withoutModels.effect("reports an explicit failure when apply finds no usable model", () =>
@@ -620,5 +878,179 @@ describe("SetupPlugin command apply outcomes", () => {
       expect(text).not.toContain("Preview only")
       expect(text).not.toContain("Merged into")
     }),
+  )
+})
+
+describe("SetupPlugin command preview and apply", () => {
+  const it = testEffect(Layer.empty)
+  const tierModels = [
+    Model.Info.default(Provider.ID.make("openai"), Model.ID.make("small")),
+    Model.Info.default(Provider.ID.make("openai"), Model.ID.make("mid")),
+    Model.Info.default(Provider.ID.make("openai"), Model.ID.make("big")),
+  ]
+  const flagLayer = (overrides = "-agent_roster") => {
+    const states = Flag.resolve({ entries: [], channel: "local", overrides })
+    return Layer.succeed(
+      Flag.Service,
+      Flag.Service.of({
+        current: () => states,
+        changes: () => Stream.empty,
+        all: Effect.succeed(states),
+        enabled: (key) => Effect.succeed(states[key].enabled),
+      }),
+    )
+  }
+  const commandLayer = (project: string, global: string, overrides?: string) =>
+    Layer.mergeAll(
+      configUpdateLayer(project, global),
+      Layer.succeed(
+        Location.Service,
+        Location.Service.of(
+          location(
+            { directory: AbsolutePath.make(project) },
+            { projectDirectory: AbsolutePath.make(project) },
+          ),
+        ),
+      ),
+      Global.layerWith({ config: global, home: path.join(global, "home") }),
+      flagLayer(overrides),
+      Layer.mock(Model.Service, { available: () => Effect.succeed(tierModels) }),
+    )
+
+  it.live("previews by default and applies the project document while preserving existing keys", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const global = path.join(tmp.path, "global")
+        const project = path.join(tmp.path, "project")
+        const globalFile = path.join(global, "opencode.json")
+        const projectFile = path.join(project, "theiacode.jsonc")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(global, { recursive: true })
+          await fs.mkdir(project, { recursive: true })
+          await fs.writeFile(
+            globalFile,
+            `${JSON.stringify({
+              orchestration: { tiers: { small: "openai/big" } },
+              presets: { cheap: { build: { model: "openai/small" } } },
+            }, null, 2)}\n`,
+          )
+        })
+        const layer = commandLayer(project, global)
+        yield* Effect.gen(function* () {
+          const { synthetic, run } = yield* mount
+          yield* run("--project")
+          const previewText = synthetic.at(-1) ?? ""
+          expect(previewText).toContain("Preview only.")
+          expect(previewText).toContain("Target scope: project")
+          expect(previewText).toContain(`Configuration file: ${projectFile}`)
+          expect(previewText).toContain("Preserved keys:")
+          expect(previewText).toContain("orchestration.tiers.small")
+          expect(previewText).toContain("presets.cheap.build.model")
+          expect(previewText).toContain("Added keys:")
+          expect(previewText).toContain("orchestration.tiers.medium")
+          expect(previewText).toContain("Validation: passed")
+          expect(previewText).toContain("Next steps:")
+          expect(previewText).toContain("/check --live")
+          expect(previewText).toContain("/ulw")
+          expect(previewText).toContain("/orchestration")
+          expect(previewText).not.toContain("Restart theiacode")
+          expect(yield* Effect.promise(() => Bun.file(projectFile).exists())).toBe(false)
+
+          yield* run("apply --project --small openai/mid")
+          const appliedText = synthetic.at(-1) ?? ""
+          expect(appliedText).toContain(`Merged into the project configuration document at ${projectFile}.`)
+          expect(appliedText).toContain(`Configuration file: ${projectFile}`)
+          expect(appliedText).toContain("Validation: passed")
+          expect(appliedText).toContain("Restart theiacode to activate the agent roster for newly enabled flags: agent_roster.")
+          expect(appliedText).not.toContain("Preview only.")
+          expect(yield* Effect.promise(() => Bun.file(projectFile).exists())).toBe(true)
+          const document = Config.parseInline(yield* Effect.promise(() => Bun.file(projectFile).text()))
+          expect(Option.isSome(document)).toBe(true)
+          const info = Option.getOrThrow(document).info
+          expect(info.orchestration?.tiers?.small).toBeUndefined()
+          expect(info.orchestration?.tiers?.medium && refOf(info.orchestration.tiers.medium)).toBe("openai/mid")
+          expect(info.orchestration?.tiers?.strong && refOf(info.orchestration.tiers.strong)).toBe("openai/big")
+          expect(info.experimental).toEqual({
+            agent_roster: true,
+            council: true,
+            completion_review: true,
+            "task-graph": true,
+            orchestration_agents: true,
+          })
+        }).pipe(Effect.provide(layer))
+      }),
+    ),
+  )
+
+  it.live("overwrites existing keys with --overwrite and preserves unrelated presets", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const global = path.join(tmp.path, "global")
+        const project = path.join(tmp.path, "project")
+        const globalFile = path.join(global, "opencode.json")
+        const projectFile = path.join(project, "theiacode.jsonc")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(global, { recursive: true })
+          await fs.mkdir(project, { recursive: true })
+          await fs.writeFile(
+            globalFile,
+            `${JSON.stringify({
+              orchestration: { tiers: { small: "openai/big" } },
+              presets: { cheap: { build: { model: "openai/small" } } },
+            }, null, 2)}\n`,
+          )
+        })
+        const layer = commandLayer(project, global)
+        yield* Effect.gen(function* () {
+          const { synthetic, run } = yield* mount
+          yield* run("apply --overwrite --small openai/mid")
+          const text = synthetic.at(-1) ?? ""
+          expect(text).toContain(`Merged into the global configuration document at ${globalFile}.`)
+          expect(text).toContain("Changed keys:")
+          expect(text).toContain("orchestration.tiers.small")
+          expect(text).toContain("Preserved keys:")
+          expect(text).toContain("presets.cheap.build.model")
+          expect(text).toContain("Restart theiacode to activate the agent roster")
+          const document = Config.parseInline(yield* Effect.promise(() => Bun.file(globalFile).text()))
+          expect(Option.isSome(document)).toBe(true)
+          const info = Option.getOrThrow(document).info
+          expect(info.orchestration?.tiers?.small && refOf(info.orchestration.tiers.small)).toBe("openai/mid")
+          expect(info.orchestration?.tiers?.medium && refOf(info.orchestration.tiers.medium)).toBe("openai/mid")
+          expect(info.orchestration?.tiers?.strong && refOf(info.orchestration.tiers.strong)).toBe("openai/big")
+          expect(info.presets?.cheap?.build?.model && refOf(info.presets.cheap.build.model)).toBe("openai/small")
+
+          yield* run("apply project --overwrite --medium openai/big")
+          const projectText = yield* Effect.promise(() => Bun.file(projectFile).text())
+          const projectDocument = Config.parseInline(projectText)
+          expect(Option.isSome(projectDocument)).toBe(true)
+          const projectInfo = Option.getOrThrow(projectDocument).info
+          expect(projectInfo.orchestration?.tiers?.small && refOf(projectInfo.orchestration.tiers.small)).toBe("openai/small")
+          expect(projectInfo.orchestration?.tiers?.medium && refOf(projectInfo.orchestration.tiers.medium)).toBe("openai/big")
+          expect(projectInfo.orchestration?.tiers?.strong && refOf(projectInfo.orchestration.tiers.strong)).toBe("openai/big")
+        }).pipe(Effect.provide(layer))
+      }),
+    ),
+  )
+
+  it.live("does not request a restart when agent_roster is already enabled", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const global = path.join(tmp.path, "global")
+        const project = path.join(tmp.path, "project")
+        const globalFile = path.join(global, "opencode.json")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(global, { recursive: true })
+          await fs.mkdir(project, { recursive: true })
+          await fs.writeFile(globalFile, `${JSON.stringify({ experimental: { agent_roster: true } })}\n`)
+        })
+        yield* Effect.gen(function* () {
+          const { synthetic, run } = yield* mount
+          yield* run("apply")
+          const text = synthetic.at(-1) ?? ""
+          expect(text).toContain("Validation: passed")
+          expect(text).not.toContain("Restart theiacode")
+        }).pipe(Effect.provide(commandLayer(project, global, "-agent_roster")))
+      }),
+    ),
   )
 })

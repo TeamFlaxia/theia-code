@@ -64,7 +64,6 @@ function makeHarness(options: {
   readonly state?: TaskScheduler.State
   readonly rawState?: unknown
   readonly goal?: Goal.State
-  readonly verifyCommand?: boolean
   readonly maxConcurrent?: number
   readonly timeoutMs?: number
   readonly maxAttempts?: number
@@ -175,7 +174,6 @@ function makeHarness(options: {
           childResult: (childID: Session.ID) => Effect.sync(() => options.childResult?.(childID)),
         }),
     workspaceDirectory: () => Effect.succeed(options.workspaceDirectory ?? "/workspace"),
-    verifyCommand: options.verifyCommand ?? true,
     ...(options.maxConcurrent === undefined ? {} : { maxConcurrent: options.maxConcurrent }),
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     ...(options.maxAttempts === undefined ? {} : { maxAttempts: options.maxAttempts }),
@@ -367,20 +365,6 @@ describe("SchedulerPlugin.tick", () => {
         attempts: 2,
         reason: "Verification failed: tests failed",
         verification: { status: "failed", detail: "tests failed" },
-      })
-    }),
-  )
-
-  it.effect("skips verification when verify_command is off and marks the task done", () =>
-    Effect.gen(function* () {
-      const h = makeHarness({ graph: [graphTask("a")], verifyCommand: false })
-      yield* h.run()
-      const child = h.spawns[0]!.childID
-      yield* h.run({ childSessionID: child, outcome: { type: "success" } })
-      expect(h.verifications).toEqual([])
-      expect(h.task("a")).toMatchObject({
-        status: "done",
-        verification: { status: "skipped" },
       })
     }),
   )
@@ -2032,7 +2016,7 @@ describe("Goal scheduler integration", () => {
         updatedAt: 6,
       }
       const run = yield* runGoal({
-        overrides: "task-graph,verify_command",
+        overrides: "task-graph",
         schedulerState: {
           ...base,
           integration: { status: "failed", at: 6, detail: "integration failed", attempts: 1 },

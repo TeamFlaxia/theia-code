@@ -61,18 +61,13 @@ it.live("returns orchestration state and the setup plan patch without applying i
 
     const state = yield* request(handler, { path: "/api/experimental/orchestration", project })
     expect(state.status).toBe(200)
-    expect(state.body?.flags).toMatchObject({
-      setup_command: true,
-      health_check: true,
-      verify_command: true,
+    expect(state.body?.flags).toEqual({
       council: true,
-      presets: true,
       agent_roster: true,
-      model_fallback: true,
-      orchestration_keyword: true,
-      task_scheduler: true,
+      completion_review: true,
       "task-graph": true,
       agent_workspaces: false,
+      orchestration_agents: false,
     })
     expect(state.body?.tasks).toEqual(
       expect.arrayContaining([expect.objectContaining({ name: "research", source: "builtin" })]),
@@ -89,15 +84,9 @@ it.live("returns orchestration state and the setup plan patch without applying i
     expect(plan.status).toBe(200)
     expect(plan.body?.patch?.experimental).toEqual({
       agent_roster: true,
-      presets: true,
-      council: true,
-      model_fallback: true,
-      orchestration_keyword: true,
       completion_review: true,
-      verify_command: true,
-      health_check: true,
-      task_scheduler: true,
       "task-graph": true,
+      orchestration_agents: true,
     })
     expect(plan.body?.patch).not.toHaveProperty("$schema")
     expect(plan.body?.patch).not.toHaveProperty("orchestration")

@@ -21,27 +21,20 @@ export type TierName = (typeof TIERS)[number]
 /** Flags `/setup` writes to activate its starter configuration. */
 export const STARTER_FLAGS = {
   agent_roster: true,
-  presets: true,
   council: true,
-  model_fallback: true,
-  verify_command: true,
-  health_check: true,
   completion_review: true,
   "task-graph": true,
+  orchestration_agents: true,
 } as const
 
 /** Flags reported in the orchestration state snapshot. */
 export const STATE_FLAGS = [
-  "setup_command",
-  "health_check",
-  "verify_command",
   "council",
-  "presets",
   "agent_roster",
-  "model_fallback",
   "completion_review",
   "task-graph",
   "agent_workspaces",
+  "orchestration_agents",
 ] as const
 
 export interface Available {
@@ -203,11 +196,19 @@ export function starterConfig(
     ...(value.medium === undefined ? {} : { medium: tierRefs?.medium ?? ref(value.medium) }),
     ...(value.strong === undefined ? {} : { strong: tierRefs?.strong ?? ref(value.strong) }),
   }
+  const distinctTiers = new Set(Object.values(tiers))
+  const experimental = {
+    agent_roster: true,
+    ...(distinctTiers.size >= 2 ? { council: true } : {}),
+    completion_review: true,
+    "task-graph": true,
+    orchestration_agents: true,
+  }
   return Schema.decodeUnknownSync(Patch)({
     ...(schema === null ? {} : { $schema: schema }),
     ...(Object.keys(value.agents).length === 0 ? {} : { agents: value.agents }),
     ...(Object.keys(tiers).length === 0 ? {} : { orchestration: { tiers } }),
-    experimental: { ...STARTER_FLAGS },
+    experimental,
   })
 }
 
@@ -427,14 +428,12 @@ export const snapshot = Effect.fn("Orchestration.snapshot")(function* (input: Sn
 
   const presetsConfig = Config.latest(entries, "presets") ?? {}
   const activePreset = Config.latest(entries, "preset")
-  const presetsEnabled = input.flags.presets === true
   const rosterEnabled = input.flags.agent_roster === true
 
   const sortedAgents = [...input.agents].sort((left, right) => String(left.id).localeCompare(String(right.id)))
   const agents = yield* Effect.forEach(sortedAgents, (agent) =>
     Effect.gen(function* () {
-      const preset =
-        presetsEnabled && activePreset !== undefined ? presetsConfig[activePreset]?.[String(agent.id)] : undefined
+      const preset = activePreset !== undefined ? presetsConfig[activePreset]?.[String(agent.id)] : undefined
       const decision = choose({
         pinned: false,
         agentModel: agent.model,
@@ -639,11 +638,66 @@ export interface PlanTier {
   readonly source: "configured" | "heuristic" | "unresolved"
 }
 
+export interface PlanEffectAgent {
+  readonly model?: string
+  readonly tier?: TierName
+  readonly models?: readonly string[]
+  readonly selection?: "ordered" | "primary"
+}
+
+export interface PlanEffectTask {
+  readonly agent?: string
+  readonly tier?: TierName
+  readonly rank?: number
+  readonly model?: string
+  readonly verify?: ConfigOrchestration.Verification
+}
+
+export interface PlanEffectiveCouncil {
+  readonly models: readonly string[]
+  readonly synthesizer?: string
+}
+
+export interface PlanEffective {
+  readonly tiers: Readonly<Record<TierName, string | undefined>>
+  readonly agents: Readonly<Record<string, PlanEffectAgent>>
+  readonly tasks: Readonly<Record<string, PlanEffectTask>>
+  readonly council?: PlanEffectiveCouncil
+  readonly fallback: readonly string[]
+}
+
+export interface PlanKeyDiff {
+  readonly added: readonly string[]
+  readonly changed: readonly string[]
+  readonly preserved: readonly string[]
+}
+
+export interface PlanValidation {
+  readonly ok: boolean
+  readonly messages: readonly string[]
+}
+
 export interface PlanPatchResult {
   readonly patch: Patch
   readonly tiers: readonly PlanTier[]
   readonly summary: string
   readonly diagnostics: readonly PlanDiagnostic[]
+  readonly warnings: readonly string[]
+  readonly keys: PlanKeyDiff
+  readonly effective: PlanEffective
+  readonly validation: PlanValidation
+}
+
+export interface PlanRoleInput {
+  readonly model?: SelectionInput | undefined
+  readonly tier?: TierName | undefined
+}
+
+export interface PlanTaskInput {
+  readonly agent?: string | undefined
+  readonly tier?: TierName | undefined
+  readonly model?: SelectionInput | undefined
+  readonly verify?: ConfigOrchestration.Verification | undefined
 }
 
 export interface PlanInput {
@@ -657,6 +711,13 @@ export interface PlanInput {
   }
   readonly candidates?: boolean | undefined
   readonly pinned?: boolean | undefined
+  readonly overwrite?: boolean | undefined
+  readonly fallbackHeuristic?: boolean | undefined
+  readonly roles?: Readonly<Record<string, PlanRoleInput | string>> | undefined
+  readonly tasks?: Readonly<Record<string, PlanTaskInput | string>> | undefined
+  readonly council?: readonly SelectionInput[] | undefined
+  readonly councilSynthesizer?: SelectionInput | undefined
+  readonly fallback?: readonly SelectionInput[] | undefined
 }
 
 interface ResolvedPlanTier {
@@ -665,32 +726,164 @@ interface ResolvedPlanTier {
   readonly source: PlanTier["source"]
 }
 
+const VERIFICATIONS = ["off", "typecheck", "task", "integration"] as const
+
+const selectionKeyOf = (selection: SelectionInput): string | undefined => {
+  const ref = selectionRef(selection)
+  return ref === undefined ? undefined : ModelSelection.refKey(ref)
+}
+
+const canonical = (value: unknown): string => {
+  if (value === null) return "null"
+  if (typeof value === "string") return value
+  if (typeof value === "number" || typeof value === "boolean") return String(value)
+  return JSON.stringify(canonicalInner(value))
+}
+
+const canonicalInner = (value: unknown): unknown => {
+  if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") return value
+  if (Array.isArray(value)) return value.map(canonicalInner)
+  if (typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .filter(([, child]) => child !== undefined)
+        .toSorted(([left], [right]) => left.localeCompare(right))
+        .map(([key, child]) => [key, canonicalInner(child)]),
+    )
+  return value
+}
+
+const existingFlat = (entries: readonly Entry[]): Record<string, string> => {
+  const flat: Record<string, string> = {}
+  const schema = Config.latest(entries, "$schema")
+  if (schema !== undefined) flat.$schema = schema
+  const experimental = Config.latest(entries, "experimental")
+  if (experimental !== undefined)
+    for (const [key, value] of Object.entries(experimental))
+      if (value !== undefined) flat[`experimental.${key}`] = canonical(value)
+  const orchestration = Config.latest(entries, "orchestration")
+  if (orchestration?.tiers !== undefined)
+    for (const tier of TIERS) {
+      const selection = orchestration.tiers[tier]
+      if (selection !== undefined)
+        flat[`orchestration.tiers.${tier}`] = selectionKeyOf(selection) ?? formatSelection(selection)
+    }
+  if (orchestration?.tasks !== undefined)
+    for (const [name, profile] of Object.entries(orchestration.tasks))
+      for (const [field, value] of Object.entries(profile as unknown as Record<string, unknown>))
+        if (value !== undefined) flat[`orchestration.tasks.${name}.${field}`] = canonical(value)
+  if (orchestration?.scheduler !== undefined) flat["orchestration.scheduler"] = canonical(orchestration.scheduler)
+  if (orchestration?.completion !== undefined) flat["orchestration.completion"] = canonical(orchestration.completion)
+  const agents = Config.latest(entries, "agents")
+  if (agents !== undefined)
+    for (const [id, agent] of Object.entries(agents)) {
+      if (agent.model !== undefined) flat[`agents.${id}.model`] = selectionKeyOf(agent.model) ?? formatSelection(agent.model)
+      if (agent.tier !== undefined) flat[`agents.${id}.tier`] = agent.tier
+      if (agent.models !== undefined)
+        flat[`agents.${id}.models`] = JSON.stringify(agent.models.map((model) => String(model)))
+      if (agent.selection !== undefined) flat[`agents.${id}.selection`] = agent.selection
+    }
+  const presets = Config.latest(entries, "presets")
+  if (presets !== undefined)
+    for (const [preset, choices] of Object.entries(presets))
+      for (const [agent, choice] of Object.entries(choices)) {
+        if (choice.model !== undefined)
+          flat[`presets.${preset}.${agent}.model`] =
+            selectionKeyOf(choice.model) ?? formatSelection(choice.model)
+        if (choice.tier !== undefined) flat[`presets.${preset}.${agent}.tier`] = choice.tier
+      }
+  const council = Config.latest(entries, "council")
+  if (council?.models !== undefined)
+    flat["council.models"] = JSON.stringify(
+      council.models.map((selection) => selectionKeyOf(selection) ?? formatSelection(selection)),
+    )
+  if (council?.synthesizer !== undefined)
+    flat["council.synthesizer"] = selectionKeyOf(council.synthesizer) ?? formatSelection(council.synthesizer)
+  const fallback = Config.latest(entries, "fallback")
+  if (fallback !== undefined)
+    flat["fallback"] = JSON.stringify(
+      fallback.map((selection) => selectionKeyOf(selection) ?? formatSelection(selection)),
+    )
+  return flat
+}
+
+const patchFlat = (patch: Patch): Record<string, string> => {
+  const flat: Record<string, string> = {}
+  const visit = (prefix: string, value: unknown) => {
+    if (value === undefined) return
+    if (value === null) {
+      flat[prefix] = "null"
+      return
+    }
+    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+      flat[prefix] = String(value)
+      return
+    }
+    if (Array.isArray(value)) {
+      flat[prefix] = JSON.stringify(
+        value.map((item) => {
+          if (item === null || typeof item !== "object") return item
+          const selection = item as { providerID?: string; model?: string; variant?: string }
+          if (typeof selection.providerID === "string" && typeof selection.model === "string")
+            return formatSelection({
+              providerID: selection.providerID,
+              model: selection.model,
+              ...(selection.variant === undefined ? {} : { variant: selection.variant }),
+            })
+          return canonical(item)
+        }),
+      )
+      return
+    }
+    if (typeof value === "object") {
+      const children = Object.entries(value as Record<string, unknown>).filter(([, child]) => child !== undefined)
+      if (children.length === 0) {
+        flat[prefix] = canonical(value)
+        return
+      }
+      for (const [key, child] of children) visit(prefix === "" ? key : `${prefix}.${key}`, child)
+    }
+  }
+  visit("", patch)
+  return flat
+}
+
 /**
- * Builds a merge-safe starter setup patch from optional tier model choices. Omitted tiers use the same provider-relative
- * heuristic as `/setup`; invalid or unavailable choices produce diagnostics and fall back to the heuristic when usable
- * models exist. The patch always carries the nine starter experimental flags, includes `$schema` only when the
- * configuration has none, and adds candidate agent lists when `candidates` is true. The patch is not applied here.
+ * Builds a merge-safe setup patch from tier, role, task, council, and fallback choices. Existing configuration
+ * keys are preserved unless `overwrite` is set; invalid or unavailable selections produce diagnostics and fall
+ * back to the heuristic only when `fallbackHeuristic` is true. The patch is not applied here.
  */
 export function planPatch(input: PlanInput): PlanPatchResult {
   const available = input.models.map(toAvailable)
   const usableModels = usable(available)
-  const base = plan(available, input.providerID, false, false)
   const diagnostics: PlanDiagnostic[] = []
+  const warnings: string[] = []
+  const overwrite = input.overwrite === true
+  const fallbackHeuristic = input.fallbackHeuristic === true
   if (usableModels.length === 0)
     diagnostics.push({ code: "no-usable-model", message: "No usable chat model is available." })
 
+  const base = plan(available, input.providerID, false, false)
   const baseTier = (tier: TierName): ResolvedPlanTier => {
     const pick = base[tier]
     if (pick === undefined) return { source: "unresolved" }
-    return { pick, ref: selectionRef(ref(pick)), source: "heuristic" }
+    const parsed = selectionRef(ref(pick))
+    return { pick, ...(parsed === undefined ? {} : { ref: parsed }), source: "heuristic" }
   }
-  const resolveTier = (tier: TierName): ResolvedPlanTier => {
-    const selection = input.selections?.[tier]
-    if (selection === undefined) return baseTier(tier)
+
+  const resolveSelection = (
+    selection: SelectionInput,
+    where: string,
+    tier?: TierName,
+  ): { readonly ref: Model.Ref; readonly key: string } | undefined => {
     const fields = selectionFields(selection)
     if (fields === undefined) {
-      diagnostics.push({ tier, code: "invalid-selection", message: `${tier} model selection is invalid.` })
-      return baseTier(tier)
+      diagnostics.push({
+        ...(tier === undefined ? {} : { tier }),
+        code: "invalid-selection",
+        message: `${where} model selection is invalid.`,
+      })
+      return undefined
     }
     const found = usableModels.find(
       (model) =>
@@ -698,57 +891,679 @@ export function planPatch(input: PlanInput): PlanPatchResult {
         model.id === fields.model &&
         (fields.variant === undefined ||
           model.variants === undefined ||
+          model.variants.length === 0 ||
           model.variants.includes(fields.variant)),
     )
     if (found === undefined) {
+      const display = `${fields.providerID}/${fields.model}${fields.variant === undefined ? "" : `#${fields.variant}`}`
       diagnostics.push({
-        tier,
+        ...(tier === undefined ? {} : { tier }),
         code: "unavailable-selection",
-        message: `${tier} model "${fields.providerID}/${fields.model}${fields.variant === undefined ? "" : `#${fields.variant}`}" is not an available usable chat model.`,
+        message: `${where} model "${display}" is not an available usable chat model.`,
       })
-      return baseTier(tier)
+      return undefined
     }
-    const ref = selectionRef(
+    const parsed = selectionRef(
       `${found.providerID}/${found.id}${fields.variant === undefined ? "" : `#${fields.variant}`}`,
     )
-    return { pick: found, ...(ref === undefined ? {} : { ref }), source: "configured" }
+    if (parsed === undefined) return undefined
+    return { ref: parsed, key: ModelSelection.refKey(parsed) }
   }
 
-  const resolved = {
-    small: resolveTier("small"),
-    medium: resolveTier("medium"),
-    strong: resolveTier("strong"),
+  const usableKey = (key: string): boolean => {
+    const parsed = ModelSelection.parseRef(key)
+    if (parsed === undefined) return false
+    const variant = parsed.variant === undefined ? undefined : String(parsed.variant)
+    return usableModels.some(
+      (model) =>
+        model.providerID === String(parsed.providerID) &&
+        model.id === String(parsed.id) &&
+        (variant === undefined ||
+          model.variants === undefined ||
+          model.variants.length === 0 ||
+          model.variants.includes(variant)),
+    )
   }
-  const planResult = makePlan(
-    { small: resolved.small.pick, medium: resolved.medium.pick, strong: resolved.strong.pick },
-    input.pinned ?? false,
-    input.candidates ?? false,
+
+  const existing = Config.latest(input.entries, "orchestration")
+  const existingTierKeys: Partial<Record<TierName, string>> = {}
+  for (const tier of TIERS) {
+    const selection = existing?.tiers?.[tier]
+    if (selection !== undefined)
+      existingTierKeys[tier] = selectionKeyOf(selection) ?? formatSelection(selection)
+  }
+  const existingAgents = Config.latest(input.entries, "agents") ?? {}
+  const existingTasks = existing?.tasks ?? {}
+  const existingCouncil = Config.latest(input.entries, "council")
+  const existingFallback = Config.latest(input.entries, "fallback")
+  const existingFallbackKeys = existingFallback?.map(
+    (selection) => selectionKeyOf(selection) ?? formatSelection(selection),
   )
+
+  // Tiers
+  const explicitSelections = input.selections ?? {}
+  const tierEntries: Partial<
+    Record<
+      TierName,
+      {
+        readonly include: boolean
+        readonly selection?: string
+        readonly resolved?: Model.Ref
+        readonly source: PlanTier["source"]
+      }
+    >
+  > = {}
+  const tierPatch: Partial<Record<TierName, string>> = {}
+  for (const tier of TIERS) {
+    const existingKey = existingTierKeys[tier]
+    const explicit = explicitSelections[tier]
+    let chosen:
+      | { readonly selection: string; readonly resolved?: Model.Ref; readonly source: PlanTier["source"] }
+      | undefined
+    if (explicit !== undefined) {
+      const resolved = resolveSelection(explicit, tier, tier)
+      if (resolved !== undefined)
+        chosen = { selection: resolved.key, resolved: resolved.ref, source: "configured" }
+      else if (fallbackHeuristic) {
+        const fallback = baseTier(tier)
+        if (fallback.ref !== undefined) {
+          const key = ModelSelection.refKey(fallback.ref)
+          chosen = { selection: key, resolved: fallback.ref, source: "heuristic" }
+        }
+      }
+    } else {
+      const heuristic = baseTier(tier)
+      if (heuristic.ref !== undefined)
+        chosen = {
+          selection: ModelSelection.refKey(heuristic.ref),
+          resolved: heuristic.ref,
+          source: "heuristic",
+        }
+    }
+    if (existingKey !== undefined && !overwrite) {
+      const parsed = ModelSelection.parseRef(existingKey)
+      tierEntries[tier] = {
+        include: false,
+        selection: existingKey,
+        ...(parsed === undefined ? {} : { resolved: parsed }),
+        source: "configured",
+      }
+    } else if (chosen !== undefined) {
+      tierPatch[tier] = chosen.selection
+      tierEntries[tier] = {
+        include: true,
+        selection: chosen.selection,
+        ...(chosen.resolved === undefined ? {} : { resolved: chosen.resolved }),
+        source: chosen.source,
+      }
+    } else {
+      const parsed = existingKey === undefined ? undefined : ModelSelection.parseRef(existingKey)
+      tierEntries[tier] = {
+        include: false,
+        ...(existingKey === undefined ? {} : { selection: existingKey }),
+        ...(parsed === undefined ? {} : { resolved: parsed }),
+        source: "unresolved",
+      }
+    }
+  }
+
+  // Agents: candidates are generated first, then explicit roles take precedence.
+  const agentsPatch: Record<string, Record<string, string | readonly string[] | null>> = {}
+  const explicitRoles = new Map<string, { readonly model?: string; readonly tier?: TierName }>()
+  const roleEntries = Object.entries(input.roles ?? {})
+  for (const [role, raw] of roleEntries) {
+    const value: PlanRoleInput =
+      typeof raw === "string"
+        ? raw.startsWith("@") && (TIERS as readonly string[]).includes(raw.slice(1))
+          ? { tier: raw.slice(1) as TierName }
+          : (TIERS as readonly string[]).includes(raw)
+            ? { tier: raw as TierName }
+            : { model: raw }
+        : raw
+    if (value.tier !== undefined) {
+      if (!(TIERS as readonly string[]).includes(value.tier)) {
+        diagnostics.push({
+          code: "invalid-selection",
+          message: `role ${role} tier "${String(value.tier)}" is invalid.`,
+        })
+        continue
+      }
+      explicitRoles.set(role, { tier: value.tier })
+      continue
+    }
+    if (value.model === undefined) continue
+    const resolved = resolveSelection(value.model, `role ${role}`)
+    if (resolved !== undefined) {
+      explicitRoles.set(role, { model: resolved.key })
+      continue
+    }
+    if (!fallbackHeuristic) continue
+    const fallbackTier: TierName = CHEAP.has(role) ? "small" : "strong"
+    const fallback = baseTier(fallbackTier)
+    if (fallback.ref !== undefined)
+      explicitRoles.set(role, { model: ModelSelection.refKey(fallback.ref) })
+  }
+
+  const agentHasSelection = (id: string): boolean => {
+    const agent = existingAgents[id]
+    return (
+      agent !== undefined &&
+      (agent.model !== undefined ||
+        agent.tier !== undefined ||
+        agent.models !== undefined ||
+        agent.selection !== undefined)
+    )
+  }
+  const assignAgent = (
+    role: string,
+    assignment: { readonly model?: string; readonly tier?: TierName },
+  ) => {
+    if (agentHasSelection(role) && !overwrite) return
+    const current = agentsPatch[role] ?? {}
+    const next: Record<string, string | readonly string[] | null> = { ...current }
+    const existingAgent = existingAgents[role]
+    if (assignment.model !== undefined) {
+      next.model = assignment.model
+      if (overwrite) {
+        if (existingAgent?.tier !== undefined) next.tier = null
+        if (existingAgent?.models !== undefined) next.models = null
+        if (existingAgent?.selection !== undefined) next.selection = null
+      }
+      next.model = assignment.model
+    }
+    if (assignment.tier !== undefined) {
+      next.tier = assignment.tier
+      if (overwrite) {
+        if (existingAgent?.model !== undefined) next.model = null
+        if (existingAgent?.models !== undefined) next.models = null
+        if (existingAgent?.selection !== undefined) next.selection = null
+      }
+    }
+    agentsPatch[role] = next
+  }
+
+  const candidateModels = [
+    ...new Set(
+      TIERS.flatMap((tier) => {
+        const key =
+          tierPatch[tier] ??
+          existingTierKeys[tier]
+        return key === undefined ? [] : [key]
+      }).filter(usableKey),
+    ),
+  ]
+  if (input.candidates === true && candidateModels.length > 0) {
+    for (const role of CHEAP_ROLES) {
+      if (explicitRoles.has(role)) continue
+      if (agentHasSelection(role) && !overwrite) continue
+      const existingAgent = existingAgents[role]
+      const fields: Record<string, string | readonly string[] | null> = {
+        models: [...candidateModels],
+        selection: "ordered",
+      }
+      if (overwrite) {
+        if (existingAgent?.model !== undefined) fields.model = null
+        if (existingAgent?.tier !== undefined) fields.tier = null
+      }
+      agentsPatch[role] = fields
+    }
+    for (const role of PRIMARY_CANDIDATE) {
+      if (explicitRoles.has(role)) continue
+      if (agentHasSelection(role) && !overwrite) continue
+      const existingAgent = existingAgents[role]
+      const fields: Record<string, string | readonly string[] | null> = {
+        models: [...candidateModels],
+        selection: "primary",
+      }
+      if (overwrite) {
+        if (existingAgent?.model !== undefined) fields.model = null
+        if (existingAgent?.tier !== undefined) fields.tier = null
+      }
+      agentsPatch[role] = fields
+    }
+  }
+  for (const [role, assignment] of explicitRoles) assignAgent(role, assignment)
+
+  // Tasks
+  const tasksPatch: Record<string, Record<string, string | number | null>> = {}
+  for (const [name, raw] of Object.entries(input.tasks ?? {})) {
+    const value: PlanTaskInput = typeof raw === "string" ? { agent: raw } : raw
+    const fields: Record<string, string | number | null> = {}
+    if (value.agent !== undefined) fields.agent = value.agent
+    if (value.tier !== undefined) {
+      if (!(TIERS as readonly string[]).includes(value.tier))
+        diagnostics.push({ code: "invalid-selection", message: `task ${name} tier "${String(value.tier)}" is invalid.` })
+      else fields.tier = value.tier
+    }
+    if (value.verify !== undefined) {
+      if (!(VERIFICATIONS as readonly string[]).includes(value.verify))
+        diagnostics.push({
+          code: "invalid-selection",
+          message: `task ${name} verification "${String(value.verify)}" is invalid.`,
+        })
+      else fields.verify = value.verify
+    }
+    if (value.model !== undefined) {
+      const resolved = resolveSelection(value.model, `task ${name}`)
+      if (resolved !== undefined) fields.model = resolved.key
+      else if (fallbackHeuristic) {
+        const fallback = baseTier(value.tier ?? "medium")
+        if (fallback.ref !== undefined) fields.model = ModelSelection.refKey(fallback.ref)
+      }
+    }
+    if (Object.keys(fields).length === 0) continue
+    const existingTask = existingTasks[name]
+    if (existingTask !== undefined && !overwrite) continue
+    if (existingTask !== undefined && overwrite) {
+      for (const field of ["agent", "tier", "model", "verify"] as const) {
+        if ((existingTask as unknown as Record<string, unknown>)[field] !== undefined && fields[field] === undefined)
+          fields[field] = null
+      }
+    }
+    tasksPatch[name] = fields
+  }
+
+  // Council and fallback auto-generation helpers
+  const distinctBaseRefs = [
+    ...new Set(usableModels.map((model) => ref(model))),
+  ]
+  const distinctByBase = (keys: readonly string[]): string[] => {
+    const seen = new Set<string>()
+    return keys.filter((key) => {
+      const parsed = ModelSelection.parseRef(key)
+      if (parsed === undefined) return false
+      const base = `${String(parsed.providerID)}/${String(parsed.id)}`
+      if (seen.has(base) || !usableKey(key)) return false
+      seen.add(base)
+      return true
+    })
+  }
+  const autoCouncilPool = distinctByBase([
+    ...TIERS.flatMap((tier) => {
+      const key = tierPatch[tier] ?? existingTierKeys[tier]
+      return key === undefined ? [] : [key]
+    }),
+    ...TIERS.flatMap((tier) => {
+      const fallback = baseTier(tier).ref
+      return fallback === undefined ? [] : [ModelSelection.refKey(fallback)]
+    }),
+    ...distinctBaseRefs,
+  ])
+  const autoCouncilModels = autoCouncilPool.slice(0, Math.max(2, Math.min(3, autoCouncilPool.length)))
+  const autoCouncilPossible = autoCouncilPool.length >= 2
+
+  // Council
+  const councilPatch: { models?: readonly string[] | null; synthesizer?: string | null } = {}
+  let targetCouncilModels: string[] | undefined
+  if (input.council !== undefined) {
+    const valid: string[] = []
+    let hadInvalid = false
+    for (const [index, selection] of input.council.entries()) {
+      const resolved = resolveSelection(selection, `council.models[${index}]`)
+      if (resolved === undefined) {
+        hadInvalid = true
+        continue
+      }
+      if (!valid.includes(resolved.key)) valid.push(resolved.key)
+    }
+    if (hadInvalid && fallbackHeuristic && distinctByBase(valid).length < 2 && autoCouncilPossible) {
+      targetCouncilModels = autoCouncilModels
+    } else {
+      targetCouncilModels = valid
+    }
+  }
+  if (
+    input.council === undefined &&
+    autoCouncilPool.length < 2 &&
+    (existingCouncil?.models === undefined || overwrite)
+  ) {
+    warnings.push("Skipped council configuration: fewer than 2 distinct available models are available.")
+  }
+  let effectiveCouncilModels: string[] | undefined
+  if (existingCouncil?.models !== undefined && !overwrite) {
+    effectiveCouncilModels = existingCouncil.models.map(
+      (selection) => selectionKeyOf(selection) ?? formatSelection(selection),
+    )
+  } else if (targetCouncilModels !== undefined && targetCouncilModels.length > 0) {
+    effectiveCouncilModels = targetCouncilModels
+    councilPatch.models = [...targetCouncilModels]
+  } else if (input.council === undefined && autoCouncilPossible) {
+    effectiveCouncilModels = autoCouncilModels
+    councilPatch.models = [...autoCouncilModels]
+  } else if (existingCouncil?.models !== undefined && overwrite) {
+    effectiveCouncilModels = undefined
+    councilPatch.models = null
+  } else if (input.council === undefined && existingCouncil?.models === undefined) {
+    effectiveCouncilModels = undefined
+  }
+  if (input.council !== undefined && (targetCouncilModels === undefined || targetCouncilModels.length === 0) && fallbackHeuristic) {
+    if (autoCouncilPossible) {
+      councilPatch.models = [...autoCouncilModels]
+      effectiveCouncilModels = autoCouncilModels
+    } else if (existingCouncil?.models !== undefined && !overwrite) {
+      effectiveCouncilModels = existingCouncil.models.map(
+        (selection) => selectionKeyOf(selection) ?? formatSelection(selection),
+      )
+    } else {
+      warnings.push("Skipped council configuration: fewer than 2 usable council models are available.")
+      effectiveCouncilModels = undefined
+      if (overwrite && existingCouncil?.models !== undefined && councilPatch.models !== null) {
+        councilPatch.models = null
+      }
+    }
+  } else if (input.council !== undefined && targetCouncilModels !== undefined && targetCouncilModels.length === 0 && !fallbackHeuristic) {
+    // Diagnostics already report the invalid selections; keep the current council untouched when preserving.
+    if (existingCouncil?.models !== undefined && !overwrite)
+      effectiveCouncilModels = existingCouncil.models.map(
+        (selection) => selectionKeyOf(selection) ?? formatSelection(selection),
+      )
+    else if (!overwrite) effectiveCouncilModels = undefined
+  }
+
+  let effectiveCouncilSynthesizer: string | undefined
+  if (existingCouncil?.synthesizer !== undefined && !overwrite) {
+    effectiveCouncilSynthesizer = selectionKeyOf(existingCouncil.synthesizer) ?? formatSelection(existingCouncil.synthesizer)
+  } else if (input.councilSynthesizer !== undefined) {
+    const resolved = resolveSelection(input.councilSynthesizer, "council.synthesizer")
+    if (resolved !== undefined) {
+      effectiveCouncilSynthesizer = resolved.key
+      councilPatch.synthesizer = resolved.key
+    } else if (fallbackHeuristic) {
+      const fallback = baseTier("strong")
+      if (fallback.ref !== undefined) {
+        effectiveCouncilSynthesizer = ModelSelection.refKey(fallback.ref)
+        councilPatch.synthesizer = effectiveCouncilSynthesizer
+      } else {
+        warnings.push("Skipped council synthesizer: no heuristic model is available.")
+        if (overwrite && existingCouncil?.synthesizer !== undefined) councilPatch.synthesizer = null
+      }
+    } else if (existingCouncil?.synthesizer !== undefined && overwrite) {
+      councilPatch.synthesizer = null
+      effectiveCouncilSynthesizer = undefined
+    }
+  } else if (existingCouncil?.synthesizer !== undefined && overwrite) {
+    councilPatch.synthesizer = null
+    effectiveCouncilSynthesizer = undefined
+  }
+  const councilEnabled =
+    (effectiveCouncilModels?.length ?? 0) > 0 || effectiveCouncilSynthesizer !== undefined
+
+  // Fallback
+  const fallbackPatch: readonly string[] | null | undefined = (() => {
+    if (input.fallback === undefined) return undefined
+    const valid: string[] = []
+    for (const [index, selection] of input.fallback.entries()) {
+      const resolved = resolveSelection(selection, `fallback[${index}]`)
+      if (resolved !== undefined && !valid.includes(resolved.key)) valid.push(resolved.key)
+    }
+    let chosen: string[] | undefined =
+      valid.length > 0
+        ? valid
+        : fallbackHeuristic
+          ? [...distinctByBase([...TIERS.flatMap((tier) => {
+              const fallback = baseTier(tier).ref
+              return fallback === undefined ? [] : [ModelSelection.refKey(fallback)]
+            }), ...distinctBaseRefs])]
+          : undefined
+    if (chosen !== undefined && chosen.length === 0) chosen = undefined
+    if (chosen === undefined) {
+      if (fallbackHeuristic) warnings.push("Skipped fallback configuration: no usable fallback models are available.")
+      if (overwrite && existingFallbackKeys !== undefined) return null
+      return undefined
+    }
+    if (existingFallbackKeys !== undefined && !overwrite) return undefined
+    return chosen
+  })()
+  let effectiveFallback: string[]
+  if (fallbackPatch === null) effectiveFallback = []
+  else if (fallbackPatch !== undefined) effectiveFallback = [...fallbackPatch]
+  else effectiveFallback = existingFallbackKeys ?? []
+
+  // Build the patch document.
   const existingSchema = Config.latest(input.entries, "$schema")
   const schema = existingSchema === undefined ? SCHEMA_URL : null
-  const patch = starterConfig(planResult, schema, {
-    ...(resolved.small.ref === undefined ? {} : { small: ModelSelection.refKey(resolved.small.ref) }),
-    ...(resolved.medium.ref === undefined ? {} : { medium: ModelSelection.refKey(resolved.medium.ref) }),
-    ...(resolved.strong.ref === undefined ? {} : { strong: ModelSelection.refKey(resolved.strong.ref) }),
-  })
+  const experimental: Record<string, boolean> = {
+    agent_roster: true,
+    ...(councilEnabled ? { council: true } : {}),
+    completion_review: true,
+    "task-graph": true,
+    orchestration_agents: true,
+  }
+  const cleanAgents = Object.fromEntries(
+    Object.entries(agentsPatch).filter(([, fields]) => Object.keys(fields).length > 0),
+  )
+  const cleanTasks = Object.fromEntries(
+    Object.entries(tasksPatch).filter(([, fields]) => Object.keys(fields).length > 0),
+  )
+  const cleanCouncil = Object.fromEntries(
+    Object.entries(councilPatch).filter(([, value]) => value !== undefined),
+  )
+  const cleanTiers = Object.fromEntries(Object.entries(tierPatch).filter(([, value]) => value !== undefined))
+  const orchestrationPatch = {
+    ...(Object.keys(cleanTiers).length > 0 ? { tiers: cleanTiers } : {}),
+    ...(Object.keys(cleanTasks).length > 0 ? { tasks: cleanTasks } : {}),
+  }
+  const rawPatch = {
+    ...(schema === null ? {} : { $schema: schema }),
+    ...(Object.keys(cleanAgents).length > 0 ? { agents: cleanAgents } : {}),
+    ...(Object.keys(cleanCouncil).length > 0 ? { council: cleanCouncil } : {}),
+    ...(fallbackPatch !== undefined ? { fallback: fallbackPatch } : {}),
+    ...(Object.keys(orchestrationPatch).length > 0 ? { orchestration: orchestrationPatch } : {}),
+    experimental,
+  }
+  const patch = Schema.decodeUnknownSync(Patch)(rawPatch)
+
   const tiers: PlanTier[] = TIERS.map((tier) => {
-    const entry = resolved[tier]
+    const entry = tierEntries[tier] ?? { include: false, source: "unresolved" as const }
     return {
       tier,
       source: entry.source,
-      ...(entry.ref === undefined ? {} : { selection: ModelSelection.refKey(entry.ref), resolved: entry.ref }),
+      ...(entry.selection === undefined ? {} : { selection: entry.selection }),
+      ...(entry.resolved === undefined ? {} : { resolved: entry.resolved }),
     }
   })
+
+  // Effective configuration maps after the patch.
+  const effectiveTiers = Object.fromEntries(
+    TIERS.map((tier) => [
+      tier,
+      tierPatch[tier] ?? existingTierKeys[tier],
+    ]),
+  ) as Record<TierName, string | undefined>
+
+  const effectiveAgents: Record<string, PlanEffectAgent> = {}
+  for (const [id, agent] of Object.entries(existingAgents)) {
+    const entry: {
+      model?: string
+      tier?: TierName
+      models?: readonly string[]
+      selection?: "ordered" | "primary"
+    } = {}
+    if (agent.model !== undefined)
+      entry.model = selectionKeyOf(agent.model) ?? formatSelection(agent.model)
+    if (agent.tier !== undefined) entry.tier = agent.tier
+    if (agent.models !== undefined) entry.models = agent.models.map((model) => String(model))
+    if (agent.selection !== undefined) entry.selection = agent.selection
+    if (Object.keys(entry).length > 0) effectiveAgents[id] = entry
+  }
+  for (const [id, fields] of Object.entries(agentsPatch)) {
+    const entry: {
+      model?: string
+      tier?: TierName
+      models?: readonly string[]
+      selection?: "ordered" | "primary"
+    } = { ...effectiveAgents[id] }
+    for (const [field, value] of Object.entries(fields)) {
+      if (value === null) {
+        delete (entry as Record<string, unknown>)[field]
+        continue
+      }
+      if (field === "model" && typeof value === "string") entry.model = value
+      if (field === "tier" && typeof value === "string") entry.tier = value as TierName
+      if (field === "models" && Array.isArray(value)) entry.models = value.map(String)
+      if (field === "selection" && typeof value === "string")
+        entry.selection = value as "ordered" | "primary"
+    }
+    if (Object.keys(entry).length > 0) effectiveAgents[id] = entry
+    else delete effectiveAgents[id]
+  }
+
+  const effectiveConfiguredTasks: Record<string, ConfigOrchestration.TaskProfile> = {}
+  for (const [name, profile] of Object.entries(existingTasks)) {
+    const fields = definedTaskFields(profile)
+    if (Object.keys(fields).length > 0) effectiveConfiguredTasks[name] = new ConfigOrchestration.TaskProfile(fields)
+  }
+  for (const [name, fields] of Object.entries(tasksPatch)) {
+    const current = effectiveConfiguredTasks[name]
+    const next: Record<string, unknown> = current === undefined ? {} : definedTaskFields(current)
+    for (const [field, value] of Object.entries(fields)) {
+      if (value === null) delete next[field]
+      else next[field] = value
+    }
+    if (Object.keys(next).length > 0) effectiveConfiguredTasks[name] = new ConfigOrchestration.TaskProfile(next)
+    else delete effectiveConfiguredTasks[name]
+  }
+  const mergedTasks = TaskProfiles.merge(effectiveConfiguredTasks)
+  const effectiveTasks: Record<string, PlanEffectTask> = {}
+  for (const [name, profile] of Object.entries(mergedTasks)) {
+    const entry = definedTaskFields(profile)
+    if (Object.keys(entry).length > 0) effectiveTasks[name] = entry
+  }
+
+  const effectiveCouncil =
+    effectiveCouncilModels !== undefined && effectiveCouncilModels.length > 0
+      ? {
+          models: effectiveCouncilModels,
+          ...(effectiveCouncilSynthesizer === undefined ? {} : { synthesizer: effectiveCouncilSynthesizer }),
+        }
+      : effectiveCouncilSynthesizer === undefined
+        ? undefined
+        : { models: [], synthesizer: effectiveCouncilSynthesizer }
+
+  const effective: PlanEffective = {
+    tiers: effectiveTiers,
+    agents: effectiveAgents,
+    tasks: effectiveTasks,
+    ...(effectiveCouncil === undefined ? {} : { council: effectiveCouncil }),
+    fallback: effectiveFallback,
+  }
+
+  const before = existingFlat(input.entries)
+  const after = patchFlat(patch)
+  const added: string[] = []
+  const changed: string[] = []
+  const preserved: string[] = []
+  for (const [path, value] of Object.entries(after)) {
+    if (Object.hasOwn(before, path)) {
+      if (before[path] === value) preserved.push(path)
+      else changed.push(path)
+    } else {
+      added.push(path)
+    }
+  }
+  for (const path of Object.keys(before)) {
+    if (!Object.hasOwn(after, path)) preserved.push(path)
+  }
+  const keys: PlanKeyDiff = {
+    added: added.toSorted(),
+    changed: changed.toSorted(),
+    preserved: preserved.toSorted(),
+  }
+
+  const validationMessages: string[] = []
+  let ok = true
+  if (diagnostics.length > 0 && !fallbackHeuristic) {
+    ok = false
+    validationMessages.push(...diagnostics.map((diagnostic) => diagnostic.message))
+  }
+  if (usableModels.length === 0) {
+    ok = false
+    if (!validationMessages.includes("No usable chat model is available."))
+      validationMessages.push("No usable chat model is available.")
+  }
+  const checkSelectable = (value: unknown, where: string) => {
+    if (value === null || value === undefined) return
+    if (typeof value === "string") {
+      if (!usableKey(value)) {
+        ok = false
+        validationMessages.push(`${where} "${value}" is not an available usable chat model.`)
+      }
+      return
+    }
+    if (typeof value === "object") {
+      const selection = value as { providerID?: string; model?: string; variant?: string }
+      if (typeof selection.providerID === "string" && typeof selection.model === "string") {
+        const key = `${selection.providerID}/${selection.model}${selection.variant === undefined ? "" : `#${selection.variant}`}`
+        if (!usableKey(key)) {
+          ok = false
+          validationMessages.push(`${where} "${key}" is not an available usable chat model.`)
+        }
+      }
+    }
+  }
+  for (const tier of TIERS) {
+    const value = patch.orchestration?.tiers?.[tier]
+    if (value !== undefined && value !== null) checkSelectable(value, `tier ${tier}`)
+  }
+  for (const [id, agent] of Object.entries(patch.agents ?? {})) {
+    if (agent === null) continue
+    if (agent.model !== undefined && agent.model !== null)
+      checkSelectable(agent.model, `agent ${id} model`)
+    if (agent.models !== undefined && agent.models !== null)
+      for (const [index, model] of agent.models.entries())
+        checkSelectable(model, `agent ${id} models[${index}]`)
+  }
+  for (const [name, task] of Object.entries(patch.orchestration?.tasks ?? {})) {
+    if (task === null) continue
+    if (task.model !== undefined && task.model !== null)
+      checkSelectable(task.model, `task ${name} model`)
+  }
+  if (patch.council !== undefined && patch.council !== null) {
+    if (patch.council.models !== undefined && patch.council.models !== null)
+      for (const [index, model] of patch.council.models.entries())
+        checkSelectable(model, `council.models[${index}]`)
+    if (patch.council.synthesizer !== undefined && patch.council.synthesizer !== null)
+      checkSelectable(patch.council.synthesizer, "council.synthesizer")
+    if (
+      patch.council.models !== undefined &&
+      patch.council.models !== null &&
+      patch.council.models.length > 0 &&
+      patch.council.models.length < 2 &&
+      input.council === undefined
+    ) {
+      ok = false
+      validationMessages.push("Council requires at least 2 distinct models.")
+    }
+  }
+  if (patch.fallback !== undefined && patch.fallback !== null)
+    for (const [index, model] of patch.fallback.entries())
+      checkSelectable(model, `fallback[${index}]`)
+  if (ok && diagnostics.length > 0 && fallbackHeuristic)
+    validationMessages.push(
+      `Resolved ${diagnostics.length} selection diagnostic${diagnostics.length === 1 ? "" : "s"} with the heuristic.`,
+    )
+  else if (ok) validationMessages.push("All configured selections are valid and available.")
+  const validation: PlanValidation = {
+    ok,
+    messages: [...new Set(validationMessages)],
+  }
+
   const mapping = tiers.flatMap((entry) =>
     entry.selection === undefined ? [] : [`\`${entry.tier}\` → \`${entry.selection}\``],
   )
-  const summary =
+  const baseSummary =
     mapping.length > 0
       ? `Tier mappings: ${mapping.join(", ")}.`
       : "This installation reports no usable models, so the configuration sets no model tiers."
   const candidateNote =
-    planResult.candidates && planResult.candidateModels.length > 0
-      ? ` Candidate model lists (${planResult.candidateModels.map((model) => `\`${model}\``).join(", ")}): cheap roles use \`ordered\` and main roles use \`primary\` selection.`
+    input.candidates === true && candidateModels.length > 0
+      ? ` Candidate model lists (${candidateModels.map((model) => `\`${model}\``).join(", ")}): cheap roles use \`ordered\` and main roles use \`primary\` selection.`
       : ""
-  return { patch, tiers, summary: `${summary}${candidateNote}`, diagnostics }
+  const councilNote =
+    effectiveCouncil !== undefined && effectiveCouncil.models.length > 0
+      ? ` Council: ${effectiveCouncil.models.map((model) => `\`${model}\``).join(", ")}${effectiveCouncil.synthesizer === undefined ? "" : ` (synthesizer \`${effectiveCouncil.synthesizer}\`)`}.`
+      : ""
+  const summary = `${baseSummary}${candidateNote}${councilNote}`
+
+  return { patch, tiers, summary, diagnostics, warnings, keys, effective, validation }
 }

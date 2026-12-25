@@ -1,14 +1,20 @@
 import type { LocationRef } from "@opencode/client"
 import { execFile } from "node:child_process"
+import { existsSync } from "node:fs"
+import path from "node:path"
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { useConfig } from "../config"
 import {
+  commitCommands,
+  commitGuidance,
+  detectHookFailure,
   detectVcs,
   jjLinkRevset,
   JJ_LINK_TEMPLATE,
   matchJjLinks,
   mutationCommands,
   parseGitBranches,
+  parseGitCommitStatus,
   parseGitRemoteBranches,
   parseGitTags,
   parseJjLinks,
@@ -20,6 +26,10 @@ import {
   resolveVcsTool,
   summarizeJj,
   type VcsBranchAction,
+  type VcsCommitMode,
+  type VcsCommitOptions,
+  type VcsCommitPreview,
+  type VcsCommitResult,
   type VcsHunkPatch,
   type VcsKind,
   type VcsLinkInfo,
@@ -29,6 +39,7 @@ import {
   type VcsSummary,
 } from "../util/vcs"
 import { errorMessage } from "../util/error"
+import { buildCommitMessagePrompt, cleanCommitMessage } from "../util/commit"
 import { useToast } from "../ui/toast"
 import { useClient } from "./client"
 import { useData } from "./data"
@@ -63,6 +74,61 @@ function run(command: string, args: readonly string[], cwd: string, input?: stri
     )
     child.stdin?.end(input ?? "")
   })
+}
+
+function commandFailureOutput(error: unknown) {
+  if (error && typeof error === "object") {
+    const stderr = "stderr" in error && typeof error.stderr === "string" ? error.stderr.trim() : ""
+    const stdout = "stdout" in error && typeof error.stdout === "string" ? error.stdout.trim() : ""
+    const output = [stdout, stderr].filter(Boolean).join("\n")
+    if (output) return output
+  }
+  return errorMessage(error)
+}
+
+async function gitCommitPreview(directory: string): Promise<VcsCommitPreview> {
+  const optional = (args: readonly string[]) =>
+    run("git", args, directory).then(
+      (result) => result.stdout.trim(),
+      () => "",
+    )
+  const [status, branch, head, stagedStat, unstagedStat, mergeHead, cherryPickHead, gitDir] = await Promise.all([
+    run("git", ["status", "--porcelain=v1", "-z"], directory).then(
+      (result) => result.stdout,
+      () => "",
+    ),
+    optional(["branch", "--show-current"]),
+    optional(["rev-parse", "--short", "HEAD"]),
+    optional(["diff", "--cached", "--stat"]),
+    optional(["diff", "--stat"]),
+    optional(["rev-parse", "-q", "--verify", "MERGE_HEAD"]),
+    optional(["rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"]),
+    optional(["rev-parse", "--git-dir"]),
+  ])
+  const files = parseGitCommitStatus(status)
+  const staged = files.filter((file) => file.staged)
+  const unstaged = files.filter((file) => file.unstaged && !file.untracked)
+  const untracked = files.filter((file) => file.untracked)
+  const repository = gitDir ? path.resolve(directory, gitDir) : undefined
+  const rebase =
+    repository !== undefined &&
+    (existsSync(path.join(repository, "rebase-merge")) || existsSync(path.join(repository, "rebase-apply")))
+  const detached = branch.length === 0
+  return {
+    kind: "git",
+    branch: detached ? "detached" : branch,
+    ...(head ? { head } : {}),
+    detached,
+    merge: mergeHead.length > 0,
+    rebase,
+    cherryPick: cherryPickHead.length > 0,
+    conflict: files.some((file) => file.conflict),
+    staged,
+    unstaged,
+    untracked,
+    stagedStat,
+    unstagedStat,
+  }
 }
 
 export function createVcsRefresh(input: {
@@ -699,6 +765,134 @@ export const { use: useVcs, provider: VcsProvider } = createSimpleContext({
       }
     }
 
+    const commitPreview = async (): Promise<VcsCommitPreview | undefined> => {
+      const current = summary()
+      const target = info()
+      if (!current || !target || current.kind !== "git") return
+      return gitCommitPreview(target.project.canonical)
+    }
+
+    const commit = async (options: VcsCommitOptions = {}): Promise<VcsCommitResult> => {
+      const current = summary()
+      const target = info()
+      if (!current || !target) return { ok: false, kind: "error", message: "No repository is selected." }
+      if (current.kind !== "git") {
+        const guidance = commitGuidance(current.kind)
+        if (guidance) return { ok: false, kind: "guidance", message: guidance.message, guidance }
+        return { ok: false, kind: "error", message: "This repository cannot be committed from here." }
+      }
+      if (current.conflict) {
+        return { ok: false, kind: "error", message: "Resolve conflicts before committing." }
+      }
+      const mode = options.mode ?? "staged"
+      if (!options.amend && mode === "staged" && !current.files.some((file) => file.staged)) {
+        return { ok: false, kind: "nothing", message: "No staged changes to commit." }
+      }
+      if (!options.amend && mode === "all" && current.dirty === 0) {
+        return { ok: false, kind: "nothing", message: "No changes to commit." }
+      }
+      const explicit = options.message?.trim() ?? ""
+      const messageResult = explicit
+        ? { ok: true as const, message: explicit }
+        : options.generateMessage
+          ? await Promise.resolve()
+              .then(() => options.generateMessage!())
+              .then(
+                (value) => ({ ok: true as const, message: value.trim() }),
+                (error) => ({
+                  ok: false as const,
+                  message: `Commit message generation failed: ${commandFailureOutput(error)}`,
+                }),
+              )
+          : { ok: true as const, message: "" }
+      if (!messageResult.ok) return { ok: false, kind: "error", message: messageResult.message }
+      if (!messageResult.message) return { ok: false, kind: "error", message: "A commit message is required." }
+      const commands = commitCommands("git", { ...options, message: messageResult.message }, messageResult.message)
+      if (commands.length === 0) return { ok: false, kind: "error", message: "Nothing to commit." }
+      const cwd = target.project.canonical
+      const output: string[] = []
+      try {
+        for (const command of commands) {
+          const result = await run(command.command, command.args, cwd)
+          const captured = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join("\n")
+          if (captured) output.push(captured)
+        }
+      } catch (error) {
+        const message = commandFailureOutput(error)
+        const hook = detectHookFailure(message)
+        return hook ? { ok: false, kind: "hook", message, hook } : { ok: false, kind: "error", message }
+      }
+      await refresh()
+      if (!options.push) return { ok: true, output: output.join("\n") }
+      if (current.label === "detached") {
+        return {
+          ok: true,
+          output: output.join("\n"),
+          pushed: false,
+          pushError: "Cannot push from a detached HEAD.",
+        }
+      }
+      const branch = current.label
+      const pushCommands = mutationCommands("git", "push", branch, [], options.remote)
+      const pushOutput: string[] = []
+      try {
+        for (const command of pushCommands) {
+          const result = await run(command.command, command.args, cwd)
+          const captured = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join("\n")
+          if (captured) pushOutput.push(captured)
+        }
+        await refresh()
+        return { ok: true, output: output.join("\n"), pushed: true, pushOutput: pushOutput.join("\n") }
+      } catch (error) {
+        return { ok: true, output: output.join("\n"), pushed: false, pushError: commandFailureOutput(error) }
+      }
+    }
+
+    const generateCommitMessage = async (mode: VcsCommitMode = "staged"): Promise<string> => {
+      const current = summary()
+      const target = info()
+      const id = sessionID()
+      if (!current || !target || current.kind !== "git") {
+        throw new Error("Commit message generation requires a Git repository.")
+      }
+      if (!id) throw new Error("Open a session to generate a commit message.")
+      const cwd = target.project.canonical
+      const optional = (args: readonly string[]) =>
+        run("git", args, cwd).then(
+          (result) => result.stdout.trim(),
+          () => "",
+        )
+      const [stagedDiff, stagedStat, log, unstagedDiff, unstagedStat, status] = await Promise.all([
+        optional(["--no-pager", "diff", "--cached"]),
+        optional(["--no-pager", "diff", "--cached", "--stat"]),
+        optional(["--no-pager", "log", "-n", "10", "--pretty=format:%s"]),
+        mode === "all" ? optional(["--no-pager", "diff"]) : Promise.resolve(""),
+        mode === "all" ? optional(["--no-pager", "diff", "--stat"]) : Promise.resolve(""),
+        mode === "all" ? optional(["status", "--short"]) : Promise.resolve(""),
+      ])
+      const agentsPath = path.join(cwd, "AGENTS.md")
+      const agents = existsSync(agentsPath)
+        ? await Bun.file(agentsPath)
+            .text()
+            .catch(() => "")
+        : ""
+      const diff = [
+        stagedDiff
+          ? `Staged diff${stagedStat ? ` (${stagedStat.split("\n").at(-1) ?? stagedStat})` : ""}:\n${stagedDiff}`
+          : "",
+        mode === "all" && unstagedDiff
+          ? `Unstaged diff${unstagedStat ? ` (${unstagedStat.split("\n").at(-1) ?? unstagedStat})` : ""}:\n${unstagedDiff}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n")
+      const prompt = buildCommitMessagePrompt({ diff, log, agents, status })
+      const result = await client.api.session.generate({ sessionID: id, prompt })
+      const message = cleanCommitMessage(result.text)
+      if (!message) throw new Error("Commit message generation returned an empty message.")
+      return message
+    }
+
     const hunks = async (file: string, cached: boolean): Promise<VcsHunkPatch> => {
       const target = info()
       if (!target) return { header: "", hunks: [] }
@@ -874,6 +1068,9 @@ export const { use: useVcs, provider: VcsProvider } = createSimpleContext({
       gitSwitchTo,
       gitPush,
       pushTag,
+      commitPreview,
+      generateCommitMessage,
+      commit,
       startChange,
       moveBookmark,
       branchAction,

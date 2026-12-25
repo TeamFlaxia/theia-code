@@ -7,12 +7,10 @@ import type { Session } from "@opencode/schema/session"
 import { Effect } from "effect"
 import { Agent } from "../agent.js"
 import { Config } from "../config.js"
-import { Flag } from "../flag.js"
 
 export const Plugin = define({
   id: "opencode.fallback",
   effect: Effect.fn("FallbackPlugin")(function* (ctx) {
-    const flags = yield* Flag.Service
     const config = yield* Config.Service
     const agents = yield* Agent.Service
     // Fallback entries are candidates only: the session's selected model is not the first entry. Drop repeated
@@ -37,7 +35,6 @@ export const Plugin = define({
     })
     yield* ctx.session.hook("retry", (event: SessionHooks["retry"]) =>
       Effect.gen(function* () {
-        if (!(yield* flags.enabled("model_fallback"))) return
         if (event.attempt < 2) return
         if (yield* isHidden(event.agent)) return
         const entries = yield* fallbackEntries()
@@ -47,7 +44,6 @@ export const Plugin = define({
     )
     yield* ctx.session.hook("experimental.model.resolve", (event: SessionHooks["experimental.model.resolve"]) =>
       Effect.gen(function* () {
-        if (!(yield* flags.enabled("model_fallback"))) return
         if (event.kind !== "primary") return
         const escalation = escalations.get(event.sessionID)
         if (escalation === undefined || escalation === 0) return

@@ -287,7 +287,7 @@ test("choose rejects an explicit candidate outside the list and keeps hard pins 
   expect(pinned).toBeUndefined()
 })
 
-it.effect("registers /preset regardless of the presets flag and posts guidance when off", () =>
+it.effect("registers /preset without flag gating and posts guidance when no presets are configured", () =>
   Effect.gen(function* () {
     const commands: { name: string; execute: (input: unknown) => Effect.Effect<void> }[] = []
     const synthetic: string[] = []
@@ -296,8 +296,7 @@ it.effect("registers /preset regardless of the presets flag and posts guidance w
     const command = commands[0]
     if (!command) return yield* Effect.die("preset command was not registered")
     yield* command.execute({ sessionID: "ses_roles", prompt: { text: "" }, delivery: "steer" })
-    expect(synthetic.at(-1)).toContain("presets")
-    expect(synthetic.at(-1)).toContain("OPENCODE_FLAGS=presets")
+    expect(synthetic.at(-1)).toContain("No presets are configured")
   }),
 )
 
@@ -331,7 +330,7 @@ it.effect("enables hooks and /preset after a config update without rebuilding th
   ),
 )
 
-it.effect("applies configured agent tier and orchestration tiers with all flags off", () =>
+it.effect("applies configured preset, agent tier, and orchestration tiers with all flags off", () =>
   Effect.gen(function* () {
     const { hooks } = yield* setup({
       overrides: "",
@@ -345,9 +344,8 @@ it.effect("applies configured agent tier and orchestration tiers with all flags 
     })
     const event = resolve("explore")
     yield* hooks.trigger("session", "experimental.model.resolve", event)
-    // The mount fixture sets explore's tier to small; orchestration.tiers.small wins over the heuristic,
-    // and the active preset is ignored while the presets flag is off.
-    expect(event.model).toEqual(strong)
+    // The mount fixture sets explore's tier to small; the active preset model wins even with all flags off.
+    expect(event.model).toEqual(Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("preset") }))
   }),
 )
 

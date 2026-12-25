@@ -9,6 +9,7 @@ import { Keymap } from "../../context/keymap"
 import { useTheme } from "../../context/theme"
 import { DialogHeader, DialogLayout, type DialogFooterAction } from "../../ui/dialog"
 import { getScrollAcceleration } from "../../util/scroll"
+import { completionAuditStatus } from "../../util/commit"
 
 /**
  * Reads the session's Goal and task run together from their RPCs. Both are fetched when the Session changes or the
@@ -161,11 +162,18 @@ export function GoalDialog(props: {
     }
     client: {
       session: Pick<Plugin.Context["client"]["session"], "command">
+      vcs?: {
+        status: (input?: { location?: Plugin.Context["location"] }) => Promise<{ data: ReadonlyArray<unknown> }>
+      }
     }
+    data?: Pick<Plugin.Context["data"], "session">
+    location?: Plugin.Context["location"]
+    keymap?: Pick<Plugin.Context["keymap"], "dispatch">
   }
   sessionID: string
   goal: Accessor<Goal.State | undefined>
   run?: Accessor<TaskRun.State | undefined>
+  onCommitChanges?: () => void
 }) {
   const theme = useTheme().surface("dialog")
   const config = useConfig().data
@@ -182,7 +190,37 @@ export function GoalDialog(props: {
   const run = props.run ?? (() => undefined)
   const active = () => goal()?.status === "active" || run()?.status === "active"
   const paused = () => goal()?.status === "paused" || run()?.status === "paused"
+  const completed = () => goal()?.status === "complete" || run()?.status === "complete"
   const exists = () => goal() !== undefined || run() !== undefined
+  const [uncommitted, setUncommitted] = createSignal(false)
+  const commitAvailable = () => completed() && uncommitted()
+
+  createEffect(() => {
+    props.sessionID
+    goal()?.status
+    run()?.status
+    if (!completed()) {
+      setUncommitted(false)
+      return
+    }
+    const status = props.context.client.vcs?.status
+    if (!status) {
+      setUncommitted(false)
+      return
+    }
+    const location = props.context.data?.session.get(props.sessionID)?.location ?? props.context.location
+    void Promise.resolve(status(location ? { location } : undefined)).then(
+      (result) => setUncommitted((result?.data?.length ?? 0) > 0),
+      () => setUncommitted(false),
+    )
+  })
+
+  const commitChanges = () => {
+    if (!commitAvailable()) return
+    props.context.ui.dialog.clear()
+    if (props.onCommitChanges) props.onCommitChanges()
+    else props.context.keymap?.dispatch("vcs.commit", "--all")
+  }
 
   const send = (text: "pause" | "resume" | "clear") => {
     void props.context.client.session.command({ sessionID: props.sessionID, name: "ulw", text }).catch((error) =>
@@ -210,6 +248,7 @@ export function GoalDialog(props: {
   const actions = createMemo((): DialogFooterAction[] => {
     if (!exists()) return []
     return [
+      ...(commitAvailable() ? [{ title: "Commit changes", key: "c", onTrigger: commitChanges }] : []),
       ...(active() ? [{ title: "pause", key: "p", onTrigger: () => action("pause") }] : []),
       ...(paused() ? [{ title: "resume", key: "r", onTrigger: () => action("resume") }] : []),
       { title: confirmClear() ? "confirm clear" : "clear", key: "x", onTrigger: () => action("clear") },
@@ -219,6 +258,13 @@ export function GoalDialog(props: {
   Keymap.createLayer(() => ({
     mode: "modal",
     commands: [
+      {
+        bind: "c",
+        title: "Commit changes",
+        group: "Dialog",
+        enabled: commitAvailable,
+        run: commitChanges,
+      },
       {
         bind: "p",
         title: "Pause orchestration",
@@ -289,6 +335,30 @@ export function GoalDialog(props: {
                   <Show when={current().reason}>{(reason) => <text fg={theme.text.muted}>{reason()}</text>}</Show>
                 </box>
               )}
+            </Show>
+            <Show when={goal()?.completion}>
+              {(completion) => {
+                const audit = () => completionAuditStatus(completion()) ?? "pending"
+                const runs = () => (completion().runs ?? []).map((item) => `${item.agent}:${item.status}`).join(", ")
+                return (
+                  <box>
+                    <text
+                      fg={statusColor(theme, audit() === "passed" ? "complete" : audit() === "blocked" || audit() === "failed" ? "paused" : "active")}
+                      wrapMode="none"
+                    >
+                      Completion audit: {audit()} · round {completion().rounds}/{completion().maxRounds}
+                    </text>
+                    <Show when={runs()}>
+                      <text fg={theme.text.muted} wrapMode="none">
+                        {runs()}
+                      </text>
+                    </Show>
+                  </box>
+                )
+              }}
+            </Show>
+            <Show when={commitAvailable()}>
+              <text fg={theme.text.feedback.success.base}>Uncommitted changes remain. Commit changes (c).</text>
             </Show>
             <text fg={theme.text.muted}>Controls: /ulw pause|resume|clear or /goal pause|resume|clear</text>
             <Show when={confirmClear()}>

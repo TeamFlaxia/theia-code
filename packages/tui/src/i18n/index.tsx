@@ -1093,6 +1093,50 @@ export const ja: Record<string, string> = {
   "Commit staged changes": "ステージ済みの変更をコミット",
   "Commit message": "コミットメッセージ",
   "Commit all changes": "すべての変更をコミット",
+  "Commit changes": "変更をコミット",
+  "Preview and commit changes, optionally generating a commit message":
+    "変更をプレビューしてコミットする（必要に応じてコミットメッセージを生成）",
+  "Invalid /commit arguments": "/commit の引数が不正です",
+  "A commit message is required.": "コミットメッセージが必要です。",
+  "No staged changes to commit.": "コミットするステージ済みの変更がありません。",
+  "No changes to commit.": "コミットする変更がありません。",
+  "No repository is selected.": "リポジトリが選択されていません。",
+  "This repository cannot be committed from here.": "このリポジトリはここからコミットできません。",
+  "Commit failed": "コミットに失敗しました",
+  "Commit guidance": "コミット手順の案内",
+  "Commit blocked by hook": "フックによってコミットがブロックされました",
+  "Commit all changes?": "すべての変更をコミットしますか?",
+  "This stages and commits every tracked and untracked change. Staged-only is the default.":
+    "追跡中・未追跡を問わずすべての変更をステージしてコミットします。既定はステージ済みのみです。",
+  "Commit all also stages untracked files.": "すべてコミットすると未追跡ファイルもステージします。",
+  "Push after commit?": "コミット後にプッシュしますか?",
+  "Push {{branch}} after committing?": "コミット後に {{branch}} をプッシュしますか?",
+  "Push failed": "プッシュに失敗しました",
+  "Commit with orchestration warnings?": "オーケストレーションの警告付きでコミットしますか?",
+  "Commit anyway?": "それでもコミットしますか?",
+  "Version control: committed": "バージョン管理: コミットしました",
+  "Version control: committed and pushed": "バージョン管理: コミットしてプッシュしました",
+  "Generating commit message…": "コミットメッセージを生成中…",
+  Staged: "ステージ済み",
+  Unstaged: "未ステージ",
+  Untracked: "未追跡",
+  amend: "アメンド",
+  signoff: "サインオフ",
+  generate: "生成",
+  "commit and push": "コミットしてプッシュ",
+  "commit anyway": "それでもコミット",
+  continue: "続行",
+  "Detached HEAD: new commits will not belong to a branch.": "Detached HEAD です。新しいコミットはブランチに属しません。",
+  "Merge in progress.": "マージが進行中です。",
+  "Rebase in progress; prefer git rebase --continue.": "リベースが進行中です。git rebase --continue を優先してください。",
+  "Cherry-pick in progress.": "チェリーピックが進行中です。",
+  "Conflicts detected; resolve them before committing.": "コンフリクトが検出されました。コミット前に解決してください。",
+  Conflicts: "コンフリクト",
+  "Resolve conflicts before committing.": "コミット前にコンフリクトを解決してください。",
+  "review changes [commit|range|branch|pr], defaults to uncommitted":
+    "変更をレビュー [commit|range|branch|pr]（既定は未コミットの変更）",
+  "review changes for security risks [commit|range|branch|pr], defaults to uncommitted":
+    "セキュリティリスクについて変更を監査 [commit|range|branch|pr]（既定は未コミットの変更）",
   "Abandon change?": "変更を破棄しますか?",
   "The current change and its description will be abandoned.": "現在の変更とその説明が破棄されます。",
   abandon: "破棄",
@@ -1447,8 +1491,8 @@ export const ja: Record<string, string> = {
   "Configuration applied": "設定を適用しました",
   "Newly enabling agent_roster may require a restart":
     "agent_roster を新たに有効にした場合、再起動が必要なことがあります",
-  "Pick a model for each tier, then preview before applying":
-    "各ティアのモデルを選び、プレビューしてから適用してください",
+  "Pick a model for each tier, then preview before applying. Existing settings stay unless you overwrite them; council is generated when at least two models are available.":
+    "各ティアのモデルを選び、プレビューしてから適用してください。上書きしない限り既存の設定は保持され、2 つ以上のモデルが利用可能なら council も生成されます。",
   "Reading configuration…": "設定を読み込み中…",
   "Expected {{path}}": "想定パス: {{path}}",
   "Connect a provider for access to more models": "プロバイダーに接続すると、より多くのモデルを利用できます",
@@ -1643,30 +1687,18 @@ export const ja: Record<string, string> = {
     "Build を Conductor に、Plan を Planner に置き換えます。Build はタスクグラフを所有しファイルを直接編集せず subagent に委譲する指揮者になり、Plan は通常の read-only ルールの下で実行可能なタスクグラフを作る計画者になります。/ulw と /goal はオーケストレーション開始時に conductor を使います。全ビルドで既定オフ。OPENCODE_FLAGS=orchestration_agents または experimental.orchestration_agents: true で有効にします。",
   "Enable the experimental task graph: /ulw orchestrates a parallel task graph with a goal, --task-only runs the graph without one, /divide remains a compatibility alias, and the task scheduler is always active with this flag.":
     "実験的なタスクグラフを有効にします。/ulw はゴール付きの並列タスクグラフを実行し、--task-only はゴールなしで実行します。/divide は互換エイリアスです。このフラグが有効な間はタスクスケジューラーも常に有効になります。",
-  "Let Core schedule ready tasks in an active task run's graph as subagent children, verify completed tasks, and retry or block failed tasks.":
-    "アクティブなタスクランのグラフにある準備完了タスクを Core がサブエージェントとしてスケジュールし、完了タスクを検証し、失敗タスクを再試行またはブロックします。",
   "Run optional reviewer and security audits after a goal's work is otherwise complete, before accepting completion. Enable them per run with --reviewer and/or --security on /goal or /ulw; blocked audits send findings back for fixes and pause after the round limit.":
     "ゴールの作業が完了した後、完了扱いにする前に任意の reviewer / security 監査を実行します。/goal または /ulw の実行時に --reviewer / --security で明示的に有効にします。ブロックされた監査は指摘を修正のため差し戻し、上限回数に達すると一時停止します。",
-  "Recognize ultrawork or ulw at the start of a prompt and start a task run (task graph and scheduler, without a goal reviewer), stripping the keyword and writing the orchestration contract once into durable history. Enables /ulw with its pause, resume and clear controls. Off by default in releases.":
-    "プロンプト先頭の ultrawork / ulw を認識してタスクラン（ゴール reviewer なしのタスクグラフとスケジューラ）を開始し、キーワードを取り除いてオーケストレーション契約を履歴に一度だけ書き込みます。/ulw と pause / resume / clear 制御を有効にします。リリースでは既定で無効です。",
   "Enforce per-session token and cost budgets from config at each model step, asking before or denying the continuation when a budget is exceeded.":
     "設定されたセッションごとのトークン・コスト予算を各モデルステップで適用し、予算を超えた場合は続行前に確認するか拒否します。",
-  "Run the repository's affected tests with the runaffectedtests tool, creating a checkpoint when they fail. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=test_loop or experimental.test_loop: true.":
-    "runaffectedtests ツールでリポジトリの影響範囲テストを実行し、失敗時にチェックポイントを作成します。local や dev を含むすべてのビルドで既定はオフです。OPENCODE_FLAGS=test_loop または experimental.test_loop: true で有効化します。",
-  "Mark content fetched from the web (webfetch and websearch results) as untrusted in model messages, wrapped in clear delimiters, so instructions inside fetched pages are not mistaken for the user's own.":
-    "Web から取得した内容（webfetch と websearch の結果）を、明確な区切りで囲んで信頼できないものとしてモデルメッセージ内に示します。取得したページ内の指示がユーザー自身の指示と誤認されないようにします。",
   "Replace old tool results in model requests with a short notice once the prompt fills half the model window, keeping the newest 20, and keep only the newest 10 past four fifths, so less is sent without the request being summarized.":
     "プロンプトがモデルウィンドウの半分を埋めると、モデルリクエスト内の古いツール結果を短い通知に置き換えて最新 20 件だけを残し、5 分の 4 を超えると最新 10 件だけを残します。要約は行わず、送信量だけを減らします。",
   "Skip the default permission ask for a shell command the portable scanner can prove read-only, such as ls, git status, rg, or a pipeline of read-only commands. Explicit allow, ask, and deny rules for the command still win.":
     "移植可能なスキャナが読み取り専用と証明できるシェルコマンド（ls、git status、rg、読み取り専用コマンドのパイプラインなど）について、既定の確認を省略します。そのコマンドに対する明示的な allow・ask・deny ルールが優先されます。",
+  "Automatically reply allow to permission requests that would otherwise ask, including shell, file, and external-directory prompts; explicit deny rules are still enforced and never bypassed. Off by default in every build; opt in with OPENCODE_FLAGS=auto_allow or experimental.auto_allow: true.":
+    "本来確認を求める権限リクエスト（shell・ファイル・外部ディレクトリの確認を含む）に自動で allow と応答します。明示的な deny ルールは引き続き適用され、決して回避されません。すべてのビルドで既定はオフです。OPENCODE_FLAGS=auto_allow または experimental.auto_allow: true で有効化します。",
   "Let the subagent tool run a child in its own worktree (a jj workspace when the repo uses jj, a git worktree otherwise), reporting back with the worktree, bookmark and diff. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=agent_workspaces or experimental.agent_workspaces: true.":
     "subagent ツールが子を専用の worktree（リポジトリが jj なら jj ワークスペース、それ以外は git worktree）で実行し、worktree・ブックマーク・diff を報告できるようにします。local や dev を含むすべてのビルドで既定はオフです。OPENCODE_FLAGS=agent_workspaces または experimental.agent_workspaces: true で有効化します。",
-  "Add a read-only review tool that summarizes each workspace child's changes, flags files touched in more than one worktree as merge-conflict candidates, and leaves merging to the user. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=integration_review or experimental.integration_review: true.":
-    "読み取り専用のレビューツールを追加します。各ワークスペース子の変更を要約し、複数の worktree で触られたファイルをマージ競合の候補として示します。マージはユーザーに委ねます。local や dev を含むすべてのビルドで既定はオフです。OPENCODE_FLAGS=integration_review または experimental.integration_review: true で有効化します。",
-  "Enable the diagnostics tool, which runs the nearest package's typecheck script and returns only the diagnostics that mention the given files, so the model can self-correct instead of waiting for errors to be pasted. Off by default in releases.":
-    "diagnostics ツールを有効にします。最も近いパッケージの typecheck スクリプトを実行し、指定したファイルに関する診断のみを返すため、モデルはエラーの貼り付けを待たずに自己修正できます。リリースビルドでは既定でオフです。",
-  "Enable the experimental rewind route, which restores the files changed after a chosen message, drops the messages from it onward, or both.":
-    "実験的な rewind ルートを有効にします。指定したメッセージ以降に変更されたファイルを復元するか、そのメッセージ以降のメッセージを削除するか、その両方を行います。",
 
   // Find view
   "Find in session...": "セッション内を検索...",
@@ -1758,20 +1790,10 @@ export const ja: Record<string, string> = {
   "Find in session": "セッション内を検索",
   "Search the open session's messages with /find or <leader>f":
     "開いているセッションのメッセージを /find または <leader>f で検索します",
-  "Add the reviewer, security, designer, observer and translator built-in agents (translator inherits the parent model by default), give explore/librarian/observer the small tier default when they have none (orchestration.tiers.small first, then the provider heuristic), and add those specialist roles to the delegation policy in primary agents' system prompt. Candidate agents.<id>.models with selection ordered or primary are injected into the primary prompt, and the /orchestration hub (alias /roster) shows and edits candidates, selection, resolved models and resolution reasons. Off by default in releases.":
-    "レビュアー、セキュリティ、デザイナー、オブザーバー、トランスレーターの組み込みエージェントを追加します（トランスレーターは既定で親モデルを継承します）。explore・ライブラリアン・オブザーバーに小型モデルが未設定なら small ティアの既定を割り当てます（orchestration.tiers.small を優先し、なければプロバイダーのヒューリスティックを使用）。プライマリエージェントのシステムプロンプトの委任ポリシーにこれらの専門役割を追加します。selection が ordered または primary の agents.<id>.models 候補はプライマリプロンプトに注入され、/orchestration ハブ（別名 /roster）で候補、selection、解決済みモデル、解決理由を表示・編集できます。リリースビルドでは既定でオフです。",
-  "Add the /verify command, which runs the affected tests and the nearest package typecheck together and reports both without creating a checkpoint. Off by default in releases.":
-    "影響範囲テストと最も近いパッケージの型チェックを一緒に実行し、チェックポイントを作成せずに両方の結果を報告する /verify コマンドを追加します。リリースビルドでは既定でオフです。",
-  "Add the /check command, which resolves every configured model reference against the available models and reports what would fail. Off by default in releases.":
-    "設定されたすべてのモデル参照を利用可能なモデルに対して解決し、失敗するものを報告する /check コマンドを追加します。リリースビルドでは既定でオフです。",
+  "Add the observer and translator built-in agents (translator inherits the parent model by default), give explore/librarian/observer the small tier default when they have none (orchestration.tiers.small first, then the provider heuristic), and add those specialist roles to the delegation policy in primary agents' system prompt. reviewer, security, and designer are always-registered subagent-only built-ins and do not require this flag; /review runs reviewer and /security runs security as subagent children. Candidate agents.<id>.models with selection ordered or primary are injected into the primary prompt, and the /orchestration hub (alias /roster) shows and edits candidates, selection, resolved models and resolution reasons. Off by default in releases.":
+    "オブザーバーとトランスレーターの組み込みエージェントを追加します（トランスレーターは既定で親モデルを継承します）。explore・ライブラリアン・オブザーバーに小型モデルが未設定なら small ティアの既定を割り当てます（orchestration.tiers.small を優先し、なければプロバイダーのヒューリスティックを使用）。プライマリエージェントのシステムプロンプトの委任ポリシーにこれらの専門役割を追加します。reviewer・security・designer は常時登録の subagent 専用組み込みエージェントで、このフラグは不要です。/review は reviewer を、/security は security を subagent 子セッションとして実行します。selection が ordered または primary の agents.<id>.models 候補はプライマリプロンプトに注入され、/orchestration ハブ（別名 /roster）で候補、selection、解決済みモデル、解決理由を表示・編集できます。リリースビルドでは既定でオフです。",
   "Add the council tool, which asks several models the same question in parallel and returns each answer for the caller to compare. Explicit only: it runs once per call and never on its own. Off by default in releases.":
     "同じ質問を複数のモデルに並行して尋ね、呼び出し元が比較できるよう各回答を返す council ツールを追加します。明示的な使用のみ: 呼び出しごとに 1 回実行され、自動では実行されません。リリースビルドでは既定でオフです。",
-  "Switch the models named in a configured preset with /preset. The active preset is stored persistently in the top-level preset config key; Off by default in releases.":
-    "設定されたプリセットで指定されたモデルを /preset で切り替えます。有効なプリセットはトップレベルの preset 設定キーに永続化されます。リリースビルドでは既定でオフです。",
-  "Switch to the next model in the configured fallback chain when a request keeps failing, then retry. Off by default in releases.":
-    "リクエストが失敗し続けると設定されたフォールバックチェーンの次のモデルに切り替えて再試行します。リリースビルドでは既定でオフです。",
-  "Add the /setup command, which previews a starter agent, preset, fallback and council configuration from the models this installation can use, and can write it to a config document. Off by default in releases.":
-    "このインストールで利用可能なモデルからスターターエージェント・プリセット・フォールバック・council 設定をプレビューし、設定ドキュメントに書き込める /setup コマンドを追加します。リリースビルドでは既定でオフです。",
   "Add the /spec command, which runs a short structured interview with the question tool and writes the agreed requirements to SPEC.md. Off by default in releases.":
     "question ツールで短い構造化インタビューを行い、合意した要件を SPEC.md に書き込む /spec コマンドを追加します。リリースビルドでは既定でオフです。",
   "Add the lsp tool, which starts the language server configured for a file's extension and returns its diagnostics. Off by default in releases.":
@@ -1782,8 +1804,6 @@ export const ja: Record<string, string> = {
     "ast-grep バイナリがインストールされている場合、構造的な ast-grep 検索を実行する ast ツールを追加します。リリースビルドでは既定でオフです。",
   "Make read emit per-line anchors by default and let edit, write, and patch verify them.":
     "既定で read が行ごとのアンカーを出力し、edit・write・patch がアンカーを検証できるようにします。",
-  "Return a short unchanged notice when a session reads the same unchanged file range again instead of repeating its content.":
-    "セッションが変更されていない同じファイル範囲を再び読んだとき、内容を繰り返す代わりに短い未変更通知を返します。",
   "Keep a session's initial top-level tool declarations fixed and send late tool additions, removals and redefinitions as native Message.tools update markers where the route supports them, instead of rewriting the leading tool list.":
     "セッションの最初のトップレベルツール宣言を固定し、後から追加・削除・再定義されたツールを、対応するルートでは先頭のツール一覧を書き換える代わりにネイティブの Message.tools 更新マーカーとして送信します。",
 }

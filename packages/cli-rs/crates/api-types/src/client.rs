@@ -2618,20 +2618,6 @@ pub fn experimental_checkpoint_restore(
     call
 }
 
-/// `POST /api/experimental/rewind` (`run`)
-pub fn experimental_rewind_run(input: &ExperimentalRewindRunInput) -> Call<ExperimentalRewindRunOutput> {
-    let mut call =
-        Call::new("POST", "/api/experimental/rewind".to_owned(), Reply::Json, 200, &[400, 401, 404, 409, 500, 503]);
-    call.object();
-    if let Some(value) = &input.location {
-        call.query("location", value);
-    }
-    call.field("sessionID", &input.session_id);
-    call.field("messageID", &input.message_id);
-    call.field("scope", &input.scope);
-    call
-}
-
 /// `GET /api/experimental/flag` (`get`)
 pub fn experimental_flag_get(input: &ExperimentalFlagGetInput) -> Call<ExperimentalFlagGetOutput> {
     let mut call = Call::new("GET", "/api/experimental/flag".to_owned(), Reply::Json, 200, &[400, 401, 404]);
@@ -4063,15 +4049,6 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 location: field(input, "location")?,
                 id: field(input, "id")?,
                 paths: field(input, "paths")?,
-            })
-            .cast())
-        })()),
-        "experimental.rewind.run" => Some((|| {
-            Ok(experimental_rewind_run(&ExperimentalRewindRunInput {
-                location: field(input, "location")?,
-                session_id: field(input, "sessionID")?,
-                message_id: field(input, "messageID")?,
-                scope: field(input, "scope")?,
             })
             .cast())
         })()),

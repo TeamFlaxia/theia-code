@@ -699,7 +699,15 @@ describe("ConfigNormalize", () => {
   })
 
   test("drops removed experimental keys without diagnostics for retired aliases", () => {
-    const result = normalized({ experimental: { portable_shell_scanner: true, codemode_vm: true, session_tools: true } })
+    const result = normalized({
+      experimental: {
+        portable_shell_scanner: true,
+        codemode_vm: true,
+        session_tools: true,
+        test_loop: true,
+        session_rewind: true,
+      },
+    })
     expect(result.encoded.experimental).toBeUndefined()
     expect(result.diagnostics).toEqual([])
   })

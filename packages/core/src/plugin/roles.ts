@@ -14,7 +14,6 @@ import { Model } from "../model.js"
 import { ModelSelection } from "../model-selection.js"
 import { CHEAP, choose } from "../role-selection.js"
 import { TierResolver } from "../tier.js"
-import { FlagGuidance } from "./flag-guidance.js"
 
 export { CHEAP_ROLES, choose } from "../role-selection.js"
 export type { Decision } from "../role-selection.js"
@@ -55,10 +54,9 @@ export const Plugin = define({
       Effect.gen(function* () {
         // Auxiliary work (title, summary, compaction) keeps the selected model.
         if (event.kind !== "primary") return
-        const presetsEnabled = yield* flags.enabled("presets")
         const rosterEnabled = yield* flags.enabled("agent_roster")
-        // Configured agent model/tier settings apply even when orchestration flags are off; only preset
-        // selection (presets) and the cheap-role small default (agent_roster) stay flag-gated below.
+        // Configured agent model/tier settings apply even when orchestration flags are off; only the cheap-role
+        // small default (agent_roster) stays flag-gated below.
         const agent = yield* agents.get(event.agent)
         const candidateList = agent?.models === undefined ? undefined : ModelSelection.candidates(agent)
         const requested =
@@ -74,7 +72,7 @@ export const Plugin = define({
           ...(agent?.selection === undefined ? {} : { agentSelection: agent.selection }),
           ...(requested === undefined ? {} : { requested }),
           preset:
-            !presetsEnabled || active === undefined
+            active === undefined
               ? undefined
               : Config.latest(entries, "presets")?.[active]?.[event.agent],
           cheap: rosterEnabled && CHEAP.has(event.agent),
@@ -111,10 +109,6 @@ export const Plugin = define({
                 metadata: { source: "command" },
                 resume: false,
               })
-            if (!(yield* flags.enabled("presets"))) {
-              yield* post(FlagGuidance.disabled("presets", "Preset", "preset"))
-              return
-            }
             const available = yield* presets()
             const names = Object.keys(available).sort()
             const argument = input.prompt.text.trim()

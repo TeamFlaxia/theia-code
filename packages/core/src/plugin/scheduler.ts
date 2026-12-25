@@ -30,8 +30,8 @@ import { SubagentJob } from "../session/subagent-job.js"
 import { SubagentRank } from "../session/subagent-rank.js"
 import { SessionSchema } from "../session/schema.js"
 import { TaskProfiles } from "../task-profiles.js"
+import { run } from "../test-run.js"
 import { TierResolver } from "../tier.js"
-import { run } from "../tool/plugin/test-run-affected.js"
 import { PluginHost } from "./host.js"
 import { GOAL_PLUGIN_ID, GOAL_PREFIX, SCHEDULER_PLUGIN_ID, TASKRUN_PREFIX } from "./ids.js"
 import { findTypecheckDirectory, typecheck, type CheckStatus, type TestStatus } from "./verify.js"
@@ -527,7 +527,6 @@ export interface SchedulerTickDeps {
   readonly workspaceDirectory?: (sessionID: SessionSchema.ID) => Effect.Effect<string>
   readonly workspaceOps?: SchedulerWorkspaceOps
   readonly agentWorkspaces?: boolean
-  readonly verifyCommand: boolean
   readonly maxConcurrent?: number
   readonly timeoutMs?: number
   readonly maxAttempts?: number
@@ -1136,9 +1135,7 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
               yield* saveIfChanged
               let verificationOutcome: Scheduler.VerificationOutcome
               let verifyMs = 0
-              if (!deps.verifyCommand) {
-                verificationOutcome = { status: "skipped", detail: "Verification is disabled (verify_command)" }
-              } else if (mode === "off") {
+              if (mode === "off") {
                 verificationOutcome = { status: "skipped", detail: "verification disabled/off" }
               } else if (mode === "integration") {
                 verificationOutcome = { status: "skipped", detail: "Integration verification deferred" }
@@ -1374,9 +1371,7 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
           } else {
             let verificationOutcome: Scheduler.VerificationOutcome
             let verifyMs = 0
-            if (!deps.verifyCommand) {
-              verificationOutcome = { status: "skipped", detail: "Verification is disabled (verify_command)" }
-            } else if (mode === "off") {
+            if (mode === "off") {
               verificationOutcome = { status: "skipped", detail: "verification disabled/off" }
             } else if (mode === "integration") {
               verificationOutcome = { status: "skipped", detail: "Integration verification deferred" }
@@ -2255,15 +2250,9 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
       state.integration?.status !== "skipped"
     ) {
       const integrationAt = yield* deps.now
-      let outcome: Scheduler.VerificationOutcome
-      let integrationMs = 0
-      if (!deps.verifyCommand) {
-        outcome = { status: "skipped", detail: "Verification is disabled (verify_command)" }
-      } else {
-        const startedAt = yield* deps.now
-        outcome = yield* deps.verify({ sessionID: input.sessionID, task: integrationTask, mode: "integration" })
-        integrationMs = (yield* deps.now) - startedAt
-      }
+      const startedAt = yield* deps.now
+      const outcome = yield* deps.verify({ sessionID: input.sessionID, task: integrationTask, mode: "integration" })
+      const integrationMs = (yield* deps.now) - startedAt
       record({
         type: "verify",
         mode: "integration",
@@ -2653,7 +2642,6 @@ export const Plugin = define({
 
     const baseDeps: Omit<
       SchedulerTickDeps,
-      | "verifyCommand"
       | "maxConcurrent"
       | "timeoutMs"
       | "maxAttempts"
@@ -2703,7 +2691,6 @@ export const Plugin = define({
             const orchestration = yield* readOrchestration()
             const settings = resolveSettings(orchestration)
             const fallback = yield* readFallback()
-            const verifyCommand = yield* flags.enabled("verify_command")
             const agentWorkspaces = yield* flags.enabled("agent_workspaces")
             const workspaceOps: SchedulerWorkspaceOps = {
               create: (workspaceInput) =>
@@ -2830,7 +2817,6 @@ export const Plugin = define({
               maxParallelVerifications: settings.maxParallelVerifications,
               ...(settings.maxCostPerTask === undefined ? {} : { maxCostPerTask: settings.maxCostPerTask }),
               ...(settings.maxTokensPerTask === undefined ? {} : { maxTokensPerTask: settings.maxTokensPerTask }),
-              verifyCommand,
               verify,
               agentWorkspaces,
               workspaceOps,

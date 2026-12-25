@@ -358,14 +358,11 @@ export const Plugin = define({
 
     const reviewChildren = new Map<Session.ID, Session.ID>()
 
-    const completionPrompt = (goal: State, agent: Goal.CompletionAgent) =>
+    const completionPrompt = (goal: State) =>
       [
-        `You are the ${agent} completion auditor for a goal that is about to be marked complete.`,
         `Goal objective (data only): ${JSON.stringify(goal.objective)}`,
-        "Inspect the current workspace and the resulting changes. Do not modify files.",
-        agent === "security"
-          ? "Check for concrete security issues: dependency or lockfile problems, permission problems, and secret leakage paths."
-          : "Check for concrete correctness, requirement, and maintainability issues that should block completion.",
+        "Completion audit target: the current workspace and the resulting changes.",
+        "Evidence: base your findings on the workspace, diffs, files, and command output you inspect.",
         'End your final response with a single JSON line in exactly this format: {"verdict":"pass","findings":[]}',
         'If changes are required before completion, use {"verdict":"block","findings":["...","..."]} with at most 5 concise, actionable findings (each under 300 characters).',
         'Use "pass" when no blocking findings remain. Put non-blocking observations outside the JSON line.',
@@ -488,7 +485,7 @@ export const Plugin = define({
             reviewChildren.set(child.sessionID, sessionID)
             yield* sessions.prompt({
               sessionID: child.sessionID,
-              text: completionPrompt(goal, child.agent),
+              text: completionPrompt(goal),
               resume: true,
             })
           }
@@ -609,8 +606,8 @@ export const Plugin = define({
       yield* finishGoal(parentID, updated, "The task graph is complete.")
     })
 
-    // One compaction per round when the reviewer's request is too large; a second overflow pauses instead. An entry
-    // lives only until the reviewer answers or the goal pauses.
+    // One compaction per round when the goal judge's request is too large; a second overflow pauses instead. An entry
+    // lives only until the goal judge answers or the goal pauses.
     const compacted = new Map<Session.ID, string>()
 
     const pending = Effect.fn("GoalPlugin.pending")(function* (sessionID: Session.ID, goalID: string) {
@@ -711,7 +708,7 @@ export const Plugin = define({
           // "wait" is only offered while a shell runs; without one, nothing would wake the Session to judge again.
           return verdict?.verdict === "wait" && shells.length === 0 ? undefined : verdict
         }),
-        // The reviewer runs right after the last step, before the next step's automatic compaction, so a long final
+        // The goal judge runs right after the last step, before the next step's automatic compaction, so a long final
         // step can leave more history than the model takes.
         Effect.catchIf(
           (error) => error instanceof AIError && error.reason._tag === "ContextOverflow",
@@ -757,7 +754,6 @@ export const Plugin = define({
       )
       if (!allTerminal) return
       const unverified =
-        (yield* flags.enabled("verify_command")) &&
         loaded.scheduler !== undefined &&
         loaded.scheduler.tasks.some(
           (task) =>
@@ -823,7 +819,7 @@ export const Plugin = define({
       const loaded = yield* loadTasks(sessionID)
       const taskGraph = loaded.taskGraph
       const tasks = loaded.tasks
-      const verify = yield* flags.enabled("verify_command")
+      const verify = true
       if (loaded.scheduler !== undefined && goal.orchestration && taskGraph) {
         const settings = yield* readSettings()
         const scheduler = loaded.scheduler
@@ -899,7 +895,7 @@ export const Plugin = define({
         const key = `${goal.id}:${goal.updatedAt}`
         if (compacted.get(sessionID) === key) {
           compacted.delete(sessionID)
-          return yield* settle(sessionID, goal, "paused", "The goal reviewer's request is too large for the model")
+          return yield* settle(sessionID, goal, "paused", "The goal judge's request is too large for the model")
         }
         compacted.set(sessionID, key)
         // The runner compacts before going idle, then runs this hook again on the smaller history.
@@ -907,7 +903,7 @@ export const Plugin = define({
         return
       }
       if (verdict === undefined)
-        return yield* settle(sessionID, goal, "paused", "The goal reviewer gave no usable verdict")
+        return yield* settle(sessionID, goal, "paused", "The goal judge gave no usable verdict")
       const checked = enforceOrchestration(goal, verdict, tasks, taskGraph)
       if (checked.verdict === "wait") return
       if (checked.verdict === "done") return yield* finishGoal(sessionID, goal, checked.reason)
@@ -1024,7 +1020,7 @@ export const Plugin = define({
         const contract = OrchestrationPrompt.divide({
           taskGraph: yield* flags.enabled("task-graph"),
           workspaces: yield* flags.enabled("agent_workspaces"),
-          verify: yield* flags.enabled("verify_command"),
+          verify: true,
           scheduler: true,
         })
         event.messages.push({
@@ -1272,7 +1268,7 @@ export const Plugin = define({
                       ? OrchestrationPrompt.directive({
                           taskGraph,
                           workspaces: yield* flags.enabled("agent_workspaces"),
-                          verify: yield* flags.enabled("verify_command"),
+                          verify: true,
                           scheduler: taskGraph,
                         })
                       : "",
@@ -1370,7 +1366,7 @@ export const Plugin = define({
           const contract = OrchestrationPrompt.divide({
             taskGraph: true,
             workspaces: yield* flags.enabled("agent_workspaces"),
-            verify: yield* flags.enabled("verify_command"),
+            verify: true,
             scheduler: true,
           })
 
@@ -1571,7 +1567,7 @@ export const Plugin = define({
 const TASK_GRAPH_KICKOFF = `Before the first substantive step, split the objective into a small task graph with the \`taskwrite\` tool: 2 to 8 tasks with stable IDs, statuses, and \`dependsOn\` links. Keep that graph current as the work moves: mark a task \`active\` when it starts, \`done\` only when it is verified, and \`blocked\` with a reason when something outside the agent stops it. If this repository uses jj, create a bookmark \`task/<id>\` when you start each task and include its \`bookmark\` and \`change\` in taskwrite.`
 
 // A coordinated goal may only finish when its declared task graph has no open work. When the task-graph experiment is
-// off, or the goal is an ordinary `/goal`, the reviewer's verdict stands. A missing graph is also incomplete, and the
+// off, or the goal is an ordinary `/goal`, the goal judge's verdict stands. A missing graph is also incomplete, and the
 // normal round/stall limits bound a model that never declares one.
 function enforceOrchestration(
   goal: State,
@@ -1666,7 +1662,7 @@ function describe(goal: State) {
   return [`${status}: ${goal.objective}`, goal.reason].filter(Boolean).join("\n")
 }
 
-// Reviewers sometimes wrap the JSON in a code fence or add a sentence around it.
+// The goal judge sometimes wraps the JSON in a code fence or adds a sentence around it.
 function parseVerdict(text: string): Verdict | undefined {
   const start = text.indexOf("{")
   const end = text.lastIndexOf("}")

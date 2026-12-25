@@ -18,7 +18,7 @@ export const name = "reviewworkspaces"
 const MAX_FILES = 50
 
 export const disabledMessage =
-  'The integration review tool requires the "integration_review" flag. Enable it with OPENCODE_FLAGS=integration_review or experimental.integration_review: true.'
+  'The integration review tool requires the "agent_workspaces" flag. Enable it with OPENCODE_FLAGS=agent_workspaces or experimental.agent_workspaces: true.'
 
 export const noChildrenMessage = "No workspace children to review."
 
@@ -29,7 +29,7 @@ const description = [
   "Read the parent's workspace children and summarize each worktree's uncommitted changes.",
   "Reports files changed in two or more worktrees as merge-conflict or duplicate-implementation candidates that a repository's own diff view cannot see.",
   "This tool is read-only: it never merges, never writes to a worktree, and never creates a session. Merging is the user's call.",
-  "Experimental: available only when the integration_review flag is enabled, and it may change without compatibility guarantees.",
+  "Experimental: available only when the agent_workspaces flag is enabled, and it may change without compatibility guarantees.",
 ].join(" ")
 
 export const ChangedFile = Schema.Struct({
@@ -245,7 +245,7 @@ export const review = (input: {
 export const Plugin = {
   id: "opencode.tool.reviewworkspaces",
   effect: Effect.fn("IntegrationReviewTool.Plugin")(function* (ctx: Context) {
-    if (!(yield* Flag.enabled("integration_review"))) return
+    if (!(yield* Flag.enabled("agent_workspaces"))) return
 
     yield* ctx.tool
       .transform((editor) => {

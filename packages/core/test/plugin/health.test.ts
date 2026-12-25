@@ -25,9 +25,6 @@ const catalog = (input: {
   activation: new Map(Object.entries(input.activation ?? {})),
 })
 
-const document = (experimental: Record<string, unknown>) =>
-  Option.getOrThrow(Config.parseInline(JSON.stringify({ experimental })))
-
 const configDocument = (config: Record<string, unknown>) =>
   Option.getOrThrow(Config.parseInline(JSON.stringify(config)))
 
@@ -71,40 +68,14 @@ const mount = Effect.gen(function* () {
   return { definitions, synthetic, metadata, run }
 })
 
-const registered = (overrides: string) => mount.pipe(Effect.provide(Flag.testLayer([], { overrides })))
-
-it.effect("registers /check when health_check is on", () =>
+it.effect("registers /check without a feature flag gate", () =>
   Effect.gen(function* () {
-    const { definitions } = yield* registered("health_check")
+    const { definitions, synthetic, run } = yield* mount
     expect(definitions.map((definition) => definition.name)).toEqual(["check"])
     expect(definitions[0]?.description).toBeTruthy()
-  }),
-)
-
-it.effect("registers /check and posts guidance when health_check is off", () =>
-  Effect.gen(function* () {
-    const { definitions, synthetic, run } = yield* registered("-health_check")
-    expect(definitions.map((definition) => definition.name)).toEqual(["check"])
     yield* run()
-    expect(synthetic).toHaveLength(1)
-    expect(synthetic[0]).toContain("health_check")
-    expect(synthetic[0]).toContain("experimental.health_check: true")
-    expect(synthetic[0]).toContain("OPENCODE_FLAGS=health_check")
+    expect(synthetic.at(-1)).toContain("## Check")
   }),
-)
-
-it.effect("enables /check after a config update without rebuilding the plugin", () =>
-  withLiveFlags([], {}, ({ setEntries }) =>
-    Effect.gen(function* () {
-      const { definitions, synthetic, run } = yield* mount
-      yield* run()
-      expect(definitions.map((definition) => definition.name)).toEqual(["check"])
-      expect(synthetic.at(-1)).toContain("health_check")
-      yield* setEntries([document({ health_check: true })])
-      yield* run()
-      expect(synthetic.at(-1)).toContain("## Check")
-    }),
-  ),
 )
 
 test("collects orchestration task model references and tier selectors", () => {
@@ -633,39 +604,14 @@ test("reports each flag prerequisite with an enable instruction", () => {
       expected: ["task-graph"],
     },
     {
-      config: { orchestration: { tasks: { research: { agent: "explore" } } } },
-      disabled: ["task-graph"],
-      expected: ["task-graph"],
-    },
-    {
-      config: { orchestration: { tasks: { research: { agent: "explore" } } } },
-      disabled: ["verify_command"],
-      expected: ["verify_command"],
-    },
-    {
-      config: { presets: { cheap: { explore: { tier: "small" } } } },
-      disabled: ["presets"],
-      expected: ["presets"],
-    },
-    {
       config: { council: { models: ["provider/model"] } },
       disabled: ["council"],
       expected: ["council"],
     },
     {
-      config: { fallback: ["provider/model"] },
-      disabled: ["model_fallback"],
-      expected: ["model_fallback"],
-    },
-    {
       config: { orchestration: { scheduler: { isolation: "auto" } } },
       disabled: ["agent_workspaces"],
       expected: ["agent_workspaces"],
-    },
-    {
-      config: { orchestration: { tiers: { small: "provider/model" } } },
-      disabled: ["verify_command"],
-      expected: ["verify_command"],
     },
   ]
   for (const item of cases) {
@@ -695,7 +641,7 @@ test("reports each flag prerequisite with an enable instruction", () => {
   )
 })
 
-test("does not require verification flags when every effective task disables verification", () => {
+test("does not require a flag for task verification", () => {
   const entry = configDocument({
     orchestration: {
       scheduler: { verification: "off" },
@@ -713,14 +659,10 @@ test("does not require verification flags when every effective task disables ver
       tasks: { research: { agent: "explore", verify: "typecheck" } },
     },
   })
-  expect(
-    HealthPlugin.lint({ entries: [profileEnabled], enabled: enabledExcept("verify_command") }).map(
-      (finding) => finding.where,
-    ),
-  ).toEqual(["flags.verify_command"])
+  expect(HealthPlugin.lint({ entries: [profileEnabled], enabled: allFlags() })).toEqual([])
 })
 
-test("reports a missing built-in task profile agent with an agent_roster fix", () => {
+test("reports a missing built-in task profile agent without requiring agent_roster", () => {
   const entry = configDocument({ orchestration: { tasks: {} } })
   const findings = HealthPlugin.lint({
     entries: [entry],
@@ -728,7 +670,7 @@ test("reports a missing built-in task profile agent with an agent_roster fix", (
       { id: "general", mode: "subagent" },
       { id: "explore", mode: "subagent" },
     ],
-    enabled: allFlags(),
+    enabled: enabledExcept("agent_roster"),
   })
   expect(findings).toHaveLength(1)
   expect(findings[0]).toMatchObject({
@@ -736,8 +678,9 @@ test("reports a missing built-in task profile agent with an agent_roster fix", (
     value: "reviewer",
     status: "unknown agent",
   })
-  expect(findings[0]?.fix).toContain("agent_roster")
+  expect(findings[0]?.fix).toContain('Register agent "reviewer"')
   expect(findings[0]?.fix).toContain("orchestration.tasks.review.agent")
+  expect(findings[0]?.fix).not.toContain("agent_roster")
 
   // Without an orchestration block, built-in task profiles are not validated.
   expect(
@@ -745,6 +688,31 @@ test("reports a missing built-in task profile agent with an agent_roster fix", (
       entries: [configDocument({})],
       agents: [{ id: "general", mode: "subagent" }],
       enabled: allFlags(),
+    }),
+  ).toEqual([])
+})
+
+test("accepts the always-registered review, security, and designer agents without agent_roster", () => {
+  const entry = configDocument({
+    orchestration: {
+      tasks: {
+        review: { agent: "reviewer" },
+        security: { agent: "security" },
+        ui: { agent: "designer" },
+      },
+    },
+  })
+  expect(
+    HealthPlugin.lint({
+      entries: [entry],
+      agents: [
+        { id: "explore", mode: "subagent" },
+        { id: "general", mode: "subagent" },
+        { id: "reviewer", mode: "subagent" },
+        { id: "security", mode: "subagent" },
+        { id: "designer", mode: "subagent" },
+      ],
+      enabled: enabledExcept("agent_roster"),
     }),
   ).toEqual([])
 })
@@ -849,7 +817,6 @@ it.effect("prints lint findings and fixes through the /check command", () =>
       const { run, synthetic, metadata } = yield* mount
       yield* setEntries([
         configDocument({
-          experimental: { health_check: true },
           orchestration: { tasks: { research: { agent: "explore", tier: "small" } } },
         }),
       ])
@@ -859,8 +826,6 @@ it.effect("prints lint findings and fixes through the /check command", () =>
       expect(text).toContain("## Check")
       expect(text).toContain("- flags.task-graph = off: disabled")
       expect(text).toContain("Fix: Orchestration tasks require the `task-graph` flag.")
-      expect(text).toContain("- flags.task-graph = off: disabled")
-      expect(text).toContain("- flags.verify_command = off: disabled")
       expect(text).toContain("- orchestration.tasks.research.tier = @small: unresolved tier")
       expect(text).toContain("problems, 0 hints")
     }),

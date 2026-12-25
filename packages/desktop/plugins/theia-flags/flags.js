@@ -12,10 +12,8 @@ const groups = [
             flag("agent_roster"),
             flag("completion_review"),
             flag("task-graph"),
-            flag("model_fallback"),
-            flag("presets"),
+            flag("orchestration_agents"),
             flag("council"),
-            flag("setup_command"),
             flag("spec_command"),
         ],
     },
@@ -23,10 +21,6 @@ const groups = [
         id: "verification",
         title: "group.verification.title",
         flags: [
-            flag("verify_command"),
-            flag("health_check"),
-            flag("diagnostics"),
-            flag("test_loop"),
             flag("budget_guard"),
         ],
     },
@@ -35,9 +29,7 @@ const groups = [
         title: "group.prompt.title",
         flags: [
             flag("prompt_trim"),
-            flag("prompt_spotlight"),
             flag("hash_anchors"),
-            flag("read_dedup"),
         ],
     },
     {
@@ -45,10 +37,8 @@ const groups = [
         title: "group.workspace.title",
         flags: [
             flag("agent_workspaces"),
-            flag("integration_review"),
             flag("shell_readonly"),
-            flag("session_rewind"),
-            flag("todo"),
+            flag("auto_allow"),
         ],
     },
     {

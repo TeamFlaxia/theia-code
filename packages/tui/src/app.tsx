@@ -78,6 +78,8 @@ import { VcsDock, VCS_DOCK_MIN_TERMINAL_WIDTH, VCS_DOCK_WIDTH } from "./componen
 import { TaskGraphDock } from "./component/task-graph-dock"
 import { VcsProvider, useVcs } from "./context/vcs"
 import { TaskGraphProvider, useTaskGraph } from "./context/task-graph"
+import { createCommitFlow } from "./component/commit-flow"
+import { parseCommitCommand, type CommitOrchestrationInput } from "./util/commit"
 import {
   clampSessionTabsWidth,
   sessionTabsFitVertically,
@@ -100,7 +102,7 @@ import { ArgsProvider, useArgs, type Args } from "./context/args"
 import { openUrl } from "@opencode/util/open"
 import { PromptRefProvider, usePromptRef } from "./context/prompt"
 import { Config, ConfigProvider, useConfig } from "./config"
-import { TuiI18nProvider } from "./i18n"
+import { TuiI18nProvider, useI18n } from "./i18n"
 import { newSessionLocation } from "./config/new-session-location"
 import { UpdateNotificationProvider, useUpdateNotification, type UpdateSource } from "./context/update-notification"
 import { PluginProvider, usePlugin, type PackageSource } from "./plugin/context"
@@ -515,7 +517,11 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
   })
 })
 
-type LazyViewProps = { onClose: () => void; onOpenVcs?: () => void }
+type LazyViewProps = {
+  onClose: () => void
+  onOpenVcs?: () => void
+  orchestration?: () => CommitOrchestrationInput | undefined
+}
 
 // Full-pane views load the first time their dock opens, keeping their component graphs out of startup.
 function LazyView(props: { load: () => Promise<Component<LazyViewProps>>; viewProps: LazyViewProps }) {
@@ -582,6 +588,40 @@ function App() {
   const event = useEvent()
   const client = useClient()
   const toast = useToast()
+  const { t } = useI18n()
+  const commitFlow = createCommitFlow({
+    dialog,
+    toast,
+    t,
+    vcs: {
+      summary: () => vcs.summary(),
+      commitPreview: vcs.commitPreview,
+      commit: vcs.commit,
+      generateCommitMessage: (mode) => vcs.generateCommitMessage(mode),
+      refresh: () => vcs.refresh(),
+      execute: (action, input, paths, remote) => vcs.execute(action, input, paths, remote),
+      gitPush: vcs.gitPush,
+    },
+    orchestration: () => ({
+      goal: taskGraph.goal(),
+      run: taskGraph.run?.(),
+      scheduler: taskGraph.scheduler?.(),
+    }),
+  })
+  const openCommitCommand = async (input = "") => {
+    const parsed = parseCommitCommand(input)
+    if (!parsed.ok) {
+      toast.show({ variant: "warning", title: t("Invalid /commit arguments"), message: parsed.message })
+      return
+    }
+    await commitFlow.open({
+      mode: parsed.options.all ? "all" : "staged",
+      amend: parsed.options.amend,
+      signoff: parsed.options.signoff,
+      push: parsed.options.push,
+      ...(parsed.options.message === undefined ? {} : { message: parsed.options.message }),
+    })
+  }
   // Dialog modules load on first open so the initial render does not evaluate every dialog's component graph.
   const showDialog = (load: () => Promise<() => JSX.Element>) => {
     void load()
@@ -1437,6 +1477,15 @@ function App() {
         category: "System",
       },
       {
+        name: "vcs.commit",
+        title: "Commit changes",
+        description: "Preview and commit changes, optionally generating a commit message",
+        category: "Version control",
+        slash: { name: "commit", arguments: true as const },
+        enabled: vcsDockEnabled,
+        run: (input?: string) => openCommitCommand(input),
+      },
+      {
         name: "vcs.open",
         title: "Open version control",
         category: "Version control",
@@ -1880,7 +1929,14 @@ function App() {
                         >
                           <LazyView
                             load={() => import("./component/vcs-view").then((module) => module.VcsView)}
-                            viewProps={{ onClose: () => setVcsOpen(false) }}
+                            viewProps={{
+                              onClose: () => setVcsOpen(false),
+                              orchestration: () => ({
+                                goal: taskGraph.goal(),
+                                run: taskGraph.run?.(),
+                                scheduler: taskGraph.scheduler?.(),
+                              }),
+                            }}
                           />
                         </Show>
                   }

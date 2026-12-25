@@ -4,11 +4,15 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import {
   buildHunkPatch,
+  commitCommands,
+  commitGuidance,
+  detectHookFailure,
   detectVcs,
   detectVcsKind,
   findExecutable,
   mutationCommands,
   parseGitBranches,
+  parseGitCommitStatus,
   parseGitDiffHunks,
   parseGitRemoteBranches,
   parseGitHistory,
@@ -499,5 +503,43 @@ describe("resolveVcsTool", () => {
       command: lazygit,
     })
     expect(findExecutable("lazyjj", { PATH: root })).toBeUndefined()
+  })
+})
+
+describe("commit workflow helpers", () => {
+  test("parses untracked files separately from staged and unstaged changes", () => {
+    expect(parseGitCommitStatus(" M src/a.ts\0?? new.txt\0A  added.ts\0MM both.ts\0")).toEqual([
+      { file: "src/a.ts", status: "modified", staged: false, unstaged: true, untracked: false, conflict: false },
+      { file: "new.txt", status: "added", staged: false, unstaged: true, untracked: true, conflict: false },
+      { file: "added.ts", status: "added", staged: true, unstaged: false, untracked: false, conflict: false },
+      { file: "both.ts", status: "modified", staged: true, unstaged: true, untracked: false, conflict: false },
+    ])
+  })
+
+  test("builds staged-only commit commands by default and explicit amend, signoff, and all commands", () => {
+    expect(commitCommands("git", { message: "fix tabs" })).toEqual([
+      { command: "git", args: ["commit", "-m", "fix tabs"] },
+    ])
+    expect(commitCommands("git", { message: "fix tabs", amend: true, signoff: true })).toEqual([
+      { command: "git", args: ["commit", "--amend", "--signoff", "-m", "fix tabs"] },
+    ])
+    expect(commitCommands("git", { message: "all", mode: "all" })).toEqual([
+      { command: "git", args: ["add", "-A"] },
+      { command: "git", args: ["commit", "-m", "all"] },
+    ])
+    expect(commitCommands("jj", { message: "fix" })).toEqual([])
+  })
+
+  test("detects hook failures in git output", () => {
+    expect(detectHookFailure("husky - pre-commit hook exited with code 1 (error)")).toContain("pre-commit hook")
+    expect(detectHookFailure("fatal: not a git repository")).toBeUndefined()
+  })
+
+  test("guides jj and unsupported hg commits", () => {
+    expect(commitGuidance("jj")?.commands).toContain("jj new")
+    expect(commitGuidance("jj")?.commands.some((command) => command.includes("describe"))).toBe(true)
+    expect(commitGuidance("jj")?.commands.some((command) => command.includes("bookmark"))).toBe(true)
+    expect(commitGuidance("hg")?.message).toContain("unsupported")
+    expect(commitGuidance("git")).toBeUndefined()
   })
 })

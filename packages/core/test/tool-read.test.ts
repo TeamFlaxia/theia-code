@@ -156,12 +156,6 @@ const hashAnchorsIt = testEffect(
 const noHashAnchorsIt = testEffect(
   readLayer(imageLayer).pipe(Layer.provide(Layer.succeed(Flag.Overrides, "-hash_anchors"))),
 )
-const readDedupIt = testEffect(
-  readLayer(imageLayer).pipe(Layer.provide(Layer.succeed(Flag.Overrides, "read_dedup"))),
-)
-const noReadDedupIt = testEffect(
-  readLayer(imageLayer).pipe(Layer.provide(Layer.succeed(Flag.Overrides, "-read_dedup"))),
-)
 // Real-file tests provide their own layer per temp folder.
 const live = testEffect(noFlagOverrides)
 // Reads through the real filesystem with the location at `directory`.
@@ -284,7 +278,7 @@ describe("ReadTool", () => {
     }),
   )
 
-  readDedupIt.effect("returns a compact unchanged notice for a repeated identical read in the same step", () =>
+  it.effect("returns a compact unchanged notice for a repeated identical read in the same step", () =>
     Effect.gen(function* () {
       const registry = yield* Tool.Service
       const messageID = SessionMessage.ID.make("msg_read_dedup_repeat")
@@ -303,7 +297,7 @@ describe("ReadTool", () => {
     }),
   )
 
-  readDedupIt.effect("returns fresh content when the file changes between reads", () =>
+  it.effect("returns fresh content when the file changes between reads", () =>
     Effect.gen(function* () {
       const registry = yield* Tool.Service
       const messageID = SessionMessage.ID.make("msg_read_dedup_changed")
@@ -317,22 +311,7 @@ describe("ReadTool", () => {
     }),
   )
 
-  noReadDedupIt.effect("returns full content for repeated reads when read_dedup is off", () =>
-    Effect.gen(function* () {
-      const registry = yield* Tool.Service
-      const messageID = SessionMessage.ID.make("msg_read_dedup_disabled")
-      const first = yield* readWith(registry, { path: "README.md" }, messageID, "call-dedup-off-1")
-      const second = yield* readWith(registry, { path: "README.md" }, messageID, "call-dedup-off-2")
-      for (const result of [first, second]) {
-        expect(result.status).toBe("completed")
-        if (result.status !== "completed") continue
-        expect(result.output).toEqual({ type: "text", content: "hello", offset: 1 })
-        expect(result.content).toEqual([{ type: "text", text: "Read file README.md, lines 1-1\n1: hello" }])
-      }
-    }),
-  )
-
-  readDedupIt.effect("does not deduplicate a different range, path, or file with the same content", () =>
+  it.effect("does not deduplicate a different range, path, or file with the same content", () =>
     Effect.gen(function* () {
       yield* seed(path.join(process.cwd(), "notes.txt"), "one\ntwo\n")
       yield* seed(path.join(process.cwd(), "other.txt"), "hello")
@@ -359,7 +338,7 @@ describe("ReadTool", () => {
     }),
   )
 
-  readDedupIt.effect("returns full content when the same read repeats in a later message", () =>
+  it.effect("returns full content when the same read repeats in a later message", () =>
     Effect.gen(function* () {
       const registry = yield* Tool.Service
       const first = yield* readWith(
@@ -382,7 +361,7 @@ describe("ReadTool", () => {
     }),
   )
 
-  readDedupIt.effect("preserves continuation details in the unchanged notice", () =>
+  it.effect("preserves continuation details in the unchanged notice", () =>
     Effect.gen(function* () {
       yield* seed(path.join(process.cwd(), "large.txt"), "a\nhello\nc\n")
       const registry = yield* Tool.Service
@@ -399,7 +378,7 @@ describe("ReadTool", () => {
     }),
   )
 
-  readDedupIt.effect("does not deduplicate media reads", () =>
+  it.effect("does not deduplicate media reads", () =>
     Effect.gen(function* () {
       const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
       readBytes = Buffer.from(png, "base64")

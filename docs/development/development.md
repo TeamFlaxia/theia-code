@@ -76,12 +76,14 @@ bun run generate
 
 ## オーケストレーションと TUI
 
-- オーケストレーションコマンドは `/ulw [--task-only] [--reviewer] [--security] [--] <instruction>` が統一入口。`/goal [--reviewer] [--security] [--] <objective>` はタスクグラフなしの Goal 継続。`/divide` は `/ulw` の互換エイリアス。
+- オーケストレーションコマンドは `/ulw [--task-only] [--reviewer] [--security] [--] <instruction>` が統一入口。`/goal [--reviewer] [--security] [--] <objective>` はタスクグラフなしの Goal 継続（継続判定は goal judge／完了ジャッジ）。`/divide` は `/ulw` の互換エイリアス。`reviewer` / `security` / `designer` は常時登録の subagent 専用組み込みエージェントで、組み込み `/review [target]` = `reviewer`、`/security [target]` = `security`（`agent_roster` 不要）。組み込み TUI `/commit [--all] [--amend] [--signoff] [--message <text>] [--push]` はプレビュー・確認付き（ステージ済み既定、自動コミット／プッシュなし。旧プロジェクト内コミットコマンドは削除済み）。
 - `pause|resume|clear` は `/ulw` / `/goal` / `/divide` から同じ全体制御経路に入る。
 - `task_scheduler` フラグと先頭 `ulw` / `ultrawork` キーワード起動は削除済み。Core scheduler は `task-graph` が有効な間は常に有効。
 - 完了監査は実行ごとの `--reviewer` / `--security`（`completion_review` が必要）。`orchestration.completion.agents` は非推奨・無視。
 - `orchestration_agents` (opt-in) は `build` を Conductor、`plan` を Planner に差し替える。OFF では `conductor` は存在せず旧セッションは Build にフォールバック。
 - タスク管理ツールは `taskwrite`。`todo` / `todowrite` ツールとフラグは削除済み（TUI は旧セッション履歴を表示可能）。
+- 削除・卒業の現行状態: `test_loop` / `runaffectedtests` ツールと `session_rewind` / rewind ルートは削除済み。`integration_review` は `agent_workspaces` に統合（`reviewworkspaces` は `agent_workspaces` 有効時のみ）。`prompt_spotlight`、`diagnostics`、`read_dedup`、`verify_command`、`health_check`、`setup_command`、`presets`、`model_fallback` は卒業して無条件（機能は残り、登録・gate・active table の行は削除し、履歴は [feature-flags.md](../features/feature-flags.md) の廃止・削除履歴に残す）。`agent_roster` は実験的なまま、`council` は実験フラグとして維持します。
+- `/setup` は既定プレビュー、`apply` で書き込み。既存設定は `--overwrite` 無しでは保持し、異なる利用可能モデルが2つ以上のときだけ council を自動生成します。スターターは `agent_roster`, `council`, `completion_review`, `task-graph`, `orchestration_agents` のみで、`agent_workspaces` は自動有効化しません。`/setup` と Configure models ウィザードは `Orchestration.planPatch` の検証・出力を共有します。
 - TUI ローカル experiment（`packages/tui/src/component/features.ts`）の既定 ON: `vcs-dock`, `task-graph-dock`, `client-mcp`, `project-dashboard`。`new-designs` は卒業済み。TUI の `task-graph-dock`（表示）とサーバーの `task-graph`（機能）は別キー。
 - Experiments フレームワーク（registry / dialog / 設定永続化 / トグル）は registry が空でも永久インフラとして残す。卒業は registry 登録と feature 固有 gate の削除、廃止は gate と experimental 挙動の削除。
 

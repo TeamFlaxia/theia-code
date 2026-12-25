@@ -6,7 +6,6 @@ import { dirname, join, resolve } from "path"
 import { Duration, Effect, Option, Schema } from "effect"
 import { bunCommand } from "../../bun.js"
 import { Environment } from "../../environment/index.js"
-import { Flag } from "../../flag.js"
 import { Permission } from "../../permission.js"
 
 export const name = "diagnostics"
@@ -22,7 +21,7 @@ const description = [
   "Report type diagnostics for the files you touched, so you can fix them instead of waiting for the user to paste errors.",
   "It runs the nearest package's own typecheck script, which is slower than reading a file, and returns only the diagnostics that mention your files. The raw output is trimmed.",
   "Call it after editing files when you want to confirm the change type-checks.",
-  "Experimental: available only when the diagnostics flag is enabled, and it may change without compatibility guarantees.",
+  "Experimental: may change without compatibility guarantees.",
 ].join(" ")
 
 export const Input = Schema.Struct({
@@ -260,12 +259,10 @@ export const Plugin = {
   id: "opencode.tool.diagnostics",
   effect: Effect.fn("DiagnosticsTool.Plugin")(function* (ctx: Context) {
     const permission = yield* Permission.Service
-    const flags = yield* Flag.Service
     const workingDirectory = yield* Environment.workingDirectoryResolver
 
     yield* ctx.tool
-      .transform((editor) => {
-        if (!flags.current().diagnostics.enabled) return
+      .transform((editor) =>
         editor.add({
           name,
           options: { codemode: false },
@@ -295,8 +292,8 @@ export const Plugin = {
                 metadata: result,
               }
             }),
-        })
-      })
+        }),
+      )
       .pipe(Effect.orDie)
   }),
 }

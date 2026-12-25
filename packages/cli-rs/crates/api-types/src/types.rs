@@ -14213,36 +14213,6 @@ pub struct ExperimentalCheckpointRestoreOutput {
     pub data: CheckpointRestoreOutput,
 }
 
-literal_enum! {
-/// `SessionRewind.Scope`
-SessionRewindScope {
-    Files => "files",
-    Conversation => "conversation",
-    Both => "both",
-}
-}
-
-/// Input of `Client::experimental_rewind_run`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ExperimentalRewindRunInput {
-    pub location: Option<LocationQueryInput>,
-    pub session_id: SessionID,
-    pub message_id: SessionMessageID,
-    pub scope: SessionRewindScope,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SessionRewindOutput {
-    pub scope: SessionRewindScope,
-    pub paths: Vec<RelativePath>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ExperimentalRewindRunOutput {
-    pub location: LocationPublicRef,
-    pub data: SessionRewindOutput,
-}
-
 /// Input of `Client::experimental_flag_get`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExperimentalFlagGetInput {
@@ -15473,37 +15443,19 @@ pub struct ConfigEntryDocumentInfoExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget_guard: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub test_loop: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prompt_spotlight: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_trim: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_tool_updates: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell_readonly: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_allow: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_workspaces: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub integration_review: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub diagnostics: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_rewind: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_roster: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub verify_command: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub health_check: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub council: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub presets: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_fallback: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub setup_command: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spec_command: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -15514,8 +15466,6 @@ pub struct ConfigEntryDocumentInfoExperimental {
     pub ast_tool: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hash_anchors: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub read_dedup: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rich_media: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

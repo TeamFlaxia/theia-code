@@ -35,7 +35,7 @@ const assistant = (name: string, content: SessionMessage.ToolStateCompleted["con
 
 const text = (name: string, value: string) => assistant(name, [{ type: "text", text: value }])
 
-// The runner passes `yield* flags.enabled("prompt_spotlight")` as `spotlight`.
+// The runner passes `true` as `spotlight` now that prompt spotlight is unconditional.
 const contentsFor = (message: SessionMessage.Assistant, spotlight: boolean) =>
   toLLMMessages([message], model, model.providerID, new Map(), undefined, spotlight).map((item) => item.content)
 

@@ -37,6 +37,70 @@ export type VcsFile = {
   readonly conflict?: boolean
 }
 
+export type VcsCommitFile = {
+  readonly file: string
+  readonly status: VcsFile["status"]
+  readonly staged: boolean
+  readonly unstaged: boolean
+  readonly untracked: boolean
+  readonly conflict?: boolean
+}
+
+export type VcsCommitMode = "staged" | "all"
+
+/** Shared commit workflow options. Interactive callers confirm all-mode, amend, signoff, and push explicitly. */
+export type VcsCommitOptions = {
+  readonly message?: string
+  /** Supplies the commit message when `message` is omitted, e.g. for a /commit command. */
+  readonly generateMessage?: () => string | Promise<string>
+  /** Defaults to "staged": commit only staged changes. "all" stages everything first. */
+  readonly mode?: VcsCommitMode
+  readonly amend?: boolean
+  readonly signoff?: boolean
+  /** Push after a successful commit. Interactive callers must confirm this separately. */
+  readonly push?: boolean
+  readonly remote?: string
+}
+
+export type VcsCommitPreview = {
+  readonly kind: VcsKind
+  readonly branch: string
+  readonly head?: string
+  readonly detached: boolean
+  readonly merge: boolean
+  readonly rebase: boolean
+  readonly cherryPick: boolean
+  readonly conflict: boolean
+  readonly staged: readonly VcsCommitFile[]
+  readonly unstaged: readonly VcsCommitFile[]
+  readonly untracked: readonly VcsCommitFile[]
+  readonly stagedStat: string
+  readonly unstagedStat: string
+}
+
+export type VcsCommitGuidance = {
+  readonly kind: "jj" | "hg"
+  readonly title: string
+  readonly message: string
+  readonly commands: readonly string[]
+}
+
+export type VcsCommitResult =
+  | {
+      readonly ok: true
+      readonly output?: string
+      readonly pushed?: boolean
+      readonly pushOutput?: string
+      readonly pushError?: string
+    }
+  | {
+      readonly ok: false
+      readonly kind?: "error" | "hook" | "guidance" | "nothing"
+      readonly message: string
+      readonly hook?: string
+      readonly guidance?: VcsCommitGuidance
+    }
+
 export type VcsListEntry = {
   readonly id: string
   readonly label: string
@@ -239,6 +303,31 @@ export function parseGitStatus(output: string): VcsFile[] {
       status: code === "A" || code === "?" ? "added" : code === "D" ? "deleted" : "modified",
       staged: x !== " " && x !== "?",
       unstaged: y !== " " || x === "?",
+      conflict: x === "U" || y === "U" || (x === "A" && y === "A") || (x === "D" && y === "D"),
+    })
+  }
+  return files
+}
+
+/** Parses Git status including the untracked flag needed by the commit preview. */
+export function parseGitCommitStatus(output: string): VcsCommitFile[] {
+  const entries = output.split("\0")
+  const files: VcsCommitFile[] = []
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index]
+    if (!entry) continue
+    const x = entry[0] ?? " "
+    const y = entry[1] ?? " "
+    const file = entry.slice(3)
+    if (!file) continue
+    if (x === "R" || x === "C") index++
+    const code = x === " " || x === "?" ? y : x
+    files.push({
+      file,
+      status: code === "A" || code === "?" ? "added" : code === "D" ? "deleted" : "modified",
+      staged: x !== " " && x !== "?",
+      unstaged: y !== " " || x === "?",
+      untracked: x === "?" && y === "?",
       conflict: x === "U" || y === "U" || (x === "A" && y === "A") || (x === "D" && y === "D"),
     })
   }
@@ -507,6 +596,59 @@ export function mutationCommands(
     return []
   }
   return []
+}
+
+export function commitCommands(kind: VcsKind, options: VcsCommitOptions, message?: string): VcsCommand[] {
+  if (kind !== "git") return []
+  const value = (message ?? options.message)?.trim()
+  if (!value) return []
+  // Hooks run normally: never add --no-verify here.
+  const args = ["commit"]
+  if (options.amend) args.push("--amend")
+  if (options.signoff) args.push("--signoff")
+  args.push("-m", value)
+  const command = { command: "git", args } satisfies VcsCommand
+  if (options.mode === "all") return [{ command: "git", args: ["add", "-A"] }, command]
+  return [command]
+}
+
+export function commitGuidance(kind: VcsKind): VcsCommitGuidance | undefined {
+  if (kind === "jj") {
+    return {
+      kind: "jj",
+      title: "Use jj to save this change",
+      message:
+        "jj records working-copy changes automatically, so there is no git staging area or commit step. Describe the change, start a new change, or set a bookmark instead.",
+      commands: ['jj describe -m "<message>"', "jj new", "jj bookmark set <name> -r @"],
+    }
+  }
+  if (kind === "hg") {
+    return {
+      kind: "hg",
+      title: "Mercurial commits are unsupported here",
+      message:
+        "Mercurial (hg) commits are unsupported in this version control view. Run hg commit in a terminal or open an external tool.",
+      commands: ['hg commit -m "<message>"'],
+    }
+  }
+  return
+}
+
+export function detectHookFailure(output: string): string | undefined {
+  const lines = output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const index = lines.findIndex(
+    (line) =>
+      /(?:^|[\/\\.\s_-])(?:pre-commit|pre-merge-commit|prepare-commit-msg|commit-msg|post-commit|pre-push)(?:[\/\\.\s:_-]|$)/i.test(
+        line,
+      ) ||
+      /\b(?:husky|hook)\b.*\b(?:fail(?:ed)?|exited|declined|error|aborted)\b/i.test(line) ||
+      /\b(?:fail(?:ed)?|exited|declined|aborted)\b.*\b(?:hook|husky)\b/i.test(line),
+  )
+  if (index === -1) return
+  return lines.slice(index).join("\n")
 }
 
 export function resolveVcsTool(

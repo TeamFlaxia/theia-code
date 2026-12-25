@@ -11,14 +11,16 @@
 - `agents.<id>.tier`: `small` / `medium` / `strong`
 - `orchestration.tiers`: tier 名 → `provider/model#variant` のマップ
 - `agents.<id>.rank`: ネストした subagent の強さ上限（既定は tier から導出）
-- `presets` / トップレベル `preset` / `/preset`: モデル一式を永続的に切り替える（`presets` フラグ）
-- `council` ツール / `/council`: 複数モデルへ同じ質問を並列に投げ、独立回答を返す（`council` フラグ）
-- `fallback`: リクエスト失敗時に次のモデルへ順に切り替える（`model_fallback` フラグ）
+- `presets` / トップレベル `preset` / `/preset`: モデル一式を永続的に切り替える（フラグ卒業済みで無条件）
+- `council` ツール / `/council`: 複数モデルへ同じ質問を並列に投げ、独立回答を返す（`council` フラグは実験的なまま維持）
+- `fallback`: リクエスト失敗時に次のモデルへ順に切り替える（フラグ卒業済みで無条件）
 
 解決順序（詳細は [roster.md](roster.md)）: 呼び出し時上書き → active preset → agent `model` → agent `models` → agent `tier` → 役割既定 → tier 解決 → セッションのモデル。設定不備でリクエストを落とさず、次の候補へフォールバックします（候補外の明示指定は除く）。
 
 ### `/orchestration` ハブ
-`/orchestration`（別名 `/roster`, `/router`, `/model-router`）は、解決済みモデル、tier、候補、選択理由、プリセット、タスクプロファイル、Council、フォールバックを確認・編集する TUI ハブです。Overview では設定状態を確認でき、Configure models ウィザードで利用可能モデルから `small` / `medium` / `strong` を割り当ててマージパッチを適用できます。実行中の Goal / TaskRun の状態は TUI の Orchestration status pill / dialog と `/ulw` / `/goal` コマンド側で扱います。
+`/orchestration`（別名 `/roster`, `/router`, `/model-router`）は、解決済みモデル、tier、候補、選択理由、プリセット、タスクプロファイル、Council、フォールバックを確認・編集する TUI ハブです。Overview では設定状態を確認でき、Configure models ウィザードで利用可能モデルから `small` / `medium` / `strong` を割り当ててマージパッチを適用できます。ウィザードは `/setup` と同じ `Orchestration.planPatch` の検証・出力を共有します: 既定は既存設定を保持し、`--overwrite` 相当の明示置き換えのときだけ既存キーを上書きし、対象スコープ・ファイルパス、追加・変更・保持キー、実効値を表示してから検証します。実行中の Goal / TaskRun の状態は TUI の Orchestration status pill / dialog と `/ulw` / `/goal` コマンド側で扱います。
+
+`/setup`（既定プレビュー、`apply` で書き込み、`--global` / `--project`、tier / role / task / council / fallback の各オプション、`--overwrite`、`--fallback-heuristic`）も同じ共有検証を使います。異なる利用可能モデルが2つ以上のときだけ council を自動生成し、スターター フラグは `agent_roster`, `council`, `completion_review`, `task-graph`, `orchestration_agents` のみです（`agent_workspaces` は自動有効化せず、卒業済みフラグは出力しません）。詳細は [guide.md](guide.md) の「セットアップと点検」を参照してください。
 
 ## オーケストレーションコマンド
 
@@ -26,7 +28,9 @@
 | --- | --- |
 | `/ulw [--task-only] [--reviewer] [--security] [--] <instruction>` | タスクグラフ実行の統一入口。既定は Goal + TaskRun + Task graph + Scheduler。`--task-only` は Goal / 監査なしの TaskRun のみ。 |
 | `/ulw pause\|resume\|clear` | セッション全体のオーケストレーション制御（Goal / TaskRun / Scheduler）。 |
-| `/goal [--reviewer] [--security] [--] <objective>` | タスクグラフなしの Goal 継続ループ（reviewer judge と任意の完了監査）。 |
+| `/goal [--reviewer] [--security] [--] <objective>` | タスクグラフなしの Goal 継続ループ（goal judge／完了ジャッジと任意の完了監査）。 |
+| `/review [target]` / `/security [target]` | `reviewer` / `security` subagent を子セッションで直接起動する組み込みコマンド。対象省略時は未コミット変更、commit / range / branch / PR を指定可能。`agent_roster` 不要（両エージェントは常時登録の subagent 専用）。 |
+| `/commit [--all] [--amend] [--signoff] [--message <text>] [--push]` | 組み込み TUI コマンド。プレビュー・確認のうえコミットする（既定はステージ済みのみ、`--all` は明示確認、プッシュは明示 `--push` のみ）。Goal / TaskRun / Scheduler / 検証 / 完了監査の状態をプレビューに表示し、未検証・実行中なら警告して明示確認を求め、完了時に Commit changes を提案する。自動コミット／プッシュはしない。 |
 | `/goal pause\|resume\|clear` | `/ulw` と同じ制御経路。 |
 | `/divide ...` | 非推奨・非表示の互換エイリアス（`/ulw` と同じ動作、`pause\|resume\|clear` も受理）。 |
 
@@ -81,7 +85,8 @@ Scheduler は pending タスクを ready な順に子セッションへ dispatch
 - ON:
   - `build` の表示名・プロファイルが **Conductor**
     - `edit` / `write` / `patch` を拒否（runtime guard が委譲を案内する `ToolFailure` に変換）
-    - `shell` は ask
+    - `shell` は wildcard で ask。`shell_readonly`（local/dev 既定 ON）が有効なら portable scanner が読み取り専用と証明したコマンド（`ls`、`git status`、`rg`、`cat`、読み取り専用コマンドのパイプラインなど）はこの既定 ask を越えて自動許可され、変更を伴うコマンドは ask のまま。明示的な deny と resource 固有の ask / deny ルールは引き続き優先される
+    - `auto_allow`（opt-in only、全ビルド既定 OFF、`OPENCODE_FLAGS=auto_allow` / `experimental.auto_allow: true`）を有効にすると本来 ask の permission 判断を allow に変換するが、明示的な deny（agent / session / managed policy / hook）は常に優先され回避されない
     - task graph を所有し、ファイル変更は subagent または `/ulw` に委譲する
     - `taskwrite` を先頭で書き、Scheduler 有効時は実装タスクを重複 dispatch しない
     - `explore` / `librarian` を積極利用し、必要なら reviewer / security を使う
@@ -97,7 +102,7 @@ Goal を持つ実行（`/goal` と `/ulw` フル実行）は、作業・検証�
 
 - 指定: `/goal --reviewer --security <objective>` または `/ulw --reviewer --security <instruction>`（`--task-only` では不可）
 - `completion_review` フラグが必要
-- 監査は reviewer / security の子セッションで実行し、blocking findings を修正のため差し戻す
+- 監査は常時利用可能な `reviewer` / `security` subagent の子セッションで実行し、blocking findings を修正のため差し戻す（Goal の継続判定を行う goal judge／完了ジャッジとは別役で、監査プロンプトは手順を重複させず必要な証拠と JSON 契約だけを渡す）
 - ラウンド上限超過で Goal を paused にする
 - `orchestration.completion.max_rounds` はラウンド上限設定として使用。`orchestration.completion.agents` は非推奨・無視
 - `/ulw --task-only` には完了監査は付かない

@@ -22,11 +22,16 @@ import { errorMessage } from "../util/error"
 import { Locale } from "../util/locale"
 import {
   type VcsBranchAction,
+  type VcsCommitMode,
+  type VcsCommitOptions,
+  type VcsCommitPreview,
+  type VcsCommitResult,
   type VcsFile,
   type VcsListEntry,
   type VcsMutation,
   type VcsSummary,
 } from "../util/vcs"
+import { summarizeCommitOrchestration, type CommitOrchestrationInput } from "../util/commit"
 import { DialogConfirm } from "../ui/dialog-confirm"
 import { useDialog } from "../ui/dialog"
 import { DialogPrompt } from "../ui/dialog-prompt"
@@ -34,6 +39,7 @@ import { DialogSelect } from "../ui/dialog-select"
 import { FilePath } from "../ui/file-path"
 import { revealSelectionOffset } from "../ui/select-controller"
 import { useToast } from "../ui/toast"
+import { createCommitFlow } from "./commit-flow"
 import { DialogVcsFiles } from "./dialog-vcs-files"
 import { DialogVcsHunks } from "./dialog-vcs-hunks"
 
@@ -64,6 +70,9 @@ export type VcsViewController = Pick<
   readonly gitPush?: (branch?: string, remote?: string) => Promise<void>
   readonly tags?: () => Promise<VcsListEntry[]>
   readonly pushTag?: (tag: string, remote?: string) => Promise<void>
+  readonly commitPreview?: () => Promise<VcsCommitPreview | undefined>
+  readonly generateCommitMessage?: (mode?: VcsCommitMode) => Promise<string>
+  readonly commit?: (options: VcsCommitOptions) => Promise<VcsCommitResult>
 }
 
 type VcsRefMode = "jj" | "git"
@@ -71,7 +80,11 @@ type VcsRefMode = "jj" | "git"
 type VcsPanel = "status" | "files" | "branches" | "history"
 const panels = ["status", "files", "branches", "history"] as const
 
-export function VcsView(props: { onClose: () => void; controller?: VcsViewController }) {
+export function VcsView(props: {
+  onClose: () => void
+  controller?: VcsViewController
+  orchestration?: () => CommitOrchestrationInput | undefined
+}) {
   const vcs = props.controller ?? useVcs()
   const theme = useTheme()
   const { t } = useI18n()
@@ -440,6 +453,34 @@ export function VcsView(props: { onClose: () => void; controller?: VcsViewContro
       />
     ))
   }
+  const commitFlow = createCommitFlow({
+    dialog,
+    toast,
+    t,
+    vcs: {
+      summary: () => vcs.summary(),
+      commitPreview: vcs.commitPreview,
+      commit: vcs.commit,
+      generateCommitMessage: vcs.generateCommitMessage
+        ? (mode) => vcs.generateCommitMessage!(mode)
+        : undefined,
+      refresh: () => vcs.refresh(),
+      execute: (action, input, paths, remote) => vcs.execute(action, input, paths, remote),
+      gitPush: "gitPush" in vcs ? vcs.gitPush : undefined,
+    },
+    orchestration: () => ({
+      ...(props.orchestration?.() ?? {}),
+      hasChanges: (current()?.dirty ?? 0) > 0,
+    }),
+  })
+  const openCommit = (options: { mode?: VcsCommitMode } = {}) => commitFlow.open(options)
+  const orchestrationSummary = createMemo(() =>
+    summarizeCommitOrchestration({
+      ...(props.orchestration?.() ?? {}),
+      hasChanges: (current()?.dirty ?? 0) > 0,
+    }),
+  )
+  const completionSuggestion = () => orchestrationSummary().completed && (current()?.dirty ?? 0) > 0
   const promptBranch = (action: VcsBranchAction, input: { previous?: string; target?: string } = {}, value = "") => {
     const repository = kind()
     if (!repository) return
@@ -1060,21 +1101,30 @@ export function VcsView(props: { onClose: () => void; controller?: VcsViewContro
       untrackAllBookmarks()
       return
     }
-    if (focus() !== "files") return
-    if (key === "c" && repository === "git") {
+    if (key === "c" && focus() === "status" && completionSuggestion()) {
       handled()
-      prompt(t("Commit staged changes"), t("Commit message"), "", "commit")
+      void openCommit({ mode: "all" })
       return
     }
-    if (key === "a" && (repository === "git" || repository === "jj")) {
+    if (focus() !== "files") return
+    if (key === "c" && (repository === "git" || repository === "jj" || repository === "hg")) {
       handled()
-      if (repository === "git") prompt(t("Commit all changes"), t("Commit message"), "", "commit_all")
-      else
-        confirm(
-          t("Abandon change?"),
-          t("The current change and its description will be abandoned."),
-          "abandon",
-        )
+      void openCommit({ mode: "staged" })
+      return
+    }
+    if (key === "a" && repository === "git") {
+      handled()
+      void openCommit({ mode: "all" })
+      return
+    }
+    if (key === "a" && repository === "hg") {
+      handled()
+      void openCommit({ mode: "all" })
+      return
+    }
+    if (key === "a" && repository === "jj") {
+      handled()
+      confirm(t("Abandon change?"), t("The current change and its description will be abandoned."), "abandon")
       return
     }
     if (key === "d" && repository === "jj") {
@@ -1176,6 +1226,7 @@ export function VcsView(props: { onClose: () => void; controller?: VcsViewContro
     const toggleHint = canToggleRefs() ? [{ key: "g", label: refsAreGit() ? "jj" : "git" }] : []
     if (focus() === "status")
       return [
+        ...(completionSuggestion() ? [{ key: "c", label: t("Commit changes") }] : []),
         { key: "f", label: t("fetch") },
         { key: "p", label: t("push") },
         { key: "t", label: t("push tag") },
@@ -1720,6 +1771,20 @@ export function VcsView(props: { onClose: () => void; controller?: VcsViewContro
                   <text fg={theme.text.muted} selectable={false}>
                     {t(current()!.detail)}
                   </text>
+                  <Show when={completionSuggestion()}>
+                    <box
+                      height={1}
+                      flexDirection="row"
+                      onMouseUp={(event) => {
+                        event.stopPropagation()
+                        void openCommit({ mode: "all" })
+                      }}
+                    >
+                      <text fg={theme.text.feedback.success.base} selectable={false}>
+                        {orchestrationSummary().suggestion} (c)
+                      </text>
+                    </box>
+                  </Show>
                 </box>
               </scrollbox>
             </Show>

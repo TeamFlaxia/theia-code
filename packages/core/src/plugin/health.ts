@@ -60,10 +60,7 @@ export interface ReportOptions {
 export const PREREQUISITE_FLAGS = [
   "task-graph",
   "completion_review",
-  "verify_command",
-  "presets",
   "council",
-  "model_fallback",
   "agent_workspaces",
 ] as const satisfies readonly Flag.Key[]
 
@@ -303,9 +300,9 @@ const builtinAgents: readonly KnownAgent[] = [
   { id: "general", mode: "subagent" },
   { id: "explore", mode: "subagent" },
   { id: "librarian", mode: "subagent" },
-  { id: "reviewer", mode: "all" },
-  { id: "security", mode: "all" },
-  { id: "designer", mode: "all" },
+  { id: "reviewer", mode: "subagent" },
+  { id: "security", mode: "subagent" },
+  { id: "designer", mode: "subagent" },
   { id: "observer", mode: "subagent" },
   { id: "translator", mode: "subagent" },
   { id: "compaction", mode: "primary" },
@@ -385,37 +382,24 @@ export function lint(input: LintInput): Finding[] {
   const scheduler = orchestration?.scheduler
   if (orchestration !== undefined) {
     requireFlag("task-graph", "Orchestration tasks require the `task-graph` flag.")
-    const verification = scheduler?.verification ?? ConfigOrchestration.SchedulerDefaults.verification
-    if (Object.values(tasks).some((profile) => (profile.verify ?? verification) !== "off"))
-      requireFlag("verify_command", "Orchestration task verification requires the `verify_command` flag.")
   }
   if (scheduler?.isolation === "auto" || scheduler?.isolation === "worktree" || scheduler?.isolation === "jj")
     requireFlag("agent_workspaces", "Orchestrated task workspace isolation requires the `agent_workspaces` flag.")
 
-
-
-  const presets = Config.latest(input.entries, "presets")
-  if (presets !== undefined && Object.keys(presets).length > 0)
-    requireFlag("presets", "Configured presets require the `presets` flag.")
   const council = Config.latest(input.entries, "council")
   if (council !== undefined && ((council.models?.length ?? 0) > 0 || council.synthesizer !== undefined))
     requireFlag("council", "Configured council models require the `council` flag.")
-  const fallback = Config.latest(input.entries, "fallback") ?? []
-  if (fallback.length > 0) requireFlag("model_fallback", "Configured fallback models require the `model_fallback` flag.")
 
   for (const [name, profile] of Object.entries(tasks)) {
     const agentID = profile.agent ?? "general"
     const known = knownAgents.get(agentID)
     if (known === undefined) {
-      const builtin =
-        TaskProfiles.BUILTIN_TASK_PROFILES[name] !== undefined && configuredTasks[name]?.agent === undefined
       findings.push({
         where: `orchestration.tasks.${name}.agent`,
         value: agentID,
         status: "unknown agent",
-        fix: builtin
-          ? `Enable the built-in agent "${agentID}" by turning on the \`agent_roster\` flag (${FlagGuidance.enableInstruction("agent_roster")}), or override \`orchestration.tasks.${name}.agent\` with a known subagent.`
-          : profile.agent === undefined
+        fix:
+          profile.agent === undefined
             ? `The default task agent "general" is not registered. Add it under \`agents.general\` or set \`orchestration.tasks.${name}.agent\` to a known subagent.`
             : `Register agent "${agentID}" under \`agents.${agentID}\` or set \`orchestration.tasks.${name}.agent\` to a known subagent.`,
       })
@@ -603,17 +587,6 @@ export const Plugin = define({
         description,
         execute: (input) =>
           Effect.gen(function* () {
-            if (!(yield* flags.enabled("health_check"))) {
-              yield* ctx.session.synthetic({
-                sessionID: input.sessionID,
-                id: SessionMessage.ID.make(`msg_check_${input.sessionID}_${Date.now()}`),
-                text: FlagGuidance.disabled("health_check", "Check", "check"),
-                description: "Check",
-                metadata: { source: "command" },
-                resume: false,
-              })
-              return
-            }
             const entries = yield* config.entries()
             const available = yield* models.available()
             const all = yield* providers.all()

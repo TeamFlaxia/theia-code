@@ -110,7 +110,6 @@ import { SubagentTool } from "../tool/plugin/subagent.js"
 import { CodeModeAgentsPlugin } from "../tool/plugin/codemode-agents.js"
 import { CodeModeAgents } from "../codemode/agents.js"
 import { TaskWriteTool } from "../tool/plugin/taskgraph.js"
-import { TestRunAffectedTool } from "../tool/plugin/test-run-affected.js"
 import { CodeModeRepl } from "../codemode/repl.js"
 import { Tool } from "../tool.js"
 import { ToolOutput } from "../tool-output.js"
@@ -124,6 +123,7 @@ import { BrowserTunnelHost } from "@opencode/plugin-browser/experimental/tunnel-
 import { BrowserTunnelGateway } from "../experimental/browser-tunnel.js"
 import { CommandPlugin } from "./command.js"
 import { CouncilCommandPlugin } from "./council-command.js"
+import { ReviewPlugin } from "./review.js"
 import { CouncilTool } from "../tool/plugin/council.js"
 import { AstTool } from "../tool/plugin/ast.js"
 import { LSPTool } from "../tool/plugin/lsp.js"
@@ -256,6 +256,7 @@ const pre = [
   PlanPlugin.Plugin,
   CommandPlugin.Plugin,
   CouncilCommandPlugin.Plugin,
+  ReviewPlugin.Plugin,
   SetupPlugin.Plugin,
   SpecPlugin.Plugin,
   HealthPlugin.Plugin,
@@ -309,7 +310,6 @@ const pre = [
   WebSearchTool.Plugin,
   WriteTool.Plugin,
   IntegrationReviewTool.Plugin,
-  TestRunAffectedTool.Plugin,
   DiagnosticsTool.Plugin,
   WarmingPlugin.Plugin,
 ] as const satisfies readonly InternalPlugin[]

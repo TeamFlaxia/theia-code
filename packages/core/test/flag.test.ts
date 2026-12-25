@@ -54,7 +54,7 @@ describe("Flag.resolve", () => {
     )
   })
 
-  test.each(["codemode_wait", "env_secrets", "model_speeds", "idle_compaction"] as const)(
+  test.each(["codemode_wait", "env_secrets", "model_speeds", "idle_compaction", "auto_allow"] as const)(
     "%s is opt-in only: on only when named in OPENCODE_FLAGS or experimental.%s",
     (key) => {
       expect(Flag.resolve({ entries: [], channel: "dev", overrides: "all" })[key]).toEqual({
@@ -71,6 +71,12 @@ describe("Flag.resolve", () => {
       })
     },
   )
+
+  test("auto_allow is a fork-only opt-in flag", () => {
+    expect(ConfigFlag.forkOnly.has("auto_allow")).toBe(true)
+    expect(ConfigFlag.optInOnly.has("auto_allow")).toBe(true)
+    expect(ConfigFlag.registry.auto_allow).toContain("explicit deny rules")
+  })
 
   test("opencode_api defaults to on in local and dev builds and stays unavailable in releases", () => {
     const resolve = (channel: string, overrides?: string, experimental?: { opencode_api?: boolean }) =>

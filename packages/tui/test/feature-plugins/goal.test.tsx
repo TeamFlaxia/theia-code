@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import type { Goal } from "@opencode/schema/goal"
 import { testRender } from "@opentui/solid"
 import { expect, test } from "bun:test"
 import { createSignal, onMount } from "solid-js"
@@ -131,3 +132,86 @@ test.each([
     }
   },
 )
+
+test("offers Commit changes for a complete goal with uncommitted changes only when triggered", async () => {
+  await using temporary = await tmpdir()
+  const dispatches: Array<{ id: string; input?: string }> = []
+  const [goal] = createSignal<Goal.State>({
+    id: "goal_1",
+    objective: "Finish the task",
+    status: "complete" as const,
+    reason: "All work verified",
+    rounds: 1,
+    maxRounds: 10,
+    boot: "boot",
+    updatedAt: 0,
+    completion: {
+      agents: ["reviewer"],
+      rounds: 1,
+      maxRounds: 2,
+      runs: [{ agent: "reviewer", sessionID: "ses_reviewer", status: "passed" as const }],
+    },
+  })
+
+  function Open() {
+    const dialog = useDialog()
+    onMount(() =>
+      dialog.replace(() => (
+        <GoalDialog
+          context={{
+            ui: {
+              dialog: { clear: () => dialog.clear() },
+              toast: { show: () => {} },
+            },
+            client: {
+              session: { command: async () => {} },
+              vcs: { status: async () => ({ data: [{ file: "src/a.ts" }] }) },
+            },
+            keymap: {
+              dispatch: (id: string, input?: string) => {
+                dispatches.push({ id, input })
+              },
+            },
+          }}
+          sessionID="ses_1"
+          goal={goal}
+        />
+      )),
+    )
+    return null
+  }
+
+  const app = await testRender(
+    () => (
+      <TestTuiContexts directory={temporary.path} paths={{ state: temporary.path, home: temporary.path }}>
+        <ConfigProvider config={createTuiResolvedConfig()}>
+          <ThemeProvider mode="dark" source={emptyThemeSource}>
+            <Keymap.Provider>
+              <ToastProvider>
+                <DialogProvider>
+                  <Open />
+                </DialogProvider>
+              </ToastProvider>
+            </Keymap.Provider>
+          </ThemeProvider>
+        </ConfigProvider>
+      </TestTuiContexts>
+    ),
+    { width: 100, height: 30, kittyKeyboard: true },
+  )
+
+  try {
+    await app.waitForFrame(
+      (frame) =>
+        frame.includes("Completion audit: passed") &&
+        frame.includes("Uncommitted changes remain. Commit changes (c).") &&
+        frame.includes("Commit changes c"),
+    )
+    expect(dispatches).toEqual([])
+    app.mockInput.pressKey("c")
+    await app.waitFor(() => dispatches.length === 1)
+    expect(dispatches).toEqual([{ id: "vcs.commit", input: "--all" }])
+  } finally {
+    app.renderer.destroy()
+  }
+})

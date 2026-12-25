@@ -1271,3 +1271,276 @@ test("shows only the focused panel on short terminals and keeps navigation worki
     app.renderer.destroy()
   }
 })
+
+const commitPreview = {
+  kind: "git" as const,
+  branch: "main",
+  head: "abc1234",
+  detached: false,
+  merge: false,
+  rebase: false,
+  cherryPick: false,
+  conflict: false,
+  staged: [{ file: "src/b.ts", status: "added" as const, staged: true, unstaged: false, untracked: false }],
+  unstaged: [{ file: "src/a.ts", status: "modified" as const, staged: false, unstaged: true, untracked: false }],
+  untracked: [{ file: "new.txt", status: "added" as const, staged: false, unstaged: true, untracked: true }],
+  stagedStat: "1 file changed, 1 insertion(+)",
+  unstagedStat: "1 file changed, 1 deletion(-)",
+}
+
+test("previews staged commit changes and commits only staged files by default", async () => {
+  const commits: Array<Record<string, unknown>> = []
+  let refreshes = 0
+  const base = controller({ summary: git })
+  const app = await testRender(
+    () => (
+      <Providers>
+        <VcsView
+          controller={{
+            ...base,
+            refresh: async () => {
+              refreshes++
+            },
+            commitPreview: async () => commitPreview,
+            commit: async (options) => {
+              commits.push(options)
+              return { ok: true }
+            },
+          }}
+          onClose={() => {}}
+        />
+      </Providers>
+    ),
+    { width: 100, height: 24, kittyKeyboard: true },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame((frame) => frame.includes("src/b.ts"))
+    app.mockInput.pressKey("c")
+    await app.waitForFrame(
+      (frame) =>
+        frame.includes("Commit staged changes") &&
+        frame.includes("Branch: main") &&
+        frame.includes("HEAD: abc1234") &&
+        frame.includes("Staged · 1") &&
+        frame.includes("Unstaged · 1") &&
+        frame.includes("Untracked · 1") &&
+        frame.includes("1 file changed, 1 insertion(+)"),
+    )
+    app.mockInput.typeText("feat: preview commit")
+    app.mockInput.pressEnter()
+    await app.waitFor(() => commits.length === 1 && refreshes === 1)
+    expect(commits[0]).toEqual({
+      message: "feat: preview commit",
+      mode: "staged",
+      amend: false,
+      signoff: false,
+      push: false,
+    })
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("requires explicit confirmation for commit all and supports amend, signoff, and separate push confirm", async () => {
+  const commits: Array<Record<string, unknown>> = []
+  const base = controller({ summary: git })
+  const app = await testRender(
+    () => (
+      <Providers>
+        <VcsView
+          controller={{
+            ...base,
+            commitPreview: async () => commitPreview,
+            commit: async (options) => {
+              commits.push(options)
+              return { ok: true, pushed: true }
+            },
+          }}
+          onClose={() => {}}
+        />
+      </Providers>
+    ),
+    { width: 100, height: 28, kittyKeyboard: true },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame((frame) => frame.includes("src/b.ts"))
+    app.mockInput.pressKey("a")
+    await app.waitForFrame(
+      (frame) => frame.includes("Commit all changes?") && frame.includes("Staged-only is the default"),
+    )
+    expect(commits.length).toBe(0)
+    app.mockInput.pressEnter()
+    await app.waitForFrame((frame) => frame.includes("Commit all changes") && frame.includes("ctrl+a"))
+    app.mockInput.pressKey("a", { ctrl: true })
+    app.mockInput.pressKey("s", { ctrl: true })
+    app.mockInput.pressKey("p", { ctrl: true })
+    await app.waitForFrame(
+      (frame) =>
+        frame.includes("[x] amend ctrl+a") && frame.includes("[x] signoff ctrl+s") && frame.includes("[x] push ctrl+p"),
+    )
+    app.mockInput.typeText("feat: all changes")
+    app.mockInput.pressEnter()
+    await app.waitForFrame((frame) => frame.includes("Push after commit?"))
+    expect(commits.length).toBe(0)
+    app.mockInput.pressEnter()
+    await app.waitFor(() => commits.length === 1)
+    expect(commits[0]).toEqual({
+      message: "feat: all changes",
+      mode: "all",
+      amend: true,
+      signoff: true,
+      push: true,
+    })
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("shows jj and hg commit guidance instead of running a git commit", async () => {
+  const app = await testRender(
+    () => (
+      <Providers>
+        <VcsView controller={controller({ summary: jj })} onClose={() => {}} />
+      </Providers>
+    ),
+    { width: 100, height: 24, kittyKeyboard: true },
+  )
+  try {
+    app.renderer.start()
+    await app.waitForFrame((frame) => frame.includes("src/a.ts"))
+    app.mockInput.pressKey("c")
+    await app.waitForFrame(
+      (frame) =>
+        frame.includes("Use jj to save this change") &&
+        frame.includes("jj describe") &&
+        frame.includes("jj new") &&
+        frame.includes("jj bookmark set"),
+    )
+  } finally {
+    app.renderer.destroy()
+  }
+
+  const hgSummary: VcsSummary = {
+    kind: "hg",
+    label: "default",
+    detail: "clean",
+    dirty: 0,
+    conflict: false,
+    files: [],
+  }
+  const hg = await testRender(
+    () => (
+      <Providers>
+        <VcsView controller={controller({ summary: hgSummary })} onClose={() => {}} />
+      </Providers>
+    ),
+    { width: 100, height: 24, kittyKeyboard: true },
+  )
+  try {
+    hg.renderer.start()
+    await hg.waitForFrame((frame) => frame.includes("Files · 0"))
+    hg.mockInput.pressKey("c")
+    await hg.waitForFrame(
+      (frame) => frame.includes("Mercurial commits are unsupported here") && frame.includes("hg commit"),
+    )
+  } finally {
+    hg.renderer.destroy()
+  }
+})
+
+test("displays commit hook failures", async () => {
+  const base = controller({ summary: git })
+  const app = await testRender(
+    () => (
+      <Providers>
+        <VcsView
+          controller={{
+            ...base,
+            commitPreview: async () => commitPreview,
+            commit: async () => ({
+              ok: false,
+              kind: "hook",
+              message: "husky - pre-commit hook exited with code 1 (error)",
+              hook: "pre-commit hook exited with code 1",
+            }),
+          }}
+          onClose={() => {}}
+        />
+      </Providers>
+    ),
+    { width: 100, height: 24, kittyKeyboard: true },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame((frame) => frame.includes("src/b.ts"))
+    app.mockInput.pressKey("c")
+    await app.waitForFrame((frame) => frame.includes("Commit staged changes"))
+    app.mockInput.typeText("feat: hook failure")
+    app.mockInput.pressEnter()
+    await app.waitForFrame(
+      (frame) => frame.includes("Commit blocked by hook") && frame.includes("pre-commit hook exited"),
+    )
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("offers Commit changes from the VCS status when a completed goal has uncommitted changes", async () => {
+  const commits: Array<Record<string, unknown>> = []
+  const base = controller({ summary: git })
+  const app = await testRender(
+    () => (
+      <Providers>
+        <VcsView
+          controller={{
+            ...base,
+            commit: async (options) => {
+              commits.push(options)
+              return { ok: true }
+            },
+          }}
+          orchestration={() => ({
+            goal: {
+              id: "goal_1",
+              objective: "Finish the task",
+              status: "complete",
+              rounds: 1,
+              maxRounds: 10,
+              boot: "boot",
+              updatedAt: 0,
+              completion: {
+                agents: ["reviewer"],
+                rounds: 1,
+                maxRounds: 2,
+                runs: [{ agent: "reviewer", sessionID: "ses_reviewer", status: "passed" }],
+              },
+            },
+          })}
+          onClose={() => {}}
+        />
+      </Providers>
+    ),
+    { width: 100, height: 24, kittyKeyboard: true },
+  )
+
+  try {
+    app.renderer.start()
+    await app.waitForFrame((frame) => frame.includes("src/b.ts"))
+    app.mockInput.pressKey("1")
+    await app.waitForFrame((frame) => frame.includes("Goal complete — Commit changes (c)"))
+    expect(commits).toEqual([])
+    app.mockInput.pressKey("c")
+    await app.waitForFrame((frame) => frame.includes("Commit all changes?"))
+    expect(commits).toEqual([])
+    app.mockInput.pressEscape()
+    await app.waitForFrame((frame) => !frame.includes("Commit all changes?"))
+    expect(commits).toEqual([])
+  } finally {
+    app.renderer.destroy()
+  }
+})

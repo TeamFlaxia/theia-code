@@ -6,7 +6,6 @@ import { Effect, type JsonSchema } from "effect"
 import { Agent } from "../agent.js"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
-import { Flag } from "../flag.js"
 import { Instance } from "../instance/service.js"
 import { Plugin } from "../plugin/service.js"
 import type { Instructions } from "../instructions/index.js"
@@ -112,7 +111,6 @@ export const generate = Effect.fn("SessionGenerate.generate")(function* (input: 
           return { session: input.session, model, prepared: req }
         })
       : Effect.gen(function* () {
-          const flags = yield* Flag.Service
           const selection = yield* context.select(input.session.id)
           const model = yield* context.resolveModel(
             input.model === undefined ? selection.session : { ...selection.session, model: input.model },
@@ -130,7 +128,7 @@ export const generate = Effect.fn("SessionGenerate.generate")(function* (input: 
             tools: selection.tools,
             initial: history.initial,
             messages: history.messages,
-            spotlight: yield* flags.enabled("prompt_spotlight"),
+            spotlight: true,
             attachmentPaths: yield* context.attachmentPaths(history.messages),
           })
           const req = yield* context.request.generate({

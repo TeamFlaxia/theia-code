@@ -8,4 +8,4 @@ ${objective}
 
 ${contract}
 
-When every task is done or blocked and verified, the run completes. There is no goal reviewer loop; keep the task graph current with the taskwrite tool and do not repeat finished work.
+When every task is done or blocked and verified, the run completes. There is no goal judge loop; keep the task graph current with the taskwrite tool and do not repeat finished work.

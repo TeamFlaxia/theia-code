@@ -60,6 +60,10 @@ const layer = (overrides: string) =>
   )
 const it = testEffect(layer(""))
 const readOnlyIt = testEffect(layer("shell_readonly"))
+const conductorIt = testEffect(layer("shell_readonly,orchestration_agents"))
+const conductorNoReadonlyIt = testEffect(layer("orchestration_agents"))
+const autoAllowIt = testEffect(layer("auto_allow"))
+const autoAllowConductorIt = testEffect(layer("auto_allow,orchestration_agents"))
 
 const decodeConfig = Schema.decodeUnknownSync(Info)
 const setPolicies = (...policies: ConfigPolicy.Info[]) =>
@@ -104,6 +108,32 @@ function setRules(rules: Permission.Ruleset) {
     yield* agents.transform((editor) =>
       editor.update(Agent.ID.make("test"), (agent) => {
         agent.permissions = [...rules]
+      }),
+    )
+  })
+}
+
+function setupConductor(rules: Permission.Ruleset = [], sessionID = Session.ID.make("ses_test")) {
+  return Effect.gen(function* () {
+    yield* setup([], sessionID)
+    const { db } = yield* Database.Service
+    yield* db
+      .update(SessionTable)
+      .set({ agent: Agent.defaultID })
+      .where(eq(SessionTable.id, sessionID))
+      .run()
+      .pipe(Effect.orDie)
+    const agents = yield* Agent.Service
+    yield* agents.transform((editor) =>
+      editor.update(Agent.defaultID, (agent) => {
+        agent.name = Agent.Name.make("Conductor")
+        agent.permissions = [
+          ...Agent.Info.default(Agent.defaultID).permissions,
+          { action: "edit", resource: "*", effect: "deny" },
+          { action: "shell", resource: "*", effect: "ask" },
+          { action: "question", resource: "*", effect: "allow" },
+          ...rules,
+        ]
       }),
     )
   })
@@ -222,6 +252,313 @@ describe("shell read-only fast path", () => {
       yield* setup()
       const service = yield* Permission.Service
       expect(yield* service.allows(readOnly("ls -la"))).toBe(false)
+    }),
+  )
+})
+
+describe("Conductor shell read-only fast path", () => {
+  const readOnly = (resource: string) => assertion({ action: "shell", resources: [resource], readOnly: true })
+  const access = FileAccess.Service.of({
+    locate: () => Effect.die("unused"),
+    resolve: () => Effect.die("unused"),
+    authorizeExternal: () => Effect.die("unused"),
+    authorizeRead: () => Effect.die("unused"),
+  })
+  const target = {
+    absolute: AbsolutePath.make("/project"),
+    resource: ".",
+    environment: Environment.bare(),
+  } satisfies FileAccess.Target
+  const scan = (command: string) =>
+    Effect.gen(function* () {
+      const requests = yield* ShellPermissions.requests(access, {
+        command,
+        program: "bash",
+        target,
+        policy: Effect.succeed(PermissionPolicy.empty),
+      })
+      const request = requests.find((item) => item.action === "shell")
+      if (!request) throw new Error(`expected a shell permission request for ${command}`)
+      return assertion({
+        action: "shell",
+        resources: request.resources,
+        ...("readOnly" in request && request.readOnly === true ? { readOnly: true } : {}),
+      })
+    })
+
+  conductorIt.effect("allows scanner-proven read-only commands despite the Conductor wildcard ask", () =>
+    Effect.gen(function* () {
+      yield* setupConductor()
+      const service = yield* Permission.Service
+      for (const command of ["git status", "ls", "rg foo", "cat file", "ls | grep foo"]) {
+        const input = yield* scan(command)
+        expect(input.readOnly).toBe(true)
+        expect(yield* service.allows(input)).toBe(true)
+        expect(yield* service.ask(input)).toMatchObject({ effect: "allow" })
+      }
+      expect(yield* service.list()).toEqual([])
+    }),
+  )
+
+  conductorIt.effect("still asks for commands that can change state", () =>
+    Effect.gen(function* () {
+      yield* setupConductor()
+      const service = yield* Permission.Service
+      for (const command of ["rm file", "git commit", "echo x > out", "find . -delete"]) {
+        const input = yield* scan(command)
+        expect(input.readOnly).toBeUndefined()
+        expect(yield* service.allows(input)).toBe(false)
+        const result = yield* service.ask(input)
+        expect(result.effect).toBe("ask")
+        yield* service.reply({ requestID: result.id, reply: "once" })
+      }
+      expect(yield* service.list()).toEqual([])
+    }),
+  )
+
+  conductorNoReadonlyIt.effect("asks for a read-only command when shell_readonly is off", () =>
+    Effect.gen(function* () {
+      yield* setupConductor()
+      const service = yield* Permission.Service
+      expect(yield* service.allows(readOnly("ls -la"))).toBe(false)
+      const result = yield* service.ask(readOnly("ls -la"))
+      expect(result.effect).toBe("ask")
+      yield* service.reply({ requestID: result.id, reply: "once" })
+    }),
+  )
+
+  conductorIt.effect("keeps explicit deny rules", () =>
+    Effect.gen(function* () {
+      yield* setupConductor([{ action: "shell", resource: "*", effect: "deny" }])
+      const service = yield* Permission.Service
+      expect(yield* service.allows(readOnly("ls -la"))).toBe(false)
+      expect(yield* service.assert(readOnly("ls -la")).pipe(Effect.flip)).toBeInstanceOf(Permission.BlockedError)
+    }),
+  )
+
+  conductorIt.effect("keeps resource-specific ask and deny rules over the fast path", () =>
+    Effect.gen(function* () {
+      yield* setupConductor([
+        { action: "shell", resource: "git status*", effect: "ask" },
+        { action: "shell", resource: "cat *", effect: "deny" },
+      ])
+      const service = yield* Permission.Service
+      expect(yield* service.allows(readOnly("git status"))).toBe(false)
+      expect(yield* service.allows(readOnly("cat file"))).toBe(false)
+      expect(yield* service.assert(readOnly("cat file")).pipe(Effect.flip)).toBeInstanceOf(Permission.BlockedError)
+      expect(yield* service.allows(readOnly("ls -la"))).toBe(true)
+      expect(yield* service.allows(readOnly("rg foo"))).toBe(true)
+    }),
+  )
+
+  conductorIt.effect("keeps resource-specific allow rules for commands that are not proven read-only", () =>
+    Effect.gen(function* () {
+      yield* setupConductor([{ action: "shell", resource: "git status*", effect: "allow" }])
+      const service = yield* Permission.Service
+      expect(yield* service.allows(assertion({ action: "shell", resources: ["git status"] }))).toBe(true)
+      expect(yield* service.allows(assertion({ action: "shell", resources: ["ls -la"] }))).toBe(false)
+    }),
+  )
+
+  conductorIt.effect("keeps other agents' explicit ask unchanged", () =>
+    Effect.gen(function* () {
+      yield* setup([{ action: "shell", resource: "*", effect: "ask" }])
+      const service = yield* Permission.Service
+      expect(yield* service.allows(readOnly("ls -la"))).toBe(false)
+    }),
+  )
+
+  conductorIt.effect("keeps Conductor's edit permission denied", () =>
+    Effect.gen(function* () {
+      yield* setupConductor()
+      const service = yield* Permission.Service
+      expect(yield* service.allows(assertion({ action: "edit", resources: ["src/index.ts"] }))).toBe(false)
+      expect(yield* service.assert(assertion({ action: "edit", resources: ["src/index.ts"] })).pipe(Effect.flip)).toBeInstanceOf(
+        Permission.BlockedError,
+      )
+    }),
+  )
+})
+
+describe("Permission auto_allow", () => {
+  autoAllowIt.effect("converts asks into allow without creating pending requests", () =>
+    Effect.gen(function* () {
+      yield* setup([
+        { action: "shell", resource: "*", effect: "ask" },
+        { action: "read", resource: ".env", effect: "ask" },
+        { action: "external_directory", resource: "/outside/*", effect: "ask" },
+      ])
+      const service = yield* Permission.Service
+      const bus = yield* Bus.Service
+      const asked: Permission.Request[] = []
+      const unsubscribe = yield* bus.listen((event) => {
+        if (event.type === Permission.Event.Asked.type) asked.push(event.data as Permission.Request)
+        return Effect.void
+      })
+      yield* Effect.addFinalizer(() => unsubscribe)
+
+      const cases = [
+        assertion({ action: "shell", resources: ["rm file"] }),
+        assertion({ action: "read", resources: [".env"] }),
+        assertion({ action: "external_directory", resources: ["/outside/file.ts"] }),
+      ]
+      for (const input of cases) {
+        expect(yield* service.allows(input)).toBe(true)
+        expect(yield* service.ask(input)).toMatchObject({ effect: "allow" })
+        yield* service.assert(input)
+      }
+      expect(asked).toEqual([])
+      expect(yield* service.list()).toEqual([])
+      expect(yield* service.get(Permission.ID.create("per_test"))).toBeUndefined()
+    }),
+  )
+
+  autoAllowConductorIt.effect("auto-allows the Conductor's mutating shell ask", () =>
+    Effect.gen(function* () {
+      yield* setupConductor()
+      const service = yield* Permission.Service
+      for (const command of ["rm file", "git commit", "echo x > out"]) {
+        const input = assertion({ action: "shell", resources: [command] })
+        expect(yield* service.allows(input)).toBe(true)
+        expect(yield* service.ask(input)).toMatchObject({ effect: "allow" })
+        yield* service.assert(input)
+      }
+      expect(yield* service.list()).toEqual([])
+    }),
+  )
+
+  autoAllowConductorIt.effect("keeps the Conductor's explicit deny rules", () =>
+    Effect.gen(function* () {
+      yield* setupConductor([{ action: "shell", resource: "rm *", effect: "deny" }])
+      const service = yield* Permission.Service
+      const denied = assertion({ action: "shell", resources: ["rm file"] })
+      expect(yield* service.allows(denied)).toBe(false)
+      expect(yield* service.ask(denied)).toMatchObject({ effect: "deny" })
+      expect(yield* service.assert(denied).pipe(Effect.flip)).toBeInstanceOf(Permission.BlockedError)
+      expect(yield* service.allows(assertion({ action: "shell", resources: ["git commit"] }))).toBe(true)
+    }),
+  )
+
+  autoAllowIt.effect("keeps agent, session, managed policy, and hook deny decisions", () =>
+    Effect.gen(function* () {
+      const service = yield* Permission.Service
+
+      yield* setup([{ action: "shell", resource: "*", effect: "deny" }])
+      const shell = assertion({ action: "shell", resources: ["rm file"] })
+      expect(yield* service.allows(shell)).toBe(false)
+      expect(yield* service.ask(shell)).toMatchObject({ effect: "deny" })
+      expect(yield* service.assert(shell).pipe(Effect.flip)).toBeInstanceOf(Permission.BlockedError)
+
+      yield* setup([{ action: "read", resource: "*", effect: "allow" }])
+      const { db } = yield* Database.Service
+      yield* db
+        .update(SessionTable)
+        .set({ permission: [{ action: "read", resource: ".env", effect: "deny" }] })
+        .where(eq(SessionTable.id, Session.ID.make("ses_test")))
+        .run()
+        .pipe(Effect.orDie)
+      const env = assertion({ action: "read", resources: [".env"] })
+      expect(yield* service.allows(env)).toBe(false)
+      expect(yield* service.ask(env)).toMatchObject({ effect: "deny" })
+
+      yield* setup([{ action: "shell", resource: "*", effect: "ask" }])
+      yield* setPolicies({ action: "tool.use", resource: "shell:rm *", effect: "deny" })
+      expect(yield* service.allows(shell)).toBe(false)
+      expect(yield* service.ask(shell)).toMatchObject({ effect: "deny" })
+      expect(yield* service.assert(shell).pipe(Effect.flip)).toBeInstanceOf(Permission.BlockedError)
+      expect(yield* service.allows(assertion({ action: "shell", resources: ["ls -la"] }))).toBe(true)
+
+      yield* setup([{ action: "read", resource: "*", effect: "allow" }])
+      const hooks = yield* PluginHooks.Service
+      yield* hooks.register("permission", "evaluate", (event) =>
+        Effect.sync(() => {
+          event.effect = "deny"
+          event.message = "hook denied"
+        }),
+      )
+      const read = assertion({ action: "read", resources: ["src/index.ts"] })
+      expect(yield* service.allows(read)).toBe(false)
+      expect(yield* service.ask(read)).toMatchObject({ effect: "deny" })
+      expect(yield* service.assert(read).pipe(Effect.flip)).toBeInstanceOf(Permission.BlockedError)
+      expect(yield* service.list()).toEqual([])
+    }),
+  )
+
+  autoAllowIt.effect("converts a permission evaluate hook's ask into allow", () =>
+    Effect.gen(function* () {
+      yield* setup([{ action: "read", resource: "*", effect: "allow" }])
+      const hooks = yield* PluginHooks.Service
+      yield* hooks.register("permission", "evaluate", (event) =>
+        Effect.sync(() => {
+          event.effect = "ask"
+          event.message = "hook asks"
+        }),
+      )
+      const service = yield* Permission.Service
+      const input = assertion({ action: "read", resources: ["src/index.ts"] })
+      expect(yield* service.allows(input)).toBe(true)
+      expect(yield* service.ask(input)).toMatchObject({ effect: "allow" })
+      yield* service.assert(input)
+      expect(yield* service.list()).toEqual([])
+    }),
+  )
+
+  autoAllowIt.effect("stays consistent with Unattended and saved policies", () =>
+    Effect.gen(function* () {
+      yield* setup([
+        { action: "shell", resource: "*", effect: "ask" },
+        { action: "read", resource: ".env", effect: "ask" },
+      ])
+      const service = yield* Permission.Service
+      const saved = yield* PermissionSaved.Service
+      yield* saved.add({ projectID: Project.ID.global, action: "shell", resources: ["rm *"] })
+
+      const shell = assertion({ action: "shell", resources: ["rm file"] })
+      expect(yield* service.ask(shell).pipe(Effect.provideService(Permission.Unattended, []))).toMatchObject({
+        effect: "allow",
+      })
+      yield* service.assert(shell).pipe(Effect.provideService(Permission.Unattended, []))
+      expect(yield* service.allows(shell)).toBe(true)
+
+      yield* setPolicies({ action: "experimental.tool.auto", resource: "shell:rm *", effect: "deny" })
+      expect(
+        yield* service
+          .ask(shell)
+          .pipe(Effect.provideService(Permission.Unattended, [{ action: "*", resource: "*", effect: "allow" }])),
+      ).toMatchObject({ effect: "allow" })
+      expect(
+        yield* service
+          .ask(assertion({ action: "read", resources: [".env"] }))
+          .pipe(Effect.provideService(Permission.Unattended, [])),
+      ).toMatchObject({ effect: "allow" })
+
+      yield* setRules([{ action: "shell", resource: "*", effect: "deny" }])
+      expect(yield* service.allows(shell).pipe(Effect.provideService(Permission.Unattended, []))).toBe(false)
+      expect(yield* service.list()).toEqual([])
+    }),
+  )
+
+  it.effect("keeps ask decisions and pending requests when auto_allow is off", () =>
+    Effect.gen(function* () {
+      yield* setup([
+        { action: "shell", resource: "*", effect: "ask" },
+        { action: "read", resource: ".env", effect: "ask" },
+        { action: "external_directory", resource: "/outside/*", effect: "ask" },
+      ])
+      const service = yield* Permission.Service
+      const cases = [
+        assertion({ action: "shell", resources: ["rm file"] }),
+        assertion({ action: "read", resources: [".env"] }),
+        assertion({ action: "external_directory", resources: ["/outside/file.ts"] }),
+      ]
+      for (const input of cases) {
+        expect(yield* service.allows(input)).toBe(false)
+        const result = yield* service.ask(input)
+        expect(result.effect).toBe("ask")
+        expect(yield* service.get(result.id)).toBeDefined()
+        yield* service.reply({ requestID: result.id, reply: "once" })
+      }
+      expect(yield* service.list()).toEqual([])
     }),
   )
 })

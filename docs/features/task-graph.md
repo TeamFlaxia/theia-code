@@ -18,12 +18,14 @@
 | --- | --- |
 | `/ulw [--task-only] [--reviewer] [--security] [--] <instruction>` | 統一オーケストレーション入口。既定は Goal + TaskRun + Task graph + Scheduler。 |
 | `/ulw pause\|resume\|clear` | セッション全体のオーケストレーション操作（Goal / TaskRun / Scheduler）。 |
-| `/goal [--reviewer] [--security] [--] <objective>` | タスクグラフなしの Goal 継続ループ（reviewer judge と任意の完了監査）。 |
+| `/goal [--reviewer] [--security] [--] <objective>` | タスクグラフなしの Goal 継続ループ（goal judge／完了ジャッジと任意の完了監査）。 |
+| `/review [target]` / `/security [target]` | `reviewer` / `security` subagent を直接起動する組み込みコマンド（`agent_roster` 不要）。 |
+| `/commit [...]` | 組み込み TUI コマンド。完了した Goal / TaskRun に対して未コミット変更があれば Commit changes を提案する（自動コミットしない）。 |
 | `/goal pause\|resume\|clear` | `/ulw` と同じセッション全体の制御経路。 |
 | `/divide ...` | 非表示・非推奨の互換エイリアス。`/ulw` と同じ動作をし、`pause\|resume\|clear` も受理する。 |
 
 ### `/ulw` オプション
-- `--task-only`: Goal reviewer judge と完了監査を持たない TaskRun のみを開始する。
+- `--task-only`: Goal judge と完了監査を持たない TaskRun のみを開始する。
 - `--reviewer` / `--security`: その run の完了監査を有効化する。`--task-only` との併用は usage error。`completion_review` フラグが必要。
 - `--reviewer` / `--security` は `/goal` でも同じ per-run 監査フラグとして使う。
 - `--`: オプション解析を終了し、残りを instruction / objective として扱う。
@@ -51,7 +53,7 @@
 `orchestration_agents` は opt-in フラグです。
 
 - OFF: 通常の `build` / `plan`。`conductor` エージェントは登録されず、旧セッションの `conductor` agent は Build にフォールバックする。
-- ON: `build` が **Conductor**（表示名も Conductor、`edit`/`write`/`patch` 拒否、`shell` ask、サブエージェントや `/ulw` への委譲を強制）、`plan` が **Planner**（Plan の read-only 制約を維持し、実行可能な task graph ハンドオフを作る）になる。
+- ON: `build` が **Conductor**（表示名も Conductor、`edit`/`write`/`patch` 拒否、`shell` は wildcard で ask だが `shell_readonly` 有効時は scanner が読み取り専用と証明したコマンドだけ自動許可、変更を伴うコマンドは ask、明示的 deny / resource 固有ルール優先、サブエージェントや `/ulw` への委譲を強制）、`plan` が **Planner**（Plan の read-only 制約を維持し、実行可能な task graph ハンドオフを作る）になる。opt-in の `auto_allow` は本来 ask の permission 判断を allow に変換するが、明示的な deny は常に優先され回避しない（全ビルド既定 OFF、`OPENCODE_FLAGS=auto_allow` または `experimental.auto_allow: true`）。
 - `/ulw` と `/divide` は別 primary エージェントから実行された場合、default Conductor (`build`) に切り替えて元の agent を `Goal.previousAgent`（フル実行）または `TaskRun.previousAgent`（`--task-only`）に保存し、`clear` / 完了 / revert 時に復元する。
 - `/goal` はタスクグラフを扱わないため agent を切り替えない。
 
@@ -80,7 +82,7 @@
 設定は既定プロファイルへマージされ、カスタム名は追加、`null` はフィールドまたはプロファイル削除になります。
 
 ### 検証とリトライ
-- `verify` は `off` / `typecheck` / `task` / `integration` やコマンド指定。`verify_command` フラグ有効時の `/verify` と連携する。
+- `verify` は `off` / `typecheck` / `task` / `integration` やコマンド指定。無条件に使える `/verify`（旧フラグなし）と連携する。旧 `test_loop` / `runaffectedtests` ツールは削除したため、影響テストの実行は `/verify` を使います。
 - 子タスク成功後に Core が検証を実行し、結果をタスクへ記録する。
 - 失敗・中断・タイムアウト・検証失敗・予算超過は `max_attempts` まで再試行し、その後は理由付き `blocked` にする。
 - 失敗分類は `transient` / `verification` / `timeout` / `execution` / `spawn` / `unknown`。
@@ -88,6 +90,7 @@
 
 ### タスクワークスペース
 - `agent_workspaces` は opt-in only フラグ。タスク単位の non-shared isolation を使う場合に必要。
+- 旧 `integration_review` は `agent_workspaces` に統合しました: ワークスペース子の変更要約と競合候補提示（`reviewworkspaces` ツール）は、`agent_workspaces` 有効時にだけ登録されます。マージはユーザー専用です。
 - 隔離は git worktree / jj workspace。競合検出、自動統合、手動統合待ち、TTL 掃除、failed workspace 保持を扱う。
 - 既定の isolation は `"none"`（共有実行）で、`agent_workspaces` なしでも動く。
 - ワークスペースが `integrated` / `removed` になるまで完了を待機し、`conflict` や保持された `failed` は完了を妨げる。
@@ -96,17 +99,17 @@
 `scheduler.<sessionID>` の KV state は plugin storage に保存されます。`session.execution.succeeded` / `failed` / `interrupted`, `session.step.ended`, 期限タイマー, SubagentJob 復旧, `session.tool.success` などのイベントで tick します。`taskwrite` の更新はツール結果が永続化された後に graph cache を invalidate するため、古い graph で tick することはありません。起動時にアクティブな TaskRun / レガシー orchestration Goal を復旧します。TaskRun は再起動後に paused になり、`/ulw resume` で再開します。
 
 ## Goal 連携
-`/ulw` フル実行と `/divide` の Goal は、reviewer judge がスケジューラの状態を読みます。scheduler の状態だけで判断できる場合（active タスク、検証待ち、workspace 統合待ち、実行可能な pending、integration 待ち、全タスク確定・検証済み）は LLM judge を呼ばずに待機または完了を決めます。曖昧なグラフや空のグラフでは reviewer judge にフォールバックします。新しい `/ulw` / `/goal clear` は古い scheduler state を消します。
+`/ulw` フル実行と `/divide` の Goal は、goal judge（完了ジャッジ。コードレビュアーの `reviewer` とは別役）がスケジューラの状態を読みます。scheduler の状態だけで判断できる場合（active タスク、検証待ち、workspace 統合待ち、実行可能な pending、integration 待ち、全タスク確定・検証済み）は LLM judge を呼ばずに待機または完了を決めます。曖昧なグラフや空のグラフでは goal judge にフォールバックします。新しい `/ulw` / `/goal clear` は古い scheduler state を消します。
 
 ## 完了監査
 Goal を持つ実行（`/goal` と `/ulw` フル実行）は、作業完了後に `--reviewer` / `--security` で指定した読み取り専用監査を実行できます。
 
 - 監査は per-run。指定フラグが無ければ実行しない。
 - `completion_review` フラグが必要。`/ulw --task-only` には監査は付かない。
-- 監査は子セッションで実行し、blocking findings は修正のため差し戻す。ラウンド上限超過で paused にする。
+- 監査は常時利用可能な `reviewer` / `security` subagent の子セッションで実行し、blocking findings は修正のため差し戻す。ラウンド上限超過で paused にする。監査プロンプトには goal 目標・対象／証拠と JSON 契約だけを渡し、手順は各エージェントのシステムプロンプトを単一の情報源とする。
 
 ## TaskRun の完了
-Task graph が宣言され、pending / active タスクが無く（`blocked` / `cancelled` は終端）、workspace が統合済みまたは削除済みで、Core の検証が済んだとき TaskRun が完了します。`/ulw --task-only` には reviewer judge はありません。
+Task graph が宣言され、pending / active タスクが無く（`blocked` / `cancelled` は終端）、workspace が統合済みまたは削除済みで、Core の検証が済んだとき TaskRun が完了します。`/ulw --task-only` には goal judge はありません。完了した Goal / TaskRun に未コミット変更がある場合、TUI は `/commit`（プレビュー・確認付き。自動コミット／プッシュしない）への Commit changes を提案します。
 
 ## TUI / Desktop
 - TUI の `task-graph-dock` 実験（既定 ON）が task graph dock と view を表示する。`experimental.task-graph-dock: false` または Settings → Features でオフにできる。サーバー側 `experimental.task-graph` とは独立しており、機能自体を有効にしても表示だけ隠せる。

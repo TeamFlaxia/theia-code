@@ -45,6 +45,7 @@ import { parseFileLineRange, stripFileLineRange } from "../../prompt/parse"
 import { moveSelection, reconcileSelectionWindow, revealSelectionOffset } from "../../ui/select-controller"
 import { directoryAutocomplete, slashArgumentAutocomplete } from "../../prompt/directory-completion"
 import { slashOptionTrigger } from "../../prompt/option-completion"
+import { COMMIT_SLASH_COMMAND } from "../../util/commit"
 import {
   joinServerPath,
   listReferenceEntries,
@@ -361,15 +362,19 @@ export function Autocomplete(props: {
     })
   }
 
-  const optionCommands = createMemo(() =>
-    (data.location.command.list(location.current) ?? []) as unknown as ReadonlyArray<{
+  const optionCommands = createMemo(() => {
+    const server = (data.location.command.list(location.current) ?? []) as unknown as ReadonlyArray<{
       readonly name: string
       readonly arguments?: {
         readonly usage?: string
         readonly options?: ReadonlyArray<{ readonly value: string; readonly description?: string }>
       }
-    }>,
-  )
+    }>
+    // /review and /security take only a positional target (no options); the local
+    // TUI /commit command is not in the server list, so merge its spec for completion.
+    if (server.some((command) => command.name === COMMIT_SLASH_COMMAND.name)) return server
+    return [...server, COMMIT_SLASH_COMMAND]
+  })
 
   const fileSearchKey = createMemo(
     () => {

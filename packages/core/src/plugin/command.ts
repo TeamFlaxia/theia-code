@@ -7,7 +7,6 @@ import { Command } from "../command.js"
 import { Location } from "../location.js"
 import { Mcp } from "../mcp/index.js"
 import PROMPT_INITIALIZE from "./command/initialize.txt"
-import PROMPT_REVIEW from "./command/review.txt"
 
 export const Plugin = define({
   id: "opencode.command",
@@ -27,10 +26,7 @@ export const Plugin = define({
     )
     loaded.prompts = yield* mcp.prompts()
     yield* ctx.command.transform((editor) => {
-      for (const [name, description, template] of [
-        ["init", "guided AGENTS.md setup", PROMPT_INITIALIZE],
-        ["review", "review changes [commit|branch|pr], defaults to uncommitted", PROMPT_REVIEW],
-      ] as const) {
+      for (const [name, description, template] of [["init", "guided AGENTS.md setup", PROMPT_INITIALIZE]] as const) {
         editor.add({
           name,
           description,

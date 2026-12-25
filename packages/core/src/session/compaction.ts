@@ -1039,7 +1039,7 @@ export const layer = Layer.effect(
       budget: number,
       webSocket?: "session",
     ) => {
-      const base = transcript(context, messages, flags.current().prompt_spotlight.enabled)
+      const base = transcript(context, messages, true)
       return requests.compaction({
         session: context.session,
         agent: context.agent.id,

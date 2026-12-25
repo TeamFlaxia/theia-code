@@ -72,9 +72,15 @@ describe("Agent", () => {
       yield* AgentPlugin.Plugin.effect(host({ agent: agentHost(agent) }))
       const build = yield* agent.resolve(Agent.defaultID)
       expect(build?.name).toBe(Agent.Name.make("Conductor"))
-      expect(build?.instructions).toMatchObject({ selected: expect.stringContaining("Conductor") })
+      expect(build?.instructions).toMatchObject({
+        selected: expect.stringContaining("Conductor"),
+      })
+      expect(build?.instructions).toMatchObject({
+        selected: expect.stringContaining("Read-only shell inspection"),
+      })
       expect(Permission.evaluate("edit", "src/index.ts", build?.permissions ?? []).effect).toBe("deny")
       expect(Permission.evaluate("shell", "ls", build?.permissions ?? []).effect).toBe("ask")
+      expect(Permission.evaluate("shell", "git commit", build?.permissions ?? []).effect).toBe("ask")
       expect((yield* agent.list()).some((item) => item.id === Agent.ID.make("conductor"))).toBe(false)
       expect((yield* agent.resolve(Agent.ID.make("conductor")))?.id).toBe(Agent.defaultID)
     }),
@@ -217,9 +223,12 @@ describe("Agent", () => {
       expect(agents.map((item) => String(item.id)).sort()).toEqual([
         "build",
         "compaction",
+        "designer",
         "explore",
         "general",
         "librarian",
+        "reviewer",
+        "security",
         "summary",
         "title",
       ])
@@ -308,17 +317,22 @@ describe("Agent", () => {
       expect(Permission.evaluate("shell", "git diff", librarian.permissions).effect).toBe("deny")
 
       for (const info of [reviewer]) {
-        expect(info.mode).toBe("all")
+        expect(info.mode).toBe("subagent")
         expect(info.hidden).toBe(false)
+        expect(info.system).toContain("Determining What to Review")
+        expect(info.system).toContain("Be certain")
+        expect(info.system).toContain("MUST NOT create, modify, delete, move, or copy files")
         expect(Permission.evaluate("read", "src/index.ts", info.permissions).effect).toBe("allow")
         expect(Permission.evaluate("read", ".env", info.permissions).effect).toBe("ask")
         expect(Permission.evaluate("edit", "src/index.ts", info.permissions).effect).toBe("deny")
       }
-      expect(Permission.evaluate("shell", "git diff", reviewer.permissions).effect).toBe("ask")
-      expect(Permission.evaluate("shell", "rm -rf src", reviewer.permissions).effect).toBe("ask")
+      expect(Permission.evaluate("shell", "git diff", reviewer.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("shell", "git log -5", reviewer.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("shell", "gh pr view 1", reviewer.permissions).effect).toBe("allow")
 
       // Designer edits UI code but never runs a shell without approval, and cannot spawn children.
-      expect(designer.mode).toBe("all")
+      expect(designer.mode).toBe("subagent")
+      expect(designer.hidden).toBe(false)
       expect(designer.steps).toBe(30)
       expect(Permission.evaluate("edit", "src/ui/button.tsx", designer.permissions).effect).toBe("allow")
       expect(Permission.evaluate("read", "src/ui/button.tsx", designer.permissions).effect).toBe("allow")
@@ -335,8 +349,12 @@ describe("Agent", () => {
 
       // Security audits dependencies, permissions and secret leakage without touching the tree.
       expect(String(security.name)).toBe("Security")
-      expect(security.mode).toBe("all")
+      expect(security.mode).toBe("subagent")
+      expect(security.hidden).toBe(false)
       expect(security.steps).toBe(20)
+      expect(security.system).toContain("dependency manifests and lockfiles")
+      expect(security.system).toContain("permission and policy configuration")
+      expect(security.system).toContain("secret leakage paths")
       expect(security.system).toContain("MUST NOT create, modify, delete, move, or copy files")
       expect(Permission.evaluate("read", "src/index.ts", security.permissions).effect).toBe("allow")
       expect(Permission.evaluate("grep", "secret", security.permissions).effect).toBe("allow")
@@ -345,7 +363,9 @@ describe("Agent", () => {
       expect(Permission.evaluate("read", ".env.local", security.permissions).effect).toBe("ask")
       expect(Permission.evaluate("read", ".env.example", security.permissions).effect).toBe("allow")
       expect(Permission.evaluate("edit", "src/index.ts", security.permissions).effect).toBe("deny")
-      expect(Permission.evaluate("shell", "cat .env", security.permissions).effect).toBe("deny")
+      expect(Permission.evaluate("shell", "git diff", security.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("shell", "git log -5", security.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("shell", "gh pr view 1", security.permissions).effect).toBe("allow")
       expect(Permission.evaluate("subagent", "*", security.permissions).effect).toBe("deny")
 
       // Translator reads text or files and returns only the translation, without editing or fetching anything.
@@ -366,7 +386,7 @@ describe("Agent", () => {
     }),
   )
 
-  it.effect("does not register the agent roster when agent_roster is disabled, but registers librarian", () =>
+  it.effect("registers resident review roles without agent_roster and keeps roster-only agents gated", () =>
     Effect.gen(function* () {
       const agent = yield* Agent.Service
       yield* AgentPlugin.Plugin.effect(
@@ -385,7 +405,21 @@ describe("Agent", () => {
       expect(Permission.evaluate("edit", "src/index.ts", librarian.permissions).effect).toBe("deny")
       expect(Permission.evaluate("shell", "git diff", librarian.permissions).effect).toBe("deny")
 
-      for (const id of ["reviewer", "translator", "architect"])
+      for (const id of ["reviewer", "security", "designer"]) {
+        const info = yield* agent.get(Agent.ID.make(id))
+        if (!info) throw new Error(`expected ${id} to be registered`)
+        expect(info.mode).toBe("subagent")
+        expect(info.hidden).toBe(false)
+      }
+      const reviewer = yield* agent.get(Agent.ID.make("reviewer"))
+      const security = yield* agent.get(Agent.ID.make("security"))
+      for (const info of [reviewer, security]) {
+        if (!info) throw new Error("expected review role")
+        expect(Permission.evaluate("shell", "git diff", info.permissions).effect).toBe("allow")
+        expect(Permission.evaluate("edit", "src/index.ts", info.permissions).effect).toBe("deny")
+      }
+
+      for (const id of ["observer", "translator", "architect"])
         expect(yield* agent.get(Agent.ID.make(id))).toBeUndefined()
     }),
   )

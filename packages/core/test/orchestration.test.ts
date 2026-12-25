@@ -58,12 +58,355 @@ describe("Orchestration.planPatch", () => {
     expect(result.patch).not.toHaveProperty("$schema")
   })
 
+  test("omits council from the default patch when fewer than two distinct models are available", () => {
+    const result = Orchestration.planPatch({
+      entries: [entry({})],
+      models: [model("openai", "only")],
+      providerID: "openai",
+    })
+    expect(result.diagnostics).toEqual([])
+    expect(result.warnings).toEqual([
+      expect.stringContaining("fewer than 2 distinct available models"),
+    ])
+    expect(result.patch.council).toBeUndefined()
+    expect(result.patch.experimental).toEqual({
+      agent_roster: true,
+      completion_review: true,
+      "task-graph": true,
+      orchestration_agents: true,
+    })
+    expect(result.patch.experimental).not.toHaveProperty("council")
+    expect(result.patch.experimental).not.toHaveProperty("agent_workspaces")
+    expect(result.effective.council).toBeUndefined()
+    expect(result.validation.ok).toBe(true)
+  })
+
+  test("auto-generates council from two or more distinct available models", () => {
+    const result = Orchestration.planPatch({
+      entries: [entry({})],
+      models,
+      providerID: "openai",
+    })
+    expect(result.warnings).toEqual([])
+    expect(result.diagnostics).toEqual([])
+    expect(result.patch.experimental?.council).toBe(true)
+    expect(result.patch.council?.models).toEqual(["openai/small", "openai/mid", "openai/big"])
+    expect(result.effective.council?.models).toEqual(["openai/small", "openai/mid", "openai/big"])
+  })
+
+  test("accepts explicit two-model council and synthesizer selections", () => {
+    const result = Orchestration.planPatch({
+      entries: [entry({})],
+      models,
+      providerID: "openai",
+      council: ["openai/big", "openai/small"],
+      councilSynthesizer: "openai/mid",
+    })
+    expect(result.diagnostics).toEqual([])
+    expect(result.patch.council).toEqual({
+      models: ["openai/big", "openai/small"],
+      synthesizer: "openai/mid",
+    })
+    expect(result.effective.council).toEqual({
+      models: ["openai/big", "openai/small"],
+      synthesizer: "openai/mid",
+    })
+    expect(result.patch.experimental?.council).toBe(true)
+    expect(result.validation.ok).toBe(true)
+  })
+
+  test("keeps the provider-relative heuristic and lets explicit selections cross providers", () => {
+    const result = Orchestration.planPatch({
+      entries: [entry({})],
+      models: [...models, model("anthropic", "other")],
+      providerID: "anthropic",
+    })
+    expect(result.patch.orchestration?.tiers).toEqual({
+      small: "anthropic/other",
+      medium: "anthropic/other",
+      strong: "anthropic/other",
+    })
+    const selected = Orchestration.planPatch({
+      entries: [entry({})],
+      models: [...models, model("anthropic", "other")],
+      providerID: "anthropic",
+      selections: { small: "openai/small" },
+    })
+    expect(selected.patch.orchestration?.tiers?.small).toBe("openai/small")
+    expect(selected.tiers.find((tier) => tier.tier === "small")).toMatchObject({
+      selection: "openai/small",
+      source: "configured",
+    })
+  })
+
+  test("writes role and task profile selections from plain and structured inputs", () => {
+    const result = Orchestration.planPatch({
+      entries: [entry({})],
+      models,
+      providerID: "openai",
+      roles: {
+        reviewer: "openai/big",
+        explore: "small",
+        librarian: { model: "openai/mid" },
+      },
+      tasks: {
+        review: { agent: "general", tier: "strong", verify: "off" },
+        docs: { model: "openai/big" },
+        custom: "reviewer",
+      },
+    })
+    expect(result.diagnostics).toEqual([])
+    expect(result.patch.agents).toEqual({
+      reviewer: { model: "openai/big" },
+      explore: { tier: "small" },
+      librarian: { model: "openai/mid" },
+    })
+    expect(result.patch.orchestration?.tasks).toEqual({
+      review: { agent: "general", tier: "strong", verify: "off" },
+      docs: { model: "openai/big" },
+      custom: { agent: "reviewer" },
+    })
+    expect(result.effective.agents).toMatchObject({
+      reviewer: { model: "openai/big" },
+      explore: { tier: "small" },
+      librarian: { model: "openai/mid" },
+    })
+    expect(result.effective.tasks.review).toMatchObject({
+      agent: "general",
+      tier: "strong",
+      verify: "off",
+    })
+    expect(result.effective.tasks.docs?.model).toBe("openai/big")
+  })
+
+  test("preserves existing configuration keys unless overwrite is set", () => {
+    const entries = [
+      entry({
+        orchestration: {
+          tiers: { small: "openai/big" },
+          tasks: { review: { tier: "small", verify: "off" } },
+        },
+        agents: {
+          reviewer: { model: "openai/small" },
+          explore: { models: ["openai/mid"], selection: "ordered" },
+        },
+        presets: { cheap: { build: { model: "openai/small" } } },
+        council: { models: ["openai/small", "openai/mid"], synthesizer: "openai/big" },
+        fallback: ["openai/mid"],
+        experimental: { agent_roster: true, council: true },
+      }),
+    ]
+    const result = Orchestration.planPatch({
+      entries,
+      models,
+      providerID: "openai",
+      selections: { small: "openai/mid", medium: "openai/big", strong: "openai/small" },
+      roles: { reviewer: "openai/big", explore: { tier: "strong" }, build: "small" },
+      tasks: { review: { tier: "strong" }, docs: { agent: "general", verify: "off" } },
+      council: ["openai/big", "openai/small"],
+      councilSynthesizer: "openai/mid",
+      fallback: ["openai/small"],
+      candidates: true,
+    })
+    expect(result.patch.orchestration?.tiers).toEqual({
+      medium: "openai/big",
+      strong: "openai/small",
+    })
+    expect(result.patch.agents).toMatchObject({ build: { tier: "small" } })
+    expect(result.patch.agents).not.toHaveProperty("reviewer")
+    expect(result.patch.agents).not.toHaveProperty("explore")
+    expect(result.patch.orchestration?.tasks).toEqual({
+      docs: { agent: "general", verify: "off" },
+    })
+    expect(result.patch.council).toBeUndefined()
+    expect(result.patch.fallback).toBeUndefined()
+    expect(result.patch.presets).toBeUndefined()
+    expect(result.keys.preserved).toContain("orchestration.tiers.small")
+    expect(result.keys.preserved).toContain("orchestration.tasks.review.tier")
+    expect(result.keys.preserved).toContain("orchestration.tasks.review.verify")
+    expect(result.keys.preserved).toContain("agents.reviewer.model")
+    expect(result.keys.preserved).toContain("agents.explore.models")
+    expect(result.keys.preserved).toContain("agents.explore.selection")
+    expect(result.keys.preserved).toContain("council.models")
+    expect(result.keys.preserved).toContain("council.synthesizer")
+    expect(result.keys.preserved).toContain("fallback")
+    expect(result.keys.preserved).toContain("presets.cheap.build.model")
+    expect(result.keys.added).toContain("orchestration.tiers.medium")
+    expect(result.keys.added).toContain("orchestration.tiers.strong")
+    expect(result.keys.added).toContain("agents.build.tier")
+    expect(result.keys.added).toContain("orchestration.tasks.docs.agent")
+    expect(result.keys.added).toContain("experimental.completion_review")
+    expect(result.keys.added).toContain("experimental.task-graph")
+    expect(result.keys.added).toContain("experimental.orchestration_agents")
+    expect(result.effective.tiers).toEqual({
+      small: "openai/big",
+      medium: "openai/big",
+      strong: "openai/small",
+    })
+    expect(result.effective.agents.reviewer).toEqual({ model: "openai/small" })
+    expect(result.effective.agents.explore).toEqual({
+      models: ["openai/mid"],
+      selection: "ordered",
+    })
+    expect(result.effective.agents.build).toEqual({ tier: "small" })
+    expect(result.effective.tasks.review).toMatchObject({ tier: "small", verify: "off" })
+    expect(result.effective.tasks.docs).toMatchObject({ agent: "general", verify: "off" })
+    expect(result.effective.council).toEqual({
+      models: ["openai/small", "openai/mid"],
+      synthesizer: "openai/big",
+    })
+    expect(result.effective.fallback).toEqual(["openai/mid"])
+    expect(result.validation.ok).toBe(true)
+  })
+
+  test("replaces existing keys with --overwrite while preserving unselected presets", () => {
+    const entries = [
+      entry({
+        orchestration: {
+          tiers: { small: "openai/big" },
+          tasks: { review: { tier: "small", verify: "off" } },
+        },
+        agents: {
+          reviewer: { model: "openai/small" },
+          explore: { models: ["openai/mid"], selection: "ordered" },
+        },
+        presets: { cheap: { build: { model: "openai/small" } } },
+        council: { models: ["openai/small", "openai/mid"], synthesizer: "openai/big" },
+        fallback: ["openai/mid"],
+        experimental: { agent_roster: true, council: true },
+      }),
+    ]
+    const result = Orchestration.planPatch({
+      entries,
+      models,
+      providerID: "openai",
+      overwrite: true,
+      selections: { small: "openai/mid", medium: "openai/big", strong: "openai/small" },
+      roles: { reviewer: "openai/big", explore: { tier: "strong" } },
+      tasks: { review: { tier: "strong" } },
+      council: ["openai/big", "openai/small"],
+      councilSynthesizer: "openai/mid",
+      fallback: ["openai/small"],
+    })
+    expect(result.patch.orchestration?.tiers).toEqual({
+      small: "openai/mid",
+      medium: "openai/big",
+      strong: "openai/small",
+    })
+    expect(result.patch.agents).toEqual({
+      reviewer: { model: "openai/big" },
+      explore: {
+        tier: "strong",
+        models: null,
+        selection: null,
+      },
+    })
+    expect(result.patch.orchestration?.tasks).toEqual({
+      review: { tier: "strong", verify: null },
+    })
+    expect(result.patch.council).toEqual({
+      models: ["openai/big", "openai/small"],
+      synthesizer: "openai/mid",
+    })
+    expect(result.patch.fallback).toEqual(["openai/small"])
+    expect(result.patch.presets).toBeUndefined()
+    expect(result.keys.changed).toContain("orchestration.tiers.small")
+    expect(result.keys.changed).toContain("orchestration.tasks.review.tier")
+    expect(result.keys.changed).toContain("orchestration.tasks.review.verify")
+    expect(result.keys.changed).toContain("agents.reviewer.model")
+    expect(result.keys.changed).toContain("agents.explore.models")
+    expect(result.keys.changed).toContain("agents.explore.selection")
+    expect(result.keys.changed).toContain("council.models")
+    expect(result.keys.changed).toContain("council.synthesizer")
+    expect(result.keys.changed).toContain("fallback")
+    expect(result.keys.preserved).toContain("presets.cheap.build.model")
+    expect(result.effective.tiers).toEqual({
+      small: "openai/mid",
+      medium: "openai/big",
+      strong: "openai/small",
+    })
+    expect(result.effective.agents.reviewer).toEqual({ model: "openai/big" })
+    expect(result.effective.agents.explore).toEqual({ tier: "strong" })
+    expect(result.effective.tasks.review?.tier).toBe("strong")
+    expect(result.effective.council).toEqual({
+      models: ["openai/big", "openai/small"],
+      synthesizer: "openai/mid",
+    })
+    expect(result.effective.fallback).toEqual(["openai/small"])
+    expect(result.validation.ok).toBe(true)
+  })
+
+  test("reports invalid or unavailable selections without heuristic fallback", () => {
+    const invalid = Orchestration.planPatch({
+      entries: [entry({})],
+      models,
+      providerID: "openai",
+      selections: { small: "not-a-ref" },
+    })
+    expect(invalid.diagnostics).toEqual([
+      expect.objectContaining({ tier: "small", code: "invalid-selection" }),
+    ])
+    expect(invalid.patch.orchestration?.tiers?.small).toBeUndefined()
+    expect(invalid.validation.ok).toBe(false)
+    expect(invalid.validation.messages).toContain("small model selection is invalid.")
+
+    const unavailable = Orchestration.planPatch({
+      entries: [entry({})],
+      models,
+      providerID: "openai",
+      selections: { small: "openai/missing", medium: "openai/big" },
+      roles: { reviewer: "openai/missing" },
+      tasks: { docs: { model: "openai/missing" } },
+      council: ["openai/missing", "openai/big"],
+      fallback: ["openai/missing", "openai/big"],
+    })
+    expect(unavailable.diagnostics).toEqual([
+      expect.objectContaining({ tier: "small", code: "unavailable-selection" }),
+      expect.objectContaining({ code: "unavailable-selection", message: expect.stringContaining("role reviewer") }),
+      expect.objectContaining({ code: "unavailable-selection", message: expect.stringContaining("task docs") }),
+      expect.objectContaining({ code: "unavailable-selection", message: expect.stringContaining("council.models[0]") }),
+      expect.objectContaining({ code: "unavailable-selection", message: expect.stringContaining("fallback[0]") }),
+    ])
+    expect(unavailable.validation.ok).toBe(false)
+  })
+
+  test("uses the heuristic only when --fallback-heuristic is requested", () => {
+    const result = Orchestration.planPatch({
+      entries: [entry({})],
+      models,
+      providerID: "openai",
+      fallbackHeuristic: true,
+      selections: { small: "openai/missing" },
+      roles: { reviewer: "openai/missing" },
+      tasks: { docs: { model: "openai/missing", tier: "strong" } },
+      council: ["openai/missing", "openai/big"],
+      councilSynthesizer: "openai/missing",
+      fallback: ["openai/missing"],
+    })
+    expect(result.diagnostics.length).toBeGreaterThanOrEqual(6)
+    expect(result.patch.orchestration?.tiers?.small).toBe("openai/small")
+    expect(result.tiers.find((tier) => tier.tier === "small")).toMatchObject({
+      selection: "openai/small",
+      source: "heuristic",
+    })
+    expect(result.patch.agents?.reviewer).toEqual({ model: "openai/big" })
+    expect(result.patch.orchestration?.tasks?.docs?.model).toBe("openai/big")
+    expect(result.patch.council?.models).toEqual(["openai/small", "openai/mid", "openai/big"])
+    expect(result.patch.council?.synthesizer).toBe("openai/big")
+    expect(result.patch.fallback).toEqual(["openai/small", "openai/mid", "openai/big"])
+    expect(result.validation.ok).toBe(true)
+    expect(result.validation.messages).toContain(
+      `Resolved ${result.diagnostics.length} selection diagnostics with the heuristic.`,
+    )
+  })
+
   test("reports invalid or unavailable selections and falls back to the heuristic", () => {
     const result = Orchestration.planPatch({
       entries: [entry({})],
       models,
       providerID: "openai",
       selections: { small: "openai/missing", medium: "openai/big" },
+      fallbackHeuristic: true,
     })
     expect(result.diagnostics).toEqual([
       expect.objectContaining({ tier: "small", code: "unavailable-selection" }),
@@ -102,9 +445,17 @@ describe("Orchestration.planPatch", () => {
     expect(result.diagnostics).toEqual([
       expect.objectContaining({ code: "no-usable-model" }),
     ])
+    expect(result.warnings).toEqual([
+      expect.stringContaining("fewer than 2 distinct available models"),
+    ])
     expect(result.tiers.every((tier) => tier.source === "unresolved" && tier.selection === undefined)).toBe(true)
     expect(result.patch).not.toHaveProperty("orchestration")
-    expect(result.patch.experimental).toEqual(Orchestration.STARTER_FLAGS)
+    expect(result.patch.experimental).toEqual({
+      agent_roster: true,
+      completion_review: true,
+      "task-graph": true,
+      orchestration_agents: true,
+    })
     expect(result.patch.$schema).toBe(Orchestration.SCHEMA_URL)
   })
 
@@ -160,7 +511,7 @@ describe("Orchestration.snapshot", () => {
         ],
         models,
         agents,
-        flags: { presets: true, agent_roster: true, setup_command: true },
+        flags: { agent_roster: true },
       }),
     )
 
@@ -220,16 +571,12 @@ describe("Orchestration.snapshot", () => {
     expect(state.council).toEqual({ models: ["openai/mid"], synthesizer: "openai/big" })
     expect(state.orchestration).toEqual({ tiers: { small: "openai/big", strong: "anthropic/missing" } })
     expect(state.flags).toEqual({
-      setup_command: true,
-      health_check: false,
-      verify_command: false,
       council: false,
-      presets: true,
       agent_roster: true,
-      model_fallback: false,
       completion_review: false,
       "task-graph": false,
       agent_workspaces: false,
+      orchestration_agents: false,
     })
     expect(state.configPaths).toEqual(["/tmp/opencode.json"])
   })

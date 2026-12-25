@@ -123,7 +123,7 @@ export function DialogOrchestrationSetup(props: {
           />
         ))
       }}
-      footer={<text fg={theme.text.muted}>{t("Pick a model for each tier, then preview before applying")}</text>}
+      footer={<text fg={theme.text.muted}>{t("Pick a model for each tier, then preview before applying. Existing settings stay unless you overwrite them; council is generated when at least two models are available.")}</text>}
     />
   )
 }

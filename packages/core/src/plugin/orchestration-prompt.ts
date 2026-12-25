@@ -39,7 +39,7 @@ export interface Options {
   readonly taskGraph: boolean
   /** Whether the `agent_workspaces` flag is on, so a child can run in its own worktree. */
   readonly workspaces: boolean
-  /** Whether the `verify_command` flag is on, so the final check can point at `/verify`. */
+  /** Whether the final check can point at `/verify`. */
   readonly verify: boolean
   /** Whether the task scheduler owns implementation dispatch, so the parent must not duplicate it. */
   readonly scheduler?: boolean

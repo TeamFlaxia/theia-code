@@ -155,8 +155,7 @@ Git:
 - Show history for the selected branch, including merge commits
 - Switch to a remote branch by creating or using its local tracking branch
 - Create, rename, and delete local branches
-- Commit staged changes with a message
-- Stage everything and commit in one action
+- Commit through a preview + confirm dialog (shared with the built-in TUI `/commit`): staged-only by default (`c`), commit-all (`a` / `--all`) stages untracked files only after explicit confirmation. The preview shows staged / unstaged / untracked files, diff stat, and branch / HEAD, warns on detached HEAD, merge / rebase / cherry-pick, conflicts, and active or unverified orchestration (Goal / TaskRun / Scheduler / verify / completion audit), and generates an editable commit message from the staged diff with the current session's primary agent (or `--message <text>`). Amend / signoff are explicit toggles, hooks run normally (no `--no-verify`), push happens only with explicit `--push` and a separate confirmation, and nothing is auto-committed or auto-pushed. jj shows describe / new / bookmark guidance and hg is unsupported instead of a raw prompt (the legacy project commit command was deleted).
 - Stage or unstage selected files
 - Stage or unstage selected hunks
 - Fetch, pull, and push a selected Git remote

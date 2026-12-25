@@ -34,7 +34,7 @@ export const State = Schema.Struct({
   id: Schema.String,
   objective: Schema.String,
   status: Status,
-  /** Why the goal last changed: the reviewer's reason, or what paused it. */
+  /** Why the goal last changed: the goal judge's reason, or what paused it. */
   reason: optional(Schema.String),
   /** Continuations sent since the goal was set or last resumed. */
   rounds: Schema.Number,

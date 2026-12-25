@@ -122,10 +122,11 @@ describe("IntegrationReview", () => {
     }),
   )
 
-  it.live("refuses cleanly when the integration_review flag is off", () =>
+  it.live("refuses cleanly when the agent_workspaces flag is off", () =>
     Effect.gen(function* () {
       const error = yield* review({ enabled: false, children: [], changed: changedFiles }).pipe(Effect.flip)
       expect(error.message).toBe(disabledMessage)
+      expect(disabledMessage).toContain("agent_workspaces")
     }),
   )
 

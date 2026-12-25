@@ -2604,15 +2604,15 @@ describe("Config.update", () => {
           if (!update) return yield* Effect.die(new Error("Config updates are unavailable"))
           const read = () => Effect.promise(() => Bun.file(file).text())
 
-          yield* update({ experimental: { test_loop: true, budget_guard: false, not_a_flag: true } })
+          yield* update({ experimental: { council: true, budget_guard: false, not_a_flag: true } })
           const first = yield* read()
           expect(first).toContain("// keep this comment")
           expect(parse(first)).toEqual({
             shell: "bash",
-            experimental: { test_loop: true, budget_guard: false },
+            experimental: { council: true, budget_guard: false },
           })
 
-          yield* update({ experimental: { test_loop: null } })
+          yield* update({ experimental: { council: null } })
           expect(parse(yield* read()).experimental).toEqual({ budget_guard: false })
 
           const before = yield* read()

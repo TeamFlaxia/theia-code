@@ -212,7 +212,6 @@
 "experimental.checkpoint.list":{"method":"GET","path":"/api/experimental/checkpoint/list","fields":[["location","query",true,"{ directory: string? }?"]],"body":null,"reply":"json"},
 "experimental.checkpoint.diff":{"method":"POST","path":"/api/experimental/checkpoint/diff","fields":[["location","query",true,"{ directory: string? }?"],["from","payload",false,null],["to","payload",false,null],["paths","payload",true,null]],"body":"object","reply":"json"},
 "experimental.checkpoint.restore":{"method":"POST","path":"/api/experimental/checkpoint/restore","fields":[["location","query",true,"{ directory: string? }?"],["id","payload",false,null],["paths","payload",false,null]],"body":"object","reply":"json"},
-"experimental.rewind.run":{"method":"POST","path":"/api/experimental/rewind","fields":[["location","query",true,"{ directory: string? }?"],["sessionID","payload",false,null],["messageID","payload",false,null],["scope","payload",false,null]],"body":"object","reply":"json"},
 "experimental.flag.get":{"method":"GET","path":"/api/experimental/flag","fields":[["location","query",true,"{ directory: string? }?"]],"body":null,"reply":"json"},
 "experimental.flag.list":{"method":"GET","path":"/api/experimental/flag/list","fields":[["location","query",true,"{ directory: string? }?"]],"body":null,"reply":"json"},
 "config.get":{"method":"GET","path":"/api/config","fields":[["location","query",true,"{ directory: string? }?"]],"body":null,"reply":"json"},

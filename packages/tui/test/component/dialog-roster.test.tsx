@@ -61,7 +61,7 @@ function state(overrides: Partial<OrchestrationState> = {}): OrchestrationState 
     },
     fallback: [],
     orchestration: { tiers: {} },
-    flags: { agent_roster: true, verify_command: true },
+    flags: { agent_roster: true, council: true },
     configPaths: ["/tmp/opencode/opencode.json"],
     ...overrides,
   }
@@ -73,12 +73,10 @@ const defaultPlan = (): OrchestrationPlan => ({
     orchestration: { tiers: { small: "provider/first", medium: "provider/second", strong: "provider/second" } },
     experimental: {
       agent_roster: true,
-      presets: true,
       council: true,
-      model_fallback: true,
-      verify_command: true,
-      health_check: true,
+      completion_review: true,
       "task-graph": true,
+      orchestration_agents: true,
     },
   },
   tiers: [

@@ -293,7 +293,6 @@ impl Client {
     endpoint!(" `GET /api/experimental/checkpoint/list` (`list`)", experimental_checkpoint_list, experimental_checkpoint_list_call, json, ExperimentalCheckpointListOutput, input: ExperimentalCheckpointListInput);
     endpoint!(" `POST /api/experimental/checkpoint/diff` (`diff`)", experimental_checkpoint_diff, experimental_checkpoint_diff_call, json, ExperimentalCheckpointDiffOutput, input: ExperimentalCheckpointDiffInput);
     endpoint!(" `POST /api/experimental/checkpoint/restore` (`restore`)", experimental_checkpoint_restore, experimental_checkpoint_restore_call, json, ExperimentalCheckpointRestoreOutput, input: ExperimentalCheckpointRestoreInput);
-    endpoint!(" `POST /api/experimental/rewind` (`run`)", experimental_rewind_run, experimental_rewind_run_call, json, ExperimentalRewindRunOutput, input: ExperimentalRewindRunInput);
     endpoint!(" `GET /api/experimental/flag` (`get`)", experimental_flag_get, experimental_flag_get_call, json, ExperimentalFlagGetOutput, input: ExperimentalFlagGetInput);
     endpoint!(" `GET /api/experimental/flag/list` (`list`)", experimental_flag_list, experimental_flag_list_call, json, ExperimentalFlagListOutput, input: ExperimentalFlagListInput);
     endpoint!(" `GET /api/config` (`get`)", config_get, config_get_call, json, ConfigGetOutput, input: ConfigGetInput);

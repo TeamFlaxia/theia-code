@@ -4,11 +4,12 @@ import { Config } from "@opencode/core/config"
 import { Document, Event, Info } from "@opencode/schema/config"
 import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { PluginHost } from "@opencode/core/plugin/host"
+import { Agent } from "@opencode/core/agent"
 import { ArtifactTools } from "@opencode/core/tool/plugin/artifact"
 import { AutomationTools } from "@opencode/core/tool/plugin/automation"
 import { ImageGenerateTool } from "@opencode/core/tool/plugin/image-generate"
+import { DiagnosticsTool } from "@opencode/core/tool/plugin/diagnostics"
 import { IntegrationReviewTool } from "@opencode/core/tool/plugin/integration-review"
-import { TestRunAffectedTool } from "@opencode/core/tool/plugin/test-run-affected"
 import { VideoGenerateTool } from "@opencode/core/tool/plugin/video-generate"
 import { WebSearchTool } from "@opencode/core/tool/plugin/websearch"
 import { SessionInterruptTool } from "@opencode/core/tool/plugin/session-interrupt"
@@ -110,13 +111,13 @@ describe("PluginInternal flags", () => {
       expect(registered).toContain("opencode_artifact_create")
       expect(registered).toContain("shell")
       expect(registered).toContain("opencode_session_interrupt")
+      expect(registered).toContain(DiagnosticsTool.name)
       expect(direct).not.toContain("shell")
       expect(registered).not.toContain(IntegrationReviewTool.name)
-      expect(registered).not.toContain(TestRunAffectedTool.name)
     }).pipe(Effect.provideService(Flag.Overrides, undefined)),
   )
 
-  it.live("registers the opt-in integration review and test loop tools when their flags are enabled", () =>
+  it.live("registers the opt-in integration review tool when agent workspaces are enabled", () =>
     Effect.gen(function* () {
       const directory = yield* tmpdirScoped()
       const locations = yield* LocationServiceMap.Service
@@ -131,8 +132,30 @@ describe("PluginInternal flags", () => {
       )
 
       expect(registered).toContain(IntegrationReviewTool.name)
-      expect(registered).toContain(TestRunAffectedTool.name)
-    }).pipe(Effect.provideService(Flag.Overrides, "integration_review,test_loop")),
+    }).pipe(Effect.provideService(Flag.Overrides, "agent_workspaces")),
+  )
+
+  it.live("registers reviewer, security, and designer without agent_roster and keeps roster-only agents gated", () =>
+    Effect.gen(function* () {
+      const directory = yield* tmpdirScoped()
+      const locations = yield* LocationServiceMap.Service
+      const agents = yield* Effect.gen(function* () {
+        const plugins = yield* Plugin.Service
+        yield* plugins.awaitActivation
+        const agents = yield* Agent.Service
+        return yield* agents.list()
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(directory.path) }))),
+      )
+      const byID = Object.fromEntries(agents.map((agent) => [String(agent.id), agent]))
+      for (const id of ["reviewer", "security", "designer"]) {
+        expect(byID[id]?.mode).toBe("subagent")
+        expect(byID[id]?.hidden).toBe(false)
+      }
+      expect(byID["observer"]).toBeUndefined()
+      expect(byID["translator"]).toBeUndefined()
+    }).pipe(Effect.provideService(Flag.Overrides, "-agent_roster")),
   )
 })
 

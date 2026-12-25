@@ -1572,11 +1572,7 @@ declare module "opencode:plugin" {
     providers?: Record<string, ConfigProviderEncoded>
     identities?: Record<string, ConfigIdentityOidcEncoded | ConfigIdentityCommandEncoded>
     experimental?: {
-      portable_shell_scanner?: boolean
-      codemode_vm?: boolean
-      session_tools?: boolean
       all_flags?: boolean
-      todo?: boolean
       media_blob?: boolean
       session_asset?: boolean
       artifacts?: boolean
@@ -1601,32 +1597,20 @@ declare module "opencode:plugin" {
       identity_status?: boolean
       browser_stream_tunnel?: boolean
       "task-graph"?: boolean
-      task_scheduler?: boolean
+      orchestration_agents?: boolean
       completion_review?: boolean
       budget_guard?: boolean
-      test_loop?: boolean
-      prompt_spotlight?: boolean
       prompt_trim?: boolean
       native_tool_updates?: boolean
       shell_readonly?: boolean
       agent_workspaces?: boolean
-      integration_review?: boolean
-      diagnostics?: boolean
-      session_rewind?: boolean
       agent_roster?: boolean
-      verify_command?: boolean
-      health_check?: boolean
       council?: boolean
-      presets?: boolean
-      orchestration_keyword?: boolean
-      model_fallback?: boolean
-      setup_command?: boolean
       spec_command?: boolean
       lsp_tool?: boolean
       lsp_after_edit?: boolean
       ast_tool?: boolean
       hash_anchors?: boolean
-      read_dedup?: boolean
       rich_media?: boolean
       mcp_apps?: boolean
       no_project?: boolean
@@ -4477,13 +4461,6 @@ declare module "opencode:plugin" {
     revert: SessionRevert
   }>
 
-  export type SessionRewindOutput = {
-    scope: SessionRewindScope
-    paths: RelativePath[]
-  }
-
-  export type SessionRewindScope = "files" | "conversation" | "both"
-
   export type SessionSearchMatch = {
     messageID?: SessionMessageID
     type: string
@@ -4963,6 +4940,7 @@ declare module "opencode:plugin" {
     credits?: UsageLimitsCommandCodeCredits
     fiveHour?: UsageLimitsCommandCodeWindow
     weekly?: UsageLimitsCommandCodeWindow
+    monthly?: UsageLimitsCommandCodeWindow
     limited?: boolean
   }
 
@@ -6061,17 +6039,6 @@ declare module "opencode:plugin" {
             until?: number
           }) => Promise<PushSettings>
         }
-      }
-      rewind: {
-        run: (input: {
-          location?: { directory?: string }
-          sessionID: SessionID
-          messageID: SessionMessageID
-          scope: SessionRewindScope
-        }) => Promise<{
-          location: LocationPublicRef
-          data: SessionRewindOutput
-        }>
       }
       secret: {
         list: (input?: {

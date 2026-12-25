@@ -6,10 +6,8 @@ import type { Session } from "@opencode/schema/session"
 import { Effect } from "effect"
 import path from "path"
 import { bunCommand } from "../bun.js"
-import { Flag } from "../flag.js"
 import { Location } from "../location.js"
-import { run } from "../tool/plugin/test-run-affected.js"
-import { FlagGuidance } from "./flag-guidance.js"
+import { run } from "../test-run.js"
 
 const description = "run the affected tests and the nearest package typecheck, then report both"
 const MAX_OUTPUT = 4_000
@@ -128,16 +126,11 @@ export const command = (
   checks: Checks,
   directory: string,
   post: (sessionID: Session.ID, text: string) => Effect.Effect<void, unknown>,
-  enabled?: () => Effect.Effect<boolean>,
 ) => ({
   name: "verify",
   description,
   execute: (input: { readonly sessionID: Session.ID }) =>
     Effect.gen(function* () {
-      if (enabled !== undefined && !(yield* enabled())) {
-        yield* post(input.sessionID, FlagGuidance.disabled("verify_command", "Verify", "verify"))
-        return
-      }
       const text = yield* verify(checks, directory)
       yield* post(input.sessionID, text)
     }).pipe(Effect.asVoid),
@@ -147,7 +140,6 @@ export const Plugin = define({
   id: "opencode.verify",
   effect: Effect.fn("VerifyPlugin")(function* (ctx) {
     // Commands run outside the plugin's service scope, so capture what execute needs at construction.
-    const flags = yield* Flag.Service
     const location = yield* Location.Service
     const post = (sessionID: Session.ID, text: string) =>
       ctx.session
@@ -161,9 +153,7 @@ export const Plugin = define({
         })
         .pipe(Effect.asVoid)
     yield* ctx.command.transform((editor) => {
-      editor.add(
-        command(real, location.project.directory, post, () => flags.enabled("verify_command")),
-      )
+      editor.add(command(real, location.project.directory, post))
     })
   }),
 })

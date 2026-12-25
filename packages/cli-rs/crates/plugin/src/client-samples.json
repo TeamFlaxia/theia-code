@@ -212,7 +212,6 @@
 "experimental.checkpoint.list":{"location":{"directory":"s3"}},
 "experimental.checkpoint.diff":{"location":{"directory":"s3"},"from":"s0","to":"s0","paths":["s1"]},
 "experimental.checkpoint.restore":{"location":{"directory":"s3"},"id":"s0","paths":["s1"]},
-"experimental.rewind.run":{"location":{"directory":"s3"},"sessionID":"s0","messageID":"s0","scope":"files"},
 "experimental.flag.get":{"location":{"directory":"s3"}},
 "experimental.flag.list":{"location":{"directory":"s3"}},
 "config.get":{"location":{"directory":"s3"}},
