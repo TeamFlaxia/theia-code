@@ -1,4 +1,4 @@
-// Parsing and graph derivation for the read-only Task graph plugin. Reads come from
+// Parsing and graph derivation for the Task graph plugin. Reads come from
 // GET /api/session/:sessionID/message (paginated) plus the optional goal, task run,
 // scheduler and tasklinks RPC gets. Declaration parsing and status derivation mirror
 // packages/schema/src/task-graph.ts and packages/tui/src/util/task-graph.ts.

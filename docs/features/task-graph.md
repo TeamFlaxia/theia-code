@@ -20,7 +20,7 @@
 | `/ulw pause\|resume\|clear` | セッション全体のオーケストレーション操作（Goal / TaskRun / Scheduler）。 |
 | `/goal [--reviewer] [--security] [--] <objective>` | タスクグラフなしの Goal 継続ループ（goal judge／完了ジャッジと任意の完了監査）。 |
 | `/review [target]` / `/security [target]` | `reviewer` / `security` subagent を直接起動する組み込みコマンド（`agent_roster` 不要）。 |
-| `/commit [...]` | 組み込み TUI コマンド。完了した Goal / TaskRun に対して未コミット変更があれば Commit changes を提案する（自動コミットしない）。 |
+| `/commit [...]` | 組み込みコマンド（TUI / デスクトップ）。完了した Goal / TaskRun に対して未コミット変更があれば Commit changes を提案し、プレビュー・確認付きで実行する（自動コミット・プッシュしない）。 |
 | `/goal pause\|resume\|clear` | `/ulw` と同じセッション全体の制御経路。 |
 | `/divide ...` | 非表示・非推奨の互換エイリアス。`/ulw` と同じ動作をし、`pause\|resume\|clear` も受理する。 |
 
@@ -70,7 +70,7 @@
 
 ## Core task scheduler
 
-設定は `orchestration.scheduler`（既定値: concurrency 3、provider ごと 2、task timeout 10分、max attempts 3、並列 verification 1、既定 isolation `none`、workspace TTL 60分、failed workspace 保持 true、cost/token caps 任意）。
+設定は `orchestration.scheduler`（既定値: concurrency 3、provider ごと 2、task timeout 10分、max attempts 3、並列 verification 1、既定 isolation `none`、workspace TTL 60分、failed workspace 保持 true、cost/token caps 任意）。デスクトップの Settings › Orchestration からも同時実行数・プロバイダ別上限、期限、試行回数、検証、隔離、ワークスペース、コスト／トークン上限を編集して `PATCH /api/experimental/config` で適用できます。
 
 ### タスクプロファイル
 `orchestration.tasks.<name>` で agent / tier / model / verify / rank / timeout / attempts / concurrency / cost/token caps / isolation などを定義できます。省略時の組み込み既定:
@@ -109,10 +109,11 @@ Goal を持つ実行（`/goal` と `/ulw` フル実行）は、作業完了後�
 - 監査は常時利用可能な `reviewer` / `security` subagent の子セッションで実行し、blocking findings は修正のため差し戻す。ラウンド上限超過で paused にする。監査プロンプトには goal 目標・対象／証拠と JSON 契約だけを渡し、手順は各エージェントのシステムプロンプトを単一の情報源とする。
 
 ## TaskRun の完了
-Task graph が宣言され、pending / active タスクが無く（`blocked` / `cancelled` は終端）、workspace が統合済みまたは削除済みで、Core の検証が済んだとき TaskRun が完了します。`/ulw --task-only` には goal judge はありません。完了した Goal / TaskRun に未コミット変更がある場合、TUI は `/commit`（プレビュー・確認付き。自動コミット／プッシュしない）への Commit changes を提案します。
+Task graph が宣言され、pending / active タスクが無く（`blocked` / `cancelled` は終端）、workspace が統合済みまたは削除済みで、Core の検証が済んだとき TaskRun が完了します。`/ulw --task-only` には goal judge はありません。完了した Goal / TaskRun に未コミット変更がある場合、TUI の `/commit` とデスクトップの Task graph / Version control は Commit changes を提案します（デスクトップは `/commit --all` を実行。プレビュー・確認付きで、自動コミット／プッシュしない）。
 
 ## TUI / Desktop
 - TUI の `task-graph-dock` 実験（既定 ON）が task graph dock と view を表示する。`experimental.task-graph-dock: false` または Settings → Features でオフにできる。サーバー側 `experimental.task-graph` とは独立しており、機能自体を有効にしても表示だけ隠せる。
 - TUI の Orchestration status pill / dialog は Goal と TaskRun を統合表示し、objective、状態、停止理由、`/ulw pause|resume|clear` の操作、clear 確認を提供する。
+- Desktop の `plugins/goal` も `/goal` と `/ulw` の pill をコンポーザー上部に表示し、Goal / TaskRun の active / paused / complete、objective、最後の reason、Pause / Resume / Clear（完了時は Dismiss、確認あり）を提供する。`opencode.goal` / `opencode.taskrun` の `get` / `changed` を購読し、操作は `/goal pause|resume|clear` または `/ulw pause|resume|clear` を実行する。スラッシュ一覧と Clear orchestration コマンドからも制御できる。
 - Task graph view は Goal と TaskRun の状態、停止理由、操作ヒント、空状態の `/ulw` / `--task-only` / `/goal` 案内を表示する。
-- Desktop の `plugins/task-graph` は `/task-graph`（非表示エイリアス `/tasks`）と Settings › Task graph で、選択中セッションの taskwrite 宣言（旧セッションは todowrite 履歴フォールバック）・scheduler・goal・task links を読み取り専用表示する。
+- Desktop の `plugins/task-graph` は `/task-graph`（非表示エイリアス `/tasks`）と Settings › Task graph で、選択中セッションの taskwrite 宣言（旧セッションは todowrite 履歴フォールバック）・scheduler・goal・task run・task links を表示する。task links は `opencode.tasklinks` の `set` / `remove` で編集・削除でき（削除は確認あり）、同じマシンの jj リポジトリでは `process` ケーパビリティ経由でタスクの jj アクション（リンク付きの新しい change 作成、describe、bookmark 設定、squash、abandon、依存変更の ancestry 検証）を実行できる。完了した Goal / TaskRun で作業ツリーに変更がある場合は `/commit --all` の Commit changes を提案する。リモートサーバーでは jj アクションを無効化して同一マシン制約を表示する。

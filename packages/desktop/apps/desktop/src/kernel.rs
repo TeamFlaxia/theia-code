@@ -236,6 +236,7 @@ pub fn build() -> Kernel<App> {
     b.with_feature(&crate::surfaces::browser::BrowserRpcFeature);
     b.with_feature(&crate::line_comments::AnnotationsFeature);
     b.with_feature(&crate::attachments::ComposerInputFeature);
+    #[cfg(not(target_arch = "wasm32"))] b.with_feature(&crate::prompt_stash::StashFeature);
     b.with_feature(&crate::connect::ConnectFeature);
     #[cfg(not(target_arch = "wasm32"))]
     b.with_feature(&crate::dictation::DictationFeature);

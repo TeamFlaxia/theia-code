@@ -171,6 +171,13 @@
   "rune.command.file.tab.next": "ペインの次のタブ",
   "rune.command.file.tab.previous": "ペインの前のタブ",
   "rune.command.prompt.dictate": "Hex で音声入力",
+  "rune.command.prompt.stash": "プロンプトをスタッシュ",
+  "rune.command.prompt.stash.description": "現在のプロンプトをスタッシュ",
+  "rune.command.prompt.stash.pop": "スタッシュしたプロンプトを取り出す",
+  "rune.command.prompt.stash.pop.description": "最新のスタッシュしたプロンプトを復元",
+  "rune.command.prompt.stash.list": "スタッシュしたプロンプトを一覧表示",
+  "rune.command.prompt.stash.list.description": "スタッシュしたプロンプトを参照して復元",
+  "rune.command.stash.delete": "スタッシュ項目を削除",
   "rune.command.prompt.submitAlternate": "もう一方の方法で送信（方向を指示、またはキューに追加）",
   "rune.command.prompt.submitInPlace": "一番下までスクロールせずに送信",
   "rune.command.question.submit": "次の質問または送信",
@@ -789,5 +796,9 @@
   "rune.settings.server.starting.description": "{{server}} は起動中です。準備ができると、ここに設定が表示されます。",
   "rune.sidebar.unsentDraft": "未送信の下書き",
   "rune.settings.shortcuts.recordKeys": "キーを記録",
-  "rune.settings.shortcuts.stopRecording": "記録を停止"
+  "rune.settings.shortcuts.stopRecording": "記録を停止",
+  "rune.stash.confirm": "{{key}} をもう一度押すと確定します",
+  "rune.stash.empty": "スタッシュされたプロンプトはありません",
+  "rune.stash.lines": "約 {{count}} 行",
+  "rune.stash.title": "スタッシュ"
 }

@@ -5,6 +5,7 @@
 const ui = require("@opencode/ui");
 const machine = require("./machine");
 const mcp = require("./mcp");
+const resources = require("./resources");
 
 const lists = {};
 
@@ -23,6 +24,7 @@ lists.all = function () {
 };
 
 const PATHS = { mcp: "/api/mcp", plugins: "/api/plugin", skills: "/api/skill" };
+const MCP_RESOURCE_PATH = "/api/mcp/resource";
 const ICONS = { mcp: "mcp", plugins: "cube", skills: "graduation-cap" };
 
 // Bounded LRU caches for directory query strings and parsed Extensions lists across workspaces.
@@ -223,7 +225,27 @@ lists.invalidate = function (env, service, directory) {
             break;
         }
     }
-    if (touched && isOpen(env)) {
+    if (service === "mcp") {
+        // Server connection changes also change the location's resource catalog.
+        env.Server.Invalidate(
+            directory != null && directory !== ""
+                ? MCP_RESOURCE_PATH + lists.location(env, directory)
+                : MCP_RESOURCE_PATH
+        );
+    }
+    if ((touched || service === "mcp") && isOpen(env)) {
+        env.redraw();
+    }
+};
+
+// Drops the cached resource catalog read at `directory` (or every directory when null/empty).
+lists.invalidateResources = function (env, directory) {
+    const target =
+        directory != null && directory !== ""
+            ? MCP_RESOURCE_PATH + lists.location(env, directory)
+            : MCP_RESOURCE_PATH;
+    env.Server.Invalidate(target);
+    if (isOpen(env)) {
         env.redraw();
     }
 };
@@ -825,7 +847,7 @@ function footer(env, view, service, empty, directory, placement) {
 }
 
 // A list's body (`ServiceBody`): Loading, Request failed with Retry, the empty state, or its rows.
-function body(env, view, service, load, directory, placement) {
+function serviceBody(env, view, service, load, directory, placement) {
     if (load.kind === "loading") {
         return [message(env.I18n.T("loading"))];
     } else if (load.kind === "failed") {
@@ -896,6 +918,15 @@ function body(env, view, service, load, directory, placement) {
         },
         (item, i) => itemRow(env, view, service, item, directory, placement, i === 0)
     );
+}
+
+// A list's body, plus the MCP server list's resource catalog underneath its servers.
+function body(env, view, service, load, directory, placement) {
+    const nodes = serviceBody(env, view, service, load, directory, placement);
+    if (service !== "mcp") {
+        return nodes;
+    }
+    return [...nodes, ...resources.body(env, lists.location(env, directory), placement)];
 }
 
 // A list's rows, then its footer, beside the card (`session-service-pane`: the rows scroll in

@@ -3,5 +3,6 @@ id = "task-graph"
 name = "Task graph"
 version = "0.1.0"
 contract = "1.21"
-description = "Read-only task graph viewer for a session: declared tasks, dependency layers, runtime scheduler state, goal progress, task links and workspace integration"
+description = "Task graph viewer for a session: declared tasks, dependency layers, runtime scheduler state, goal progress, editable task links, jj task actions, commit suggestions and workspace integration"
 entry = "init.js"
+capabilities = ["process"]

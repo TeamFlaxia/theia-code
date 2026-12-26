@@ -592,6 +592,27 @@ impl Pickers {
         m.display()
     }
 
+    /// TUI-style display label for a subagent's model (`packages/tui/src/util/model.ts`
+    /// `modelLabel`): the catalog display name alone when available, else `provider/id`, with
+    /// a non-default variant suffixed as ` (variant)`.
+    pub fn subagent_model_label(&self, m: &ModelRef) -> String {
+        let std_key = self.standard_key(&m.key());
+        let connected = self.catalog.provider_order.is_empty()
+            || self.catalog.provider_order.iter().any(|p| p == m.provider.as_str());
+        let resolved = connected
+            .then(|| self.catalog.models.find_key(&std_key))
+            .flatten()
+            .map(|x| x.name.to_string());
+        let base = resolved.unwrap_or_else(|| {
+            if m.provider.is_empty() { m.id.clone() } else { format!("{}/{}", m.provider, m.id) }
+        });
+        if m.variant.is_empty() || m.variant == "default" {
+            base
+        } else {
+            format!("{base} ({})", m.variant)
+        }
+    }
+
     /// The provider before the model's name in the composer (`composerProviderName`): its
     /// name, or its id when the server doesn't name it; none for OpenCode's own models.
     pub fn provider_label(&self, m: &ModelRef) -> Option<String> {

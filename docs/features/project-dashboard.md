@@ -70,11 +70,15 @@ launcher and the opening commands are unavailable.
 
 ## Desktop (Rune)
 
-The Rune desktop client provides a read-only version of this dashboard through
+The Rune desktop client provides the dashboard through
 `packages/desktop/plugins/dashboard`: `/dashboard` (hidden alias `/insights`) and
-Settings › Project Dashboard show projects, usage totals and top models/agents,
-project/global budgets, and recent sessions for 7d/30d/90d/all ranges. See
-[docs/features/desktop.md](desktop.md).
+Settings › Project Dashboard show the same all-project / per-project picker, range
+selector, overview, Plans & usage from `experimental.usage.limits` (OpenCode Go
+windows, Console budgets, Command Code plan and credits), activity calendar, metrics,
+token usage bars, top models/agents, project/global budgets, and recent sessions for
+7d/30d/90d/all ranges. Fast data renders first while stats and usage load
+independently; cached snapshots render immediately and revalidate in the background
+(stale-while-revalidate). See [docs/features/desktop.md](desktop.md).
 
 ## Data sources
 

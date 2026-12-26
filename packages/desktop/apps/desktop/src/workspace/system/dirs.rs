@@ -3,14 +3,17 @@
 //! | What | macOS | Windows |
 //! | --- | --- | --- |
 //! | The app's database (`opencode.sqlite`: settings, windows, tabs, drafts, prompt history) | `~/Library/Application Support/rune-opencode` | `%APPDATA%\rune-opencode` |
+//! | Shared OpenCode state (`prompt-stash.jsonl`, `prompt-media/`, `locks/`) | `$XDG_STATE_HOME/opencode` (`~/.local/state/opencode`) | `%XDG_STATE_HOME%\opencode` (`%USERPROFILE%\.local\state\opencode`) |
 //! | Caches (Office fonts, updates) | `~/Library/Caches/rune-opencode` | `%LOCALAPPDATA%\rune-opencode\Cache` |
 //! | Motion log, historical `perf/` logs | `~/Library/Logs/opencode-rune` (`opencode-rune.stable`, `.beta`, `.pr-<N>`, `.debug` on those channels) | `%LOCALAPPDATA%\rune-opencode\Logs` |
 //! | Update downloads and records | `~/Library/Caches/<team bundle id>/Updates` | `%LOCALAPPDATA%\rune-opencode\Cache\Updates` |
 //! | Browser engine: installed versions, browser profiles (shared with every app with a browser pane) | `~/Library/Application Support/co.anomaly.opencode` | `%LOCALAPPDATA%\co.anomaly.opencode` |
 //!
 //! Linux follows XDG. The folder names differ from OpenCode Desktop's (`ai.opencode.desktop*`),
-//! so the two apps never share files. `RUNE_DIRS_ROOT=<root>` moves every folder this app writes
-//! under `<root>` for an isolated run.
+//! so the two apps never share files, except the shared OpenCode state root (`XDG_STATE_HOME` or
+//! `~/.local/state`, then `opencode`) whose prompt stash, media and lock files the CLI and TUI
+//! share. The desktop database stays under `rune-opencode`. `RUNE_DIRS_ROOT=<root>` moves every
+//! folder this app writes under `<root>` for an isolated run.
 //!
 //! A debug build keeps its own folders, `rune-opencode.debug` in place of `rune-opencode`, unless
 //! `RUNE_DIRS_ROOT` places them: a development or harness run never reads or writes the profile a
@@ -78,6 +81,22 @@ pub fn rooted() -> bool {
 /// The app's database (`opencode.sqlite`) and the files it imported from, retired beside it.
 pub fn data() -> Option<PathBuf> {
     Some(app()?.data().to_owned())
+}
+
+/// The shared OpenCode state root (`<XDG_STATE_HOME || <home>/.local/state>/opencode`):
+/// prompt stash/media/locks shared with the CLI and TUI. The desktop database stays under
+/// `rune-opencode` ([`data`]). A run rooted by `RUNE_DIRS_ROOT` without an explicit
+/// `XDG_STATE_HOME` keeps the shared state inside its own root (`<root>/state/opencode`).
+#[allow(dead_code)]
+pub fn opencode_state() -> Option<PathBuf> {
+    if let Some(xdg) = std::env::var_os("XDG_STATE_HOME").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(xdg).join("opencode"));
+    }
+    if let Some(app) = app().filter(|app| app.is_rooted()) {
+        return app.state().parent().map(|state| state.join("opencode"));
+    }
+    let home = rune::dirs::home_from(|key| std::env::var_os(key))?;
+    Some(home.join(".local").join("state").join("opencode"))
 }
 
 /// User configuration: `plugins-override/` (the same folder as `data` on macOS and Windows).

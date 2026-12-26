@@ -3,6 +3,6 @@ id = "orchestration"
 name = "Orchestration"
 version = "0.1.0"
 contract = "1.21"
-description = "Orchestration state and configuration: inspect and edit tiers, agents, presets, council, fallback, task profiles, scheduler, and flags"
+description = "Orchestration state and configuration: inspect and edit tiers, agents, presets, council, fallback, task profiles, scheduler, and flags, with a model picker and setup plan preview"
 entry = "init.js"
 capabilities = ["server-write"]

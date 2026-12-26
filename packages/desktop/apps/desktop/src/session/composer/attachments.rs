@@ -335,6 +335,51 @@ impl Feature<App> for ComposerInputFeature {
         );
         builder.add_command(
             CommandEntry::<App>::from_key(
+                "prompt.stash",
+                opencode_i18n::key!("rune.command.prompt.stash"),
+                crate::commands::order::PROMPT_STASH,
+                |s, tx| {
+                    tx.instant();
+                    s.prompt_stash_push();
+                },
+            )
+            .describe(opencode_i18n::key!("rune.command.prompt.stash.description"))
+            .slash("stash")
+            .bind_id(Bind::PromptStash.id())
+            .section("prompt")
+            .when(App::can_stash_prompt),
+        );
+        builder.add_command(
+            CommandEntry::<App>::from_key(
+                "prompt.stash.pop",
+                opencode_i18n::key!("rune.command.prompt.stash.pop"),
+                crate::commands::order::PROMPT_STASH_POP,
+                |s, tx| {
+                    tx.instant();
+                    s.prompt_stash_pop();
+                },
+            )
+            .describe(opencode_i18n::key!("rune.command.prompt.stash.pop.description"))
+            .slash("stash-pop")
+            .bind_id(Bind::PromptStashPop.id())
+            .section("prompt")
+            .when(|s| s.has_composer() && !s.prompt_stash_is_empty()),
+        );
+        builder.add_command(
+            CommandEntry::<App>::from_key(
+                "prompt.stash.list",
+                opencode_i18n::key!("rune.command.prompt.stash.list"),
+                crate::commands::order::PROMPT_STASH_LIST,
+                |s, tx| s.open_stash_dialog(tx),
+            )
+            .describe(opencode_i18n::key!("rune.command.prompt.stash.list.description"))
+            .slash("stash-list")
+            .bind_id(Bind::PromptStashList.id())
+            .section("prompt")
+            .when(|s| s.has_composer() && !s.prompt_stash_is_empty()),
+        );
+        builder.add_command(
+            CommandEntry::<App>::from_key(
                 "context.addSelection",
                 opencode_i18n::key!("command.context.addSelection"),
                 crate::commands::order::CONTEXT_ADD_SELECTION,

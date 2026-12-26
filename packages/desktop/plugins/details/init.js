@@ -234,6 +234,20 @@ module.exports = plugin.defineWindow((ctx) => {
                     : prefix;
             Server.Invalidate(target);
         }
+        if (service === "mcp") {
+            invalidateResources(directory);
+        }
+    }
+    function invalidateResources(directory) {
+        if (_lists !== null) {
+            _lists.invalidateResources(env, directory);
+            return;
+        }
+        const target =
+            directory != null && directory !== ""
+                ? `/api/mcp/resource?location%5Bdirectory%5D=${Server.EncodeUri(directory)}`
+                : "/api/mcp/resource";
+        Server.Invalidate(target);
     }
     Server.OnEvent("plugin.updated").Connect((event) => {
         invalidateService("plugins", eventDirectory(event));
@@ -243,6 +257,9 @@ module.exports = plugin.defineWindow((ctx) => {
     });
     Server.OnEvent("mcp.status.changed").Connect((event) => {
         invalidateService("mcp", eventDirectory(event));
+    });
+    Server.OnEvent("mcp.resources.changed").Connect((event) => {
+        invalidateResources(eventDirectory(event));
     });
 
     // Desktop's `DetailsHeader`: only a session of a project has the details.

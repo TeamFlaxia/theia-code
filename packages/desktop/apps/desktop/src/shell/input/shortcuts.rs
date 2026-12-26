@@ -182,6 +182,9 @@ const TABLE: &[Entry] = &[
         true
     }),
     direct(Bind::Knobs, Phase::Global, cfg!(feature = "knobs"), crate::knobs::toggle),
+    cmd(Bind::PromptStash, Phase::Global, false),
+    cmd(Bind::PromptStashPop, Phase::Global, false),
+    cmd(Bind::PromptStashList, Phase::Global, false),
 ];
 
 // Compile-time check: a `Bind` can appear at most once in `TABLE`.

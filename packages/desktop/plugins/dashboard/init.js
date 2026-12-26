@@ -1,6 +1,7 @@
 // The Project dashboard (`/dashboard` palette and slash command, plus the
-// Settings › Project Dashboard page): read-only usage totals, top models and
-// agents, budget guard limits, and recent sessions, for all projects or one
+// Settings › Project Dashboard page): read-only overview, plans and usage
+// (`usage.limits`), activity calendar, metrics, token usage bars, top models
+// and agents, budget guard limits, and recent sessions, for all projects or one
 // selected project over a 7d/30d/90d/all window. Reads are plain GETs through
 // the server client; nothing here mutates state.
 //
@@ -25,6 +26,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const Server = ctx.GetService("Server");
     const Dialog = ctx.GetService("Dialog");
     const System = ctx.GetService("System");
+    const Layout = ctx.GetService("Layout");
 
     const changed = ctx.CreateSignal();
 
@@ -51,10 +53,13 @@ module.exports = plugin.defineWindow((ctx) => {
     let sessionsInflight = Object.create(null);
     let configInflight = Object.create(null);
     let statsInflight = Object.create(null);
+    let usageInflight = Object.create(null);
 
     const configCache = Object.create(null); // directory -> parsed budgets
     const statsCache = Object.create(null); // key(range|project|zone) -> parsed stats
     const statsErrors = Object.create(null); // key -> failure kind
+    const usageCache = Object.create(null); // directory -> parsed usage limits (including signed-out)
+    const usageErrors = Object.create(null); // directory -> failure kind
 
     ctx.Disposing.Connect(() => {
         disposed = true;
@@ -66,6 +71,7 @@ module.exports = plugin.defineWindow((ctx) => {
         sessionsInflight = Object.create(null);
         configInflight = Object.create(null);
         statsInflight = Object.create(null);
+        usageInflight = Object.create(null);
     });
 
     function hasOwn(map, key) {
@@ -151,6 +157,10 @@ module.exports = plugin.defineWindow((ctx) => {
         return `/api/config?location%5Bdirectory%5D=${Server.EncodeUri(directory)}`;
     }
 
+    function usagePath(directory) {
+        return `/api/experimental/usage/limits?location%5Bdirectory%5D=${Server.EncodeUri(directory)}`;
+    }
+
     function fireChanged() {
         // Any state update redraws; don't let that redraw look like the page was
         // reopened and start another background refresh.
@@ -181,6 +191,7 @@ module.exports = plugin.defineWindow((ctx) => {
         sessionsInflight = Object.create(null);
         configInflight = Object.create(null);
         statsInflight = Object.create(null);
+        usageInflight = Object.create(null);
         error = "offline";
         fireChanged();
     }
@@ -298,6 +309,36 @@ module.exports = plugin.defineWindow((ctx) => {
         return entry.promise;
     }
 
+    function startUsageFetch(directory, force) {
+        if (!force && hasOwn(usageCache, directory)) {
+            return Promise.resolve({ res: null, parsed: usageCache[directory], cached: true });
+        }
+        if (hasOwn(usageInflight, directory)) return usageInflight[directory].promise;
+        const epoch = liveEpoch;
+        const entry = { epoch, id: ++requestSeq, promise: null, resolve: null };
+        entry.promise = new Promise((resolve) => {
+            entry.resolve = resolve;
+        });
+        usageInflight[directory] = entry;
+        const path = usagePath(directory);
+        task.spawn(async () => {
+            const res = await fetchJson(path);
+            const parsed = data.readUsageLimits(res);
+            if (usageInflight[directory] === entry) delete usageInflight[directory];
+            if (epoch === liveEpoch && !disposed) {
+                if (parsed != null) {
+                    usageCache[directory] = parsed;
+                    delete usageErrors[directory];
+                } else {
+                    usageErrors[directory] = classifyFailure([res]);
+                }
+                fireChanged();
+            }
+            entry.resolve({ res, parsed, directory });
+        });
+        return entry.promise;
+    }
+
     function startStatsFetch(target) {
         if (hasOwn(statsInflight, target.key)) return statsInflight[target.key].promise;
         const epoch = liveEpoch;
@@ -383,6 +424,7 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         const opts = options || {};
         const forceConfig = opts.forceConfig === true;
+        const forceUsage = opts.forceUsage === true;
         const includeConfig = opts.includeConfig !== false;
         const target = currentStatsTarget();
         const directory = selectedDirectory();
@@ -405,6 +447,7 @@ module.exports = plugin.defineWindow((ctx) => {
                       cached: true,
                   });
             startStatsFetch(target);
+            startUsageFetch(directory, forceUsage);
             task.spawn(async () => {
                 const results = await Promise.all([projectsPromise, sessionsPromise, configPromise]);
                 finishInitialFast(loadId, epoch, directory, results);
@@ -420,6 +463,7 @@ module.exports = plugin.defineWindow((ctx) => {
         startSessionsFetch(project);
         if (includeConfig) startConfigFetch(directory, forceConfig);
         startStatsFetch(target);
+        startUsageFetch(directory, forceUsage);
         fireChanged();
     }
 
@@ -448,6 +492,7 @@ module.exports = plugin.defineWindow((ctx) => {
         startSessionsFetch(project);
         startConfigFetch(directory, false);
         startStatsFetch(currentStatsTarget());
+        startUsageFetch(directory, false);
         fireChanged();
     }
 
@@ -460,6 +505,15 @@ module.exports = plugin.defineWindow((ctx) => {
         fireChanged();
     }
 
+    function retryUsage() {
+        if (!Server.IsLive()) {
+            markOffline();
+            return;
+        }
+        startUsageFetch(selectedDirectory(), true);
+        fireChanged();
+    }
+
     function isRefreshing() {
         const target = currentStatsTarget();
         const directory = selectedDirectory();
@@ -467,7 +521,8 @@ module.exports = plugin.defineWindow((ctx) => {
             projectsInflight != null ||
             hasOwn(sessionsInflight, project) ||
             hasOwn(configInflight, directory) ||
-            hasOwn(statsInflight, target.key)
+            hasOwn(statsInflight, target.key) ||
+            hasOwn(usageInflight, directory)
         );
     }
 
@@ -491,12 +546,12 @@ module.exports = plugin.defineWindow((ctx) => {
                 return;
             }
             if (snapshot === null && error === null) {
-                refreshAll({ includeConfig: true, forceConfig: false });
+                refreshAll({ includeConfig: true, forceConfig: false, forceUsage: true });
                 return;
             }
             if (snapshot !== null) {
                 if (isRefreshing()) return;
-                refreshAll({ includeConfig: true, forceConfig: false });
+                refreshAll({ includeConfig: true, forceConfig: false, forceUsage: true });
             }
         });
     }
@@ -507,7 +562,7 @@ module.exports = plugin.defineWindow((ctx) => {
             markOffline();
             return;
         }
-        refreshAll({ includeConfig: true, forceConfig: false });
+        refreshAll({ includeConfig: true, forceConfig: false, forceUsage: true });
     }
 
     function openDialog() {
@@ -521,6 +576,8 @@ module.exports = plugin.defineWindow((ctx) => {
         const directory = selectedDirectory();
         const statsPending = hasOwn(statsInflight, target.key);
         const statsError = hasOwn(statsErrors, target.key) ? statsErrors[target.key] : null;
+        const usagePending = hasOwn(usageInflight, directory);
+        const usageError = hasOwn(usageErrors, directory) ? usageErrors[directory] : null;
         const fastRefreshing =
             projectsInflight != null ||
             hasOwn(sessionsInflight, project) ||
@@ -532,18 +589,23 @@ module.exports = plugin.defineWindow((ctx) => {
             range,
             project,
             projects: snapshot != null ? snapshot.projects : projectsCache || [],
-            refreshing: fastRefreshing || statsPending,
+            refreshing: fastRefreshing || statsPending || usagePending,
             statsPending,
             statsError,
             statsTargetKey: target.key,
+            usage: hasOwn(usageCache, directory) ? usageCache[directory] : undefined,
+            usagePending,
+            usageError,
+            narrow: Layout.Narrow(),
         };
     }
 
     function callbacks() {
         return {
-            onRefresh: () => refreshAll({ includeConfig: true, forceConfig: true }),
-            onRetry: () => refreshAll({ includeConfig: true, forceConfig: true }),
+            onRefresh: () => refreshAll({ includeConfig: true, forceConfig: true, forceUsage: true }),
+            onRetry: () => refreshAll({ includeConfig: true, forceConfig: true, forceUsage: true }),
             onRetryStats: () => retryStats(),
+            onRetryUsage: () => retryUsage(),
             onRange: (next) => {
                 if (next !== range && data.RANGES.includes(next)) changeRange(next);
             },
@@ -554,7 +616,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     function version() {
-        return `${changed.Version()}|${I18n.Locale().id}|${range}|${project}|${Server.IsLive()}`;
+        return `${changed.Version()}|${I18n.Locale().id}|${range}|${project}|${Server.IsLive()}|${Layout.Narrow()}`;
     }
 
     ctx.AddDialog({
@@ -619,7 +681,7 @@ module.exports = plugin.defineWindow((ctx) => {
     Server.Connected.Connect((connected) => {
         if (connected) {
             if (snapshot != null || error != null) {
-                refreshAll({ includeConfig: true, forceConfig: true });
+                refreshAll({ includeConfig: true, forceConfig: true, forceUsage: true });
             }
             return;
         }

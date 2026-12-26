@@ -1,11 +1,13 @@
-// Parsing and normalization for the read-only VCS routes (`GET /api/vcs`,
-// `/api/vcs/status`, `/api/vcs/branch`, `/api/vcs/base`, `/api/vcs/diff` in
-// packages/protocol/src/groups/vcs.ts). Every response is location-wrapped
-// (`{ location, data }`, `Location.response` in packages/schema/src/location.ts);
-// a bare body is also accepted. Missing or malformed values become empty/null
-// defaults, and a malformed core response parses to null so the view can show
-// an error instead of drawing from an unchecked shape. The base and diff
-// routes are optional: their failures parse to "unavailable" and degrade.
+// Parsing and normalization for the VCS routes (`GET /api/vcs`,
+// `/api/vcs/status`, `/api/vcs/branch`, `/api/vcs/base`, `/api/vcs/diff`,
+// and `/api/location` in packages/protocol/src/groups). Every response is
+// location-wrapped (`{ location, data }`, `Location.response` in
+// packages/schema/src/location.ts); a bare body is also accepted. Missing or
+// malformed values become empty/null defaults, and a malformed core response
+// parses to null so the view can show an error instead of drawing from an
+// unchecked shape. The base and diff routes are optional: their failures parse
+// to "unavailable" and degrade. Git status parsing matches the TUI commit
+// preview so staged, unstaged, untracked, and conflicted files are exact.
 
 const state = {};
 
@@ -101,6 +103,43 @@ state.parseInfo = function (res) {
 
 state.hasRepository = function (info) {
     return !!(info && (info.provider !== null || info.current !== null || info.defaultBranch !== null));
+};
+
+// `GET /api/location` -> Location.PublicInfo `{ directory, project: { canonical } }`.
+// Returns the project's canonical/root directory, or null when unavailable.
+state.parseLocationRoot = function (res) {
+    let body = res && res.ok && isObject(res.json) ? res.json : null;
+    if (!body) return null;
+    if (isObject(body.data)) body = body.data;
+    const project = isObject(body.project) ? body.project : null;
+    if (!project) return null;
+    return stringOrNull(project.canonical) || stringOrNull(project.directory);
+};
+
+// Parses Git status including the untracked flag needed by the commit preview
+// and the staged/unstaged flags needed by file actions (TUI parseGitCommitStatus).
+state.parseGitCommitStatus = function (output) {
+    const entries = String(output || "").split("\0");
+    const files = [];
+    for (let index = 0; index < entries.length; index++) {
+        const entry = entries[index];
+        if (!entry) continue;
+        const x = entry[0] || " ";
+        const y = entry[1] || " ";
+        const file = entry.slice(3);
+        if (!file) continue;
+        if (x === "R" || x === "C") index++;
+        const code = x === " " || x === "?" ? y : x;
+        files.push({
+            file,
+            status: code === "A" || code === "?" ? "added" : code === "D" ? "deleted" : "modified",
+            staged: x !== " " && x !== "?",
+            unstaged: y !== " " || x === "?",
+            untracked: x === "?" && y === "?",
+            conflict: x === "U" || y === "U" || (x === "A" && y === "A") || (x === "D" && y === "D"),
+        });
+    }
+    return files;
 };
 
 // `GET /api/vcs/status` -> Vcs.FileStatus[] `{ file, additions, deletions, status }`.
@@ -227,7 +266,9 @@ state.parseDiff = function (res) {
 
 state.buildSnapshot = function (parts) {
     const classified = state.classifyBranches(parts.branches, parts.info.current, parts.info.defaultBranch);
-    return {
+    const snapshot = {
+        kind: parts.kind || "none",
+        root: parts.root || null,
         info: parts.info,
         status: parts.status,
         statusTotals: state.totals(parts.status),
@@ -239,6 +280,8 @@ state.buildSnapshot = function (parts) {
         diffMode: parts.diffMode,
         diffTotals: parts.diff ? state.totals(parts.diff) : null,
     };
+    if (parts.orchestrationSummary) snapshot.orchestrationSummary = parts.orchestrationSummary;
+    return snapshot;
 };
 
 module.exports = state;

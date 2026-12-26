@@ -49,14 +49,13 @@ pub struct Running {
     pub started: i64,
 }
 
-/// Display labels and provider logo for a subagent's model in `SubagentBar` and activity rows
-/// (`subagent-bar.tsx:16`, `activity-chips.tsx:22`, `opencode#68460`).
+/// Display label and provider logo for a subagent's model in `SubagentBar` and activity-row
+/// tooltips (`subagent-bar.tsx:16`, `activity-chips.tsx:22`, `opencode#68460`).
 #[derive(Clone, Debug)]
 pub struct SubagentModel {
-    pub provider: Option<String>,
     pub provider_icon: Option<&'static rune::Icon>,
-    pub name: String,
-    pub variant: Option<String>,
+    /// TUI-compatible model label: catalog display name or `provider/id`, with ` (variant)`.
+    pub label: String,
 }
 
 /// Object-safe host boundary for the subagents activity capsule, background shells, shell output
@@ -148,7 +147,7 @@ pub trait SubagentsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback 
     fn shows_esc_keycap(&self) -> bool {
         true
     }
-    /// Resolved provider, model name, and optional variant for subagent `id`
+    /// Resolved model label and provider logo for subagent `id`
     /// (`packages/app/src/session/composer/region.tsx:565-583`).
     fn subagent_model(&self, _id: &str) -> Option<SubagentModel> {
         None
@@ -707,15 +706,8 @@ fn build_subagent_row_shell(p: &Pal, it: &Running, name: String, model: Option<&
         .child(text(it.label.clone()).key("label").dir(rune::Direction::Auto).font(UI).color(p.muted).truncate_fade_width(shells_view::TITLE_FADE_EM).grow(1.0).shrink().min_w(0.0))
         .child(end_el);
     if let Some(m) = model {
-        let mut tip = match &m.variant {
-            Some(v) => format!("{} {}", m.name, opencode_kit::model::capitalize(v)),
-            None => m.name.clone(),
-        };
-        if let Some(provider) = m.provider.as_deref().filter(|pr| !pr.is_empty() && !m.name.starts_with(*pr)) {
-            tip = format!("{tip} · {provider}");
-        }
         let side = if opencode_i18n::direction() == opencode_i18n::Direction::Rtl { rune::Side::Right } else { rune::Side::Left };
-        r = r.help(tip).help_side(side);
+        r = r.help(m.label.clone()).help_side(side);
     }
     r
 }

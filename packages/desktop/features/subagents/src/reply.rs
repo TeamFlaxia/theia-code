@@ -1,11 +1,11 @@
 //! Subagent session bottom status bar (`packages/app/src/session/composer/subagent-bar.tsx`).
 //!
 //! A subagent session takes no prompts, so its composer slot is one quiet status line on the
-//! timeline's own surface: the run's state and duration, the agent, provider / model and variant,
-//! and the way back (`Main session` / `Esc`).
+//! timeline's own surface: the run's state and duration, the agent, the model label, and the way
+//! back (`Main session` / `Esc`).
 
 use opencode_kit::client::{Prompt, Write};
-use opencode_kit::model::{self, SessionInfo};
+use opencode_kit::model::SessionInfo;
 use rune::{El, Key, KeyEvent, TextStyle, Tx, col, el, icon, row, text};
 use rune_theme_opencode::icons as ic;
 use session_view::focus::FocusExt;
@@ -38,8 +38,7 @@ const BAR: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0).tracking(-0.04).feat
 const BACK: TextStyle = TextStyle::new(13.0, 530.0).lh(20.0).tracking(-0.04);
 /// Trailing linear fade when left metadata overflows a narrow bar (1.5 em at 12 pt `BAR`).
 const SUMMARY_FADE: f32 = 18.0;
-/// Minimum width the model name keeps while truncating so it never collapses to 0 pt and leaves
-/// an orphaned variant label beside `·`.
+/// Minimum width the model label keeps while truncating.
 const MODEL_MIN_W: f32 = 40.0;
 
 /// How long the latest run took, or has taken so far: from when it started (`time.busy`), not
@@ -73,8 +72,8 @@ fn bar_w(s: &str) -> f32 {
 }
 
 /// Subagent status bar in the composer dock slot (`packages/app/src/session/composer/subagent-bar.tsx`):
-/// status icon, status & duration, agent, provider / model & variant, and `Main session` (`Esc`).
-/// Only what is known shows, with one `·` separator between neighbours.
+/// status icon, status & duration, agent, model label (with its TUI-compatible variant suffix), and
+/// `Main session` (`Esc`). Only what is known shows, with one `·` separator between neighbours.
 pub fn status_line<H: SubagentsHost + 'static>(host: &H, p: &Pal, id: &str) -> Option<El> {
     if host.session_info(id).is_none_or(|i| i.parent.is_none()) {
         return None;
@@ -108,25 +107,14 @@ fn build_back_shell(p: &Pal, show_esc: bool) -> El {
 }
 
 fn model_view(p: &Pal, m: SubagentModel) -> (El, f32) {
-    let mut span = row().key("subagent-model").shrink().min_w(0.0).center_y();
-    let mut min_w = 0.0f32;
-    if let Some(prov) = m.provider.filter(|s| !s.trim().is_empty()) {
-        min_w += bar_w(&prov) + 3.25 + bar_w("/") + 3.16;
-        span = span
-            .child(text(prov).key("provider").font(BAR).color(p.faint).single_line())
-            // `Slash gap={4}` (`subagent-bar.tsx:89`): 4 px each side less glyph side bearings.
-            .child(text("/").key("slash").font(BAR).color(p.icon_faint).ml(3.25).mr(3.16));
-    }
-    let model_min = bar_w(&m.name).min(MODEL_MIN_W);
-    min_w += model_min;
-    span = span.child(text(m.name).key("model").font(BAR).color(p.faint).truncate().shrink().min_w(model_min));
-    // Like message metadata: variant follows the name, dimmer, with no separator (`subagent-bar.tsx:96-101`).
-    if let Some(var) = m.variant.filter(|v| !v.trim().is_empty() && v != "default") {
-        let label = model::effort_label(&var);
-        min_w += 4.0 + bar_w(&label);
-        span = span.child(text(label).key("variant").font(BAR).color(p.faint).opacity(0.66).ml(4.0).single_line());
-    }
-    (span, min_w)
+    let model_min = bar_w(&m.label).min(MODEL_MIN_W);
+    let span = row()
+        .key("subagent-model")
+        .shrink()
+        .min_w(0.0)
+        .center_y()
+        .child(text(m.label).key("model").font(BAR).color(p.faint).truncate().shrink().min_w(model_min));
+    (span, model_min)
 }
 
 fn build_status_line(host: &dyn SubagentsHost, p: &Pal, id: &str, back: El) -> Option<El> {

@@ -12,11 +12,16 @@ Operations run inside OpenCode: the dock does not require `lazygit`, `lazyjj`, o
 - `right`: a two-row status segment at the right edge of the horizontal tab bar.
 - `below`: a one-row status bar below the horizontal tab bar.
 
-The Rune desktop client provides a read-only version control view through
-`packages/desktop/plugins/vcs`: `/vcs` and Settings › Version control show the current
-and default branch, review base, changed files, local/remote branches, and bounded diff
-previews for working/branch/committed modes. See
-[docs/features/desktop.md](desktop.md).
+The Rune desktop client provides the same version control workflow through
+`packages/desktop/plugins/vcs`: `/vcs`, `/commit`, and Settings › Version control show the
+current and default branch, review base, changed files, local/remote branches, and bounded
+diff previews for working/branch/committed modes, and run Git/jj actions plus the shared
+`/commit` preview/confirm flow. Mutations use the host Process capability only when
+connected to a server on the same machine; remote servers stay read-only for mutations and
+show the same-machine guard, while the GET-based status/diff view still works. Mercurial
+commits show guidance instead of running `hg commit`, and completed Goal / TaskRun runs with
+uncommitted changes suggest `/commit --all` from both the Version control and Task graph
+views. See [docs/features/desktop.md](desktop.md).
 
 Vertical tabs always render the dock at the bottom of the rail, so the tab layout
 keeps its width. The expanded dock is labelled `VCS`; the compact rail collapses it
@@ -155,7 +160,7 @@ Git:
 - Show history for the selected branch, including merge commits
 - Switch to a remote branch by creating or using its local tracking branch
 - Create, rename, and delete local branches
-- Commit through a preview + confirm dialog (shared with the built-in TUI `/commit`): staged-only by default (`c`), commit-all (`a` / `--all`) stages untracked files only after explicit confirmation. The preview shows staged / unstaged / untracked files, diff stat, and branch / HEAD, warns on detached HEAD, merge / rebase / cherry-pick, conflicts, and active or unverified orchestration (Goal / TaskRun / Scheduler / verify / completion audit), and generates an editable commit message from the staged diff with the current session's primary agent (or `--message <text>`). Amend / signoff are explicit toggles, hooks run normally (no `--no-verify`), push happens only with explicit `--push` and a separate confirmation, and nothing is auto-committed or auto-pushed. jj shows describe / new / bookmark guidance and hg is unsupported instead of a raw prompt (the legacy project commit command was deleted).
+- Commit through a preview + confirm dialog (shared with the built-in `/commit` command): staged-only by default (`c`), commit-all (`a` / `--all`) stages untracked files only after explicit confirmation. The preview shows staged / unstaged / untracked files, diff stat, and branch / HEAD, warns on detached HEAD, merge / rebase / cherry-pick, conflicts, and active or unverified orchestration (Goal / TaskRun / Scheduler / verify / completion audit), and generates an editable commit message from the staged diff with the current session's primary agent (or `--message <text>`). Amend / signoff are explicit toggles, hooks run normally (no `--no-verify`), push happens only with explicit `--push` and a separate confirmation, and nothing is auto-committed or auto-pushed. jj shows describe / new / bookmark guidance and hg is unsupported instead of a raw prompt (the legacy project commit command was deleted).
 - Stage or unstage selected files
 - Stage or unstage selected hunks
 - Fetch, pull, and push a selected Git remote

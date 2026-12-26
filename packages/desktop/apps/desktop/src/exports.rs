@@ -68,6 +68,9 @@ pub(crate) use crate::workspace::{
     windows,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(unused_imports)]
+pub(crate) use crate::session::composer::prompt_stash;
 #[cfg(feature = "office")]
 pub(crate) use crate::surfaces::office;
 #[allow(unused_imports)]

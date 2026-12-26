@@ -1,6 +1,9 @@
-// Read-only Task graph view shared by the `/task-graph` dialog and the Settings › Task graph
-// page. Every field comes from the normalized snapshot graph; missing optional sections are
-// omitted, and optional RPC failures leave the tasks and session visible.
+// Task graph view shared by the `/task-graph` dialog and the Settings › Task graph page. Every
+// field comes from the normalized snapshot graph; missing optional sections are omitted, optional
+// RPC failures leave the tasks and session visible, task links can be edited or removed through
+// the tasklinks RPC with inline loading, validation and error states, jj task actions run through
+// the host Process capability with confirmations and errors, and completed Goal / TaskRun runs
+// offer a `/commit` suggestion when the working copy is dirty.
 
 const ui = require("@opencode/ui");
 const data = require("./data");
@@ -93,6 +96,24 @@ const TASK_CARD = Object.freeze({
     fill: "bg-base",
     border: "border-base",
     borderWidth: 0.5,
+});
+
+const LINK_EDITOR = Object.freeze({
+    w: "full",
+    gap: 8,
+    pad: 10,
+    radius: 6,
+    fill: "surface-2",
+    border: "border-base",
+    borderWidth: 0.5,
+});
+
+const LINK_ERROR = Object.freeze({
+    size: 12,
+    weight: "regular",
+    lineHeight: 16,
+    color: "status-danger",
+    wrap: true,
 });
 
 function bodyText(content, key) {
@@ -319,7 +340,7 @@ function reasonText(I18n, spec) {
     return null;
 }
 
-function goalCard(I18n, snapshot) {
+function goalCard(I18n, snapshot, callbacks) {
     const goal = snapshot.graph.goal;
     const taskRun = snapshot.graph.taskRun;
     const children = [];
@@ -392,6 +413,35 @@ function goalCard(I18n, snapshot) {
             });
             if (node) children.push(node);
         }
+    }
+    if (snapshot.commitSuggestion) {
+        const suggestionKey =
+            snapshot.commitSuggestion === "goal" ? "commitSuggestion.goal" : "commitSuggestion.taskRun";
+        children.push(
+            ui.row(
+                {
+                    key: "task-graph-commit-suggestion-row",
+                    w: "full",
+                    gap: 8,
+                    align: "center",
+                    wrap: true,
+                },
+                [
+                    ui.button({
+                        key: "task-graph-commit-suggestion",
+                        text: I18n.T(suggestionKey),
+                        variant: "contrast",
+                        size: "normal",
+                        onPress: callbacks.onCommitSuggestion,
+                    }),
+                    ui.text(I18n.T("commitSuggestion.body"), MUTED, {
+                        key: "task-graph-commit-suggestion-body",
+                        grow: 1,
+                        minW: 0,
+                    }),
+                ]
+            )
+        );
     }
     return card(
         "task-graph-goal",
@@ -481,7 +531,301 @@ function workspaceIntegration(I18n, task) {
     return null;
 }
 
-function taskCard(I18n, graph, task, index) {
+function linkField(I18n, key, labelKey, placeholderKey, editor, disabled, invalid) {
+    return ui.col({ key, w: "full", gap: 4 }, [
+        ui.text(I18n.T(labelKey), LABEL, { key: `${key}-label` }),
+        ui.field({
+            key: `${key}-field`,
+            editor,
+            label: I18n.T(labelKey),
+            placeholder: I18n.T(placeholderKey),
+            w: "full",
+            dir: "ltr",
+            mono: true,
+            disabled,
+            invalid,
+        }),
+    ]);
+}
+
+function linkEditorGroup(I18n, state, task, base, callbacks) {
+    const edit = state.linkEdit;
+    const busy = edit.phase === "saving" || edit.phase === "removing";
+    const fields = [
+        ["bookmark", "links.edit.field.bookmark", "links.edit.placeholder.bookmark", state.linkEditors.bookmark],
+        ["change", "links.edit.field.change", "links.edit.placeholder.change", state.linkEditors.change],
+        ["workspace", "links.edit.field.workspace", "links.edit.placeholder.workspace", state.linkEditors.workspace],
+        ["session", "links.edit.field.session", "links.edit.placeholder.session", state.linkEditors.session],
+    ];
+    const requiredError =
+        edit.phase === "editing" &&
+        edit.error &&
+        edit.error.kind === "key" &&
+        edit.error.key === "links.edit.error.required";
+    const children = [
+        ui.text(I18n.T("links.edit.title"), STRONG, {
+            key: `${base}-links-edit-title`,
+            role: "heading",
+        }),
+        ui.text(I18n.T("links.edit.description"), MUTED, { key: `${base}-links-edit-description` }),
+    ];
+    if (busy) {
+        children.push(
+            ui.row({ key: `${base}-links-edit-loading`, w: "full", gap: 8, align: "center", wrap: true }, [
+                ui.loader({ key: `${base}-links-edit-spinner`, size: 16 }),
+                ui.text(
+                    I18n.T(edit.phase === "saving" ? "links.edit.saving" : "links.edit.removing"),
+                    MUTED,
+                    { key: `${base}-links-edit-loading-text`, role: "status" }
+                ),
+            ])
+        );
+    }
+    if (edit.phase === "editing" && edit.error) {
+        const text =
+            edit.error.kind === "key"
+                ? I18n.T(edit.error.key)
+                : edit.error.text || I18n.T("links.edit.error.request");
+        children.push(
+            ui.text(text, LINK_ERROR, { key: `${base}-links-edit-error`, role: "alert" })
+        );
+    }
+    children.push(
+        ui.col(
+            { key: `${base}-links-edit-fields`, w: "full", gap: 8 },
+            fields.map(([key, labelKey, placeholderKey, editor]) =>
+                linkField(
+                    I18n,
+                    `${base}-links-edit-${key}`,
+                    labelKey,
+                    placeholderKey,
+                    editor,
+                    busy,
+                    requiredError === true
+                )
+            )
+        )
+    );
+    const actions = [
+        ui.button({
+            key: `${base}-links-edit-save`,
+            text: I18n.T("links.edit.save"),
+            variant: "primary",
+            size: "normal",
+            loading: edit.phase === "saving",
+            disabled: busy,
+            onPress: () => callbacks.onSaveLink(task.id),
+        }),
+        ui.button({
+            key: `${base}-links-edit-cancel`,
+            text: I18n.T("links.edit.cancel"),
+            variant: "neutral",
+            size: "normal",
+            disabled: busy,
+            onPress: () => callbacks.onCancelLinkEdit(),
+        }),
+    ];
+    if (task.link && task.link.updatedAt !== null && task.link.updatedAt !== undefined) {
+        actions.push(
+            ui.button({
+                key: `${base}-links-edit-remove`,
+                text: I18n.T("links.edit.remove"),
+                variant: "danger",
+                size: "normal",
+                loading: edit.phase === "removing",
+                disabled: busy,
+                onPress: () => callbacks.onRemoveLink(task.id),
+            })
+        );
+    }
+    children.push(
+        ui.row({ key: `${base}-links-edit-actions`, w: "full", gap: 8, align: "center", wrap: true }, actions)
+    );
+    return ui.frame({ ...LINK_EDITOR, key: `${base}-links-edit` }, children);
+}
+
+function linksSection(I18n, state, task, base, callbacks) {
+    const linkRows = [];
+    if (task.link) {
+        if (task.link.bookmark) {
+            linkRows.push({ id: "bookmark", label: I18n.T("link.bookmark"), value: task.link.bookmark, mono: true });
+        }
+        if (task.link.change) {
+            linkRows.push({ id: "change", label: I18n.T("link.change"), value: task.link.change, mono: true });
+        }
+        if (task.link.workspace) {
+            linkRows.push({ id: "workspace", label: I18n.T("link.workspace"), value: task.link.workspace, mono: true });
+        }
+        if (task.link.sessionID) {
+            linkRows.push({ id: "session", label: I18n.T("link.session"), value: task.link.sessionID, mono: true });
+        }
+    }
+    const children = [
+        ui.text(I18n.T("links.title"), LABEL, { key: `${base}-links-title`, role: "heading" }),
+    ];
+    if (linkRows.length === 0) {
+        children.push(mutedText(I18n.T("links.edit.empty"), `${base}-links-empty`));
+    } else {
+        for (let index = 0; index < linkRows.length; index++) {
+            const row = linkRows[index];
+            const node = detailRow(`${base}-links-${row.id}-${index}`, row.label, row.value, { mono: row.mono });
+            if (node) children.push(node);
+        }
+    }
+    const editing =
+        state.linkEdit &&
+        state.linkEdit.phase !== "closed" &&
+        state.linkEdit.taskID === task.id &&
+        state.linkEdit.sessionKey === state.selectedKey;
+    if (editing) {
+        children.push(linkEditorGroup(I18n, state, task, base, callbacks));
+    } else {
+        children.push(
+            ui.row({ key: `${base}-links-actions`, w: "full", gap: 8, align: "center", wrap: true }, [
+                ui.button({
+                    key: `${base}-links-edit-button`,
+                    text: I18n.T("links.edit.button"),
+                    variant: "neutral",
+                    size: "small",
+                    disabled: !state.selected,
+                    onPress: () => callbacks.onEditLink(task.id),
+                }),
+            ])
+        );
+    }
+    return ui.col({ key: `${base}-links`, w: "full", gap: 4 }, children);
+}
+
+function taskRef(task) {
+    const link = task.link || {};
+    return link.change || link.bookmark || task.change || task.bookmark || "";
+}
+
+function jjActionsSection(I18n, state, task, base, callbacks) {
+    const snapshot = state.snapshot;
+    const vcs = snapshot && snapshot.vcs;
+    if (!vcs || vcs.kind !== "jj") return null;
+    const ref = taskRef(task);
+    const action =
+        state.taskAction &&
+        state.taskAction.phase !== "idle" &&
+        state.taskAction.sessionKey === state.selectedKey &&
+        state.taskAction.taskID === task.id
+            ? state.taskAction
+            : null;
+    const busy = Boolean(
+        state.taskAction &&
+            state.taskAction.phase === "running" &&
+            state.taskAction.sessionKey === state.selectedKey
+    );
+    const children = [
+        ui.text(I18n.T("actions.title"), LABEL, { key: `${base}-actions-title`, role: "heading" }),
+    ];
+    if (action && action.phase === "running") {
+        children.push(
+            ui.row({ key: `${base}-actions-running`, w: "full", gap: 8, align: "center", wrap: true }, [
+                ui.loader({ key: `${base}-actions-spinner`, size: 16 }),
+                ui.text(
+                    I18n.T(action.action === "ancestry" ? "actions.ancestry.checking" : "actions.running"),
+                    MUTED,
+                    { key: `${base}-actions-running-text`, role: "status" }
+                ),
+            ])
+        );
+    }
+    if (action && action.phase === "failed" && action.message) {
+        children.push(
+            ui.text(action.message, LINK_ERROR, {
+                key: `${base}-actions-error`,
+                role: "alert",
+            })
+        );
+    }
+    const buttons = [
+        ui.button({
+            key: `${base}-actions-new`,
+            text: I18n.T("actions.newChange"),
+            variant: "contrast",
+            size: "small",
+            disabled: busy,
+            onPress: () => callbacks.onNewChange(task.id),
+        }),
+    ];
+    if (ref !== "") {
+        buttons.push(
+            ui.button({
+                key: `${base}-actions-describe`,
+                text: I18n.T("actions.describe"),
+                variant: "neutral",
+                size: "small",
+                disabled: busy,
+                onPress: () => callbacks.onDescribeTask(task.id),
+            }),
+            ui.button({
+                key: `${base}-actions-bookmark`,
+                text: I18n.T("actions.bookmark"),
+                variant: "neutral",
+                size: "small",
+                disabled: busy,
+                onPress: () => callbacks.onBookmarkTask(task.id),
+            }),
+            ui.button({
+                key: `${base}-actions-squash`,
+                text: I18n.T("actions.squash"),
+                variant: "neutral",
+                size: "small",
+                disabled: busy,
+                onPress: () => callbacks.onSquashTask(task.id),
+            }),
+            ui.button({
+                key: `${base}-actions-abandon`,
+                text: I18n.T("actions.abandon"),
+                variant: "danger",
+                size: "small",
+                disabled: busy,
+                onPress: () => callbacks.onAbandonTask(task.id),
+            }),
+            ui.button({
+                key: `${base}-actions-ancestry`,
+                text: I18n.T("actions.ancestry"),
+                variant: "neutral",
+                size: "small",
+                disabled: busy,
+                onPress: () => callbacks.onCheckAncestry(task.id),
+            })
+        );
+    }
+    children.push(
+        ui.row({ key: `${base}-actions-buttons`, w: "full", gap: 8, align: "center", wrap: true }, buttons)
+    );
+    const checked =
+        state.ancestry &&
+        state.ancestry.phase === "ready" &&
+        state.ancestry.sessionKey === state.selectedKey &&
+        state.ancestry.taskID === task.id
+            ? state.ancestry
+            : null;
+    if (checked) {
+        const entries = Object.keys(checked.results)
+            .sort()
+            .map(
+                (id) =>
+                    `${id}: ${I18n.T(checked.results[id] ? "actions.ancestry.ancestor" : "actions.ancestry.notAncestor")}`
+            );
+        if (entries.length > 0) {
+            children.push(
+                detailRow(
+                    `${base}-actions-ancestry-result`,
+                    I18n.T("actions.ancestry.label"),
+                    entries.join(" · ")
+                )
+            );
+        }
+    }
+    return ui.col({ key: `${base}-actions`, w: "full", gap: 4 }, children);
+}
+
+function taskCard(I18n, state, graph, task, index) {
     const base = `task-graph-task-${index}`;
     const color = statusColor(task.status);
     const children = [
@@ -545,23 +889,9 @@ function taskCard(I18n, graph, task, index) {
     const metadataNode = fieldSection(`${base}-metadata`, I18n.T("metadata.title"), metadataRows);
     if (metadataNode) children.push(metadataNode);
 
-    const linkRows = [];
-    if (task.link) {
-        if (task.link.bookmark) {
-            linkRows.push({ id: "bookmark", label: I18n.T("link.bookmark"), value: task.link.bookmark, mono: true });
-        }
-        if (task.link.change) {
-            linkRows.push({ id: "change", label: I18n.T("link.change"), value: task.link.change, mono: true });
-        }
-        if (task.link.workspace) {
-            linkRows.push({ id: "workspace", label: I18n.T("link.workspace"), value: task.link.workspace, mono: true });
-        }
-        if (task.link.sessionID) {
-            linkRows.push({ id: "session", label: I18n.T("link.session"), value: task.link.sessionID, mono: true });
-        }
-    }
-    const linksNode = fieldSection(`${base}-links`, I18n.T("links.title"), linkRows);
-    if (linksNode) children.push(linksNode);
+    children.push(linksSection(I18n, state, task, base, callbacks));
+    const actionsNode = jjActionsSection(I18n, state, task, base, callbacks);
+    if (actionsNode) children.push(actionsNode);
 
     if (task.schedulerPresent) {
         const schedulerRows = [];
@@ -725,7 +1055,7 @@ function taskCard(I18n, graph, task, index) {
     return ui.frame({ ...TASK_CARD, key: base }, children.filter(Boolean));
 }
 
-function tasksSection(I18n, snapshot) {
+function tasksSection(I18n, state, snapshot) {
     const graph = snapshot.graph;
     const children = [];
     if (graph.tasks.length === 0) {
@@ -769,7 +1099,7 @@ function tasksSection(I18n, snapshot) {
                     )
                 );
             }
-            children.push(taskCard(I18n, graph, task, index));
+            children.push(taskCard(I18n, state, graph, task, index));
         }
     }
     return card("task-graph-tasks", I18n.T("tasks.title"), null, children);
@@ -813,9 +1143,9 @@ view.body = function (I18n, state, callbacks) {
     } else if (state.phase === "failed") {
         children.push(errorPanel(I18n, "task-graph-stale-error", state.error, callbacks));
     }
-    children.push(goalCard(I18n, state.snapshot));
+    children.push(goalCard(I18n, state.snapshot, callbacks));
     children.push(overviewCard(I18n, state.snapshot));
-    children.push(tasksSection(I18n, state.snapshot));
+    children.push(tasksSection(I18n, state, state.snapshot));
     return ui.col({ key: "task-graph-content", w: "full", gap: 14 }, children);
 };
 

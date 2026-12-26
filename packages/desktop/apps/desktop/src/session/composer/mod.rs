@@ -10,6 +10,8 @@ pub mod mentions;
 pub mod pickers;
 pub mod pill_menu;
 pub mod prompt_history;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod prompt_stash;
 pub mod quote;
 pub mod secrets;
 pub mod slash;

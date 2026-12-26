@@ -1400,6 +1400,7 @@ dependencies = [
 name = "opencode-feature-composer-input"
 version = "0.0.1"
 dependencies = [
+ "notify",
  "opencode-i18n",
  "opencode-kernel",
  "opencode-kit",
@@ -1412,6 +1413,9 @@ dependencies = [
  "rune-theme-opencode",
  "serde_json",
  "session-view",
+ "sha1",
+ "sha2",
+ "url",
 ]
 
 [[package]]

@@ -8,8 +8,11 @@ const state = {};
 state.TIERS = ["small", "medium", "strong"];
 state.SELECTIONS = ["ordered", "primary"];
 state.VERIFICATIONS = ["off", "typecheck", "task", "integration"];
+state.ISOLATIONS = ["none", "auto", "worktree", "jj"];
 state.MAX_CANDIDATE_MODELS = 16;
 state.MAX_MODEL_REF_LENGTH = 256;
+state.MAX_WORKSPACE_SETUP = 8;
+state.MAX_WORKSPACE_SETUP_COMMAND = 500;
 
 function isObject(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -81,6 +84,20 @@ state.parseRefList = function (value) {
     return out;
 };
 
+state.parseWorkspaceSetup = function (value) {
+    if (typeof value !== "string") {
+        return [];
+    }
+    const out = [];
+    for (const line of value.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (trimmed.length > 0) {
+            out.push(trimmed);
+        }
+    }
+    return out;
+};
+
 state.isValidTier = function (value) {
     return typeof value === "string" && state.TIERS.includes(value);
 };
@@ -91,6 +108,10 @@ state.isValidSelectionMode = function (value) {
 
 state.isValidVerification = function (value) {
     return typeof value === "string" && state.VERIFICATIONS.includes(value);
+};
+
+state.isValidIsolation = function (value) {
+    return typeof value === "string" && state.ISOLATIONS.includes(value);
 };
 
 function normalizeTier(raw) {
@@ -311,6 +332,370 @@ state.initialTierValue = function (snapshot, tier) {
         return entry.resolved;
     }
     return "";
+};
+
+// Setup plan response (`OrchestrationPlan` in `packages/protocol/src/groups/orchestration.ts`).
+// Keep only fields the wizard renders, with normalized shapes so the view never guesses.
+state.parsePlan = function (raw) {
+    if (!isObject(raw)) {
+        return null;
+    }
+    if (
+        !isObject(raw.patch) ||
+        typeof raw.summary !== "string" ||
+        !Array.isArray(raw.tiers) ||
+        !Array.isArray(raw.diagnostics)
+    ) {
+        return null;
+    }
+    const tiers = [];
+    for (const entry of raw.tiers) {
+        if (!isObject(entry) || !state.isValidTier(entry.tier)) {
+            continue;
+        }
+        const selection = stringOrNull(entry.selection) || refOrString(entry.selection);
+        tiers.push({
+            tier: entry.tier,
+            selection,
+            resolved: refOrString(entry.resolved),
+            source: stringOrNull(entry.source) || "unresolved",
+        });
+    }
+    const diagnostics = [];
+    for (const entry of raw.diagnostics) {
+        if (!isObject(entry) || typeof entry.message !== "string") {
+            continue;
+        }
+        diagnostics.push({
+            tier: state.isValidTier(entry.tier) ? entry.tier : null,
+            code: stringOrNull(entry.code) || "invalid-selection",
+            message: entry.message,
+        });
+    }
+    return {
+        patch: raw.patch,
+        summary: raw.summary,
+        tiers,
+        diagnostics,
+    };
+};
+
+state.parsePlanResponse = function (res) {
+    if (!res || !res.ok || !isObject(res.json)) {
+        return null;
+    }
+    const payload = isObject(res.json.data) ? res.json.data : res.json;
+    return state.parsePlan(payload);
+};
+
+// Pure form validators shared by the inline messages and the apply guards.
+state.validateTiers = function (values) {
+    const errors = {};
+    for (const tier of state.TIERS) {
+        const raw = values && typeof values[tier] === "string" ? values[tier].trim() : "";
+        if (raw !== "" && !state.isValidSelection(raw)) {
+            errors[tier] = "apply.invalid";
+        }
+    }
+    return { valid: Object.keys(errors).length === 0, errors };
+};
+
+state.validateAgent = function (modelsText, selection) {
+    const errors = {};
+    const refs = state.parseRefList(modelsText);
+    if (refs.length > state.MAX_CANDIDATE_MODELS) {
+        errors.models = "agents.error.tooMany";
+    } else {
+        for (const ref of refs) {
+            if (ref.length > state.MAX_MODEL_REF_LENGTH) {
+                errors.models = "agents.error.tooLong";
+                break;
+            }
+            if (!state.isValidSelection(ref)) {
+                errors.models = "apply.invalid";
+                break;
+            }
+        }
+    }
+    const mode = typeof selection === "string" ? selection : "";
+    if (mode !== "" && !state.isValidSelectionMode(mode)) {
+        errors.selection = "agents.error.invalidSelection";
+    }
+    return { valid: Object.keys(errors).length === 0, errors, refs, selection: mode };
+};
+
+state.validateChoice = function (input, existingNames) {
+    const names = Array.isArray(existingNames) ? existingNames : [];
+    const errors = {};
+    const isNew = input.isNew === true;
+    const name = typeof input.name === "string" ? input.name.trim() : "";
+    const target = isNew ? name : typeof input.target === "string" ? input.target : "";
+    if (target === "") {
+        errors.name = "presets.error.invalidName";
+    } else if (isNew && names.includes(name)) {
+        errors.name = "presets.error.duplicate";
+    } else if (!isNew && !names.includes(target)) {
+        errors.name = "presets.error.invalidName";
+    }
+    const agent = typeof input.agent === "string" ? input.agent.trim() : "";
+    if (agent === "") {
+        errors.agent = "presets.error.invalidAgent";
+    }
+    const model = typeof input.model === "string" ? input.model.trim() : "";
+    if (model !== "" && !state.isValidSelection(model)) {
+        errors.model = "apply.invalid";
+    }
+    const tier = typeof input.tier === "string" ? input.tier : "";
+    if (tier !== "" && !state.isValidTier(tier)) {
+        errors.tier = "presets.error.invalidTier";
+    }
+    if (model === "" && tier === "") {
+        errors.choice = "presets.error.emptyChoice";
+    }
+    return {
+        valid: Object.keys(errors).length === 0,
+        errors,
+        isNew,
+        target,
+        agent,
+        model,
+        tier,
+    };
+};
+
+state.validateCouncil = function (modelsText, synthesizerText) {
+    const errors = {};
+    const refs = state.parseRefList(modelsText);
+    for (const ref of refs) {
+        if (!state.isValidSelection(ref)) {
+            errors.models = "apply.invalid";
+            break;
+        }
+    }
+    const synthesizer = typeof synthesizerText === "string" ? synthesizerText.trim() : "";
+    if (synthesizer !== "" && !state.isValidSelection(synthesizer)) {
+        errors.synthesizer = "apply.invalid";
+    }
+    return {
+        valid: Object.keys(errors).length === 0,
+        errors,
+        refs,
+        synthesizer: synthesizer === "" ? null : synthesizer,
+    };
+};
+
+state.validateFallback = function (refsText) {
+    const errors = {};
+    const refs = state.parseRefList(refsText);
+    for (const ref of refs) {
+        if (!state.isValidSelection(ref)) {
+            errors.refs = "apply.invalid";
+            break;
+        }
+    }
+    return { valid: Object.keys(errors).length === 0, errors, refs };
+};
+
+function positiveIntText(value) {
+    if (typeof value !== "string") {
+        return { ok: true, value: null };
+    }
+    const text = value.trim();
+    if (text === "") {
+        return { ok: true, value: null };
+    }
+    if (!/^\d+$/.test(text)) {
+        return { ok: false, value: null };
+    }
+    const parsed = Number(text);
+    if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+        return { ok: false, value: null };
+    }
+    return { ok: true, value: parsed };
+}
+
+function nonNegativeNumberText(value) {
+    if (typeof value !== "string") {
+        return { ok: true, value: null };
+    }
+    const text = value.trim();
+    if (text === "") {
+        return { ok: true, value: null };
+    }
+    if (!/^\d+(?:\.\d+)?$/.test(text)) {
+        return { ok: false, value: null };
+    }
+    const parsed = Number(text);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+        return { ok: false, value: null };
+    }
+    return { ok: true, value: parsed };
+}
+
+state.validateScheduler = function (input) {
+    const source = isObject(input) ? input : {};
+    const errors = {};
+    const values = {};
+    const positiveFields = [
+        ["maxConcurrent", "max_concurrent"],
+        ["maxPerProvider", "max_per_provider"],
+        ["timeout", "task_timeout_minutes"],
+        ["maxAttempts", "max_attempts"],
+        ["maxParallelVerifications", "max_parallel_verifications"],
+        ["workspaceTtl", "workspace_ttl_minutes"],
+        ["maxTokens", "max_tokens_per_task"],
+    ];
+    for (const [inputKey, configKey] of positiveFields) {
+        const result = positiveIntText(source[inputKey]);
+        if (!result.ok) {
+            errors[inputKey] = "scheduler.error.positive";
+        }
+        values[configKey] = result.value;
+    }
+    const cost = nonNegativeNumberText(source.maxCost);
+    if (!cost.ok) {
+        errors.maxCost = "scheduler.error.cost";
+    }
+    values.max_cost_per_task = cost.value;
+    const verification = typeof source.verification === "string" ? source.verification : "";
+    if (verification !== "" && !state.isValidVerification(verification)) {
+        errors.verification = "scheduler.error.verification";
+    }
+    values.verification = verification === "" ? null : verification;
+    const isolation = typeof source.isolation === "string" ? source.isolation : "";
+    if (isolation !== "" && !state.isValidIsolation(isolation)) {
+        errors.isolation = "scheduler.error.isolation";
+    }
+    values.isolation = isolation === "" ? null : isolation;
+    const workspaceRoot = typeof source.workspaceRoot === "string" ? source.workspaceRoot.trim() : "";
+    values.workspace_root = workspaceRoot === "" ? null : workspaceRoot;
+    const workspaceSetup = state.parseWorkspaceSetup(source.workspaceSetup);
+    if (
+        workspaceSetup.length > state.MAX_WORKSPACE_SETUP ||
+        workspaceSetup.some((command) => command.length > state.MAX_WORKSPACE_SETUP_COMMAND)
+    ) {
+        errors.workspaceSetup = "scheduler.error.setup";
+    }
+    values.workspace_setup = workspaceSetup.length > 0 ? workspaceSetup : null;
+    values.allow_parallel_without_paths =
+        typeof source.allowParallelWithoutPaths === "boolean" ? source.allowParallelWithoutPaths : null;
+    values.keep_failed_workspaces =
+        typeof source.keepFailedWorkspaces === "boolean" ? source.keepFailedWorkspaces : null;
+    return { valid: Object.keys(errors).length === 0, errors, values };
+};
+
+state.validateTask = function (input, existingNames) {
+    const names = Array.isArray(existingNames) ? existingNames : [];
+    const errors = {};
+    const isNew = input.isNew === true;
+    const name = typeof input.name === "string" ? input.name.trim() : "";
+    const target = isNew ? name : typeof input.target === "string" ? input.target : "";
+    if (target === "") {
+        errors.name = "tasks.error.invalidName";
+    } else if (isNew && names.includes(name)) {
+        errors.name = "tasks.error.duplicate";
+    } else if (!isNew && !names.includes(target)) {
+        errors.name = "tasks.error.invalidName";
+    }
+    const agent = typeof input.agent === "string" ? input.agent.trim() : "";
+    const tier = typeof input.tier === "string" ? input.tier : "";
+    if (tier !== "" && !state.isValidTier(tier)) {
+        errors.tier = "tasks.error.invalidTier";
+    }
+    const rankText = typeof input.rank === "string" ? input.rank.trim() : "";
+    let rank = null;
+    if (rankText !== "") {
+        if (!/^\d+$/.test(rankText)) {
+            errors.rank = "tasks.error.rank";
+        } else {
+            const parsed = Number(rankText);
+            if (!Number.isSafeInteger(parsed)) {
+                errors.rank = "tasks.error.rank";
+            } else {
+                rank = parsed;
+            }
+        }
+    }
+    const model = typeof input.model === "string" ? input.model.trim() : "";
+    if (model !== "" && !state.isValidSelection(model)) {
+        errors.model = "apply.invalid";
+    }
+    const verify = typeof input.verify === "string" ? input.verify : "";
+    if (verify !== "" && !state.isValidVerification(verify)) {
+        errors.verify = "tasks.error.invalidVerify";
+    }
+    if (isNew && [agent, tier, rankText, model, verify].every((value) => value === "")) {
+        errors.empty = "tasks.error.empty";
+    }
+    return {
+        valid: Object.keys(errors).length === 0,
+        errors,
+        isNew,
+        target,
+        agent: agent === "" ? null : agent,
+        tier: tier === "" ? null : tier,
+        rank,
+        model: model === "" ? null : model,
+        verify: verify === "" ? null : verify,
+    };
+};
+
+// Model picker catalog: compact labels from `Models.List()`.
+state.modelOptions = function (entries) {
+    if (!Array.isArray(entries)) {
+        return [];
+    }
+    const seen = new Set();
+    const out = [];
+    for (const entry of entries) {
+        if (!isObject(entry)) {
+            continue;
+        }
+        if (
+            typeof entry.providerId !== "string" ||
+            typeof entry.modelId !== "string" ||
+            entry.providerId.length === 0 ||
+            entry.modelId.length === 0
+        ) {
+            continue;
+        }
+        const ref = `${entry.providerId}/${entry.modelId}`;
+        if (seen.has(ref)) {
+            continue;
+        }
+        seen.add(ref);
+        out.push({
+            ref,
+            name: stringOrNull(entry.name) || entry.modelId,
+            provider: stringOrNull(entry.providerName) || entry.providerId,
+            providerId: entry.providerId,
+            modelId: entry.modelId,
+            free: entry.free === true,
+            paid: entry.paid === true,
+        });
+    }
+    out.sort(
+        (left, right) =>
+            left.provider.localeCompare(right.provider) ||
+            left.name.localeCompare(right.name) ||
+            left.ref.localeCompare(right.ref)
+    );
+    return out;
+};
+
+state.filterModelOptions = function (options, query) {
+    if (!Array.isArray(options)) {
+        return [];
+    }
+    const text = typeof query === "string" ? query.trim().toLowerCase() : "";
+    if (text === "") {
+        return options;
+    }
+    const terms = text.split(/\s+/).filter((term) => term.length > 0);
+    return options.filter((model) => {
+        const haystack = `${model.name} ${model.provider} ${model.providerId} ${model.modelId} ${model.ref}`.toLowerCase();
+        return terms.every((term) => haystack.includes(term));
+    });
 };
 
 module.exports = state;

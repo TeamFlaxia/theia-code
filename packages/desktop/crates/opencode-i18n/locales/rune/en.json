@@ -171,6 +171,13 @@
   "rune.command.file.tab.next": "Next tab in the pane",
   "rune.command.file.tab.previous": "Previous tab in the pane",
   "rune.command.prompt.dictate": "Dictate with Hex",
+  "rune.command.prompt.stash": "Stash prompt",
+  "rune.command.prompt.stash.description": "Stash the current prompt",
+  "rune.command.prompt.stash.pop": "Pop stashed prompt",
+  "rune.command.prompt.stash.pop.description": "Restore the newest stashed prompt",
+  "rune.command.prompt.stash.list": "List stashed prompts",
+  "rune.command.prompt.stash.list.description": "Browse and restore stashed prompts",
+  "rune.command.stash.delete": "Delete stash entry",
   "rune.command.prompt.submitAlternate": "Send the other way (steer or queue)",
   "rune.command.prompt.submitInPlace": "Send without scrolling to bottom",
   "rune.command.question.submit": "Next question or submit",
@@ -789,5 +796,9 @@
   "rune.settings.server.starting.description": "{{server}} is starting. Its settings will appear here once it is ready.",
   "rune.sidebar.unsentDraft": "Unsent draft",
   "rune.settings.shortcuts.recordKeys": "Record keys",
-  "rune.settings.shortcuts.stopRecording": "Stop recording"
+  "rune.settings.shortcuts.stopRecording": "Stop recording",
+  "rune.stash.confirm": "Press {{key}} again to confirm",
+  "rune.stash.empty": "No stashed prompts",
+  "rune.stash.lines": "~{{count}} lines",
+  "rune.stash.title": "Stash"
 }

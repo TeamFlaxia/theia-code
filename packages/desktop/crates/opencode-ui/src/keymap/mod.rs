@@ -131,6 +131,10 @@ pub enum Bind {
     SettingsSearch,
     PromptModeToggle,
     GroupTabs,
+    PromptStash,
+    PromptStashPop,
+    PromptStashList,
+    StashDelete,
 }
 
 /// Settings > Shortcuts' groups (Desktop's `CommandSection`).
@@ -333,6 +337,11 @@ fn table() -> Vec<Binding> {
         row(PromptModeToggle, "prompt.mode.toggle", key!("command.prompt.mode.toggle"), Prompt, on("mod+shift+x")),
         // Experimental › Sidebar sections: gather selected side tabs into a new section.
         hidden(GroupTabs, "sidebar.sections.new", key!("rune.sections.new"), Navigation, on("mod+g")),
+        // Prompt stash commands share the TUI keybind ids; unbound by default, bindable in Settings.
+        row(PromptStash, "prompt.stash", key!("rune.command.prompt.stash"), Prompt, on("none")),
+        row(PromptStashPop, "prompt.stash.pop", key!("rune.command.prompt.stash.pop"), Prompt, on("none")),
+        row(PromptStashList, "prompt.stash.list", key!("rune.command.prompt.stash.list"), Prompt, on("none")),
+        row(StashDelete, "stash.delete", key!("rune.command.stash.delete"), Prompt, on("delete")),
     ];
     assert!(rows.iter().enumerate().all(|(i, r)| r.bind as usize == i), "keymap rows follow `Bind`'s order");
     rows

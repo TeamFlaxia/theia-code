@@ -1,6 +1,6 @@
 #:schema ../plugin.schema.json
 id = "goal"
 name = "Goal"
-version = "0.3.0"
-contract = "1.6"
-description = "The session's /goal above its composer: whether it's active, paused or reached, with its objective, its last reason, Pause, Resume and Clear"
+version = "0.4.0"
+contract = "1.21"
+description = "The session's /goal and /ulw orchestration above its composer: whether Goal or TaskRun is active, paused or reached, with its objective, its last reason, Pause, Resume, Clear and /goal and /ulw controls"
