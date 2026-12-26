@@ -1,6 +1,7 @@
 pub mod automations;
 pub mod browser;
 pub mod code_view;
+pub mod computer_use;
 pub mod egg;
 pub mod files;
 pub mod glitch;

@@ -31,7 +31,9 @@ const CORE_FORBID_UNSAFE = [
   "crates/opencode-ui/src/lib.rs",
 ];
 
-const FEATURE_UNSAFE_ALLOWLIST = new Set(["egg", "office", "open-in"]);
+// Features allowed to use unsafe outside non-Windows cfg guards: Windows DXGI/SendInput FFI
+// (`computer-use`), GPU/FFI (`egg`, `office`), and OS launching (`open-in`).
+const FEATURE_UNSAFE_ALLOWLIST = new Set(["computer-use", "egg", "office", "open-in"]);
 
 const CORE_ISOLATION = {
   "opencode-kernel": new Set([

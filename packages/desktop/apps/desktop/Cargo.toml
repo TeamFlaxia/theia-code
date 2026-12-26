@@ -135,6 +135,10 @@ win-install = { path = "../../crates/win-install" }
 [target.'cfg(all(not(target_arch = "wasm32"), not(any(target_os = "windows", target_os = "macos"))))'.dependencies]
 mimalloc = { version = "0.1", default-features = false }
 
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "macos")))'.dependencies]
+# Windows DXGI/SendInput and Linux X11 computer-use backends; wasm and macOS exclude it.
+opencode-feature-computer-use = { path = "../../features/computer-use" }
+
 # Browser (`wasm32`) equivalents used by desktop's own cross-target modules (ureq-web, audio
 # playback, page sign-out, and wasm_js getrandom). `apps/desktop/src/lib.rs` embeds Inter and
 # IBM Plex Mono directly on wasm32, so Rune's `embedded-fonts` faces are unreachable.

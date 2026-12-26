@@ -788,6 +788,21 @@ function footer(env, view, service, empty, directory, placement) {
                   [row]
               )
     );
+    if (service === "mcp") {
+        rows.push(
+            configRow(
+                "details-add-mcp",
+                "plus",
+                env.I18n.T("mcp.manage.addServer"),
+                minH,
+                () => {
+                    env.Popover.Close();
+                    env.mcp.Dialog.Open("mcp-manage", { directory });
+                },
+                stale
+            )
+        );
+    }
     if (service === "mcp" && !empty) {
         rows.push(
             configRow(

@@ -546,9 +546,14 @@ module.exports = plugin.defineWindow((ctx) => {
             if (refs.length === 0 && synthesizer === null) {
                 return { ok: true, patch: { council: null }, successKey: "apply.success" };
             }
+            // `Config.Patch` merges council field by field: a null field deletes it from the
+            // document, a value replaces it. An empty model list would be written literally
+            // (`"models": []`), so an empty field deletes `models` instead, matching how an
+            // empty synthesizer and the fallback chain already clear their fields.
+            const models = refs.length > 0 ? refs : null;
             return {
                 ok: true,
-                patch: { council: { models: refs, synthesizer } },
+                patch: { council: { models, synthesizer } },
                 successKey: "apply.success",
             };
         });

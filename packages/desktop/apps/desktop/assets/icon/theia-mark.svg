@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <!-- Theia Code mark only (transparent, for dark backgrounds): prism/eye + T monogram, ivory with amber lower arc. -->
+  <g data-mark>
+    <path d="M80 256Q256 24 432 256Q256 488 80 256Z" stroke="#F2EDE3" stroke-width="42" stroke-linejoin="round"/>
+    <path d="M80 256Q256 488 432 256" stroke="#E8A33D" stroke-width="42"/>
+    <rect x="170" y="196" width="172" height="40" rx="8" fill="#F2EDE3"/>
+    <rect x="236" y="196" width="40" height="124" rx="8" fill="#F2EDE3"/>
+  </g>
+</svg>

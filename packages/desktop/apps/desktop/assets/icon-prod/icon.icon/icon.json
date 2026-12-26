@@ -1,10 +1,10 @@
 {
   "groups": [
     {
-      "name": "OpenCode",
+      "name": "Theia Code",
       "layers": [
         {
-          "name": "OpenCode",
+          "name": "Theia Code",
           "image-name": "icon.png",
           "glass": false
         }

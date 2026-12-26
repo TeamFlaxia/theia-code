@@ -73,6 +73,8 @@ module.exports = plugin.defineWindow((ctx) => {
     }
     const changed = ctx.CreateSignal();
     const editor = ctx.CreateEditor();
+    const manageNameEditor = ctx.CreateEditor();
+    const manageConfigEditor = ctx.CreateEditor();
     const state = { opens: 0, parsed: {}, dirOrder: [], actions: {} };
     let routeState = null;
     let routeTimer = null;
@@ -163,6 +165,9 @@ module.exports = plugin.defineWindow((ctx) => {
         I18n,
         Toast,
         editor,
+        nameEditor: manageNameEditor,
+        configEditor: manageConfigEditor,
+        manage: { directory: "", busy: false, error: null },
         states: {},
         signIn: { current: null },
         location: (directory) => getLists().location(env, directory),
@@ -430,6 +435,23 @@ module.exports = plugin.defineWindow((ctx) => {
             if (_mcp !== null || _lists !== null) {
                 getMcp().signInDismissed(mcpEnv);
             }
+        },
+    });
+
+    // `McpManageDialog`: add or replace a runtime MCP server, or remove one (`mcp.js`).
+    ctx.AddDialog({
+        id: "mcp-manage",
+        title: I18n.T("mcp.manage.title"),
+        render: (view, props) => {
+            const data = props.data;
+            if (data && typeof data.directory === "string" && mcpEnv.manage.directory !== data.directory) {
+                mcpEnv.manage.directory = data.directory;
+                mcpEnv.manage.error = null;
+            }
+            return getMcp().renderManage(mcpEnv, view);
+        },
+        onDismiss: () => {
+            mcpEnv.manage.error = null;
         },
     });
 

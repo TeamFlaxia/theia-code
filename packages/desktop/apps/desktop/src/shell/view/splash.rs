@@ -1,11 +1,12 @@
-//! First-launch startup splash screen and outlined OpenCode wordmark draw animation.
+//! First-launch startup splash screen and outlined Theia Code mark draw animation.
 //!
 //! Official Electron references:
 //! - `packages/desktop/src/renderer/startup/splash.tsx` (geometry, insets, wordmark placement)
 //! - `packages/desktop/src/renderer/startup/splash.css` (1000 ms ease-out normalized stroke draw)
 //! - `packages/desktop/src/renderer/startup/machine.ts` (`Booting -> Hydrating -> Fading -> Revealed`)
 //! - `packages/desktop/src/renderer/desktop-app.tsx` (300 ms ease-out opacity fade, `pointer-events-none`)
-//! - `packages/app/src/new-session/wordmark.tsx` (exact 8-path `234×42` outline geometry + `fitStage` pitch grid)
+//! - `packages/desktop/apps/desktop/assets/icon/theia-mark.svg` (Theia Code prism/eye + `T` master,
+//!   fitted into the `234×42` stage; see `WORDMARK_PATHS`)
 
 use std::cell::Cell;
 use std::sync::OnceLock;
@@ -39,29 +40,38 @@ const DRAW_STEP_INTERVAL: Duration = Duration::from_millis(16);
 const WORDMARK_VIEW_W: f32 = 234.0;
 const WORDMARK_VIEW_H: f32 = 42.0;
 
-/// Exact 8-path `234×42` OpenCode wordmark outline (`packages/app/src/new-session/wordmark.tsx:16-67`),
-/// matching `features/egg/src/view.rs::logo_at`'s integer `78×14` pitch grid vertex-for-vertex so the
-/// splash outline and New Session wordmark overlap with zero sub-pixel shift.
-const WORDMARK_PATHS: [&str; 8] = [
-    "M18 12H6V30H18V12ZM24 36H0V6H24V36Z",
-    "M36 30H48V12H36V30ZM54 36H36V42H30V6H54V36Z",
-    "M84 24H66V30H84V36H60V6H84V24ZM66 18H78V12H66V18Z",
-    "M108 12H96V36H90V6H108V12ZM114 36H108V12H114V36Z",
-    "M144 12H126V30H144V36H120V6H144V12Z",
-    "M168 12H156V30H168V12ZM174 36H150V6H174V36Z",
-    "M198 12H186V30H198V12ZM204 36H180V6H198V0H204V36Z",
-    "M216 12V18H228V12H216ZM234 24H216V30H234V36H210V6H234V24Z",
+/// The Theia Code prism/eye mark (`theia-mark.svg`, `512×512` master) fitted into the `234×42`
+/// stage: scaled by `42/512` and centred horizontally (`x' = 96 + x * 42/512`, `y' = y * 42/512`),
+/// so it shares the New Session stage rect from `wordmark_rect` / `features/egg/src/view.rs::logo_at`
+/// and the splash outline overlaps it with zero shift. `[0]` is the full eye outline, `[1]` the
+/// lower (amber) facet arc redrawn over it; the `T` pupil bars are `T_BARS` below.
+const WORDMARK_PATHS: [&str; 2] = [
+    "M102.5625 21Q117 1.9688 131.4375 21Q117 40.0312 102.5625 21Z",
+    "M102.5625 21Q117 40.0312 131.4375 21",
 ];
+/// The eye strokes' width in stage units: the master's `42` at the same `42/512` fit.
+const MARK_STROKE: f32 = 3.4453;
+/// The `T` pupil's bars `[x, y, w, h]` in stage units (the master's `170,196,172,40` and
+/// `236,196,40,124` under the fit above), drawn filled; saturated at the master's `r=8` fit.
+const T_BARS: [[f32; 4]; 2] = [
+    [109.9453, 16.0781, 14.1094, 3.2812],
+    [115.3594, 16.0781, 3.2812, 10.1719],
+];
+const T_RADIUS: f32 = 0.6562;
+/// The refracted lower facet's amber (`theia-mark.svg`), at the caller's alpha.
+fn facet(color: Color) -> Color {
+    rune::color::hex("#E8A33D").unwrap_or(color).alpha(color.a)
+}
 
-fn wordmark_paths() -> &'static [Path; 8] {
-    static PARSED: OnceLock<[Path; 8]> = OnceLock::new();
+fn wordmark_paths() -> &'static [Path; 2] {
+    static PARSED: OnceLock<[Path; 2]> = OnceLock::new();
     PARSED.get_or_init(|| std::array::from_fn(|i| Path::from_svg(WORDMARK_PATHS[i])))
 }
 
 /// Stroke-draw progress sub-phase while [`State::Hydrating`] is active.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DrawPhase {
-    /// Tracing the 8 wordmark paths from `0.0 -> 1.0` over `1000 ms ease-out`.
+    /// Tracing the mark's paths from `0.0 -> 1.0` over `1000 ms ease-out`.
     Drawing,
     /// Full static wordmark outline painted (`1.0`); waiting quietly for onboarding or 30 s timeout.
     Complete,
@@ -75,10 +85,7 @@ enum State {
     #[default]
     Booting,
     /// Full-window splash is visible while sidecar startup and first-launch onboarding run.
-    Hydrating {
-        started: Instant,
-        draw: DrawPhase,
-    },
+    Hydrating { started: Instant, draw: DrawPhase },
     /// Default-project draft opened before the 1000 ms stroke draw completed; finish tracing
     /// cleanly to 100% outline while the aligned draft settles underneath, then enter `Fading`.
     FinishingDraw {
@@ -99,14 +106,25 @@ enum State {
 
 #[derive(Clone, Copy, Debug)]
 enum Event {
-    Activate { show: bool, now: Instant, reduced_motion: bool },
+    Activate {
+        show: bool,
+        now: Instant,
+        reduced_motion: bool,
+    },
     /// Immediate dismissal without fade (offline, non-local/Drive launch, restored tabs, Settings,
     /// skipped onboarding, or hydration timeout).
     RevealNow,
     /// Onboarding created and opened the default-project draft: finish any remaining stroke draw
     /// then fade out over `300 ms ease-out` (or reveal immediately under reduced motion).
-    DraftReady { now: Instant, reduced_motion: bool, target_stamp: u64 },
-    Tick { now: Instant, reduced_motion: bool },
+    DraftReady {
+        now: Instant,
+        reduced_motion: bool,
+        target_stamp: u64,
+    },
+    Tick {
+        now: Instant,
+        reduced_motion: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,9 +140,24 @@ fn step(state: &mut State, event: Event) -> Effects<Effect> {
             *state = State::Revealed;
             Effects::none()
         }
-        (State::Booting, Event::Activate { show: true, now, reduced_motion }) => {
-            let draw = if reduced_motion { DrawPhase::Complete } else { DrawPhase::Drawing };
-            let wake = if reduced_motion { HYDRATION_TIMEOUT } else { DRAW_STEP_INTERVAL };
+        (
+            State::Booting,
+            Event::Activate {
+                show: true,
+                now,
+                reduced_motion,
+            },
+        ) => {
+            let draw = if reduced_motion {
+                DrawPhase::Complete
+            } else {
+                DrawPhase::Drawing
+            };
+            let wake = if reduced_motion {
+                HYDRATION_TIMEOUT
+            } else {
+                DRAW_STEP_INTERVAL
+            };
             *state = State::Hydrating { started: now, draw };
             Effects::one(Effect::WakeAfter(wake))
         }
@@ -132,13 +165,23 @@ fn step(state: &mut State, event: Event) -> Effects<Effect> {
             *state = State::Revealed;
             Effects::none()
         }
-        (State::Hydrating { .. } | State::FinishingDraw { .. } | State::Fading { .. }, Event::RevealNow) => {
+        (
+            State::Hydrating { .. } | State::FinishingDraw { .. } | State::Fading { .. },
+            Event::RevealNow,
+        ) => {
             *state = State::Revealed;
             Effects::one(Effect::Repaint)
         }
         (
-            State::Hydrating { started: draw_started, draw },
-            Event::DraftReady { now, reduced_motion, target_stamp },
+            State::Hydrating {
+                started: draw_started,
+                draw,
+            },
+            Event::DraftReady {
+                now,
+                reduced_motion,
+                target_stamp,
+            },
         ) => {
             let elapsed = now.saturating_duration_since(draw_started);
             if reduced_motion || elapsed >= HYDRATION_TIMEOUT {
@@ -147,15 +190,28 @@ fn step(state: &mut State, event: Event) -> Effects<Effect> {
             } else {
                 if draw == DrawPhase::Drawing && elapsed < DRAW_DURATION {
                     let next = DRAW_STEP_INTERVAL.min(DRAW_DURATION.saturating_sub(elapsed));
-                    *state = State::FinishingDraw { draw_started, target_stamp };
+                    *state = State::FinishingDraw {
+                        draw_started,
+                        target_stamp,
+                    };
                     Effects::two(Effect::Repaint, Effect::WakeAfter(next))
                 } else {
-                    *state = State::Fading { draw_started, started: now, target_stamp };
+                    *state = State::Fading {
+                        draw_started,
+                        started: now,
+                        target_stamp,
+                    };
                     Effects::two(Effect::Repaint, Effect::WakeAfter(DRAW_STEP_INTERVAL))
                 }
             }
         }
-        (State::Hydrating { started, draw }, Event::Tick { now, reduced_motion }) => {
+        (
+            State::Hydrating { started, draw },
+            Event::Tick {
+                now,
+                reduced_motion,
+            },
+        ) => {
             let elapsed = now.saturating_duration_since(started);
             if elapsed >= HYDRATION_TIMEOUT {
                 // Hydration timed out without opening the default draft: reveal immediately (no fade).
@@ -165,7 +221,10 @@ fn step(state: &mut State, event: Event) -> Effects<Effect> {
             let remaining = HYDRATION_TIMEOUT.saturating_sub(elapsed);
             match draw {
                 DrawPhase::Drawing if reduced_motion || elapsed >= DRAW_DURATION => {
-                    *state = State::Hydrating { started, draw: DrawPhase::Complete };
+                    *state = State::Hydrating {
+                        started,
+                        draw: DrawPhase::Complete,
+                    };
                     Effects::two(Effect::Repaint, Effect::WakeAfter(remaining))
                 }
                 DrawPhase::Drawing => {
@@ -175,14 +234,27 @@ fn step(state: &mut State, event: Event) -> Effects<Effect> {
                 DrawPhase::Complete => Effects::one(Effect::WakeAfter(remaining)),
             }
         }
-        (State::FinishingDraw { draw_started, target_stamp }, Event::Tick { now, reduced_motion }) => {
+        (
+            State::FinishingDraw {
+                draw_started,
+                target_stamp,
+            },
+            Event::Tick {
+                now,
+                reduced_motion,
+            },
+        ) => {
             if reduced_motion {
                 *state = State::Revealed;
                 Effects::one(Effect::Repaint)
             } else {
                 let elapsed = now.saturating_duration_since(draw_started);
                 if elapsed >= DRAW_DURATION {
-                    *state = State::Fading { draw_started, started: now, target_stamp };
+                    *state = State::Fading {
+                        draw_started,
+                        started: now,
+                        target_stamp,
+                    };
                     Effects::two(Effect::Repaint, Effect::WakeAfter(DRAW_STEP_INTERVAL))
                 } else {
                     let next = DRAW_STEP_INTERVAL.min(DRAW_DURATION.saturating_sub(elapsed));
@@ -190,7 +262,13 @@ fn step(state: &mut State, event: Event) -> Effects<Effect> {
                 }
             }
         }
-        (State::Fading { started, .. }, Event::Tick { now, reduced_motion }) => {
+        (
+            State::Fading { started, .. },
+            Event::Tick {
+                now,
+                reduced_motion,
+            },
+        ) => {
             let elapsed = now.saturating_duration_since(started);
             if reduced_motion || elapsed >= FADE_TIMEOUT {
                 *state = State::Revealed;
@@ -204,7 +282,9 @@ fn step(state: &mut State, event: Event) -> Effects<Effect> {
         | (State::Booting, Event::Tick { .. })
         | (State::Hydrating { .. }, Event::Activate { .. })
         | (State::FinishingDraw { .. }, Event::Activate { .. } | Event::DraftReady { .. })
-        | (State::Fading { .. }, Event::Activate { .. } | Event::DraftReady { .. }) => Effects::none(),
+        | (State::Fading { .. }, Event::Activate { .. } | Event::DraftReady { .. }) => {
+            Effects::none()
+        }
     }
 }
 
@@ -262,7 +342,12 @@ fn should_abort_fade(s: &App, target_stamp: u64) -> bool {
 
 /// Arms the first animation or timeout wake right after Frame 1 presents (`launch::ready`).
 pub(crate) fn on_ready(s: &mut App, tx: &mut Tx) {
-    let Some(state) = s.kernel.slots.try_untracked(&SPLASH).map(|slot| slot.state.get()) else {
+    let Some(state) = s
+        .kernel
+        .slots
+        .try_untracked(&SPLASH)
+        .map(|slot| slot.state.get())
+    else {
         return;
     };
     let now = Instant::now();
@@ -302,7 +387,12 @@ pub(crate) fn on_ready(s: &mut App, tx: &mut Tx) {
 }
 
 fn apply_event(s: &mut App, event: Event, tx: &mut Tx) {
-    let Some(current) = s.kernel.slots.try_untracked(&SPLASH).map(|slot| slot.state.get()) else {
+    let Some(current) = s
+        .kernel
+        .slots
+        .try_untracked(&SPLASH)
+        .map(|slot| slot.state.get())
+    else {
         return;
     };
     if current == State::Revealed {
@@ -356,7 +446,12 @@ pub(crate) fn onboarding_settled(s: &mut App, tx: &mut Tx) {
 
 /// Per-frame poll advancing the stroke draw, 30 s hydration cap, instant reveals, and 350 ms fade.
 pub(crate) fn poll(s: &mut App, tx: &mut Tx) -> bool {
-    let Some(current) = s.kernel.slots.try_untracked(&SPLASH).map(|slot| slot.state.get()) else {
+    let Some(current) = s
+        .kernel
+        .slots
+        .try_untracked(&SPLASH)
+        .map(|slot| slot.state.get())
+    else {
         return false;
     };
     if current == State::Revealed {
@@ -365,19 +460,34 @@ pub(crate) fn poll(s: &mut App, tx: &mut Tx) -> bool {
     let now = Instant::now();
     let reduced_motion = s.effective_reduced_motion_now();
     let event = match current {
-        State::Booting => Event::Activate { show: should_show(s), now, reduced_motion },
+        State::Booting => Event::Activate {
+            show: should_show(s),
+            now,
+            reduced_motion,
+        },
         State::Hydrating { .. }
             if should_reveal_immediately(s) || !crate::launch::onboarding::is_pending() =>
         {
             Event::RevealNow
         }
-        State::Hydrating { .. } => Event::Tick { now, reduced_motion },
+        State::Hydrating { .. } => Event::Tick {
+            now,
+            reduced_motion,
+        },
         State::FinishingDraw { target_stamp, .. } if should_abort_fade(s, target_stamp) => {
             Event::RevealNow
         }
-        State::FinishingDraw { .. } => Event::Tick { now, reduced_motion },
-        State::Fading { target_stamp, .. } if should_abort_fade(s, target_stamp) => Event::RevealNow,
-        State::Fading { .. } => Event::Tick { now, reduced_motion },
+        State::FinishingDraw { .. } => Event::Tick {
+            now,
+            reduced_motion,
+        },
+        State::Fading { target_stamp, .. } if should_abort_fade(s, target_stamp) => {
+            Event::RevealNow
+        }
+        State::Fading { .. } => Event::Tick {
+            now,
+            reduced_motion,
+        },
         State::Revealed => return false,
     };
     let mut state = current;
@@ -427,7 +537,13 @@ fn wordmark_rect(s: &App, cx: &Cx<App>, safe: [f32; 4]) -> ([f32; 2], [f32; 4]) 
         .layout("draft")
         .filter(|r| r[3] > 0.0)
         .map(|r| r[3])
-        .unwrap_or_else(|| if *s.diag.debug { (panel_h - 28.0).max(0.0) } else { panel_h });
+        .unwrap_or_else(|| {
+            if *s.diag.debug {
+                (panel_h - 28.0).max(0.0)
+            } else {
+                panel_h
+            }
+        });
     if panel_w <= 48.0 || draft_h <= 0.0 {
         return (main, [0.0; 4]);
     }
@@ -442,42 +558,71 @@ fn wordmark_rect(s: &App, cx: &Cx<App>, safe: [f32; 4]) -> ([f32; 2], [f32; 4]) 
     let stage_h = pitch * 14.0;
     let stage_x = (bx + (bw - stage_w) / 2.0).round();
     let stage_y = (by + (bh - stage_h) / 2.0).round();
-    (main, [panel_x + stage_x as f32, panel_y + stage_y as f32, stage_w as f32, stage_h as f32])
+    (
+        main,
+        [
+            panel_x + stage_x as f32,
+            panel_y + stage_y as f32,
+            stage_w as f32,
+            stage_h as f32,
+        ],
+    )
 }
 
-/// Builds the 8-path `234×42` outlined OpenCode wordmark trimmed to normalized `progress` (`0..=1`),
-/// matching SVG `pathLength="1"` (`wordmark.tsx:24-56`, `splash.css:1-14`) with a non-scaling `1.0`
-/// stroke (`Shape::view_box` preserves point stroke width).
+/// Builds the `234×42` outlined Theia Code mark trimmed to normalized `progress` (`0..=1`),
+/// matching SVG `pathLength="1"` (`splash.css:1-14`): the eye's strokes trace in order and the
+/// filled `T` bars fade in as the draw reaches them (`Shape::drawn`). The eye joins round, as the
+/// master's `stroke-linejoin="round"`; `Shape::view_box` keeps the stroke proportional.
 fn wordmark_shape(color: Color, progress: f32) -> Shape {
     let paths = wordmark_paths();
-    let style = StrokeStyle::new().with_cap(LineCap::Butt).with_join(LineJoin::Miter);
+    let style = StrokeStyle::new()
+        .with_cap(LineCap::Butt)
+        .with_join(LineJoin::Round);
     let p = progress.clamp(0.0, 1.0);
     if p <= 0.0 {
         return Shape::new().view_box(WORDMARK_VIEW_W, WORDMARK_VIEW_H);
     }
-    if p >= 1.0 {
+    let parts = [
+        Shape::new().stroke_path_styled(&paths[0], MARK_STROKE, &style, color),
+        Shape::new().stroke_path_styled(&paths[1], MARK_STROKE, &style, facet(color)),
+        Shape::new().rounded_rect(T_BARS[0], T_RADIUS, color),
+        Shape::new().rounded_rect(T_BARS[1], T_RADIUS, color),
+    ];
         let mut shape = Shape::with_capacity(15).view_box(WORDMARK_VIEW_W, WORDMARK_VIEW_H);
-        for path in paths {
-            shape = shape.stroke_path_styled(path, 1.0, &style, color);
-        }
-        return shape;
+    for part in &parts {
+        shape.ops.extend(
+            if p >= 1.0 {
+                part.clone()
+            } else {
+                part.drawn(p)
     }
-    let mut combined = Shape::with_capacity(15).view_box(WORDMARK_VIEW_W, WORDMARK_VIEW_H);
-    for path in paths {
-        let letter = Shape::new().stroke_path_styled(path, 1.0, &style, color).drawn(p);
-        combined.ops.extend(letter.ops);
+            .ops,
+        );
     }
-    combined
+    shape
 }
 
 /// Renders the full-window first-launch splash overlay while `Hydrating`, `FinishingDraw`, or
 /// `Fading`; returns `None` once revealed so returning users incur zero layout or paint overhead.
-pub(super) fn view(s: &App, p: &Pal, cx: &Cx<App>, safe: [f32; 4], reduced_motion: bool) -> Option<El> {
+pub(super) fn view(
+    s: &App,
+    p: &Pal,
+    cx: &Cx<App>,
+    safe: [f32; 4],
+    reduced_motion: bool,
+) -> Option<El> {
     let slot = s.kernel.slots.try_untracked(&SPLASH)?;
     let now = Instant::now();
     let mut state = slot.state.get();
     if state == State::Booting {
-        for _ in step(&mut state, Event::Activate { show: should_show(s), now, reduced_motion }) {}
+        for _ in step(
+            &mut state,
+            Event::Activate {
+                show: should_show(s),
+                now,
+                reduced_motion,
+            },
+        ) {}
         slot.state.set(state);
     }
     let (draw_started, draw_done, opacity, fading) = match state {
@@ -490,7 +635,10 @@ pub(super) fn view(s: &App, p: &Pal, cx: &Cx<App>, safe: [f32; 4], reduced_motio
             }
             (started, draw == DrawPhase::Complete, 1.0, false)
         }
-        State::FinishingDraw { draw_started, target_stamp } => {
+        State::FinishingDraw {
+            draw_started,
+            target_stamp,
+        } => {
             if should_abort_fade(s, target_stamp) || reduced_motion {
                 for _ in step(&mut state, Event::RevealNow) {}
                 slot.state.set(state);
@@ -498,13 +646,18 @@ pub(super) fn view(s: &App, p: &Pal, cx: &Cx<App>, safe: [f32; 4], reduced_motio
             }
             (draw_started, false, 1.0, false)
         }
-        State::Fading { draw_started, started, target_stamp } => {
+        State::Fading {
+            draw_started,
+            started,
+            target_stamp,
+        } => {
             if should_abort_fade(s, target_stamp) || reduced_motion {
                 for _ in step(&mut state, Event::RevealNow) {}
                 slot.state.set(state);
                 return None;
             }
-            let t = (now.saturating_duration_since(started).as_secs_f32() / FADE_DURATION_SECS).clamp(0.0, 1.0);
+            let t = (now.saturating_duration_since(started).as_secs_f32() / FADE_DURATION_SECS)
+                .clamp(0.0, 1.0);
             let opacity = (1.0 - Easing::EASE_OUT.eval(t)).clamp(0.0, 1.0);
             (draw_started, true, opacity, true)
         }
@@ -513,7 +666,8 @@ pub(super) fn view(s: &App, p: &Pal, cx: &Cx<App>, safe: [f32; 4], reduced_motio
     let progress = if reduced_motion || draw_done {
         1.0
     } else {
-        let t = (now.saturating_duration_since(draw_started).as_secs_f32() * 1000.0 / DRAW_DURATION_MS)
+        let t = (now.saturating_duration_since(draw_started).as_secs_f32() * 1000.0
+            / DRAW_DURATION_MS)
             .clamp(0.0, 1.0);
         Easing::EASE_OUT.eval(t)
     };

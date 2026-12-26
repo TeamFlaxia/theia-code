@@ -1,0 +1,35 @@
+[package]
+name = "opencode-feature-computer-use"
+version = "0.0.1"
+description = "Computer use foundation: consent and emergency-stop state machine, capture preview, and Windows/Linux (X11 and Wayland xdg-desktop-portal) capture and input backends for OpenCode (Rune)"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "macos")))'.dependencies]
+opencode-kernel = { path = "../../crates/opencode-kernel" }
+opencode-ui = { path = "../../crates/opencode-ui" }
+rune.workspace = true
+rune-kit.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+getrandom = "0.4"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+rune-dbus.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[lints]
+workspace = true

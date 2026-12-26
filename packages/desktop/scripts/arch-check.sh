@@ -11,7 +11,7 @@
 #   7. No automated tests (#[test], #[cfg(...test...)], tests.rs, *_tests.rs, *_test.rs, tests/) in tracked sources (AGENTS.md)
 #   8. Hard <= 800-line cap (no exceptions) on every tracked .rs file in apps/desktop/, features/,
 #      and hand-written workspace crates/ (excluding crates/opencode-plugin-spec/src/generated/ and crates/browser-pane/).
-#   9. Pure feature crates under features/*/src/lib.rs forbid unsafe_code (outside explicit FFI/GPU allowlist)
+#   9. Pure feature crates under features/*/src/lib.rs forbid unsafe_code (outside explicit FFI/GPU allowlist: computer-use, egg, office, open-in)
 #  10. Zero `use crate::*;` ambient crate-root wildcard imports in apps/desktop/src/
 #  11. Feature crate naming (opencode-feature-*), workspace manifest completeness, single anomalyco/rune rev pin, and Psychoscript JS built-in plugins
 # Usage: scripts/arch-check.sh

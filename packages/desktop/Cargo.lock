@@ -1289,6 +1289,7 @@ dependencies = [
  "opencode-code-view",
  "opencode-feature-annotations",
  "opencode-feature-composer-input",
+ "opencode-feature-computer-use",
  "opencode-feature-connect",
  "opencode-feature-dictation",
  "opencode-feature-egg",
@@ -1411,6 +1412,22 @@ dependencies = [
  "rune-theme-opencode",
  "serde_json",
  "session-view",
+]
+
+[[package]]
+name = "opencode-feature-computer-use"
+version = "0.0.1"
+dependencies = [
+ "getrandom 0.4.3",
+ "libc",
+ "opencode-kernel",
+ "opencode-ui",
+ "rune",
+ "rune-dbus",
+ "rune-kit-core",
+ "serde",
+ "serde_json",
+ "windows",
 ]
 
 [[package]]

@@ -586,4 +586,162 @@ mcp.renderError = function (env, view, data, status) {
     ]);
 };
 
+// The manage dialog's runtime add/remove (`experimental.mcp.add` / `.remove`): `PUT
+// /api/experimental/mcp/:server` connects the server at once, `DELETE` on the same path stops
+// it. Both last until a server restart; persistent servers live in the configuration file the
+// list's footer opens.
+mcp.parseServerConfig = function (text) {
+    let config = null;
+    try {
+        config = JSON.parse(text);
+    } catch {
+        return { ok: false, errorKey: "mcp.manage.invalidJson" };
+    }
+    if (config === null || typeof config !== "object" || Array.isArray(config)) {
+        return { ok: false, errorKey: "mcp.manage.invalidConfig" };
+    }
+    if (config.type === "local") {
+        const command = config.command;
+        if (
+            !Array.isArray(command) ||
+            command.length === 0 ||
+            command.some((part) => typeof part !== "string" || part === "")
+        ) {
+            return { ok: false, errorKey: "mcp.manage.invalidConfig" };
+        }
+    } else if (config.type === "remote") {
+        if (typeof config.url !== "string" || config.url === "") {
+            return { ok: false, errorKey: "mcp.manage.invalidConfig" };
+        }
+    } else {
+        return { ok: false, errorKey: "mcp.manage.invalidConfig" };
+    }
+    return { ok: true, config };
+};
+
+mcp.submitManage = function (env, action) {
+    if (env.manage.busy) {
+        return;
+    }
+    const name = env.nameEditor.Text().trim();
+    if (name === "") {
+        env.manage.error = env.I18n.T("mcp.manage.nameRequired");
+        env.redraw();
+        return;
+    }
+    let config = null;
+    if (action === "add") {
+        const parsed = mcp.parseServerConfig(env.configEditor.Text());
+        if (!parsed.ok) {
+            env.manage.error = env.I18n.T(parsed.errorKey);
+            env.redraw();
+            return;
+        }
+        config = parsed.config;
+    }
+    if (!env.Server.CanWrite()) {
+        env.manage.error = env.I18n.T("readOnly");
+        env.redraw();
+        return;
+    }
+    env.manage.busy = true;
+    env.manage.error = null;
+    env.redraw();
+    const loc = env.location(env.manage.directory);
+    const path = `/api/experimental/mcp/${env.Server.EncodeUri(name)}${loc}`;
+    task.spawn(async () => {
+        const res =
+            action === "add"
+                ? await env.Server.RequestAsync("PUT", path, { config })
+                : await env.Server.RequestAsync("DELETE", path);
+        env.manage.busy = false;
+        if (res.ok) {
+            env.invalidate();
+            env.configEditor.SetText("");
+            env.Toast.Success(
+                env.I18n.T("mcp.manage.title"),
+                env.I18n.T(action === "add" ? "mcp.manage.added" : "mcp.manage.removed", { name }),
+            );
+            if (env.Dialog.IsOpen("mcp-manage")) {
+                env.Dialog.Close();
+            }
+        } else {
+            env.manage.error = res.error || env.I18n.T("requestFailed");
+        }
+        env.redraw();
+    });
+};
+
+// The manage dialog: the server's name and its configuration JSON (`Mcp.ServerConfig`), with
+// Add or replace and Remove under it.
+mcp.renderManage = function (env) {
+    const I18n = env.I18n;
+    const busy = env.manage.busy;
+    const children = [body(I18n.T("mcp.manage.hint"))];
+    if (env.manage.error) {
+        children.push(
+            ui.text(env.manage.error, {
+                key: "mcp-manage-error",
+                role: "alert",
+                size: 13,
+                weight: "regular",
+                lineHeight: 20,
+                tracking: -0.04,
+                color: "status-danger",
+                wrap: true,
+                w: "full",
+            }),
+        );
+    }
+    children.push(
+        ui.field({
+            key: "mcp-manage-name",
+            editor: env.nameEditor,
+            w: "full",
+            dir: "ltr",
+            mono: true,
+            label: I18n.T("mcp.manage.name"),
+            placeholder: I18n.T("mcp.manage.namePlaceholder"),
+            disabled: busy,
+        }),
+        ui.field({
+            key: "mcp-manage-config",
+            editor: env.configEditor,
+            w: "full",
+            dir: "ltr",
+            mono: true,
+            multiline: true,
+            label: I18n.T("mcp.manage.config"),
+            placeholder: I18n.T("mcp.manage.configPlaceholder"),
+            disabled: busy,
+        }),
+        ui.row({ key: "mcp-manage-actions", gap: 8, align: "center", wrap: true }, [
+            ui.button({
+                key: "mcp-manage-add",
+                text: I18n.T("mcp.manage.add"),
+                variant: "contrast",
+                loading: busy,
+                disabled: busy,
+                onPress: () => {
+                    mcp.submitManage(env, "add");
+                },
+            }),
+            ui.button({
+                key: "mcp-manage-remove",
+                text: I18n.T("mcp.manage.remove"),
+                variant: "danger",
+                disabled: busy,
+                onPress: () => {
+                    mcp.submitManage(env, "remove");
+                },
+            }),
+        ]),
+    );
+    // `Dialog`'s 480 by 368 frame.
+    return ui.col({ key: "mcp-manage", w: "full", h: 368 }, [
+        ui.dialogHeader({ title: I18n.T("mcp.manage.title") }),
+        ui.col({ key: "mcp-manage-body", w: "full", grow: 1, minH: 0, px: 12, pb: 12, gap: 16, scrollY: true }, children),
+    ]);
+};
+
 module.exports = mcp;

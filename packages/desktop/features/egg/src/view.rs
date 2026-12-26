@@ -3,7 +3,7 @@
 //! what the egg does to the composer. At rest it's the plain wordmark and two invisible hit areas
 //! in the "e"; the rest exists only while the egg is out.
 
-use rune::{Anim, Curve, Cursor, El, Easing, PointerEvent, Transition, Tx, el, row, text};
+use rune::{Anim, Curve, Cursor, El, Easing, LineCap, LineJoin, Path, PointerEvent, Shape, StrokeStyle, Transition, Tx, canvas, el, row, text};
 use opencode_ui::palette::Pal;
 
 use super::lodger::{HOLE, Stage};
@@ -131,26 +131,32 @@ pub fn wordmark<H: EggHost + 'static>(s: &H, p: &Pal, width: f32, top: Option<f3
     wordmark_row(boxed, lifted)
 }
 
-/// The logo's blocks at `k` points a unit (234 x 42 units): letters in `stem`, the counters'
-/// lower halves in `weak`.
-pub fn logo_at(k: f32, stem: rune::Color, weak: rune::Color) -> El {
-    // x, y, w, h in the logo's 234x42 units; `true` for a counter's lower half.
-    const RECTS: [(f32, f32, f32, f32, bool); 40] = [
-        (0., 6., 24., 6., false), (0., 12., 6., 24., false), (18., 12., 6., 24., false), (6., 30., 12., 6., false), (6., 18., 12., 12., true),
-        (30., 6., 24., 6., false), (30., 12., 6., 30., false), (48., 12., 6., 24., false), (36., 30., 12., 6., false), (36., 18., 12., 12., true),
-        (60., 6., 24., 6., false), (60., 12., 6., 24., false), (78., 12., 6., 12., false), (66., 18., 12., 6., false), (66., 30., 18., 6., false), (66., 24., 18., 6., true),
-        (90., 6., 18., 6., false), (90., 12., 6., 24., false), (108., 12., 6., 24., false), (96., 18., 12., 18., true),
-        (120., 6., 24., 6., false), (120., 12., 6., 18., false), (120., 30., 24., 6., false), (126., 18., 18., 12., true),
-        (150., 6., 24., 6., false), (150., 12., 6., 24., false), (168., 12., 6., 24., false), (156., 30., 12., 6., false), (156., 18., 12., 12., true),
-        (180., 6., 18., 6., false), (198., 0., 6., 36., false), (180., 12., 6., 24., false), (186., 30., 12., 6., false), (186., 18., 12., 12., true),
-        (210., 6., 24., 6., false), (210., 12., 6., 24., false), (228., 12., 6., 12., false), (216., 18., 12., 6., false), (216., 30., 18., 6., false), (216., 24., 18., 6., true),
+/// The Theia Code prism/eye mark at `k` points a unit (234 x 42 units): the `512×512` master
+/// (`theia-mark.svg`) scaled by `42/512` and centred in the stage (`x' = 96 + x * 42/512`,
+/// `y' = y * 42/512`), matching the splash outline in `shell/view/splash.rs` vertex-for-vertex.
+/// The full eye and the `T` pupil bars take `stem`; the lower facet arc redrawn over the eye's
+/// lower half takes the master's amber at `stem`'s alpha (`weak` is kept for the callers' pair).
+pub fn logo_at(k: f32, stem: rune::Color, _weak: rune::Color) -> El {
+    const PATHS: [&str; 2] = [
+        "M102.5625 21Q117 1.9688 131.4375 21Q117 40.0312 102.5625 21Z",
+        "M102.5625 21Q117 40.0312 131.4375 21",
     ];
+    const T_BARS: [[f32; 4]; 2] = [
+        [109.9453, 16.0781, 14.1094, 3.2812],
+        [115.3594, 16.0781, 3.2812, 10.1719],
+    ];
+    static PARSED: std::sync::OnceLock<[Path; 2]> = std::sync::OnceLock::new();
+    let paths = PARSED.get_or_init(|| std::array::from_fn(|i| Path::from_svg(PATHS[i])));
+    let style = StrokeStyle::new().with_cap(LineCap::Butt).with_join(LineJoin::Round);
+    let amber = rune::color::hex("#E8A33D").unwrap_or(stem).alpha(stem.a);
+    let shape = Shape::new()
+        .view_box(234.0, 42.0)
+        .stroke_path_styled(&paths[0], 3.4453, &style, stem)
+        .stroke_path_styled(&paths[1], 3.4453, &style, amber)
+        .rounded_rect(T_BARS[0], 0.6562, stem)
+        .rounded_rect(T_BARS[1], 0.6562, stem);
     // A picture, as Desktop's SVG and canvas are: right to left doesn't mirror it.
-    let mut logo = el().size(78.0 * 3.0 * k, 14.0 * 3.0 * k).dir(rune::Direction::Ltr);
-    for (x, y, w, h, counter) in RECTS {
-        logo = logo.child(el().absolute(x * k, y * k).size(w * k, h * k).fill(if counter { weak } else { stem }));
-    }
-    logo
+    canvas(shape).size(78.0 * 3.0 * k, 14.0 * 3.0 * k).dir(rune::Direction::Ltr)
 }
 
 /// The panel's geometry from arithmetic on its size, as the draft page lays it out: what the egg

@@ -1,9 +1,9 @@
 //! View rendering for [`super`] (`packages/app/src/servers/connect/screen.tsx`, `screen.css`, and
-//! `scanner.tsx`): 160 pt OpenCode wordmark, pairing link / password form, camera scan button and
+//! `scanner.tsx`): 160 pt Theia Code wordmark, pairing link / password form, camera scan button and
 //! availability hints, live QR scanner view, and selectable `opencode pair` footer pill.
 
 use opencode_i18n::t;
-use rune::{Align, Color, Cx, Direction, El, TextEdit, TextStyle, Tx, col, el, row, text};
+use rune::{Align, Color, Cx, Direction, El, LineCap, LineJoin, Path, Shape, StrokeStyle, TextEdit, TextStyle, Tx, canvas, col, el, row, text};
 use rune_kit::{ButtonVariant, TextInput};
 
 use super::camera::{CameraState, ScanError, ScanState};
@@ -31,27 +31,31 @@ fn scan_error_words(e: ScanError) -> &'static str {
     }
 }
 
-/// 160 pt OpenCode wordmark matching `@opencode/ui/wordmark` (`screen.css:19-23`).
+/// 160 pt Theia Code wordmark matching `@opencode/ui/wordmark` (`screen.css:19-23`): the prism/eye
+/// mark (`theia-mark.svg`) fitted into the 234x42 stage, as in `shell/view/splash.rs`.
 fn brand_wordmark(p: &Pal) -> El {
-    const RECTS: [(f32, f32, f32, f32, bool); 40] = [
-        (0., 6., 24., 6., false), (0., 12., 6., 24., false), (18., 12., 6., 24., false), (6., 30., 12., 6., false), (6., 18., 12., 12., true),
-        (30., 6., 24., 6., false), (30., 12., 6., 30., false), (48., 12., 6., 24., false), (36., 30., 12., 6., false), (36., 18., 12., 12., true),
-        (60., 6., 24., 6., false), (60., 12., 6., 24., false), (78., 12., 6., 12., false), (66., 18., 12., 6., false), (66., 30., 18., 6., false), (66., 24., 18., 6., true),
-        (90., 6., 18., 6., false), (90., 12., 6., 24., false), (108., 12., 6., 24., false), (96., 18., 12., 18., true),
-        (120., 6., 24., 6., false), (120., 12., 6., 18., false), (120., 30., 24., 6., false), (126., 18., 18., 12., true),
-        (150., 6., 24., 6., false), (150., 12., 6., 24., false), (168., 12., 6., 24., false), (156., 30., 12., 6., false), (156., 18., 12., 12., true),
-        (180., 6., 18., 6., false), (198., 0., 6., 36., false), (180., 12., 6., 24., false), (186., 30., 12., 6., false), (186., 18., 12., 12., true),
-        (210., 6., 24., 6., false), (210., 12., 6., 24., false), (228., 12., 6., 12., false), (216., 18., 12., 6., false), (216., 30., 18., 6., false), (216., 24., 18., 6., true),
+    const PATHS: [&str; 2] = [
+        "M102.5625 21Q117 1.9688 131.4375 21Q117 40.0312 102.5625 21Z",
+        "M102.5625 21Q117 40.0312 131.4375 21",
     ];
+    const T_BARS: [[f32; 4]; 2] = [
+        [109.9453, 16.0781, 14.1094, 3.2812],
+        [115.3594, 16.0781, 3.2812, 10.1719],
+    ];
+    static PARSED: std::sync::OnceLock<[Path; 2]> = std::sync::OnceLock::new();
+    let paths = PARSED.get_or_init(|| std::array::from_fn(|i| Path::from_svg(PATHS[i])));
     let w = 160.0_f32;
-    let k = w / 234.0;
-    let h = 42.0 * k;
+    let h = 42.0 * (w / 234.0);
     let stem: Color = p.text.alpha(if p.dark { 0.28 } else { 0.22 });
-    let weak: Color = p.text.alpha(if p.dark { 0.12 } else { 0.08 });
-    let mut logo = el().key("server-connect-brand").role("img").label("OpenCode").size(w, h).dir(Direction::Ltr);
-    for (x, y, rw, rh, counter) in RECTS {
-        logo = logo.child(el().absolute(x * k, y * k).size(rw * k, rh * k).fill(if counter { weak } else { stem }));
-    }
+    let style = StrokeStyle::new().with_cap(LineCap::Butt).with_join(LineJoin::Round);
+    let amber = rune::color::hex("#E8A33D").unwrap_or(stem).alpha(stem.a);
+    let shape = Shape::new()
+        .view_box(234.0, 42.0)
+        .stroke_path_styled(&paths[0], 3.4453, &style, stem)
+        .stroke_path_styled(&paths[1], 3.4453, &style, amber)
+        .rounded_rect(T_BARS[0], 0.6562, stem)
+        .rounded_rect(T_BARS[1], 0.6562, stem);
+    let logo = canvas(shape).key("server-connect-brand").role("img").label("Theia Code").size(w, h).dir(Direction::Ltr);
     row().w_full().justify_center().mb(16.0).child(logo)
 }
 

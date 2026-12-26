@@ -20,6 +20,7 @@ Decoupled Rust feature crates in a flat, parallel layer with zero cross-feature 
 | --- | --- | --- |
 | `features/annotations` | `opencode-feature-annotations` | Timeline/terminal quote toolbar, composer comment cards, floating quote-comment editor, and code/diff line comments |
 | `features/composer-input` | `opencode-feature-composer-input` | Composer attachments, remote upload runner/toast, file dropzone overlay, suggestions state machine, history popover, slash commands, and prompt history |
+| `features/computer-use` | `opencode-feature-computer-use` | Explicit consent/capture/emergency-stop state machine, settings dialog and `/computer-use` command, session detection, 10 fps capture preview, loopback-only MCP bridge (`screenshot` and input tools, registered via the existing experimental MCP add/remove routes while consent is active; same-machine servers only), Windows DXGI Desktop Duplication (GDI fallback) + `SendInput`, and Linux Wayland xdg-desktop-portal ScreenCast + RemoteDesktop (PipeWire) or X11 MIT-SHM (`XGetImage` fallback) + XTest backends (FFI unsafe allowlisted; wasm32/macOS excluded) |
 | `features/connect` | `opencode-feature-connect` | Provider and integration connect dialog, catalog sync, picker catalog reads, and ChatGPT plan welcome |
 | `features/dictation` | `opencode-feature-dictation` | Hex voice dictation state machine, presence watcher, and composer toolbar controls |
 | `features/egg` | `opencode-feature-egg` | New-session wordmark Easter egg (lodger, 3D pin board, Brick Breaker, synthesized sounds; GPU/FFI unsafe allowlisted) |
@@ -111,7 +112,7 @@ apps/desktop/src/
 ├── shell/          # Window chrome, `app_state.rs` (App field clusters), appearance, commands, diag, input, menus, narrow, nav, panels, tabs, view
 ├── session/        # Composer, SSE/WS events, inbox/queue, session menu, meta, pages, timeline adapters
 ├── workspace/      # Lifecycle (launch, restore, storage, jobs, reconnect, rune_mcp, tips, new_worktree), projects, search, servers, system, windows
-├── surfaces/       # Thin host adapters for browser, code_view, egg, files, glitch, office, review, terminal, updater
+├── surfaces/       # Thin host adapters for browser, code_view, computer_use, egg, files, glitch, office, review, terminal, updater
 ├── dialogs/        # Thin host adapters for connect, mcp, model_picker, model_prefs, settings
 ├── plugin_host/    # Psychoscript JS plugin host split into `runtime/`, `ui/`, `bridge/`, `services/`, and `native/`
 └── stories/        # Storybook playground, scenes, demo playback, and standalone story modules (`stories` Cargo feature)
@@ -295,7 +296,7 @@ pwsh scripts/guardrails.ps1   # Windows PowerShell
 6. **Unified web library (Rule 6):** verified from `cargo metadata` — `opencode-web` (`apps/web/Cargo.toml`) must have a direct normal dependency on `opencode-desktop` and must not duplicate any `features/*` dependencies.
 7. **Zero automated tests (Rule 7):** no `#[test]` or `#[cfg(...test...)]` (outside comments/strings) and no tracked test file paths (`tests.rs`, `*_tests.rs`, `*_test.rs`, `tests/`) under `apps/`, `crates/`, or `features/` (see `AGENTS.md`).
 8. **Hard `<= 800`-line cap (Rule 8):** every tracked `.rs` file in `apps/desktop/`, `features/`, and hand-written workspace `crates/` (excluding `crates/opencode-plugin-spec/src/generated/` and `crates/browser-pane/`) is hard-capped at `<= 800` lines.
-9. **Pure feature crate `#![forbid(unsafe_code)]` (Rule 9):** every `features/*/src/lib.rs` must declare `#![forbid(unsafe_code)]` (outside comments) outside the explicit FFI/GPU allowlist (`egg`, `office`, `open-in`, `updater`), and allowlist entries are validated against disk.
+9. **Pure feature crate `#![forbid(unsafe_code)]` (Rule 9):** every `features/*/src/lib.rs` must declare `#![forbid(unsafe_code)]` (outside comments) outside the explicit FFI/GPU allowlist (`computer-use`, `egg`, `office`, `open-in`), and allowlist entries are validated against disk.
 10. **No `use crate::*;` wildcards (Rule 10):** zero `use crate::*;` (including `pub use crate::*;`) imports in `apps/desktop/src/` (outside comments/strings).
 11. **Structural workspace invariants (Rule 11):** `features/<id>` package names must equal `opencode-feature-<id>`; every tracked `{apps,crates,features}/*/Cargo.toml` outside `EXCLUDED_MANIFESTS` in `scripts/guardrails/arch-check.mjs` (`apps/browser-engine/Cargo.toml`, `apps/office-engine/Cargo.toml`, `crates/office-preview/Cargo.toml`) must be a workspace member; every `anomalyco/rune` dependency and patch in workspace root `Cargo.toml` (`packages/desktop/Cargo.toml`) must pin the same `rev`; and every `.js` source inside a built-in `plugins/<id>/` directory with `plugin.toml` must use CommonJS (`require` / `module.exports`), not ESM `import`/`export`.
 

@@ -25,17 +25,17 @@ const SHIMMER_KIND: f32 = 4.0;
 const SHADOW: f32 = 5.0;
 const RING: f32 = 6.0;
 
-/// The logo's blocks (`ui/logo.tsx`), in its 234x42 units: x, y, w, h, and whether it's a
-/// counter's lower half (`--icon-weak-base`).
-const RECTS: [(f64, f64, f64, f64, bool); 40] = [
-    (0., 6., 24., 6., false), (0., 12., 6., 24., false), (18., 12., 6., 24., false), (6., 30., 12., 6., false), (6., 18., 12., 12., true),
-    (30., 6., 24., 6., false), (30., 12., 6., 30., false), (48., 12., 6., 24., false), (36., 30., 12., 6., false), (36., 18., 12., 12., true),
-    (60., 6., 24., 6., false), (60., 12., 6., 24., false), (78., 12., 6., 12., false), (66., 18., 12., 6., false), (66., 30., 18., 6., false), (66., 24., 18., 6., true),
-    (90., 6., 18., 6., false), (90., 12., 6., 24., false), (108., 12., 6., 24., false), (96., 18., 12., 18., true),
-    (120., 6., 24., 6., false), (120., 12., 6., 18., false), (120., 30., 24., 6., false), (126., 18., 18., 12., true),
-    (150., 6., 24., 6., false), (150., 12., 6., 24., false), (168., 12., 6., 24., false), (156., 30., 12., 6., false), (156., 18., 12., 12., true),
-    (180., 6., 18., 6., false), (198., 0., 6., 36., false), (180., 12., 6., 24., false), (186., 30., 12., 6., false), (186., 18., 12., 12., true),
-    (210., 6., 24., 6., false), (210., 12., 6., 24., false), (228., 12., 6., 12., false), (216., 18., 12., 6., false), (216., 30., 18., 6., false), (216., 24., 18., 6., true),
+/// The Theia Code mark's blocks (`theia-mark.svg`, fitted into the 234x42 stage as in
+/// `view::logo_at`), in stage units: x, y, w, h, and whether it's the lower (amber) facet arc.
+/// The eye's stroke is rasterized into 3-unit runs; the `T` pupil bars are exact.
+const RECTS: [(f64, f64, f64, f64, bool); 14] = [
+    (111., 9., 12., 3., false), (108., 12., 18., 3., false),
+    (105., 15., 6., 3., false), (123., 15., 6., 3., false),
+    (102., 18., 3., 3., false), (129., 18., 3., 3., false),
+    (109.9453, 16.0781, 14.1094, 3.2812, false), (115.3594, 16.0781, 3.2812, 10.1719, false),
+    (102., 21., 3., 3., true), (129., 21., 3., 3., true),
+    (105., 24., 6., 3., true), (123., 24., 6., 3., true),
+    (108., 27., 18., 3., true), (111., 30., 12., 3., true),
 ];
 
 /// sRGB-encoded channels, 0 to 1, of a colour.
@@ -107,7 +107,7 @@ fn layer(origin: [f64; 2], r: [f64; 4], scale: f64) -> LayerAt {
     }
 }
 
-/// The wordmark's box: the flat letters (while shown), the notch, the shimmer, then the lodger.
+/// The wordmark's box: the flat mark (while shown), the shimmer, then the lodger.
 fn mid(out: &mut Vec<Shape>, live: &Live, p: &Pal, rect: [f32; 4], now: f64) {
     out.clear();
     let kd = f64::from(rect[2]) / 234.0;
@@ -116,18 +116,15 @@ fn mid(out: &mut Vec<Shape>, live: &Live, p: &Pal, rect: [f32; 4], now: f64) {
     let dark = live.geo.get().dark;
     // While the flat wordmark is at rest the page draws it (iew::wordmark); the egg only while it moves.
     if live.page.flat == super::Flat::Egg {
-        let (stem, weak) = super::view::letter_colors(p);
-        let (weak_a, stem, weak) = (f64::from(weak.a), enc(stem), enc(weak));
+        let (stem, _weak) = super::view::letter_colors(p);
+        let facet = rune::color::hex("#E8A33D").unwrap_or(stem);
+        let (stem, facet) = (enc(stem), enc(facet));
         for &(x, y, w, h, counter) in &RECTS {
             let i = ((x / 30.0) as usize).min(7);
             let (opacity, m) = d.letters[i];
             let a = opacity * 0.16;
-            let color = if counter { premul(weak, a * weak_a) } else { premul(stem, a) };
+            let color = if counter { premul(facet, a) } else { premul(stem, a) };
             out.push(axis_rect(stage.then(m), [x, y, w, h], color, RECT, [0.0; 4]));
-        }
-        let (opacity, m) = d.letters[7];
-        if d.notch * opacity > 0.0 {
-            out.push(axis_rect(stage.then(m), [224.6, 8.6, 3.8, 3.8], premul(enc(p.bg_base), d.notch * opacity), RECT, [0.0; 4]));
         }
         if let Shimmer::Running { since } = live.shimmer {
             let t = ((now - since) / SHIMMER).clamp(0.0, 1.0);
@@ -136,10 +133,8 @@ fn mid(out: &mut Vec<Shape>, live: &Live, p: &Pal, rect: [f32; 4], now: f64) {
             let w = 234.0 * kd;
             let x50 = f64::from(rect[0]) + (-0.5 + 2.0 * t) * w;
             let mask = [(x50 - 0.3 * w) as f32, x50 as f32, (x50 + 0.3 * w) as f32, 0.0];
-            for &(x, y, ww, h, counter) in &RECTS {
-                if !counter {
-                    out.push(axis_rect(stage, [x, y, ww, h], premul([1.0; 3], o), SHIMMER_KIND, mask));
-                }
+            for &(x, y, ww, h, _counter) in &RECTS {
+                out.push(axis_rect(stage, [x, y, ww, h], premul([1.0; 3], o), SHIMMER_KIND, mask));
             }
         }
     }

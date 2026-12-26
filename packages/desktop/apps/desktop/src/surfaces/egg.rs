@@ -60,9 +60,11 @@ mod native {
                 )
                 .when(|s| can_play_command(s)),
             );
-            builder.schedule(crate::tick::stage::INGEST_LOCAL, "egg.poll", |s, now, tx| {
-                poll(s, now, tx)
-            });
+            builder.schedule(
+                crate::tick::stage::INGEST_LOCAL,
+                "egg.poll",
+                |s, now, tx| poll(s, now, tx),
+            );
             builder.add_visibility("egg.visibility", |s, shown, tx| visibility(s, shown, tx));
         }
     }
@@ -96,12 +98,12 @@ mod web {
 
     pub mod view {
         use opencode_ui::palette::Pal;
-        use rune::{El, el, row};
+        use rune::{El, LineCap, LineJoin, Path, Shape, StrokeStyle, canvas, el, row};
 
         use crate::App;
 
-        /// The flat new-session OpenCode wordmark (`new-session/view.tsx:105-113`,
-        /// `features/egg/src/view.rs`), without the interactive Easter egg.
+        /// The flat new-session Theia Code mark (`features/egg/src/view.rs`), without the
+        /// interactive Easter egg.
         pub fn wordmark(_s: &App, p: &Pal, width: f32, top: Option<f32>, _dark: bool) -> El {
             let width = f64::from(if width > 0.0 { width } else { 1280.0 });
             let span = 0.8 * (width - 48.0).min(720.0);
@@ -117,30 +119,47 @@ mod web {
             let at = [(sx - bx) as f32, (sy - by) as f32];
             let (stem, weak) = letter_colors(p);
             let (stem, weak) = (stem.alpha(stem.a * 0.16), weak.alpha(weak.a * 0.16));
-            let still = logo_at(k, stem, weak).key("wordmark").absolute(at[0], at[1]);
-            let boxed =
-                el().key("wordmark-box").w(bw as f32).h(bh as f32).instant_changes().child(still);
-            row().key("wordmark-row").w_full().justify_center().child(boxed)
+            let still = logo_at(k, stem, weak)
+                .key("wordmark")
+                .absolute(at[0], at[1]);
+            let boxed = el()
+                .key("wordmark-box")
+                .w(bw as f32)
+                .h(bh as f32)
+                .instant_changes()
+                .child(still);
+            row()
+                .key("wordmark-row")
+                .w_full()
+                .justify_center()
+                .child(boxed)
         }
 
-        fn logo_at(k: f32, stem: rune::Color, weak: rune::Color) -> El {
-            const RECTS: [(f32, f32, f32, f32, bool); 40] = [
-                (0., 6., 24., 6., false), (0., 12., 6., 24., false), (18., 12., 6., 24., false), (6., 30., 12., 6., false), (6., 18., 12., 12., true),
-                (30., 6., 24., 6., false), (30., 12., 6., 30., false), (48., 12., 6., 24., false), (36., 30., 12., 6., false), (36., 18., 12., 12., true),
-                (60., 6., 24., 6., false), (60., 12., 6., 24., false), (78., 12., 6., 12., false), (66., 18., 12., 6., false), (66., 30., 18., 6., false), (66., 24., 18., 6., true),
-                (90., 6., 18., 6., false), (90., 12., 6., 24., false), (108., 12., 6., 24., false), (96., 18., 12., 18., true),
-                (120., 6., 24., 6., false), (120., 12., 6., 18., false), (120., 30., 24., 6., false), (126., 18., 18., 12., true),
-                (150., 6., 24., 6., false), (150., 12., 6., 24., false), (168., 12., 6., 24., false), (156., 30., 12., 6., false), (156., 18., 12., 12., true),
-                (180., 6., 18., 6., false), (198., 0., 6., 36., false), (180., 12., 6., 24., false), (186., 30., 12., 6., false), (186., 18., 12., 12., true),
-                (210., 6., 24., 6., false), (210., 12., 6., 24., false), (228., 12., 6., 12., false), (216., 18., 12., 6., false), (216., 30., 18., 6., false), (216., 24., 18., 6., true),
+        fn logo_at(k: f32, stem: rune::Color, _weak: rune::Color) -> El {
+            // The prism/eye mark fitted into the 234x42 stage, as `features/egg/src/view.rs`.
+            const PATHS: [&str; 2] = [
+                "M102.5625 21Q117 1.9688 131.4375 21Q117 40.0312 102.5625 21Z",
+                "M102.5625 21Q117 40.0312 131.4375 21",
             ];
-            let mut logo = el().size(78.0 * 3.0 * k, 14.0 * 3.0 * k).dir(rune::Direction::Ltr);
-            for (x, y, w, h, counter) in RECTS {
-                logo = logo.child(
-                    el().absolute(x * k, y * k).size(w * k, h * k).fill(if counter { weak } else { stem }),
-                );
-            }
-            logo
+            const T_BARS: [[f32; 4]; 2] = [
+                [109.9453, 16.0781, 14.1094, 3.2812],
+                [115.3594, 16.0781, 3.2812, 10.1719],
+            ];
+            static PARSED: std::sync::OnceLock<[Path; 2]> = std::sync::OnceLock::new();
+            let paths = PARSED.get_or_init(|| std::array::from_fn(|i| Path::from_svg(PATHS[i])));
+            let style = StrokeStyle::new()
+                .with_cap(LineCap::Butt)
+                .with_join(LineJoin::Round);
+            let amber = rune::color::hex("#E8A33D").unwrap_or(stem).alpha(stem.a);
+            let shape = Shape::new()
+                .view_box(234.0, 42.0)
+                .stroke_path_styled(&paths[0], 3.4453, &style, stem)
+                .stroke_path_styled(&paths[1], 3.4453, &style, amber)
+                .rounded_rect(T_BARS[0], 0.6562, stem)
+                .rounded_rect(T_BARS[1], 0.6562, stem);
+            canvas(shape)
+                .size(78.0 * 3.0 * k, 14.0 * 3.0 * k)
+                .dir(rune::Direction::Ltr)
         }
 
         fn letter_colors(p: &Pal) -> (rune::Color, rune::Color) {

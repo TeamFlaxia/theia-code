@@ -410,8 +410,10 @@ impl Server {
     }
 
     /// The server shares this machine's filesystem, so a local path means the same file there.
+    /// Only exact `localhost` or an IP parsed with `IpAddr::is_loopback` qualifies; a tunnel,
+    /// WSL distro or contributed server marked `remote_files` stays remote even on a loopback URL.
     pub fn is_local(&self) -> bool {
-        !self.remote_files && crate::servers::loopback_origin(&self.base).is_some()
+        !self.remote_files && http::loopback(&self.base)
     }
 
     pub fn get(&self, path: &str) -> Result<Value, WireError> {

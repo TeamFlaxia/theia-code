@@ -1,6 +1,6 @@
 {
-  "name": "OpenCode",
-  "short_name": "OpenCode",
+  "name": "Theia Code",
+  "short_name": "Theia Code",
   "description": "The open source coding agent.",
   "id": "/",
   "start_url": "/",
