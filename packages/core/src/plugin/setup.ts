@@ -519,8 +519,7 @@ export function render(plan: Plan, available: readonly Available[], outcome: App
   lines.push(
     "",
     "Next steps:",
-    "- Run `/check` to validate the configuration references, flags, and conflicts without live requests.",
-    "- Run `/check --live` to probe each configured model.",
+    "- Run `/check` to validate configuration references, flags, and conflicts; add `--live` to probe each configured model once.",
     "- Run `/ulw <instruction>` to start an orchestrated task graph.",
     "- Run `/orchestration` to review or edit tiers, agents, task profiles, council, and fallback.",
   )

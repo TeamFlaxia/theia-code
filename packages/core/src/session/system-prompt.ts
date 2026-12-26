@@ -1,5 +1,6 @@
 export * as SessionSystemPrompt from "./system-prompt.js"
 
+import { Efficiency } from "../prompt/efficiency.js"
 import PROMPT from "./runner/prompt/system.txt"
 
 // The parallel-tools bullet is sourced from system.txt; exporting the line lets Code Mode swap it without duplicating
@@ -21,5 +22,5 @@ export function make(_tools: ReadonlyArray<string> = []) {
 }
 
 export function render(prompt: string, _tools: ReadonlyArray<string> = []) {
-  return prompt.replaceAll("${OPENCODE_TOOL_GUIDANCE}", "")
+  return Efficiency.withRules(prompt.replaceAll("${OPENCODE_TOOL_GUIDANCE}", ""))
 }

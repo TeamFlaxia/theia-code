@@ -109,7 +109,8 @@ export const description = (wait: boolean, join = false) =>
       : "Keep working on non-overlapping tasks, or briefly tell the user what you launched and end your response. Do not sleep, poll, or proactively check on the child's progress.",
     "New child sessions start with fresh context, so include all relevant context and instructions when you don't pass a sessionID.",
     "Pass the returned sessionID to continue that specific child conversation. A follow-up to a running child joins its current run.",
-  "Set `workspace` to run a new child in its own worktree when the `agent_workspaces` flag is enabled.",
+    "Set `workspace` to run a new child in its own worktree when the `agent_workspaces` flag is enabled.",
+    "Ask the child to work efficiently: prefer grep/glob/read tools over shell grep/cat/sed/find, pass workdir instead of cd, run narrow checks once, and return a concise report when the request is answered.",
   ].join("\n")
 
 export const Plugin = {

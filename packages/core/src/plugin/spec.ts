@@ -13,12 +13,12 @@ export const SPEC_PATH = "SPEC.md"
 const sections = ["# Goal", "## Non-goals", "## Requirements", "## Acceptance", "## Open questions"]
 
 const steps = [
-  "1. Ask up to 5 clarifying questions **one at a time** with the `question` tool, and only about gaps that change the implementation.",
+  "1. Ask up to 5 clarifying questions **one at a time** with the `question` tool, and only about gaps that change the implementation. Read only the files needed to answer them; do not scan the whole repository.",
   "2. Stop asking once the remaining questions would not change the design.",
   `3. Write \`${SPEC_PATH}\` at the project root with exactly these sections, in this order:`,
   ...sections.map((section) => `   - \`${section}\``),
   "4. Keep it under 80 lines, use bullet points, and do not modify any other file.",
-  `5. Reply with the \`${SPEC_PATH}\` path and a one-line summary when done.`,
+  `5. Stop after replying with the \`${SPEC_PATH}\` path and a one-line summary. Do not run whole-repo checks.`,
 ]
 
 /**

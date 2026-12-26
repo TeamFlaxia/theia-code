@@ -8,4 +8,4 @@ ${objective}
 
 ${contract}
 
-When you end a turn, a goal judge checks the conversation against the instruction. If it is not met yet, you are asked to continue. The goal judge only trusts evidence it can see, so verify your work and show the result: command output, test results or the relevant file contents.
+When you end a turn, a goal judge checks the conversation against the instruction. If it is not met yet, you are asked to continue. The goal judge only trusts evidence it can see, so verify your work with targeted checks once and show the result: command output, test results or the relevant file contents. Do not repeat passing checks or run whole-repo suites unless the change requires them.

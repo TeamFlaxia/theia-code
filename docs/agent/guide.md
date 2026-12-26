@@ -109,7 +109,7 @@ edit: { "path": "src/auth.ts", "anchor": "3f9a1c2b", "oldString": "...", "newStr
 /spec done
 ```
 
-`/spec` は設計を変える質問だけを1問ずつ最大5問し、`# Goal` / `## Non-goals` / `## Requirements` / `## Acceptance` / `## Open questions` の固定構成80行以内で `SPEC.md` を書きます。`/spec done` は見出しを検査し、`/ulw` での実行を案内します。
+`/spec` は設計を変える質問だけを1問ずつ最大5問し、トピックに関係するファイルだけを読んで、質問が設計を変えなくなったら止めます。`# Goal` / `## Non-goals` / `## Requirements` / `## Acceptance` / `## Open questions` の固定構成80行以内で `SPEC.md` を1回書き、whole-repo チェックはせず path と一行要約を返して停止します。`/spec done` は見出しを検査し、`/ulw` での実行を案内します。
 
 ## オーケストレーションを使う
 
@@ -128,7 +128,7 @@ edit: { "path": "src/auth.ts", "anchor": "3f9a1c2b", "oldString": "...", "newStr
 - `/goal <objective>`: タスクグラフなしの Goal 継続ループ。監査フラグを同じようにつけられます。
 - `/divide`: `/ulw` の非表示・非推奨互換エイリアス。
 - 制御は `/ulw pause|resume|clear` と `/goal pause|resume|clear` が同じ全体操作に入ります。サーバー再起動後は paused になるため resume します。
-- `orchestration_agents` ON では Build が Conductor（`edit`/`write`/`patch` 拒否、task graph と委譲を担当）、Plan が Planner（read-only の実行可能 task graph ハンドオフ）になります。`/ulw` / `/divide` は必要なら Conductor に切り替えて元 agent を保存し、clear / 完了 / revert で復元します。
+- `orchestration_agents` ON では Build が Conductor（`edit`/`write`/`patch` 拒否、task graph と委譲を担当）、Plan が Planner（read-only の実行可能 task graph ハンドオフ）になります。Conductor は実装タスクを重複 dispatch せず、各タスクを一度だけ dispatch して完了・blocked で停止します。Planner は対象を絞って調査し、各タスクに最小の検証コマンドを含めます。`/ulw` / `/divide` は必要なら Conductor に切り替えて元 agent を保存し、clear / 完了 / revert で復元します。
 - Conductor の `shell` は wildcard で ask ですが、`shell_readonly`（local/dev 既定 ON）が有効なら portable scanner が読み取り専用と証明したコマンド（`ls`、`git status`、`rg`、`cat`、読み取り専用コマンドのパイプラインなど）は自動許可され、保留リクエストは作られません。変更を伴うコマンド（`rm`、`git commit`、リダイレクト、`find -delete` など）は ask のままです。明示的な deny は常に拒否され、resource 固有の ask / deny ルール（例: `git status*` の ask、`cat *` の deny）も fast path より優先されます。
 - `auto_allow`（opt-in only、全ビルド既定 OFF）を有効にすると、本来 ask になる permission 判断（shell・ファイル・外部ディレクトリの確認や evaluate hook の ask）が自動で allow に変換され、pending リクエストを作りません。agent / session / managed policy / hook の明示的な deny は常に優先され、決して回避されません。OFF のときは従来の ask 挙動のままです。`OPENCODE_FLAGS=auto_allow` または `experimental.auto_allow: true` で有効化します（`all` / `all_flags` では有効になりません）。
 

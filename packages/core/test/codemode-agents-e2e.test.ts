@@ -1314,6 +1314,7 @@ describe("subagent_join", () => {
         const child = (yield* h.llm.requests()).find((request) => request.model.id === "reviewer")!
         const prompt = text(child)
         expect(prompt).toContain("Frame check")
+        expect(prompt).not.toContain("Efficiency rules:")
         if (join) {
           expect(prompt).not.toContain("wait for it before finishing")
           expect(prompt).not.toContain("Anything still running when the worker closes is stopped")

@@ -44,6 +44,7 @@ import { SessionBlob } from "./blob.js"
 import { InstructionBlobTable, InstructionStateTable, SessionMessageTable, SessionTable } from "./sql.js"
 import { SessionStored } from "./stored.js"
 import { SessionSystemPrompt } from "./system-prompt.js"
+import { Efficiency } from "../prompt/efficiency.js"
 
 type Db = Database.Interface["db"]
 type RawDraft = Omit<SCU.RawPart, "index" | "offsetTokens">
@@ -208,7 +209,9 @@ const resolvePrompt = Effect.fnUntraced(function* (
     : Object.hasOwn(values, "core/codemode")
       ? ["execute"]
       : []
-  const rawBase = sel?.agent.info.system ?? SessionSystemPrompt.make(toolNames)
+  const rawBase = sel?.agent.info.system
+    ? Efficiency.withRules(sel.agent.info.system)
+    : SessionSystemPrompt.make(toolNames)
   const baseText =
     sel?.agent.info.system || !model
       ? rawBase

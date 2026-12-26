@@ -34,7 +34,13 @@ import { run } from "../test-run.js"
 import { TierResolver } from "../tier.js"
 import { PluginHost } from "./host.js"
 import { GOAL_PLUGIN_ID, GOAL_PREFIX, SCHEDULER_PLUGIN_ID, TASKRUN_PREFIX } from "./ids.js"
-import { findTypecheckDirectory, typecheck, type CheckStatus, type TestStatus } from "./verify.js"
+import {
+  findTypecheckDirectory,
+  resolveVerificationDirectories,
+  typecheck,
+  type CheckStatus,
+  type TestStatus,
+} from "./verify.js"
 
 export const PLUGIN_ID = SCHEDULER_PLUGIN_ID
 export const CACHE_WARM_MS = 1500
@@ -55,9 +61,38 @@ export const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000
 export const DEFAULT_MAX_ATTEMPTS = Scheduler.DEFAULT_MAX_ATTEMPTS
 
 const MAX_DETAIL = 2_000
-const clipDetail = (text: string) => {
+const DETAIL_MARKER = "\n…\n"
+const clipText = (text: string, max: number) => {
+  if (max <= 0) return ""
   const trimmed = text.trim()
-  return trimmed.length <= MAX_DETAIL ? trimmed : `…\n${trimmed.slice(-MAX_DETAIL)}`
+  if (trimmed.length <= max) return trimmed
+  if (max <= DETAIL_MARKER.length) return trimmed.slice(0, max)
+  const available = max - DETAIL_MARKER.length
+  const head = Math.ceil(available / 2)
+  return `${trimmed.slice(0, head)}${DETAIL_MARKER}${trimmed.slice(-(available - head))}`
+}
+const clipDetail = (text: string) => clipText(text, MAX_DETAIL)
+const allocateLengths = (lengths: ReadonlyArray<number>, budget: number) => {
+  const allocation = lengths.map(() => 0)
+  let remaining = Math.max(0, budget)
+  let open = lengths.map((length, index) => ({ index, length })).filter((item) => item.length > 0)
+  while (open.length > 0 && remaining > 0) {
+    const share = Math.floor(remaining / open.length)
+    const small = open.filter((item) => item.length <= share)
+    if (small.length === 0) {
+      const extra = remaining - share * open.length
+      open.forEach((item, position) => {
+        allocation[item.index] = share + (position < extra ? 1 : 0)
+      })
+      break
+    }
+    for (const item of small) {
+      allocation[item.index] = item.length
+      remaining -= item.length
+    }
+    open = open.filter((item) => item.length > share)
+  }
+  return allocation
 }
 
 type Task = TaskScheduler.Task
@@ -883,6 +918,27 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
           : deps.workspaceDirectory(input.sessionID))
         return cachedDirectory
       })
+    const verifyTask = (verifyInput: {
+      readonly sessionID: SessionSchema.ID
+      readonly task: Task
+      readonly mode?: VerificationMode
+      readonly directory?: string
+    }) =>
+      Effect.gen(function* () {
+        if (verifyInput.task.paths === undefined || verifyInput.task.paths.length === 0)
+          return yield* deps.verify(verifyInput)
+        const directory = verifyInput.directory ?? (yield* parentDirectory())
+        const scope = yield* resolveVerificationDirectories(directory, verifyInput.task.paths)
+        const results = yield* Effect.forEach(
+          scope.directories,
+          (resolved) =>
+            deps
+              .verify({ ...verifyInput, directory: resolved })
+              .pipe(Effect.map((outcome) => ({ directory: resolved, outcome }))),
+          { concurrency: 1 },
+        )
+        return combineScopedVerification(results, scope.detail)
+      })
     const setWorkspace = (taskID: string, workspace: TaskScheduler.Workspace, at: number) => {
       state = Scheduler.recordWorkspace(state, taskID, workspace, at)
     }
@@ -1141,7 +1197,7 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
                 verificationOutcome = { status: "skipped", detail: "Integration verification deferred" }
               } else {
                 const startedAt = yield* deps.now
-                verificationOutcome = yield* deps.verify({
+                verificationOutcome = yield* verifyTask({
                   sessionID: input.sessionID,
                   task: state.tasks.find((item) => item.id === task.id) ?? task,
                   mode,
@@ -1377,7 +1433,7 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
               verificationOutcome = { status: "skipped", detail: "Integration verification deferred" }
             } else {
               const startedAt = yield* deps.now
-              verificationOutcome = yield* deps.verify({ sessionID: input.sessionID, task, mode })
+              verificationOutcome = yield* verifyTask({ sessionID: input.sessionID, task, mode })
               verifyMs = (yield* deps.now) - startedAt
             }
             record({
@@ -2251,7 +2307,7 @@ export function tick(input: SchedulerTickInput, deps: SchedulerTickDeps): Effect
     ) {
       const integrationAt = yield* deps.now
       const startedAt = yield* deps.now
-      const outcome = yield* deps.verify({ sessionID: input.sessionID, task: integrationTask, mode: "integration" })
+      const outcome = yield* verifyTask({ sessionID: input.sessionID, task: integrationTask, mode: "integration" })
       const integrationMs = (yield* deps.now) - startedAt
       record({
         type: "verify",
@@ -2322,6 +2378,82 @@ const verifyTypecheckDirectory = (directory: string) =>
 
 const verifyForMode = (directory: string, mode: VerificationMode | undefined) =>
   mode === "typecheck" ? verifyTypecheckDirectory(directory) : verifyDirectory(directory)
+
+const combineScopedVerification = (
+  results: ReadonlyArray<{ readonly directory: string; readonly outcome: Scheduler.VerificationOutcome }>,
+  scopeDetail?: string,
+): Scheduler.VerificationOutcome => {
+  const status = results.some(({ outcome }) => outcome.status === "failed")
+    ? ("failed" as const)
+    : results.every(({ outcome }) => outcome.status === "skipped")
+      ? ("skipped" as const)
+      : ("passed" as const)
+  if (results.length === 1) {
+    const detail = clipDetail(
+      [scopeDetail, results[0]!.outcome.detail]
+        .filter((part): part is string => part !== undefined && part.trim().length > 0)
+        .join("\n"),
+    )
+    return { status, ...(detail === "" ? {} : { detail }) }
+  }
+  const scope = scopeDetail?.trim()
+  const scopeLine = scope === undefined || scope === "" ? undefined : scope
+  const sections = results.map(({ directory, outcome }) => {
+    const header = `[${directory}]`
+    const body = (outcome.detail ?? outcome.status).trim() || outcome.status
+    return {
+      outcome,
+      header,
+      body,
+      text: `${header} ${body}`,
+      compact: `${header} ${outcome.status}`,
+    }
+  })
+  const failed = sections.filter((section) => section.outcome.status === "failed")
+  if (failed.length === 0) {
+    const detail = clipDetail(
+      [scopeLine, ...sections.map((section) => section.text)]
+        .filter((part): part is string => part !== undefined && part.trim().length > 0)
+        .join("\n"),
+    )
+    return { status, ...(detail === "" ? {} : { detail }) }
+  }
+  const failedHeaders = failed.reduce((sum, section) => sum + section.header.length + 1, 0)
+  const minimumBody = failed.reduce((sum, section) => sum + Math.min(20, section.body.length), 0)
+  const separators = failed.length - 1
+  const maxScope = Math.max(0, MAX_DETAIL - failedHeaders - minimumBody - separators)
+  const clippedScope = scopeLine === undefined ? undefined : clipText(scopeLine, maxScope)
+  const scopeCost = clippedScope === undefined || clippedScope === "" ? 0 : clippedScope.length + 1
+  const bodyBudget = Math.max(0, MAX_DETAIL - scopeCost - failedHeaders - separators)
+  const allocations = allocateLengths(
+    failed.map((section) => section.body.length),
+    bodyBudget,
+  )
+  const failedEntries = failed.map((section, index) => {
+    const body = clipText(section.body, allocations[index]!)
+    const text = body === "" ? section.header : `${section.header} ${body}`
+    return { section, text, length: text.length }
+  })
+  const failedCost =
+    scopeCost + failedEntries.reduce((sum, entry) => sum + entry.length, 0) + separators
+  const passing = sections.filter((section) => section.outcome.status !== "failed")
+  const passingCost = passing.reduce((sum, section) => sum + section.compact.length + 1, 0)
+  const includePassing = passing.length > 0 && passingCost <= MAX_DETAIL - failedCost
+  const failedOutput = new Map(failedEntries.map((entry) => [entry.section, entry.text]))
+  const lines = sections.flatMap((section) =>
+    section.outcome.status === "failed"
+      ? [failedOutput.get(section)!]
+      : includePassing
+        ? [section.compact]
+        : [],
+  )
+  const detail = clipDetail(
+    [clippedScope, ...lines]
+      .filter((part): part is string => part !== undefined && part.trim().length > 0)
+      .join("\n"),
+  )
+  return { status, ...(detail === "" ? {} : { detail }) }
+}
 
 export interface TaskPromptOptions {
   readonly workspace?: TaskScheduler.Workspace

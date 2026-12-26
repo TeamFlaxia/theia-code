@@ -5,6 +5,7 @@ import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { Model } from "@opencode/schema/model"
 import { Effect } from "effect"
 import { Agent } from "../agent.js"
+import { Efficiency } from "../prompt/efficiency.js"
 import { SessionSystemPrompt } from "../session/system-prompt.js"
 
 import PROMPT_GPT from "./system-prompt/gpt.txt"
@@ -103,14 +104,14 @@ export const Plugins = [
 ] as const
 
 function combine(text: string, rendered: string, mode: Mode) {
-  if (mode === "override") return rendered
-  if (mode === "append") return `${text}\n\n${rendered}`
+  if (mode === "override") return Efficiency.withRules(rendered)
+  if (mode === "append") return Efficiency.withRules(`${text}\n\n${rendered}`)
   const newline = text.indexOf("\n")
-  if (newline === -1) return `${text}\n\n${rendered}`
+  if (newline === -1) return Efficiency.withRules(`${text}\n\n${rendered}`)
   const head = text.slice(0, newline)
   const tail = text.slice(newline + 1).replace(/^\n+/, "")
-  if (!tail) return `${head}\n\n${rendered}`
-  return `${head}\n\n${rendered.trimEnd()}\n\n${tail}`
+  if (!tail) return Efficiency.withRules(`${head}\n\n${rendered}`)
+  return Efficiency.withRules(`${head}\n\n${rendered.trimEnd()}\n\n${tail}`)
 }
 
 function applyRules(base: string, model: ModelMatch, toolNames: readonly string[], list: readonly Rule[]) {
@@ -123,7 +124,7 @@ function applyRules(base: string, model: ModelMatch, toolNames: readonly string[
 
 /** Pure single-source-of-truth prompt transform matching the registered `make()` plugins above. */
 export function apply(base: string, model: ModelMatch, toolNames: readonly string[]): string {
-  return applyRules(base, model, toolNames, rules)
+  return Efficiency.withRules(applyRules(base, model, toolNames, rules))
 }
 
 const models = new WeakMap<SessionHooks["context"], Model.Info>()

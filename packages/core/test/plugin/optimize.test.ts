@@ -6,6 +6,7 @@ import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { IdentityPlugin } from "@opencode/core/plugin/identity"
 import { OptimizePlugin } from "@opencode/core/plugin/optimize"
+import { Efficiency } from "@opencode/core/prompt/efficiency"
 import { Session } from "@opencode/core/session"
 import { SessionSystemPrompt } from "@opencode/core/session/system-prompt"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
@@ -28,10 +29,12 @@ import PROMPT_DEEPSEEK from "../../src/plugin/system-prompt/deepseek.txt"
 
 const it = testEffect(PluginTestLayer)
 const fallback = SessionSystemPrompt.make([])
-const appended = `${fallback}\n\n${SessionSystemPrompt.render(PROMPT_ANTHROPIC, [])}`
-const glmAppended = `${fallback}\n\n${SessionSystemPrompt.render(PROMPT_GLM, [])}`
-const kimiAppended = `${fallback}\n\n${SessionSystemPrompt.render(PROMPT_KIMI, [])}`
-const deepseekAppended = `${fallback}\n\n${SessionSystemPrompt.render(PROMPT_DEEPSEEK, [])}`
+const appendPrompt = (template: string) =>
+  Efficiency.withRules(`${fallback}\n\n${SessionSystemPrompt.render(template, [])}`)
+const appended = appendPrompt(PROMPT_ANTHROPIC)
+const glmAppended = appendPrompt(PROMPT_GLM)
+const kimiAppended = appendPrompt(PROMPT_KIMI)
+const deepseekAppended = appendPrompt(PROMPT_DEEPSEEK)
 const makeHost = Effect.gen(function* () {
   const agents = yield* Agent.Service
   const plugins = yield* Plugin.Service
@@ -209,12 +212,12 @@ describe("OptimizePlugin", () => {
 
       yield* hooks.trigger("session", "context", event)
 
-      const baseline = SessionSystemPrompt.render(fallback, Object.keys(event.tools))
-      expect(event.system.map((part) => part.text)).toEqual([
-        `${baseline}\n\n${SessionSystemPrompt.render(PROMPT_ANTHROPIC, Object.keys(event.tools))}`,
-        "Project instructions",
-      ])
-      expect(event.system[0]?.text.startsWith(baseline)).toBe(true)
+      const tools = Object.keys(event.tools)
+      const baseline = SessionSystemPrompt.render(fallback, tools)
+      const expected = Efficiency.withRules(`${baseline}\n\n${SessionSystemPrompt.render(PROMPT_ANTHROPIC, tools)}`)
+      expect(event.system.map((part) => part.text)).toEqual([expected, "Project instructions"])
+      expect(event.system[0]?.text.startsWith(fallback.split(Efficiency.RULES)[0]!.trimEnd())).toBe(true)
+      expect(event.system[0]?.text.split("Efficiency rules:")).toHaveLength(2)
       expect(Object.keys(event.tools).sort()).toEqual(["edit", "glob", "grep", "patch", "read", "shell", "write"])
     }),
   )
@@ -238,7 +241,9 @@ describe("OptimizePlugin", () => {
             Effect.tap(() =>
               Effect.sync(() => {
                 const text = event.system[0]?.text ?? ""
-                expect(text).toBe(`${fallback}\n\n${SessionSystemPrompt.render(PROMPT_META, Object.keys(event.tools))}`)
+                expect(text).toBe(
+                  Efficiency.withRules(`${fallback}\n\n${SessionSystemPrompt.render(PROMPT_META, Object.keys(event.tools))}`),
+                )
                 expect(text).not.toContain(PROMPT_META_EMBER.trimEnd())
               }),
             ),
@@ -277,7 +282,9 @@ describe("OptimizePlugin", () => {
         (id) => {
           const event = context(id)
           const tools = Object.keys(event.tools)
-          const expected = `${openingLine}\n\n${PROMPT_META_EMBER.trimEnd()}\n\n${rest}\n\n${SessionSystemPrompt.render(PROMPT_META, tools)}`
+          const expected = Efficiency.withRules(
+            `${openingLine}\n\n${PROMPT_META_EMBER.trimEnd()}\n\n${rest}\n\n${SessionSystemPrompt.render(PROMPT_META, tools)}`,
+          )
           return hooks.trigger("session", "context", event).pipe(
             Effect.tap(() =>
               Effect.sync(() => {
@@ -295,7 +302,9 @@ describe("OptimizePlugin", () => {
       const singleEvent = context("muse-ember-1.1", singleLine)
       yield* hooks.trigger("session", "context", singleEvent)
       const singleTools = Object.keys(singleEvent.tools)
-      const expectedSingle = `${singleLine}\n\n${PROMPT_META_EMBER}\n\n${SessionSystemPrompt.render(PROMPT_META, singleTools)}`
+      const expectedSingle = Efficiency.withRules(
+        `${singleLine}\n\n${PROMPT_META_EMBER.trimEnd()}\n\n${SessionSystemPrompt.render(PROMPT_META, singleTools)}`,
+      )
       expect(singleEvent.system[0]?.text).toBe(expectedSingle)
       expect(OptimizePlugin.apply(singleLine, { id: "muse-ember-1.1" }, singleTools)).toBe(expectedSingle)
 
@@ -306,7 +315,7 @@ describe("OptimizePlugin", () => {
           const event = context(id)
           const tools = Object.keys(event.tools)
           const expected = id.includes("muse")
-            ? `${fallback}\n\n${SessionSystemPrompt.render(PROMPT_META, tools)}`
+            ? Efficiency.withRules(`${fallback}\n\n${SessionSystemPrompt.render(PROMPT_META, tools)}`)
             : fallback
           return hooks.trigger("session", "context", event).pipe(
             Effect.tap(() =>
@@ -352,12 +361,16 @@ describe("OptimizePlugin", () => {
         cases,
         ([id, , , kimi]) => {
           const event = context(id)
-          const baseline = SessionSystemPrompt.render(fallback, Object.keys(event.tools))
+          const tools = Object.keys(event.tools)
+          const baseline = SessionSystemPrompt.render(fallback, tools)
+          const expected = kimi
+            ? Efficiency.withRules(`${baseline}\n\n${SessionSystemPrompt.render(PROMPT_KIMI, tools)}`)
+            : baseline
           return hooks.trigger("session", "context", event).pipe(
             Effect.tap(() =>
               Effect.sync(() => {
                 const text = event.system[0]?.text ?? ""
-                expect(text.startsWith(baseline)).toBe(true)
+                expect(text).toBe(expected)
                 expect(text.length > baseline.length).toBe(kimi)
               }),
             ),
@@ -514,7 +527,7 @@ describe("OptimizePlugin", () => {
       yield* hooks.trigger("session", "context", named)
       expect(listCalls).toBe(1)
       expect(named.system.map((part) => part.text)).toEqual([
-        `${fallback}\n\n${SessionSystemPrompt.render(PROMPT_META, Object.keys(named.tools))}`,
+        Efficiency.withRules(`${fallback}\n\n${SessionSystemPrompt.render(PROMPT_META, Object.keys(named.tools))}`),
         IdentityPlugin.identity({ name: "Muse Spark", ref: named.model }),
       ])
 

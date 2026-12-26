@@ -3,7 +3,9 @@ export * as VerifyPlugin from "./verify.js"
 import { define } from "@opencode/plugin/effect/plugin"
 import { SessionMessage } from "@opencode/schema/session-message"
 import type { Session } from "@opencode/schema/session"
+import { TaskGraph } from "@opencode/schema/task-graph"
 import { Effect } from "effect"
+import fs from "node:fs/promises"
 import path from "path"
 import { bunCommand } from "../bun.js"
 import { Location } from "../location.js"
@@ -50,15 +52,96 @@ function hasTypecheckScript(pkg: unknown) {
 
 export const findTypecheckDirectory = (directory: string) =>
   Effect.promise(async () => {
-    let current = directory
+    let current = path.resolve(directory)
     for (;;) {
-      const pkg: unknown = await Bun.file(path.join(current, "package.json"))
-        .json()
-        .catch(() => undefined)
-      if (hasTypecheckScript(pkg)) return current
+      const file = Bun.file(path.join(current, "package.json"))
+      if (await file.exists()) {
+        const pkg: unknown = await file.json().catch(() => undefined)
+        return hasTypecheckScript(pkg) ? current : undefined
+      }
       const parent = path.dirname(current)
       if (parent === current) return undefined
       current = parent
+    }
+  })
+
+export interface VerificationScope {
+  readonly directories: ReadonlyArray<string>
+  readonly detail?: string
+}
+
+const withinDirectory = (base: string, target: string) => {
+  const relative = path.relative(base, target)
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))
+}
+
+const nearestPackage = async (target: string, base: string) => {
+  const stat = await fs.stat(target).catch(() => undefined)
+  let current = stat?.isDirectory() === false ? path.dirname(target) : target
+  if (!withinDirectory(base, current)) current = base
+  for (;;) {
+    if (await Bun.file(path.join(current, "package.json")).exists()) return current
+    if (current === base) return undefined
+    const parent = path.dirname(current)
+    if (parent === current || !withinDirectory(base, parent)) return undefined
+    current = parent
+  }
+}
+
+const uniqueSorted = (values: ReadonlyArray<string>) => [...new Set(values)].sort()
+
+/**
+ * Resolves each relative task path to its nearest package directory under `directory`. Existing file paths start at
+ * their containing directory; existing directory paths start at the directory itself. Returns sorted, unique package
+ * directories, excludes the repository root when scoped packages exist, and falls back to `directory` with a clear
+ * explanatory detail when no scoped package matches.
+ */
+export const resolveVerificationDirectories = (
+  directory: string,
+  paths: ReadonlyArray<string> | undefined,
+): Effect.Effect<VerificationScope> =>
+  Effect.promise(async () => {
+    const base = path.resolve(directory)
+    const hints = paths ?? []
+    if (hints.length === 0)
+      return {
+        directories: [base],
+        detail: `Fallback to repository directory ${base}: no task paths were declared.`,
+      }
+    const packages = new Set<string>()
+    const rootMatches: string[] = []
+    const unresolved: string[] = []
+    for (const raw of hints) {
+      const normalized = TaskGraph.normalizePath(raw)
+      const target = normalized === undefined ? undefined : path.resolve(base, normalized)
+      if (normalized === undefined || target === undefined || !withinDirectory(base, target)) {
+        unresolved.push(raw)
+        continue
+      }
+      const found = await nearestPackage(target, base)
+      if (found === undefined) unresolved.push(normalized)
+      else if (found === base) rootMatches.push(normalized)
+      else packages.add(found)
+    }
+    if (packages.size === 0) {
+      const reason =
+        rootMatches.length > 0
+          ? `task paths only matched the repository root (${uniqueSorted(rootMatches).join(", ")})`
+          : `task paths did not match a package under ${base} (${uniqueSorted(unresolved).join(", ")})`
+      return {
+        directories: [base],
+        detail: `Fallback to repository directory ${base}: ${reason}.`,
+      }
+    }
+    const ignored = [
+      ...rootMatches.map((item) => `${item} (repository root)`),
+      ...unresolved.map((item) => `${item} (no package)`),
+    ]
+    return {
+      directories: [...packages].sort(),
+      ...(ignored.length === 0
+        ? {}
+        : { detail: `Ignored paths outside scoped packages: ${uniqueSorted(ignored).join(", ")}.` }),
     }
   })
 

@@ -26,7 +26,8 @@ export const Plugin = define({
     )
     loaded.prompts = yield* mcp.prompts()
     yield* ctx.command.transform((editor) => {
-      for (const [name, description, template] of [["init", "guided AGENTS.md setup", PROMPT_INITIALIZE]] as const) {
+      const initTemplate = PROMPT_INITIALIZE
+      for (const [name, description, template] of [["init", "guided AGENTS.md setup", initTemplate]] as const) {
         editor.add({
           name,
           description,

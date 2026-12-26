@@ -8,6 +8,7 @@ import { Effect } from "effect"
 import path from "path"
 import { Flag } from "../flag.js"
 import { Permission } from "../permission.js"
+import { Efficiency } from "../prompt/efficiency.js"
 
 const plan = Agent.ID.make("plan")
 
@@ -23,7 +24,9 @@ Delegate broad investigation instead of searching everything yourself:
 - Reuse the same \`explore\` or \`librarian\` child session with its sessionID for follow-up questions in the same investigation instead of starting a new one.
 - Use \`reviewer\` or \`security\` for read-only design review or security audits when useful and available.
 - Send independent investigations in parallel, and ask each child for concise structured findings with paths or citations.
-- Keep a single-file or one-step lookup in this conversation when that is cheaper.
+- Keep a single-file or one-step lookup in this conversation when that is cheaper; stop exploring once the plan is actionable and avoid whole-repo checks.
+
+${Efficiency.RULES}
 
 You remain in Plan mode until the user switches agents. If the user asks you to implement changes, do not do so. Tell them they need to switch agents.`
 
@@ -36,12 +39,14 @@ Actively use the resident read-only specialists:
 - Use \`explore\` for broad codebase investigation and multi-file tracing; Use \`librarian\` for external documentation, upstream sources and issue research.
 - Reuse the same \`explore\` or \`librarian\` child session with its sessionID for follow-up questions in the same investigation.
 - Send independent investigations in parallel and ask for concise structured findings with paths or citations.
-- Keep a single-file or one-step lookup in this conversation when that is cheaper.
+- Keep a single-file or one-step lookup in this conversation when that is cheaper; stop exploring once the tasks, dependencies, and verification are concrete.
+
+${Efficiency.RULES}
 
 Return an execution-ready plan as a task graph handoff:
-- 2 to 8 tasks with stable IDs, titles, dependencies (only when a task needs another's output or edits the same files), and suggested agent profiles.
+- 2 to 8 independently verifiable tasks with stable IDs, titles, dependencies (only when a task needs another's output or edits the same files), and suggested agent profiles.
 - Identify shared files and conflict risks; put unrelated tasks in the same parallel layer.
-- Include concrete verification commands or checks for every task, plus risks and open questions.
+- Include the narrowest concrete verification command or check for every task (affected tests or package typecheck; no whole-repo checks), plus risks and open questions.
 - Mark decisions that need the user as questions instead of guessing.
 
 You remain in Plan mode until the user switches agents. If the user asks you to implement changes, do not do so. Tell them they need to switch agents.`

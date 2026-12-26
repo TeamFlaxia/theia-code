@@ -3,6 +3,7 @@ import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
 import { SpecPlugin } from "@opencode/core/plugin/spec"
 import { Project } from "@opencode/core/project"
+import { Efficiency } from "@opencode/core/prompt/efficiency"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/schema/session"
 import { SessionInbox } from "@opencode/schema/session-inbox"
@@ -40,6 +41,9 @@ test("instruction names the topic, SPEC.md, every section and one-at-a-time ques
   expect(text).toContain("SPEC.md")
   for (const heading of sections) expect(text).toContain(heading)
   expect(text).toContain("one at a time")
+  expect(text).toContain("Read only the files needed to answer them; do not scan the whole repository")
+  expect(text).toContain("Stop after replying with the `SPEC.md` path and a one-line summary")
+  expect(text).not.toContain(Efficiency.RULES)
 })
 
 test("instruction without a topic asks for one and names no sections", () => {
@@ -147,6 +151,7 @@ test("fromInstruction keeps the file context but truncates it to 4000 chars", ()
   expect(text).toContain("a".repeat(4000))
   expect(text).not.toContain("TAIL")
   for (const heading of sections) expect(text).toContain(heading)
+  expect(text).not.toContain(Efficiency.RULES)
 })
 
 test("/spec done reports a ready spec and hands off to /divide with the goal", async () => {

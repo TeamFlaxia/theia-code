@@ -35,6 +35,7 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { App } from "../app.js"
 import { Flag } from "../flag.js"
 import { Instructions } from "../instructions/index.js"
+import { Efficiency } from "../prompt/efficiency.js"
 import { Mime } from "../mime.js"
 import { Pdf } from "../pdf.js"
 import { Permission } from "../permission.js"
@@ -405,7 +406,9 @@ export const baseTranscript = (
   return {
     ...replay(input),
     system: [
-      SystemPart.make(input.agent.system ? input.agent.system : SessionSystemPrompt.make()),
+      SystemPart.make(
+        Efficiency.withRules(input.agent.system ? input.agent.system : SessionSystemPrompt.make()),
+      ),
       {
         ...SystemPart.make(Instructions.join(input.initial)),
         metadata: { experimental: { instructions: input.initial } },

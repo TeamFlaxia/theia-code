@@ -6,9 +6,10 @@ import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { Effect } from "effect"
 import { Agent } from "../agent.js"
 import { Flag } from "../flag.js"
+import { Efficiency } from "../prompt/efficiency.js"
 import { OrchestrationPrompt } from "./orchestration-prompt.js"
 
-const policy = (roster: boolean) => `<delegation>
+const policy = (roster: boolean, rules: boolean) => `<delegation>
 Deciding to delegate:
 - Read 1 file or make 1 lookup yourself: starting a child session costs more than the call.
 - Read 3 or more files, or search widely, through explore: the child's reading stays out of your context.
@@ -24,14 +25,14 @@ Choosing an agent:
 - Choose the agent first, then its model. Use the agent's default model unless the task clearly needs a stronger listed candidate; when you pass a candidate model, explain why in modelReason.
 
 Delegating well:
-- The child starts with no history. Give it paths, existing patterns, and the exact verification command.
+- The child starts with no history. Give it paths, existing patterns, and the exact narrow verification command.
 - Keep the brief self-contained and short; do not paste the parent transcript. Ask for a concise structured report
-  (changed files, outcome, verification evidence, remaining issues) with no large log dumps.
+  (changed files, outcome, verification evidence, remaining issues) with no large log dumps or whole-repo sweeps.
 - Have it answer with DONE:, NEED MORE:, or ESCALATE:.
-- Send independent requests together in one message; decide the next step only after they arrive.
+- Send independent requests together in one message; decide the next step only after they arrive. Do not duplicate an active child or a task the scheduler already dispatches.
 - Do not build on a result that has not arrived.
-- Treat a child's report as a claim. Check the diff, or run the test yourself. If it fails, re-delegate to a different agent; if it still fails, fix it yourself.
-</delegation>`
+- Treat a child's report as a claim. Check the targeted diff or test once. If it fails, re-delegate to a different agent; if it still fails, fix it yourself.
+${rules ? `\n${Efficiency.RULES}\n` : ""}</delegation>`
 
 export const Plugin = define({
   id: "opencode.delegation",
@@ -44,7 +45,8 @@ export const Plugin = define({
         const agent = yield* agents.get(event.agent)
         // An agent we cannot resolve is not known to be primary, so leave its prompt alone.
         if (!agent || agent.mode === "subagent") return
-        event.system.push(SystemPart.make(policy(roster)))
+        const hasRules = event.system.some((part) => part.text.includes(Efficiency.RULES))
+        event.system.push(SystemPart.make(policy(roster, !hasRules)))
         const candidates = OrchestrationPrompt.candidateModels(yield* agents.list())
         if (candidates !== undefined) event.system.push(SystemPart.make(candidates))
       }),

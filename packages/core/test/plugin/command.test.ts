@@ -6,6 +6,7 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Location } from "@opencode/core/location"
 import { Mcp } from "@opencode/core/mcp/index"
 import { CommandPlugin } from "@opencode/core/plugin/command"
+import { Efficiency } from "@opencode/core/prompt/efficiency"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/schema/session"
 import { SessionInbox } from "@opencode/schema/session-inbox"
@@ -30,6 +31,9 @@ const it = testEffect(
     Location.node.replace(locationLayer),
   ]),
 )
+
+const initTemplate = PROMPT_INITIALIZE
+const prompt = (argumentsText: string) => initTemplate.replace("${path}", project).replaceAll("$ARGUMENTS", argumentsText)
 
 describe("CommandPlugin.Plugin", () => {
   it.effect("registers the built-in init command", () =>
@@ -92,16 +96,19 @@ describe("CommandPlugin.Plugin", () => {
       })
       expect(prompts).toEqual([
         {
-          text: PROMPT_INITIALIZE.replace("${path}", project).replaceAll("$ARGUMENTS", "extra context"),
+          text: prompt("extra context"),
           files: [{ uri: "file:///tmp/context.md" }],
           delivery: "queue",
         },
         {
-          text: PROMPT_INITIALIZE.replace("${path}", project).replaceAll("$ARGUMENTS", ""),
+          text: prompt(""),
           files: undefined,
           delivery: "steer",
         },
       ])
+      expect(prompts[0]?.text).not.toContain(Efficiency.RULES)
+      expect(prompts[0]?.text).toContain("Stop investigating once these sources answer how the repo works")
+      expect(prompts[0]?.text).toContain("Stop once the file is written and report its path")
     }),
   )
 

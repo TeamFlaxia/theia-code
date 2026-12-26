@@ -53,6 +53,28 @@ describe("OrchestrationPrompt.divide", () => {
     expect(text).not.toContain("bookmark task/<id>")
   })
 
+  test("leaves the shared efficiency rules to the system prompt in divide and directive", () => {
+    for (const text of [OrchestrationPrompt.divide(base), OrchestrationPrompt.directive(base)]) {
+      expect(text).not.toContain("Efficiency rules:")
+      expect(text).not.toContain("Minimize steps and cost while keeping high efficiency and accuracy")
+      expect(text).not.toContain("Prefer grep/glob/read tools over shell grep/cat/sed/find")
+      expect(text).not.toContain("Pass workdir instead of cd")
+      expect(text).not.toContain("No repeated exports or whole-repo checks; run narrow checks once to verify")
+      expect(text).not.toContain("Stop when the request is answered and return a concise report")
+    }
+  })
+
+  test("enforces one dispatch per task, targeted verification once and a hard stop", () => {
+    for (const text of [OrchestrationPrompt.divide(base), OrchestrationPrompt.directive(base)]) {
+      expect(text).toContain("Do not dispatch a task twice")
+      expect(text).toContain("do not request whole-repo dumps or repeat research")
+      expect(text).toContain("Verify each task once with its narrow verification command")
+      expect(text).toContain("Reuse verification already obtained when the task has not changed")
+      expect(text).toContain("do not repeat finished work, re-dispatch active tasks, or")
+      expect(text).toContain("re-run passing checks")
+    }
+  })
+
   test("does not restate the delegation policy or the subagent tool description", () => {
     const text = OrchestrationPrompt.divide(all)
     expect(text).not.toContain("Do not grade work you wrote yourself")

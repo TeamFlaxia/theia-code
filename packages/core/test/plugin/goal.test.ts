@@ -105,9 +105,16 @@ describe("goal plugin", () => {
       expect(notices[0]?.type === "synthetic" && notices[0].text).toContain(
         "<untrusted_objective>\nMake the test suite pass\n</untrusted_objective>",
       )
+      const kickoffText = notices[0]?.type === "synthetic" ? notices[0].text : ""
+      expect(kickoffText).not.toContain("Efficiency rules:")
+      expect(kickoffText).not.toContain("Minimize steps and cost while keeping high efficiency and accuracy")
+      expect(kickoffText).toContain("verify your work with the narrowest targeted check once")
       expect(notices[1]?.type === "synthetic" && notices[1].text).toContain(
         "The parser test still fails.\nNext step: Fix the date parser.",
       )
+      const continuationText = notices[1]?.type === "synthetic" ? notices[1].text : ""
+      expect(continuationText).not.toContain("Efficiency rules:")
+      expect(continuationText).toContain("verify the result once against the objective with the narrowest targeted check")
       // Continuations run inside the same execution, so the Session went idle once.
       expect(messages.filter((message) => message.type === "idle")).toMatchObject([{ outcome: "succeeded" }])
     }),
@@ -260,6 +267,9 @@ describe("goal plugin", () => {
       expect(kickoff).toContain("The task scheduler owns dispatching implementation tasks")
       expect(kickoff).toContain("Do not duplicate those dispatches")
       expect(kickoff).toContain("Done means verified, not reported")
+      expect(kickoff).toContain("Verify each task once with its narrow verification command")
+      expect(kickoff).toContain("do not repeat finished work, re-dispatch active tasks, or")
+      expect(kickoff).not.toContain("Efficiency rules:")
     }),
   )
 

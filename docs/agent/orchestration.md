@@ -64,10 +64,11 @@
 
 契約は次を要求します。
 
-- 実装タスクの dispatch は Scheduler が唯一の実行主体。親は同じ実装タスクを重複 dispatch しない。
+- 実装タスクの dispatch は Scheduler が唯一の実行主体。親は同じ実装タスクを重複 dispatch せず、完了済みタスクを再実行しない。
 - タスクは `taskwrite` で宣言し、依存関係・担当プロファイル・検証・停止理由を管理する。
-- 読み取り専用調査は `explore`（コードベース）と `librarian`（外部ドキュメント・上流）を積極的に使う。同じ調査の追い質問は同じ child sessionID を再利用する。
-- `done` は検証結果で確認する。blocked / failed は理由付きで記録する。
+- 読み取り専用調査は `explore`（コードベース）と `librarian`（外部ドキュメント・上流）を積極的に使い、対象に絞って whole-repo 探索や同じ検索を繰り返さない。同じ調査の追い質問は同じ child sessionID を再利用する。
+- `done` は最小の対象検証を一度だけ実行して確認し、変更がなければ結果を再利用する。blocked / failed は理由付きで記録し、完了・blocked で停止する。
+- 共有の効率ルール（`Efficiency.RULES`）はシステムプロンプトで一度だけ注入し、orchestration・タスク・goal・command のメッセージプロンプトには同じルール文を繰り返し埋め込まない。
 - `/goal` や `/ulw` の制御は共通。
 
 Scheduler は pending タスクを ready な順に子セッションへ dispatch し、同時実行数・provider 上限・timeout・attempts・検証・コスト/トークン上限を管理します。モデルが taskwrite で宣言した `done` は Core 検証前は信頼せず、pending / active に補正します。active タスクは部分更新で省略されても暗黙に中断せず、明示的 `cancelled` だけが停止になります。
@@ -88,11 +89,11 @@ Scheduler は pending タスクを ready な順に子セッションへ dispatch
     - `shell` は wildcard で ask。`shell_readonly`（local/dev 既定 ON）が有効なら portable scanner が読み取り専用と証明したコマンド（`ls`、`git status`、`rg`、`cat`、読み取り専用コマンドのパイプラインなど）はこの既定 ask を越えて自動許可され、変更を伴うコマンドは ask のまま。明示的な deny と resource 固有の ask / deny ルールは引き続き優先される
     - `auto_allow`（opt-in only、全ビルド既定 OFF、`OPENCODE_FLAGS=auto_allow` / `experimental.auto_allow: true`）を有効にすると本来 ask の permission 判断を allow に変換するが、明示的な deny（agent / session / managed policy / hook）は常に優先され回避されない
     - task graph を所有し、ファイル変更は subagent または `/ulw` に委譲する
-    - `taskwrite` を先頭で書き、Scheduler 有効時は実装タスクを重複 dispatch しない
-    - `explore` / `librarian` を積極利用し、必要なら reviewer / security を使う
+    - `taskwrite` を先頭で書き、Scheduler 有効時は実装タスクを重複 dispatch せず、各タスクを一度だけ dispatch して完了・blocked で止まる
+    - `explore` / `librarian` を対象を絞って再利用し、検証は最小の対象チェックを一度だけ実行する。必要なら reviewer / security を使う
   - `plan` の表示名・プロファイルが **Planner**
     - Plan の read-only 制約（plan ディレクトリ以外に書かない、mutating subagent 禁止）を維持
-    - `explore` / `librarian` を再利用し、実行順・依存・並列レイヤー・担当 agent profile・共有ファイル/競合・検証・リスクを含む実行可能な task graph ハンドオフを出力する
+    - `explore` / `librarian` を再利用し、実行順・依存・並列レイヤー・担当 agent profile・共有ファイル/競合・最小の対象検証・リスクを含む実行可能な task graph ハンドオフを出力する
 
 `/ulw`（`--task-only` を含む）と `/divide` は、`orchestration_agents` ON のとき default Conductor (`build`) を確保します。別 primary agent から実行された場合は `build` に切り替え、元の agent を `Goal.previousAgent` または `TaskRun.previousAgent` に保存し、clear / 完了 / revert 時に復元します。Already `build` で実行した場合は切り替えも previousAgent 保存も行いません。`/goal` は agent を切り替えません。
 

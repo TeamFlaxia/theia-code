@@ -79,7 +79,7 @@ JSON と Markdown は同じフィールド判定・正規化を使います。�
 | `description` | 一覧・委譲先選択の説明 |
 | `mode` | `primary` / `subagent` / `all` |
 | `hidden` | 一覧・ピッカーから隠す |
-| `steps` | ステップ上限 |
+| `steps` | ステップ上限（組み込み既定: `general` 60 / `explore` 20 / `reviewer` 30 / `librarian` 20 / `security` 20 / `designer` 30 / `observer` 10 / `translator` 10） |
 | `permissions` | 権限ルールセット |
 | `skills` | このエージェントが見えるスキル ID（省略で全て、空配列でなし） |
 | `mcps` | このエージェントが使える MCP（省略で全て、空配列でなし、`!name` は除外） |
@@ -135,7 +135,21 @@ JSON と Markdown は同じフィールド判定・正規化を使います。�
 - 同じ調査の追い質問は新しい subagent を作らず、同じ child sessionID を再利用する。独立した調査は並列化する。
 - 子への依頼は範囲を絞り、簡潔な構造化レポート（変更ファイル、根拠、残課題、NEED MORE / ESCALATE）を求める。
 - `orchestration_agents` ON の Conductor (`build`) はファイルを直接編集できない（`edit` / `write` / `patch` は拒否）。実装は subagent または `/ulw` の Scheduler に委譲する。`shell` は wildcard ask だが、`shell_readonly` が ON なら scanner が読み取り専用と証明したコマンドは自動許可され、変更を伴うコマンドは ask のまま、明示的な deny と resource 固有ルールが優先される（`auto_allow` は ask を allow に変換するが明示的な deny は回避しない）。
-- scheduler 有効時の `/ulw` タスクグラフでは、実装タスクを親が手動 dispatch せず Scheduler に任せる。`explore` / `librarian` の読み取り専用調査は親から直接委譲してよい。
+- scheduler 有効時の `/ulw` タスクグラフでは、実装タスクを親が手動 dispatch せず Scheduler に任せる。同じタスクを重複 dispatch せず、完了済みタスクを再実行しない。`explore` / `librarian` の読み取り専用調査は親から直接委譲してよい。
+
+## 効率ルールとステップ上限
+
+subagent・orchestration・タスク実行プロンプトは、システムプロンプト経由で共通の効率ルール（`Efficiency.RULES`）を一度だけ受け取ります。
+
+- `grep` / `glob` / `read` ツールを shell の `grep` / `cat` / `sed` / `find` より優先する（共有ルールには `ast` を含めず、`ast_tool` が有効な場合のみ使える任意ツールとして扱う）
+- `cd` の代わりに shell の `workdir` を渡す
+- 依頼に必要なファイルとシンボルだけを調べ、同じ検索や whole-repo 探索を繰り返さない
+- 同じ export や whole-repo チェックを繰り返さず、最小の対象チェックを一度だけ実行し、変更がなければ結果を再利用する
+- タスクや調べものの答えが出たら探索を止め、完了・blocked で停止して簡潔なレポートを返す。完了済みタスクの再 dispatch や通過済みチェックの再実行をしない
+
+`reviewer` / `security` は対象とその周辺だけを確認し、レビュー手順を重複させません。subagent のシステムプロンプトには共通ルールが入りますが、メッセージ側の `/spec` / `/init`・goal の kickoff・継続、orchestration・タスク実行プロンプトは同じルール文を重複して埋め込みません。
+
+組み込みエージェントの既定ステップ上限は `general` 60、`explore` 20、`reviewer` 30、`librarian` / `security` 20、`designer` 30、`observer` / `translator` 10 です。`agents.<id>.steps` で上書きできます。
 
 ## フラグと設定の要約
 

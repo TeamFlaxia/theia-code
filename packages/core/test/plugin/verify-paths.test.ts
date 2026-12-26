@@ -19,10 +19,82 @@ describe("VerifyPlugin.findTypecheckDirectory", () => {
     expect(await Effect.runPromise(VerifyPlugin.findTypecheckDirectory(pkg))).toBe(pkg)
   })
 
+  test("stops at the nearest package without climbing to an outer typecheck", async () => {
+    await using tmp = await tmpdir()
+    const pkg = path.join(tmp.path, "pkg")
+    await fs.mkdir(pkg)
+    await writePackage(tmp.path, { name: "root", scripts: { typecheck: "true" } })
+    await writePackage(pkg, { name: "pkg" })
+    expect(await Effect.runPromise(VerifyPlugin.findTypecheckDirectory(pkg))).toBeUndefined()
+  })
+
   test("walks to the filesystem root and returns undefined without a typecheck script", async () => {
     await using tmp = await tmpdir()
     await writePackage(tmp.path, { name: "root" })
     expect(await Effect.runPromise(VerifyPlugin.findTypecheckDirectory(tmp.path))).toBeUndefined()
+  })
+})
+
+describe("VerifyPlugin.resolveVerificationDirectories", () => {
+  test("maps file and directory paths to sorted unique nearest package directories", async () => {
+    await using tmp = await tmpdir()
+    await writePackage(tmp.path, { name: "root" })
+    const alpha = path.join(tmp.path, "packages", "alpha")
+    const beta = path.join(tmp.path, "packages", "beta")
+    await fs.mkdir(path.join(alpha, "src"), { recursive: true })
+    await fs.mkdir(path.join(beta, "src", "nested"), { recursive: true })
+    await writePackage(alpha, { name: "alpha" })
+    await writePackage(beta, { name: "beta" })
+
+    const scope = await Effect.runPromise(
+      VerifyPlugin.resolveVerificationDirectories(tmp.path, [
+        "packages/beta/src/nested/file.ts",
+        "packages/alpha",
+        "packages/alpha/src/other.ts",
+      ]),
+    )
+    expect(scope).toEqual({ directories: [alpha, beta] })
+  })
+
+  test("ignores repository-root paths when scoped package paths exist", async () => {
+    await using tmp = await tmpdir()
+    await writePackage(tmp.path, { name: "root" })
+    const alpha = path.join(tmp.path, "packages", "alpha")
+    await fs.mkdir(alpha, { recursive: true })
+    await writePackage(alpha, { name: "alpha" })
+
+    const scope = await Effect.runPromise(
+      VerifyPlugin.resolveVerificationDirectories(tmp.path, ["README.md", "packages/alpha/src/file.ts"]),
+    )
+    expect(scope.directories).toEqual([alpha])
+    expect(scope.detail).toContain("Ignored paths outside scoped packages")
+    expect(scope.detail).toContain("README.md")
+  })
+
+  test("falls back to the repository directory with detail when no scoped package matches", async () => {
+    await using tmp = await tmpdir()
+    await writePackage(tmp.path, { name: "root" })
+
+    const noPaths = await Effect.runPromise(VerifyPlugin.resolveVerificationDirectories(tmp.path, undefined))
+    expect(noPaths.directories).toEqual([tmp.path])
+    expect(noPaths.detail).toContain(`Fallback to repository directory ${tmp.path}`)
+    expect(noPaths.detail).toContain("no task paths")
+
+    const rootOnly = await Effect.runPromise(VerifyPlugin.resolveVerificationDirectories(tmp.path, ["README.md"]))
+    expect(rootOnly.directories).toEqual([tmp.path])
+    expect(rootOnly.detail).toContain(`Fallback to repository directory ${tmp.path}`)
+    expect(rootOnly.detail).toContain("only matched the repository root")
+    expect(rootOnly.detail).toContain("README.md")
+  })
+
+  test("reports unresolved paths when no package exists under the repository directory", async () => {
+    await using tmp = await tmpdir()
+    const scope = await Effect.runPromise(
+      VerifyPlugin.resolveVerificationDirectories(tmp.path, ["packages/alpha/src/file.ts"]),
+    )
+    expect(scope.directories).toEqual([tmp.path])
+    expect(scope.detail).toContain(`Fallback to repository directory ${tmp.path}`)
+    expect(scope.detail).toContain("packages/alpha/src/file.ts")
   })
 })
 

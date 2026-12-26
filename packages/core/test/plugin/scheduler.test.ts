@@ -1,4 +1,6 @@
-import { describe, expect } from "bun:test"
+import { describe, expect, test } from "bun:test"
+import fs from "node:fs/promises"
+import path from "path"
 import type { Plugin } from "@opencode/plugin/effect"
 import { Effect, Option, Schema, Stream } from "effect"
 import { Agent } from "@opencode/core/agent"
@@ -20,6 +22,7 @@ import { Goal } from "@opencode/schema/goal"
 import { TaskGraph } from "@opencode/schema/task-graph"
 import { TaskScheduler } from "@opencode/schema/task-scheduler"
 import { it } from "../lib/effect"
+import { tmpdirScoped } from "../fixture/tmpdir"
 import { host } from "./host"
 
 const parentID = Session.ID.make("ses_scheduler_parent")
@@ -554,6 +557,11 @@ describe("SchedulerPlugin.tick", () => {
       expect(prompt).toContain("Previous failure (execution): old failure")
       expect(prompt).toContain("Dependency results")
       expect(prompt).toContain("dependency summary")
+      expect(prompt).not.toContain("Efficiency rules:")
+      expect(prompt).not.toContain("Prefer grep/glob/read tools over shell grep/cat/sed/find")
+      expect(prompt).not.toContain("Pass workdir instead of cd")
+      expect(prompt).not.toContain("No repeated exports or whole-repo checks; run narrow checks once to verify")
+      expect(prompt).not.toContain("Stop when the request is answered and return a concise report")
     }),
   )
 
@@ -590,6 +598,190 @@ describe("SchedulerPlugin.tick", () => {
         status: "done",
         verification: { status: "skipped", detail: "verification disabled/off" },
       })
+    }),
+  )
+
+  it.effect("verifies affected scoped package directories derived from task paths", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const alpha = path.join(tmp.path, "packages", "alpha")
+      const beta = path.join(tmp.path, "packages", "beta")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(path.join(alpha, "src"), { recursive: true })
+        await fs.mkdir(path.join(beta, "src"), { recursive: true })
+        await fs.writeFile(path.join(tmp.path, "package.json"), JSON.stringify({ name: "root" }))
+        await fs.writeFile(path.join(alpha, "package.json"), JSON.stringify({ name: "alpha" }))
+        await fs.writeFile(path.join(beta, "package.json"), JSON.stringify({ name: "beta" }))
+      })
+      const h = makeHarness({
+        graph: [
+          graphTask("a", "pending", [], {
+            paths: ["packages/beta/src/file.ts", "README.md", "packages/alpha/src/file.ts", "packages/alpha"],
+          }),
+        ],
+        workspaceDirectory: tmp.path,
+        verify: (_task, _mode, directory) => ({
+          status: "passed",
+          detail: directory === undefined ? "missing dir" : `passed ${path.basename(directory)}`,
+        }),
+      })
+      yield* h.run()
+      yield* h.run({ childSessionID: h.spawns[0]!.childID, outcome: { type: "success" } })
+      expect(h.verifications).toEqual([
+        { taskID: "a", mode: "task", directory: alpha },
+        { taskID: "a", mode: "task", directory: beta },
+      ])
+      expect(h.task("a")).toMatchObject({ status: "done", verification: { status: "passed" } })
+      const detail = h.task("a")?.verification?.detail
+      expect(detail).toContain("Ignored paths outside scoped packages: README.md (repository root).")
+      expect(detail).toContain(`[${alpha}] passed alpha`)
+      expect(detail).toContain(`[${beta}] passed beta`)
+    }),
+  )
+
+  it.effect("keeps a middle failing package header and failure lines within the scoped detail budget", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const alpha = path.join(tmp.path, "packages", "alpha")
+      const beta = path.join(tmp.path, "packages", "beta")
+      const gamma = path.join(tmp.path, "packages", "gamma")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(path.join(alpha, "src"), { recursive: true })
+        await fs.mkdir(path.join(beta, "src"), { recursive: true })
+        await fs.mkdir(path.join(gamma, "src"), { recursive: true })
+        await fs.writeFile(path.join(tmp.path, "package.json"), JSON.stringify({ name: "root" }))
+        await fs.writeFile(path.join(alpha, "package.json"), JSON.stringify({ name: "alpha" }))
+        await fs.writeFile(path.join(beta, "package.json"), JSON.stringify({ name: "beta" }))
+        await fs.writeFile(path.join(gamma, "package.json"), JSON.stringify({ name: "gamma" }))
+      })
+      const failingLine = "FAILING BETA: expected 1 to equal 2"
+      const h = makeHarness({
+        graph: [
+          graphTask("a", "pending", [], {
+            paths: [
+              "packages/alpha/src/file.ts",
+              "packages/beta/src/file.ts",
+              "packages/gamma/src/file.ts",
+              "README.md",
+            ],
+          }),
+        ],
+        workspaceDirectory: tmp.path,
+        maxAttempts: 1,
+        verify: (_task, _mode, directory) =>
+          directory === beta
+            ? {
+                status: "failed",
+                detail: `tests: failed, typecheck: passed\n${failingLine}\n${"b".repeat(3_000)}`,
+              }
+            : { status: "passed", detail: `tests: passed, typecheck: passed\n${"x".repeat(3_000)}` },
+      })
+      yield* h.run()
+      yield* h.run({ childSessionID: h.spawns[0]!.childID, outcome: { type: "success" } })
+      expect(h.task("a")).toMatchObject({ status: "blocked", verification: { status: "failed" } })
+      const detail = h.task("a")?.verification?.detail
+      expect(detail).toContain(`[${beta}]`)
+      expect(detail).toContain(failingLine)
+      expect(detail).toContain("Ignored paths outside scoped packages: README.md (repository root).")
+      expect(detail!.length).toBeLessThanOrEqual(2_000)
+    }),
+  )
+
+  it.effect("keeps every failing package header and failure line when scoped package details are large", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const alpha = path.join(tmp.path, "packages", "alpha")
+      const beta = path.join(tmp.path, "packages", "beta")
+      const gamma = path.join(tmp.path, "packages", "gamma")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(path.join(alpha, "src"), { recursive: true })
+        await fs.mkdir(path.join(beta, "src"), { recursive: true })
+        await fs.mkdir(path.join(gamma, "src"), { recursive: true })
+        await fs.writeFile(path.join(tmp.path, "package.json"), JSON.stringify({ name: "root" }))
+        await fs.writeFile(path.join(alpha, "package.json"), JSON.stringify({ name: "alpha" }))
+        await fs.writeFile(path.join(beta, "package.json"), JSON.stringify({ name: "beta" }))
+        await fs.writeFile(path.join(gamma, "package.json"), JSON.stringify({ name: "gamma" }))
+      })
+      const h = makeHarness({
+        graph: [
+          graphTask("a", "pending", [], {
+            paths: [
+              "packages/alpha/src/file.ts",
+              "packages/beta/src/file.ts",
+              "packages/gamma/src/file.ts",
+            ],
+          }),
+        ],
+        workspaceDirectory: tmp.path,
+        maxAttempts: 1,
+        verify: (_task, _mode, directory) => {
+          if (directory === beta)
+            return { status: "passed", detail: `tests: passed, typecheck: passed\n${"x".repeat(3_000)}` }
+          const name = directory === alpha ? "ALPHA" : "GAMMA"
+          return {
+            status: "failed",
+            detail: `tests: failed, typecheck: passed\nFAILING ${name}: expected 1 to equal 2\n${"f".repeat(3_000)}`,
+          }
+        },
+      })
+      yield* h.run()
+      yield* h.run({ childSessionID: h.spawns[0]!.childID, outcome: { type: "success" } })
+      expect(h.task("a")).toMatchObject({ status: "blocked", verification: { status: "failed" } })
+      const detail = h.task("a")?.verification?.detail
+      expect(detail).toContain(`[${alpha}]`)
+      expect(detail).toContain(`[${gamma}]`)
+      expect(detail).toContain("FAILING ALPHA: expected 1 to equal 2")
+      expect(detail).toContain("FAILING GAMMA: expected 1 to equal 2")
+      expect(detail!.length).toBeLessThanOrEqual(2_000)
+    }),
+  )
+
+  it.effect("falls back to the repository directory with detail when task paths have no scoped package", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      yield* Effect.promise(() =>
+        fs.writeFile(path.join(tmp.path, "package.json"), JSON.stringify({ name: "root" })),
+      )
+      const h = makeHarness({
+        graph: [graphTask("a", "pending", [], { paths: ["README.md"] })],
+        workspaceDirectory: tmp.path,
+      })
+      yield* h.run()
+      yield* h.run({ childSessionID: h.spawns[0]!.childID, outcome: { type: "success" } })
+      expect(h.verifications).toEqual([{ taskID: "a", mode: "task", directory: tmp.path }])
+      const detail = h.task("a")?.verification?.detail
+      expect(detail).toContain(`Fallback to repository directory ${tmp.path}`)
+      expect(detail).toContain("only matched the repository root")
+    }),
+  )
+
+  it.effect("scopes isolated workspace verification relative to the workspace path", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const workspacePath = path.join(tmp.path, "worktree")
+      const pkg = path.join(workspacePath, "packages", "alpha")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(path.join(pkg, "src"), { recursive: true })
+        await fs.writeFile(path.join(workspacePath, "package.json"), JSON.stringify({ name: "root" }))
+        await fs.writeFile(path.join(pkg, "package.json"), JSON.stringify({ name: "alpha" }))
+      })
+      const fake = createFakeOps({
+        create: (input) => Effect.succeed(fakeWorkspace(input, { path: workspacePath })),
+      })
+      const h = makeHarness({
+        graph: [
+          graphTask("a", "pending", [], {
+            paths: ["packages/alpha/src/file.ts"],
+            isolation: "worktree",
+          }),
+        ],
+        agentWorkspaces: true,
+        workspaceOps: fake.ops,
+        workspaceDirectory: tmp.path,
+      })
+      yield* h.run()
+      yield* h.run({ childSessionID: h.spawns[0]!.childID, outcome: { type: "success" } })
+      expect(h.verifications).toEqual([{ taskID: "a", mode: "task", directory: pkg }])
     }),
   )
 
@@ -2173,4 +2365,61 @@ describe("Goal scheduler integration", () => {
       expect(empty.synthetic.some((message) => message.text.includes("No task graph has been declared yet"))).toBe(true)
     }),
   )
+})
+
+describe("SchedulerPlugin.verificationOutcome", () => {
+  test("keeps summary plus head and tail of long output", () => {
+    const outcome = SchedulerPlugin.verificationOutcome({
+      tests: "passed",
+      typecheck: "passed",
+      output: `head-marker\n${"x".repeat(3_000)}\ntail-marker`,
+    })
+    expect(outcome.status).toBe("passed")
+    expect(outcome.detail).toContain("tests: passed, typecheck: passed")
+    expect(outcome.detail).toContain("head-marker")
+    expect(outcome.detail).toContain("tail-marker")
+    expect(outcome.detail).toContain("\n…\n")
+    expect(outcome.detail?.length).toBeLessThanOrEqual(2_000)
+  })
+
+  test("keeps failing test output before a long passing typecheck tail", () => {
+    const failing = `FAILING TEST: expected 1 to equal 2\n${"f".repeat(3_000)}`
+    const passing = `${"t".repeat(3_000)}\nTYPECHECK PASSED TAIL`
+    const outcome = SchedulerPlugin.verificationOutcome({
+      tests: "failed",
+      typecheck: "passed",
+      output: [failing, passing].join("\n"),
+    })
+    expect(outcome.status).toBe("failed")
+    expect(outcome.detail).toContain("tests: failed, typecheck: passed")
+    expect(outcome.detail).toContain("FAILING TEST: expected 1 to equal 2")
+    expect(outcome.detail).toContain("TYPECHECK PASSED TAIL")
+    expect(outcome.detail!.indexOf("FAILING TEST")).toBeLessThan(outcome.detail!.indexOf("TYPECHECK PASSED TAIL"))
+
+    const prompt = SchedulerPlugin.taskPrompt(
+      {
+        ...graphTask("a", "pending"),
+        attempts: 1,
+        verification: { status: "failed", at: 1, detail: outcome.detail },
+      },
+      [],
+    )
+    expect(prompt).toContain("Previous verification failed: tests: failed, typecheck: passed")
+    expect(prompt).toContain("FAILING TEST: expected 1 to equal 2")
+  })
+
+  test("keeps passed and skipped classification unchanged", () => {
+    const passed = SchedulerPlugin.verificationOutcome({
+      tests: "passed",
+      typecheck: "passed",
+      output: "all good",
+    })
+    expect(passed).toEqual({ status: "passed", detail: "tests: passed, typecheck: passed\nall good" })
+
+    const skipped = SchedulerPlugin.verificationOutcome({ tests: "no_tests", typecheck: "skipped" })
+    expect(skipped).toEqual({ status: "skipped", detail: "tests: no_tests, typecheck: skipped" })
+
+    const typecheckFailed = SchedulerPlugin.verificationOutcome({ tests: "passed", typecheck: "failed" })
+    expect(typecheckFailed.status).toBe("failed")
+  })
 })

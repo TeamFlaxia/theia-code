@@ -98,6 +98,10 @@ describe("plan plugin instructions", () => {
       expect(instructions.selected).toContain("Do not create or update plan files unless the user explicitly asks you to")
       expect(instructions.selected).toContain(planDirectory)
       expect(instructions.selected).toContain("Do not modify any other files")
+      expect(instructions.selected).toContain("Prefer grep/glob/read tools over shell grep/cat/sed/find")
+      expect(instructions.selected).toContain("Pass workdir instead of cd")
+      expect(instructions.selected).toContain("No repeated exports or whole-repo checks; run narrow checks once to verify")
+      expect(instructions.selected).toContain("stop exploring once the plan is actionable")
       expect(instructions.unselected).toContain("You are no longer the Plan agent, so you are NO LONGER in Plan mode")
     }),
   )
@@ -173,6 +177,12 @@ describe("plan plugin mutations", () => {
       expect(instructions.selected).toContain("Use `explore`")
       expect(instructions.selected).toContain("Use `librarian`")
       expect(instructions.selected).toContain("never ask a subagent to modify files")
+      expect(instructions.selected).toContain("Prefer grep/glob/read tools over shell grep/cat/sed/find")
+      expect(instructions.selected).toContain("Pass workdir instead of cd")
+      expect(instructions.selected).toContain("No repeated exports or whole-repo checks; run narrow checks once to verify")
+      expect(instructions.selected).toContain("stop exploring once the tasks, dependencies, and verification are concrete")
+      expect(instructions.selected).toContain("narrowest concrete verification command or check")
+      expect(instructions.selected).toContain("no whole-repo checks")
       for (const id of ["general", "designer", "architect"]) {
         expect(Permission.evaluate("subagent", id, planAgent.permissions).effect).toBe("deny")
       }

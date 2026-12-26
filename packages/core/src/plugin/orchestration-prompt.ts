@@ -55,31 +55,35 @@ const PLAIN = `Plan first, in a few lines, before the first substantive step. Li
 produces, and which units can run at the same time.`
 
 const RESEARCH = `Delegate research actively:
-- Use the resident read-only specialist \`explore\` for broad codebase investigation and multi-file tracing instead of searching everything yourself.
+- Use \`explore\` for broad codebase investigation and multi-file tracing instead of searching everything yourself.
 - Use \`librarian\` for external documentation, upstream source, specifications, and issue research.
+- Ask each specialist for concise structured findings with paths or citations; do not request whole-repo dumps or repeat research the parent already has.
 - Reuse the same child session with its sessionID for follow-up questions in the same investigation instead of starting a new one.
-- Ask each specialist for concise structured findings with paths or citations, and verify important claims before acting on them.`
+- Verify only the claims that change the plan or task, and do not repeat exploration after the answer arrives.`
 
 const DISPATCH = `Execute in dependency order.
 - Pick the agent by the task's work instead of defaulting to general: explore for read-only codebase investigation, librarian for external documentation and upstream sources, general for implementation that edits files.
-- Start every task whose dependencies are done in one step: mark them active, then send one subagent call each in
+- Start every task whose dependencies are done once: mark them active, then send one subagent call each in
   the same message so they run concurrently.
+- Do not dispatch a task twice or start a second child while the same task is already active. When the task scheduler owns dispatch, do not duplicate it.
 - Never run two children that edit the same files. Serialize those, and keep integration work, shared files and
   tasks that need your full context in the parent.
-- Give each child absolute paths, the pattern to follow, what done means, and the exact verification command.
+- Give each child absolute paths, the pattern to follow, what done means, and the exact narrow verification command. Do not ask for whole-repo checks.
 - Ask each child for a concise structured report (changed files, outcome, verification evidence, remaining issues)
   with no pasted file dumps or logs.
 - While children run, continue with non-overlapping ready work. Do not poll them or repeat their work.
-- When a child returns, check its claim yourself, then finish the task or send it back.`
+- When a child returns, check its claim once with the targeted diff or test, then finish the task or send it back. Do not rerun passing checks without a change.`
 
 const DISPATCH_SCHEDULER = `Execute through the task scheduler.
-- The task scheduler owns dispatching implementation tasks from taskwrite. Do not duplicate those dispatches with your own implementation subagent calls; keep the graph accurate and let ready tasks start.
-- You remain the conductor: review returned evidence, verify claims yourself, and update the graph to retry, split, cancel or mark work blocked.
+- The task scheduler owns dispatching implementation tasks from taskwrite. Do not duplicate those dispatches with your own implementation subagent calls; keep the graph accurate and let each ready task start once.
+- You remain the conductor: review returned evidence with targeted checks once, verify claims yourself, and update the graph to retry, split, cancel or mark work blocked. Do not redo finished or passing work.
 - Never run two tasks that edit the same files without dependency ordering.
-- Keep implementation and file changes in dispatched tasks; do not edit shared files directly while conducting.`
+- Keep implementation and file changes in dispatched tasks; do not edit shared files directly while conducting.
+- Stop when every task is done or blocked; do not keep dispatching or polling finished work.`
 
 const EVIDENCE = `Done means verified, not reported.
-- Verify each task with its command, a test, a typecheck, or the diff, and keep the output you relied on.
+- Verify each task once with its narrow verification command, test, typecheck, or diff, and keep only the output you relied on.
+- Reuse verification already obtained when the task has not changed; do not repeat passing checks or whole-repo runs.
 - A child saying it finished is a claim, not evidence.
 - End with what changed and the evidence for each task.`
 
@@ -93,8 +97,9 @@ const FAILURE_SCHEDULER = `When something fails:
 - If a dependency is blocked, mark dependent tasks blocked with the reason instead of starting them.
 - Escalate to the user when a decision, credential or manual step is the only way forward.`
 
-const STOP = `Stop only when every task is done or blocked, and do not repeat finished work. If a decision, credential or
-manual step is the only way forward, ask for it and say exactly what you need.`
+const STOP = `Stop only when every task is done or blocked, and do not repeat finished work, re-dispatch active tasks, or
+re-run passing checks. If a decision, credential or manual step is the only way forward, ask for it and say exactly
+what you need.`
 
 function extras(options: Options, short: boolean) {
   return [

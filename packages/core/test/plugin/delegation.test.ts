@@ -138,6 +138,23 @@ it.effect("enables the delegation policy after a config update without rebuildin
   ),
 )
 
+it.effect("states efficiency rules for subagents and tool use", () =>
+  Effect.gen(function* () {
+    const hooks = yield* setup("agent_roster")
+    const event = context("primary")
+    yield* hooks.trigger("session", "context", event)
+    const policy = event.system.map((part) => part.text).join("\n")
+    expect(policy).toContain("Prefer grep/glob/read tools over shell grep/cat/sed/find")
+    expect(policy).toContain("Pass workdir instead of cd")
+    expect(policy).toContain("Minimize steps and cost while keeping high efficiency and accuracy")
+    expect(policy).toContain("No repeated exports or whole-repo checks; run narrow checks once to verify")
+    expect(policy).toContain("whole-repo sweeps")
+    expect(policy).toContain("Stop when the request is answered and return a concise report")
+    expect(policy).toContain("Do not duplicate an active child or a task the scheduler already dispatches")
+    expect(policy).toContain("Check the targeted diff or test once")
+  }),
+)
+
 it.effect("states numeric thresholds for reading and tool calls", () =>
   Effect.gen(function* () {
     const hooks = yield* setup("agent_roster")

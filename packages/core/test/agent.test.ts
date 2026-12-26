@@ -78,6 +78,17 @@ describe("Agent", () => {
       expect(build?.instructions).toMatchObject({
         selected: expect.stringContaining("Read-only shell inspection"),
       })
+      const conductor =
+        typeof build?.instructions === "object" && build.instructions !== null
+          ? build.instructions.selected
+          : ""
+      expect(conductor).toContain("it owns dispatching implementation tasks")
+      expect(conductor).toContain("Do not duplicate those dispatches")
+      expect(conductor).toContain("do not start a second child for a task already active or scheduled")
+      expect(conductor).toContain("run the narrow targeted test once")
+      expect(conductor).toContain("Stop when every task is done or blocked")
+      expect(conductor).toContain("Prefer grep/glob/read tools over shell grep/cat/sed/find")
+      expect(conductor).toContain("Minimize steps and cost while keeping high efficiency and accuracy")
       expect(Permission.evaluate("edit", "src/index.ts", build?.permissions ?? []).effect).toBe("deny")
       expect(Permission.evaluate("shell", "ls", build?.permissions ?? []).effect).toBe("ask")
       expect(Permission.evaluate("shell", "git commit", build?.permissions ?? []).effect).toBe("ask")
@@ -260,6 +271,12 @@ describe("Agent", () => {
       expect(Permission.evaluate("external_directory", "/outside/*", explore?.permissions ?? []).effect).toBe("allow")
       expect(explore?.system).toContain("Stay inside the current workspace")
       expect(explore?.system).toContain("Stop when the request is answered")
+      expect(explore?.system).toContain("Start from the requested files and symbols")
+      expect(explore?.system).toContain("Prefer grep/glob/read tools over shell grep/cat/sed/find")
+      expect(explore?.system).toContain("Pass workdir instead of cd")
+      expect(explore?.system).toContain("No repeated exports or whole-repo checks; run narrow checks once to verify")
+      expect(explore?.system).toContain("return a concise report")
+      expect(explore?.steps).toBe(20)
       for (const item of agents) {
         expect(item.permissions.some((rule) => rule.action === "bash" && rule.effect !== "deny")).toBe(false)
       }
@@ -278,6 +295,7 @@ describe("Agent", () => {
       const general = yield* agent.get(Agent.ID.make("general"))
       const explore = yield* agent.get(Agent.ID.make("explore"))
       expect(general?.mode).toBe("subagent")
+      expect(general?.steps).toBe(60)
       expect(general?.description).toContain("edits files")
       expect(general?.description).toContain("Use explore for read-only code search")
       expect(general?.description).toContain("librarian for external docs")
@@ -317,11 +335,21 @@ describe("Agent", () => {
       expect(Permission.evaluate("shell", "git diff", librarian.permissions).effect).toBe("deny")
 
       for (const info of [reviewer]) {
+        const system = info.system ?? ""
         expect(info.mode).toBe("subagent")
         expect(info.hidden).toBe(false)
-        expect(info.system).toContain("Determining What to Review")
-        expect(info.system).toContain("Be certain")
-        expect(info.system).toContain("MUST NOT create, modify, delete, move, or copy files")
+        expect(info.steps).toBe(30)
+        expect(system).toContain("Determining What to Review")
+        expect(system).toContain("Be certain")
+        expect(system).toContain("Inspect the requested target and only the surrounding code needed to judge it")
+        expect(system).toContain("MUST NOT create, modify, delete, move, or copy files")
+        expect(system).toContain("Prefer grep/glob/read tools over shell grep/cat/sed/find")
+        expect(system).toContain("Pass workdir instead of cd")
+        expect(system).toContain("No repeated exports or whole-repo checks; run narrow checks once to verify")
+        expect(system).toContain("return a concise report")
+        expect(system).not.toContain("Don't be a zealot about style")
+        expect(system).not.toContain("## Tools")
+        expect(system.length).toBeLessThan(2_500)
         expect(Permission.evaluate("read", "src/index.ts", info.permissions).effect).toBe("allow")
         expect(Permission.evaluate("read", ".env", info.permissions).effect).toBe("ask")
         expect(Permission.evaluate("edit", "src/index.ts", info.permissions).effect).toBe("deny")
@@ -334,6 +362,11 @@ describe("Agent", () => {
       expect(designer.mode).toBe("subagent")
       expect(designer.hidden).toBe(false)
       expect(designer.steps).toBe(30)
+      expect(designer.system).toContain("Prefer grep/glob/read tools over shell grep/cat/sed/find")
+      expect(designer.system).toContain("Pass workdir instead of cd")
+      expect(designer.system).toContain("No repeated exports or whole-repo checks; run narrow checks once to verify")
+      expect(designer.system).toContain("Verify once with the project's own preview")
+      expect(designer.system).toContain("return a concise report")
       expect(Permission.evaluate("edit", "src/ui/button.tsx", designer.permissions).effect).toBe("allow")
       expect(Permission.evaluate("read", "src/ui/button.tsx", designer.permissions).effect).toBe("allow")
       expect(Permission.evaluate("shell", "npm test", designer.permissions).effect).toBe("ask")
@@ -356,6 +389,10 @@ describe("Agent", () => {
       expect(security.system).toContain("permission and policy configuration")
       expect(security.system).toContain("secret leakage paths")
       expect(security.system).toContain("MUST NOT create, modify, delete, move, or copy files")
+      expect(security.system).toContain("Scope to the requested target and only the files it needs")
+      expect(security.system).toContain("Prefer grep/glob/read tools over shell grep/cat/sed/find")
+      expect(security.system).toContain("Pass workdir instead of cd")
+      expect(security.system).toContain("No repeated exports or whole-repo checks; run narrow checks once to verify")
       expect(Permission.evaluate("read", "src/index.ts", security.permissions).effect).toBe("allow")
       expect(Permission.evaluate("grep", "secret", security.permissions).effect).toBe("allow")
       expect(Permission.evaluate("glob", "**/package.json", security.permissions).effect).toBe("allow")
@@ -399,6 +436,10 @@ describe("Agent", () => {
       if (!librarian) throw new Error("expected librarian to be registered")
       expect(librarian.mode).toBe("subagent")
       expect(librarian.steps).toBe(20)
+      expect(librarian.system).toContain("Prefer grep/glob/read tools over shell grep/cat/sed/find")
+      expect(librarian.system).toContain("Pass workdir instead of cd")
+      expect(librarian.system).toContain("No repeated exports or whole-repo checks; run narrow checks once to verify")
+      expect(librarian.system).toContain("return a concise report")
       expect(Permission.evaluate("read", "src/index.ts", librarian.permissions).effect).toBe("allow")
       expect(Permission.evaluate("websearch", "*", librarian.permissions).effect).toBe("allow")
       expect(Permission.evaluate("webfetch", "https://example.com", librarian.permissions).effect).toBe("allow")
@@ -415,6 +456,7 @@ describe("Agent", () => {
       const security = yield* agent.get(Agent.ID.make("security"))
       for (const info of [reviewer, security]) {
         if (!info) throw new Error("expected review role")
+        expect(info.steps).toBe(info.id === Agent.ID.make("reviewer") ? 30 : 20)
         expect(Permission.evaluate("shell", "git diff", info.permissions).effect).toBe("allow")
         expect(Permission.evaluate("edit", "src/index.ts", info.permissions).effect).toBe("deny")
       }
