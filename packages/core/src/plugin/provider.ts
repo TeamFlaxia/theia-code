@@ -9,6 +9,7 @@ import {
 import { AzurePlugin } from "./provider/azure.js"
 import { BifrostPlugin } from "./provider/bifrost.js"
 import { ChatGPTPlugin } from "./provider/chatgpt.js"
+import { CommandCodePlugin } from "./provider/commandcode.js"
 import { ClaudeAgentPlugin } from "./provider/claude-agent/index.js"
 import { ClaudeContextCapsPlugin } from "./provider/claude-context-caps.js"
 import { CloudflareAIGatewayPlugin } from "./provider/cloudflare-ai-gateway.js"
@@ -44,6 +45,7 @@ export const ProviderPlugins: PluginInternal.InternalPlugin[] = [
   BifrostPlugin,
   CerebrasPlugin,
   ChatGPTPlugin,
+  CommandCodePlugin,
   CloudflareAIGatewayPlugin,
   CloudflareWorkersAIPlugin,
   DatabricksPlugin,
