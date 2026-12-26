@@ -933,6 +933,138 @@ describe("SchedulerPlugin.tick", () => {
     }),
   )
 
+  it.effect("syncState retains omitted done and active tasks when later graphs omit or re-declare them", () =>
+    Effect.gen(function* () {
+      const previous: TaskScheduler.State = {
+        tasks: [
+          {
+            ...graphTask("done", "done"),
+            attempts: 2,
+            verification: { status: "passed", at: 5, detail: "ok" },
+            result: "done result",
+            resultAt: 6,
+          },
+          {
+            ...graphTask("active", "active"),
+            attempts: 1,
+            childSessionID: Session.ID.make("ses_active_retained"),
+            startedAt: 1,
+          },
+          { ...graphTask("pending", "pending"), attempts: 0 },
+        ],
+        updatedAt: 6,
+      }
+      const omitted = SchedulerPlugin.syncState([], previous, 10)
+      expect(omitted.tasks.map((task) => task.id)).toEqual(["done", "active"])
+      expect(omitted.tasks.find((task) => task.id === "done")).toMatchObject({
+        status: "done",
+        attempts: 2,
+        verification: { status: "passed", at: 5, detail: "ok" },
+        result: "done result",
+        resultAt: 6,
+      })
+      expect(omitted.tasks.find((task) => task.id === "active")).toMatchObject({
+        status: "active",
+        attempts: 1,
+        childSessionID: Session.ID.make("ses_active_retained"),
+        startedAt: 1,
+      })
+
+      const redeclared = SchedulerPlugin.syncState(
+        [graphTask("done", "pending"), graphTask("active", "pending")],
+        omitted,
+        20,
+      )
+      expect(redeclared.tasks.find((task) => task.id === "done")).toMatchObject({
+        status: "done",
+        attempts: 2,
+        verification: { status: "passed", at: 5, detail: "ok" },
+      })
+      expect(redeclared.tasks.find((task) => task.id === "active")).toMatchObject({
+        status: "active",
+        attempts: 1,
+        childSessionID: Session.ID.make("ses_active_retained"),
+      })
+      expect(Scheduler.ready(redeclared, 10).map((task) => task.id)).toEqual([])
+    }),
+  )
+
+  it.effect("does not re-dispatch a done task when taskwrite re-declares it pending", () =>
+    Effect.gen(function* () {
+      const h = makeHarness({
+        graph: [graphTask("a", "pending")],
+        state: {
+          tasks: [
+            {
+              ...graphTask("a", "done"),
+              attempts: 1,
+              verification: { status: "passed", at: 5, detail: "ok" },
+            },
+          ],
+          updatedAt: 5,
+        },
+      })
+      yield* h.run()
+      expect(h.spawns).toEqual([])
+      expect(h.task("a")).toMatchObject({
+        status: "done",
+        attempts: 1,
+        verification: { status: "passed", at: 5, detail: "ok" },
+      })
+    }),
+  )
+
+  it.effect("keeps cancelled tasks terminal across stale declarations while explicit cancellation wins", () =>
+    Effect.gen(function* () {
+      const previous: TaskScheduler.State = {
+        tasks: [
+          { ...graphTask("cancelledPending", "cancelled"), attempts: 1 },
+          { ...graphTask("cancelledDone", "cancelled"), attempts: 2 },
+          {
+            ...graphTask("done", "done"),
+            attempts: 1,
+            verification: { status: "passed", at: 5, detail: "ok" },
+          },
+          {
+            ...graphTask("active", "active"),
+            attempts: 1,
+            childSessionID: Session.ID.make("ses_active_cancel"),
+            startedAt: 1,
+          },
+        ],
+        updatedAt: 5,
+      }
+      const synced = SchedulerPlugin.syncState(
+        [
+          graphTask("cancelledPending", "pending"),
+          graphTask("cancelledDone", "done"),
+          graphTask("done", "cancelled"),
+          graphTask("active", "cancelled"),
+        ],
+        previous,
+        10,
+      )
+      expect(synced.tasks.find((task) => task.id === "cancelledPending")).toMatchObject({
+        status: "cancelled",
+        attempts: 1,
+      })
+      expect(synced.tasks.find((task) => task.id === "cancelledDone")).toMatchObject({
+        status: "cancelled",
+        attempts: 2,
+      })
+      expect(synced.tasks.find((task) => task.id === "done")).toMatchObject({
+        status: "cancelled",
+        attempts: 1,
+        verification: { status: "passed", at: 5, detail: "ok" },
+      })
+      expect(synced.tasks.find((task) => task.id === "active")).toMatchObject({
+        status: "cancelled",
+        attempts: 1,
+      })
+      expect(synced.tasks.find((task) => task.id === "active")?.childSessionID).toBeUndefined()
+    }),
+  )
+
   it.effect("resolveTaskExecution selects agents/models from task, profile, tier, and fallback with preflight", () =>
     Effect.gen(function* () {
       const general = {

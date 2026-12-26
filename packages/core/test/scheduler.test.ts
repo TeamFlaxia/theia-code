@@ -372,6 +372,75 @@ describe("Scheduler state", () => {
     })
     expect(findTask(adopted, "skipped").status).toBe("done")
   })
+
+  test("adoptGraph keeps a done task done and non-runnable when re-declared pending", () => {
+    const previous: TaskScheduler.State = {
+      tasks: [
+        {
+          ...graphTask("done", "done"),
+          attempts: 1,
+          verification: { status: "passed", at: 5, detail: "ok" },
+        },
+      ],
+      updatedAt: 5,
+    }
+    const adopted = Scheduler.adoptGraph(
+      [graphTask("done", "pending"), graphTask("next", "pending", ["done"])],
+      previous,
+      10,
+      { trustModelDone: false },
+    )
+    expect(findTask(adopted, "done")).toMatchObject({
+      status: "done",
+      attempts: 1,
+      verification: { status: "passed", at: 5, detail: "ok" },
+    })
+    expect(Scheduler.ready(adopted, 10).map((task) => task.id)).toEqual(["next"])
+    expect(Scheduler.start(adopted, "done", child, 20).ok).toBe(false)
+  })
+
+  test("adoptGraph keeps cancelled terminal and lets explicit cancellation win", () => {
+    const previous: TaskScheduler.State = {
+      tasks: [
+        { ...graphTask("cancelled", "cancelled"), attempts: 2 },
+        {
+          ...graphTask("done", "done"),
+          attempts: 1,
+          verification: { status: "passed", at: 5, detail: "ok" },
+        },
+        {
+          ...graphTask("active", "active"),
+          attempts: 1,
+          childSessionID: child,
+          startedAt: 1,
+        },
+      ],
+      updatedAt: 5,
+    }
+    const adopted = Scheduler.adoptGraph(
+      [
+        graphTask("cancelled", "pending"),
+        graphTask("done", "cancelled"),
+        graphTask("active", "cancelled"),
+      ],
+      previous,
+      10,
+      { trustModelDone: false },
+    )
+    expect(findTask(adopted, "cancelled")).toMatchObject({ status: "cancelled", attempts: 2 })
+    expect(findTask(adopted, "done")).toMatchObject({
+      status: "cancelled",
+      attempts: 1,
+      verification: { status: "passed", at: 5, detail: "ok" },
+    })
+    expect(findTask(adopted, "active")).toMatchObject({ status: "cancelled", attempts: 1 })
+    expect(findTask(adopted, "active").childSessionID).toBeUndefined()
+
+    const stillCancelled = Scheduler.adoptGraph([graphTask("cancelled", "done")], adopted, 20, {
+      trustModelDone: false,
+    })
+    expect(findTask(stillCancelled, "cancelled")).toMatchObject({ status: "cancelled", attempts: 2 })
+  })
 })
 
 describe("Scheduler readiness", () => {

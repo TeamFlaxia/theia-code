@@ -411,6 +411,8 @@ function mergeTask(task: TaskGraph.Task, previous: Task | undefined): Task {
 }
 
 function adoptTask(task: TaskGraph.Task, previous: Task | undefined): TaskGraph.Task {
+  if (task.status === "cancelled") return task
+  if (previous?.status === "cancelled") return { ...task, status: "cancelled" }
   const verified = previous?.verification?.status === "passed" || previous?.verification?.status === "skipped"
   if (previous?.status === "done" && verified) {
     return task.status === "done" ? task : { ...task, status: "done" }

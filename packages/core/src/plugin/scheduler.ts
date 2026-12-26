@@ -414,7 +414,8 @@ export const resolveTaskExecution = Effect.fn("SchedulerPlugin.resolveExecution"
 
 /**
  * Keeps Core-owned scheduler statuses when the model's task graph still shows an older declaration. Structural fields
- * come from the graph; done, active, and blocked statuses survive until the scheduler or the model ends them.
+ * come from the graph; cancelled is terminal and wins, done, active, and blocked statuses survive until the scheduler
+ * or the model ends them.
  */
 function graphForScheduler(
   graph: ReadonlyArray<TaskGraph.Task>,
@@ -425,21 +426,22 @@ function graphForScheduler(
   const mapped = graph.map((task) => {
     const prior = byID.get(task.id)
     if (prior === undefined) return task
+    if (task.status === "cancelled") return task
     if (prior.status === "done") return { ...task, status: "done" as const }
+    if (prior.status === "cancelled") return { ...task, status: "cancelled" as const }
     if (prior.status === "active") {
-      if (task.status === "blocked" || task.status === "cancelled") return task
+      if (task.status === "blocked") return task
       return { ...task, status: "active" as const }
     }
     if (prior.status === "blocked") {
-      if (task.status === "cancelled") return task
       // A model-declared blocked task can be reopened by a later taskwrite; Core-blocks from retries stay blocked.
       return prior.attempts > 0 ? { ...task, status: "blocked" as const } : task
     }
     return task
   })
   const present = new Set(graph.map((task) => task.id))
-  // Omitting an active task from a partial update must not silently abandon running work. Cancellation is explicit.
-  const retained = previous.tasks.filter((task) => !present.has(task.id) && task.status === "active")
+  // Partial updates must not drop active work or terminal history; only omitted pending tasks may be removed.
+  const retained = previous.tasks.filter((task) => !present.has(task.id) && task.status !== "pending")
   return [...mapped, ...retained]
 }
 
