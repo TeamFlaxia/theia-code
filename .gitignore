@@ -34,7 +34,7 @@ opencode-dev
 RELEASE_REVIEW.md
 logs/
 *.bun-build
-tsconfig.tsbuildinfo
+*.tsbuildinfo
 /artifacts/
 
 # Legal drafts pending review are kept outside the repository; never copy them in.
